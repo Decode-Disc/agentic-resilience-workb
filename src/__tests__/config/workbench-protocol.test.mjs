@@ -160,6 +160,37 @@ test("validation runs all six read-only checks concurrently and returns only aft
         rmSync(f.root, { recursive: true });
     }
 });
+test("domain-tests runs after the five concurrent checks finish so Vitest avoids CPU contention", async () => {
+    const f = fixture();
+    try {
+        let nonDomainActive = 0;
+        let domainSawSiblingActive = false;
+        let nonDomainCompleted = 0;
+        let nonDomainCompletedBeforeDomain = 0;
+        const r = await verifyQualificationCandidate(
+            f.root,
+            f.fingerprints,
+            async (_binary, args) => {
+                const isDomain = args.includes("vitest");
+                if (isDomain) {
+                    domainSawSiblingActive = nonDomainActive > 0;
+                    nonDomainCompletedBeforeDomain = nonDomainCompleted;
+                    return { status: 0 };
+                }
+                nonDomainActive++;
+                await new Promise((resolve) => setTimeout(resolve, 10));
+                nonDomainActive--;
+                nonDomainCompleted++;
+                return { status: 0 };
+            },
+        );
+        assert.equal(r.status, "passed");
+        assert.equal(domainSawSiblingActive, false);
+        assert.equal(nonDomainCompletedBeforeDomain, 5);
+    } finally {
+        rmSync(f.root, { recursive: true });
+    }
+});
 test("the actual browser battery preserves ten unique cases and identifies unavailable continuity coverage", () => {
     const { battery, hash } = readQualificationBattery();
     assert.equal(battery.cases.length, 10);
@@ -572,7 +603,7 @@ test("concurrent preflight publication leaves a complete winner and two usable a
     });
     let calls = 0;
     const execute = async () => {
-        if (++calls === 12) release();
+        if (++calls === 10) release();
         await bothStarted;
         return { status: 0, stdout: "verified" };
     };

@@ -698,35 +698,45 @@ export async function verifyQualificationCandidate(
         const outcomes = new Map<string, "passed" | "failed">();
         const logBodies = new Map<string, Buffer>();
         let firstError: unknown;
-        await Promise.all(
-            checks.map(async (check) => {
-                try {
-                    const result = await execute(
-                        "pnpm",
-                        check.args,
-                        controller.signal,
-                        childEnv,
-                    );
-                    const log = Buffer.from(
-                        `${result.stdout ?? ""}\n${result.stderr ?? ""}`,
-                    );
-                    logBodies.set(check.id, log);
-                    writeFileSync(join(logs, `${check.id}.log`), log, {
-                        mode: 0o600,
+        const runCheck = async (check: (typeof checks)[number]) => {
+            try {
+                const result = await execute(
+                    "pnpm",
+                    check.args,
+                    controller.signal,
+                    childEnv,
+                );
+                const log = Buffer.from(
+                    `${result.stdout ?? ""}\n${result.stderr ?? ""}`,
+                );
+                logBodies.set(check.id, log);
+                writeFileSync(join(logs, `${check.id}.log`), log, {
+                    mode: 0o600,
+                });
+                if (result.status !== 0 || result.error)
+                    throw new assert.AssertionError({
+                        message: `Qualification prerequisite failed: ${check.id}`,
                     });
-                    if (result.status !== 0 || result.error)
-                        throw new assert.AssertionError({
-                            message: `Qualification prerequisite failed: ${check.id}`,
-                        });
-                    verify();
-                    outcomes.set(check.id, "passed");
-                } catch (error) {
-                    outcomes.set(check.id, "failed");
-                    if (!firstError) firstError = error;
-                    controller.abort();
-                }
-            }),
+                verify();
+                outcomes.set(check.id, "passed");
+            } catch (error) {
+                outcomes.set(check.id, "failed");
+                if (!firstError) firstError = error;
+                controller.abort();
+            }
+        };
+        // Run the five lighter checks concurrently, then run Vitest domain-tests without CPU/I/O contention.
+        await Promise.all(
+            checks.filter((check) => check.id !== "domain-tests").map(runCheck),
         );
+        if (!firstError) {
+            for (const check of checks.filter(
+                (check) => check.id === "domain-tests",
+            )) {
+                await runCheck(check);
+                if (firstError) break;
+            }
+        }
         for (const { id } of checks) {
             const status = outcomes.get(id);
             if (status) record.checks.push({ id, status });
