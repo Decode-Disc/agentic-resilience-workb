@@ -1174,6 +1174,74 @@ it("pins both native Convex ports instead of letting the CLI allocate replacemen
     expect(await processExit(child)).toBe(0);
 }, 20_000);
 
+it("dev:status does not allocate a durable port reservation for a fresh worktree", async () => {
+    const { first } = await createWorktreePair();
+    rmSync(join(first, ".convex/local/default/config.json"));
+    const { gitCommonDir } = runtimeModule.getLocalRuntimeIdentity(first);
+    const registryPath = join(gitCommonDir, "local-runtime-ports.json");
+    expect(existsSync(registryPath)).toBe(false);
+    const child = spawnLocalDev(first, "dev:status", {}, ["--json"], "pipe");
+    expect(await processExit(child)).toBe(0);
+    expect(existsSync(registryPath)).toBe(false);
+});
+
+it("repairs a reservation created before its native deployment config", async () => {
+    const { first, second } = await createWorktreePair();
+    runtimeModule.getLocalRuntimePorts(second);
+    rmSync(join(first, ".convex/local/default/config.json"));
+    const reserved = runtimeModule.getLocalRuntimePorts(first);
+    const cloudPort = await freePort();
+    writeNativeConfig(first, "runtime-first", `http://127.0.0.1:${cloudPort}`);
+    expect(runtimeModule.readLocalRuntimePorts(first)).toEqual(reserved);
+
+    const argsPath = join(first, "repair-before-args.json");
+    const refused = spawnLocalDev(
+        first,
+        "convex:dev",
+        { LOCAL_RUNTIME_CONVEX_ARGS_FILE: argsPath },
+        [],
+        "pipe",
+    );
+    let output = "";
+    refused.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    expect(await processExit(refused), output).toBe(1);
+    expect(existsSync(argsPath)).toBe(false);
+    expect(output).toContain("dev:repair");
+
+    const repair = spawnLocalDev(first, "dev:repair", {}, [], "pipe");
+    let repairOutput = "";
+    repair.stderr?.on(
+        "data",
+        (chunk: Buffer) => (repairOutput += chunk.toString()),
+    );
+    expect(await processExit(repair), repairOutput).toBe(0);
+    const repaired = runtimeModule.getLocalRuntimePorts(first);
+    expect(repaired.convex).toBe(cloudPort);
+    expect(repaired.site).toBe(cloudPort + 1);
+    expect(repaired.convex).not.toBe(reserved.convex);
+    expect(runtimeModule.getLocalRuntimePorts(second).convex).not.toBe(
+        cloudPort,
+    );
+});
+
+it("refuses to repair onto a port reserved by another worktree", async () => {
+    const { first, second } = await createWorktreePair();
+    const secondPorts = runtimeModule.getLocalRuntimePorts(second);
+    rmSync(join(first, ".convex/local/default/config.json"));
+    const reserved = runtimeModule.getLocalRuntimePorts(first);
+    writeNativeConfig(
+        first,
+        "runtime-first",
+        `http://127.0.0.1:${secondPorts.convex}`,
+    );
+    const repair = spawnLocalDev(first, "dev:repair", {}, [], "pipe");
+    let output = "";
+    repair.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    expect(await processExit(repair), output).toBe(1);
+    expect(output).toContain("another worktree");
+    expect(runtimeModule.readLocalRuntimePorts(first)).toEqual(reserved);
+});
+
 it.each([
     undefined,
     "precompiled-fixture-explicit",
