@@ -21,8 +21,10 @@ import {
     type LocalRuntimeRole,
     publishRuntimeOrigin,
     publishRuntimeProcess,
+    readLocalRuntimePorts,
     readNativeLocalDeployment,
     releaseRuntimeStartupLock,
+    repairLocalRuntimePorts,
     resolveLocalRuntime,
     stopLocalRuntime,
     stopLocalRuntimeInvocation,
@@ -62,7 +64,7 @@ async function main(): Promise<number> {
     const forwardedArgs = args.slice(1);
     const root = process.cwd();
     if (mode === "dev:status") {
-        const status = inspectLocalRuntime(root);
+        const status = inspectLocalRuntime(root, readLocalRuntimePorts(root));
         if (forwardedArgs.includes("--json"))
             console.log(JSON.stringify(status, null, 2));
         else console.log(formatLocalRuntimeStatus(status));
@@ -70,7 +72,7 @@ async function main(): Promise<number> {
     }
     if (!mode)
         throw new LocalDevError(
-            "Choose dev, dev:web, convex:dev, dev:browser, dev:all, or test:e2e.",
+            "Choose dev, dev:web, convex:dev, dev:browser, dev:repair, dev:all, or test:e2e.",
         );
     if (
         [
@@ -81,6 +83,7 @@ async function main(): Promise<number> {
             "dev:restart",
             "dev:web",
             "dev:browser",
+            "dev:repair",
         ].includes(mode)
     )
         return runWithStartupLock(root, mode, forwardedArgs);
@@ -137,6 +140,13 @@ async function runLockedMode(
 ): Promise<number> {
     if (mode === "dev:web") return runWeb(root, args);
     if (mode === "dev:browser") return runPreview(root, args);
+    if (mode === "dev:repair") {
+        const ports = await repairLocalRuntimePorts(root);
+        console.log(
+            `Adopted the configured native Convex ports ${ports.convex}/${ports.site} into this worktree's fixed reservation.\n`,
+        );
+        return 0;
+    }
     if (mode === "dev:restart") {
         await stopLocalRuntime(root, ["web", "convex"]);
         return runNativeWatcher(root, true, false, args);
