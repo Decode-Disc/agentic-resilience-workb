@@ -1012,22 +1012,22 @@ export function sourcesReaderDocument(
         );
         const use =
             prior.useBasis === "unavailable"
-                ? "Earlier effective use unavailable"
+                ? "Earlier use unavailable"
                 : prior.useBasis === "reported"
                   ? prior.reportedUse
-                      ? `Earlier reported use · ${useLabels[prior.reportedUse]}`
-                      : "Earlier reported use unavailable"
-                  : `Earlier effective use · ${useLabels[prior.permittedUse]}`;
+                      ? `Reported earlier use · ${useLabels[prior.reportedUse]}`
+                      : "Reported earlier use unavailable"
+                  : `Earlier use · ${useLabels[prior.permittedUse]}`;
         const reasons: string[] = [];
         if (prior.useBasis !== "unavailable") {
             reasons.push(
                 reason
-                    ? `Earlier qualification: ${reason}`
+                    ? `Earlier review reason: ${reason}`
                     : "No readable explanation was recorded for this earlier decision.",
             );
             if (prior.checkNeedId)
                 reasons.push(
-                    `Earlier check (${needScope(prior.checkNeedId)}): ${checkReason ?? "No readable explanation was recorded for this check."}`,
+                    `Earlier check reason (${needScope(prior.checkNeedId)}): ${checkReason ?? "No readable explanation was recorded for this check."}`,
                 );
         }
         const objection = prior.objections.find((item) =>
@@ -1178,9 +1178,9 @@ export function sourcesReaderDocument(
                 text: statement ?? "Contribution wording unavailable.",
                 note: [
                     useLabels[contribution.permittedUse],
-                    diagnostic ? `Qualification: ${diagnostic}` : undefined,
+                    diagnostic ? `Review reason: ${diagnostic}` : undefined,
                     contribution.checkReason !== undefined
-                        ? `Targeted check: ${checkReason ?? "No readable explanation was recorded for this check."}`
+                        ? `Check reason: ${checkReason ?? "No readable explanation was recorded for this check."}`
                         : undefined,
                     unavailableWording
                         ? "Some contribution wording is unavailable. Inspect the cited passage."

@@ -508,7 +508,7 @@ test("the reader shows effective use apart from the reported one and hands a fol
     );
     expect(
         screen.getAllByText(
-            /Inspection only · Qualification: The call defines scope differently\. · Control reported attributed argument only; effective use is inspection only\./,
+            /Inspection only · Review reason: The call defines scope differently\. · Control reported attributed argument only; effective use is inspection only\./,
         ).length,
     ).toBeGreaterThan(0);
     expect(screen.getAllByText("Attributed argument").length).toBeGreaterThan(
@@ -1061,7 +1061,7 @@ test("the citation note attributes the current reason and keeps the earlier deci
     renderSources({ search: { sourcesView: "reader", source: sourceId } });
     openCitationNote();
     expect(document.body.textContent).toContain(
-        "Qualification: The call defines scope differently.",
+        "Review reason: The call defines scope differently.",
     );
     expect(document.body.textContent).toContain("Inspection only");
     const disclosure = priorDisclosure();
@@ -1080,11 +1080,9 @@ test("the collapsed prior decision opens with its effective use and attributed r
     openCitationNote();
     fireEvent.click(priorDisclosure() as HTMLElement);
     expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.textContent).toContain("Earlier use · Context only");
     expect(document.body.textContent).toContain(
-        "Earlier effective use · Context only",
-    );
-    expect(document.body.textContent).toContain(
-        `Earlier qualification: ${prior.reason}`,
+        `Earlier review reason: ${prior.reason}`,
     );
     expect(document.body.textContent).not.toMatch(rawValues);
 });
@@ -1138,7 +1136,7 @@ test("a reported earlier use is named as reported rather than an established cha
     fireEvent.click(priorDisclosure() as HTMLElement);
     const copy = document.body.textContent ?? "";
     expect(copy).toContain("Earlier decision");
-    expect(copy).toContain("Earlier reported use · Context only");
+    expect(copy).toContain("Reported earlier use · Context only");
     expect(copy).not.toContain("changed from");
     expect(copy).not.toMatch(rawValues);
 });
@@ -1156,7 +1154,7 @@ test("an unavailable earlier effective use says so without inventing a compariso
     openCitationNote();
     fireEvent.click(priorDisclosure() as HTMLElement);
     const copy = document.body.textContent ?? "";
-    expect(copy).toContain("Earlier effective use unavailable");
+    expect(copy).toContain("Earlier use unavailable");
     expect(copy).not.toContain("changed from");
     expect(copy).not.toContain("amended from");
 });
@@ -1190,7 +1188,7 @@ test("the first qualification has no disclosure and switching source shows that 
     expect(disclosure.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(disclosure);
     expect(document.body.textContent).toContain(
-        "Earlier qualification: The passage records a claim from CCC and gives no independent customer measurements.",
+        "Earlier review reason: The passage records a claim from CCC and gives no independent customer measurements.",
     );
 });
 
@@ -1257,7 +1255,7 @@ test("a restriction-only update resets the disclosure and keeps the current chec
     openCitationNote();
     fireEvent.click(priorDisclosure() as HTMLElement);
     expect(document.body.textContent).toContain(
-        "Targeted check: The first targeted check narrowed use.",
+        "Check reason: The first targeted check narrowed use.",
     );
     convexReactHarness
         .query(api.sourcesWorkspace.getSource)
@@ -1267,10 +1265,10 @@ test("a restriction-only update resets the disclosure and keeps the current chec
     rerender(<ConnectedSources {...props} />);
     expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
     expect(document.body.textContent).not.toContain(
-        "Targeted check: The first targeted check narrowed use.",
+        "Check reason: The first targeted check narrowed use.",
     );
     expect(document.body.textContent).toContain(
-        "Targeted check: The second targeted check narrowed use.",
+        "Check reason: The second targeted check narrowed use.",
     );
     expect(document.body.textContent).toContain(
         "The platform connects insurers.",
@@ -1444,7 +1442,7 @@ test("a reported earlier use without a recorded use says it is unavailable", () 
     openCitationNote();
     fireEvent.click(priorDisclosure() as HTMLElement);
     expect(document.body.textContent).toContain(
-        "Earlier reported use unavailable",
+        "Reported earlier use unavailable",
     );
     expect(document.body.textContent).not.toContain("changed from");
 });
@@ -1506,6 +1504,6 @@ test("an adopted check with no readable reason still resets the disclosure", () 
     rerender(<ConnectedSources {...props} />);
     expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
     expect(document.body.textContent).toContain(
-        "Targeted check: No readable explanation was recorded for this check.",
+        "Check reason: No readable explanation was recorded for this check.",
     );
 });
