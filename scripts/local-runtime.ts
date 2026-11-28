@@ -506,9 +506,7 @@ export async function repairLocalRuntimePorts(root: string) {
     const status = inspectLocalRuntime(root, readLocalRuntimePorts(root));
     if (
         status.processes.some(
-            (owner) =>
-                (owner.role === "convex" || owner.role === "site") &&
-                owner.verified,
+            (owner) => owner.role === "convex" && owner.verified,
         )
     )
         throw new LocalRuntimeError(
