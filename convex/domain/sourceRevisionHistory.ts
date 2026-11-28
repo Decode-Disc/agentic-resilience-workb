@@ -1,7 +1,8 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
-import { executionFailureCode } from "@convex/execution/errors";
+import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { isContextObservation } from "@convex/execution/journalReads";
+import { CONVEX_MAX_DOCUMENT_BYTES } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import type { SourceReviewReads } from "./sourceReviewReads";
@@ -26,6 +27,14 @@ export const earlierUseBasisValidator = v.union(
     v.literal("reported"),
     v.literal("unavailable"),
 );
+/** A retained check reason belongs to the exact scope of its restriction. */
+export const checkReasonsValidator = v.array(
+    v.object({
+        needId: v.union(v.string(), v.null()),
+        reason: v.union(v.string(), v.null()),
+    }),
+);
+
 export const earlierDecisionValidator = v.object({
     id: v.string(),
     version: v.number(),
@@ -55,9 +64,8 @@ export const earlierDecisionValidator = v.object({
             diagnostic: v.union(v.string(), v.null()),
         }),
     ),
-    /** Absent when no targeted check applied; null when that check gave no readable reason. */
-    checkReason: v.optional(v.union(v.string(), v.null())),
-    checkNeedId: v.optional(v.union(v.string(), v.null())),
+    /** Absent when no targeted check applied. A check's reason can be unreadable. */
+    checkReasons: v.optional(checkReasonsValidator),
     comparison: v.optional(
         v.union(v.literal("changed_from"), v.literal("amended_from")),
     ),
@@ -246,47 +254,50 @@ async function adoptedReceipt(
     return null;
 }
 
-/** A check is absent, present without a readable reason, or present with one tied to its own scope. */
-type CheckAttribution = {
-    state: "absent" | "unreadable" | "reason";
-    reason: string | null;
-    needId: string | null;
-    decisionId: string;
+type CheckAttribution = Infer<typeof checkReasonsValidator>[number] & {
+    decisionId: Id<"aiTaskResults">;
 };
 
-const absentCheck = (): CheckAttribution => ({
-    state: "absent",
-    reason: null,
-    needId: null,
-    decisionId: "",
-});
+export function checkReasonFields(checks: readonly CheckAttribution[]) {
+    return checks.length
+        ? {
+              checkReasons: checks.map(({ needId, reason }) => ({
+                  needId,
+                  reason,
+              })),
+          }
+        : {};
+}
 
-const checkFields = (check: CheckAttribution) =>
-    check.state === "absent"
-        ? {}
-        : { checkReason: check.reason, checkNeedId: check.needId };
-
-async function checkReasonFor(
+async function checkReasonsFor(
+    ctx: QueryCtx,
     reads: SourceReviewReads,
     runId: Id<"researchRuns">,
     restrictions: readonly Restriction[],
     contribution: Contribution,
-): Promise<CheckAttribution> {
-    let unreadable: CheckAttribution | undefined;
+): Promise<CheckAttribution[]> {
+    const checks: CheckAttribution[] = [];
     for (const restriction of restrictions) {
         if (
             restriction.contributionId !== contribution.id ||
             restriction.version !== contribution.version
         )
             continue;
-        const control = await reads.task(restriction.controlTaskId);
         if (
-            !control ||
-            control.runId !== runId ||
-            control.output.kind !== "documentary_control"
+            !reads.hasCapacity(CONVEX_MAX_DOCUMENT_BYTES, 1) ||
+            !hasTransactionRoom(
+                await ctx.meta.getTransactionMetrics(),
+                CONVEX_MAX_DOCUMENT_BYTES,
+                1,
+            )
         )
-            continue;
-        const retained = retainedDocumentaryControl(control.output);
+            throw executionError("source_review_capacity");
+        const control = await reads.task(restriction.controlTaskId);
+        const retained =
+            control?.runId === runId &&
+            control.output.kind === "documentary_control"
+                ? retainedDocumentaryControl(control.output)
+                : null;
         const needId = restriction.needId ?? null;
         const objection = retained?.objections.find((item) =>
             item.targets.some(
@@ -295,18 +306,17 @@ async function checkReasonFor(
                     target.needId === needId,
             ),
         );
-        if (!objection) continue;
-        const decisionId = String(restriction.controlTaskId);
-        const reason = documentaryExplanation(objection.diagnostic);
-        if (reason) return { state: "reason", reason, needId, decisionId };
-        unreadable ??= {
-            state: "unreadable",
-            reason: null,
+        checks.push({
             needId,
-            decisionId,
-        };
+            reason: documentaryExplanation(
+                objection
+                    ? objection.diagnostic
+                    : retained?.findings[contribution.id]?.diagnostic,
+            ),
+            decisionId: restriction.controlTaskId,
+        });
     }
-    return unreadable ?? absentCheck();
+    return checks;
 }
 
 /**
@@ -325,17 +335,18 @@ async function resolveRevisionHistoryInner(
 ): Promise<{
     status: Infer<typeof revisionHistoryStatusValidator>;
     decisions: Map<string, EarlierDecision>;
-    currentChecks: Map<string, CheckAttribution>;
+    currentChecks: Map<string, CheckAttribution[]>;
 }> {
     const { run, preparation, current, reads } = args;
-    const currentChecks = new Map<string, CheckAttribution>();
+    const currentChecks = new Map<string, CheckAttribution[]>();
     // The current restriction reason belongs to the current reader even when the
     // optional history has to be dropped, so resolve it before any history gate.
     for (const contribution of current?.contributions ?? []) {
         try {
             currentChecks.set(
                 contribution.id,
-                await checkReasonFor(
+                await checkReasonsFor(
+                    ctx,
                     reads,
                     run._id,
                     contribution.restrictions,
@@ -656,7 +667,8 @@ async function resolveRevisionHistoryInner(
                     usesMatch({ permittedUse, needs }, currentState)
                 )
                     continue;
-                const check = await checkReasonFor(
+                const checks = await checkReasonsFor(
+                    ctx,
                     reads,
                     run._id,
                     earlierRestrictions.map((event) => event.restriction),
@@ -703,7 +715,7 @@ async function resolveRevisionHistoryInner(
                         : {}),
                     reason: documentaryExplanation(finding?.diagnostic) ?? null,
                     objections,
-                    ...checkFields(check),
+                    ...checkReasonFields(checks),
                     ...(useBasis === "unavailable"
                         ? {}
                         : entry.version !== contribution.version ||
@@ -738,13 +750,10 @@ export async function resolveSourceRevisionHistory(
         return await resolveRevisionHistoryInner(ctx, args);
     } catch (error) {
         if (executionFailureCode(error) === "source_review_capacity") {
-            const reasons = new Map<string, CheckAttribution>();
-            for (const contribution of args.current?.contributions ?? [])
-                reasons.set(contribution.id, absentCheck());
             return {
                 status: "unavailable",
                 decisions: new Map(),
-                currentChecks: reasons,
+                currentChecks: new Map(),
             };
         }
         throw error;

@@ -18,6 +18,8 @@ import {
 } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
+    checkReasonFields,
+    checkReasonsValidator,
     earlierDecisionValidator,
     resolveSourceRevisionHistory,
     revisionHistoryStatusValidator,
@@ -213,10 +215,8 @@ export const readerValidator = v.object({
             conclusion: v.optional(conclusion),
             diagnostic: v.optional(v.union(v.string(), v.null())),
             restricted: v.boolean(),
-            /** Absent when no targeted check applies; null when it gave no readable reason. */
-            checkReason: v.optional(v.union(v.string(), v.null())),
-            /** Need or statement the applicable targeted check narrowed. */
-            checkNeedId: v.optional(v.union(v.string(), v.null())),
+            /** Each applicable check retains its own scope and explanation. */
+            checkReasons: v.optional(checkReasonsValidator),
             /** Identity of the decision that produced this contribution; resets the disclosure. */
             currentDecisionId: v.optional(v.string()),
             /** The last materially different decision for this contribution, kept one disclosure away. */
@@ -715,7 +715,9 @@ async function sourceReader(
                       reportedUse: contribution.finding.reportedUse,
                   }
                 : {}),
-            restricted: contribution.restrictions.length > 0,
+            restricted: contribution.restrictions.some(
+                (restriction) => restriction.version === contribution.version,
+            ),
         })) ?? [];
     const history = await resolveSourceRevisionHistory(ctx, {
         run,
@@ -783,21 +785,16 @@ async function sourceReader(
               : ("opening" as const),
         sections,
         contributions: contributions.map((contribution) => {
-            const check = history.currentChecks.get(contribution.id);
+            const checks = history.currentChecks.get(contribution.id) ?? [];
             return {
                 ...contribution,
-                ...(check && check.state !== "absent"
-                    ? {
-                          checkReason: check.reason,
-                          checkNeedId: check.needId,
-                      }
-                    : {}),
+                ...checkReasonFields(checks),
                 ...(qualification
                     ? {
-                          currentDecisionId:
-                              check && check.state !== "absent"
-                                  ? check.decisionId
-                                  : String(qualification.taskId),
+                          currentDecisionId: [
+                              qualification.taskId,
+                              ...checks.map((check) => check.decisionId),
+                          ].join(":"),
                       }
                     : {}),
                 ...(history.decisions.has(contribution.id)

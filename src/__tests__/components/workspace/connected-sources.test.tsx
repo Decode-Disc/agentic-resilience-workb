@@ -1006,8 +1006,6 @@ const normalPrior = (overrides: Partial<Earlier> = {}): Earlier => ({
     useBasis: "effective",
     reason: "The passage records a claim from CCC and gives no independent customer measurements.",
     objections: [],
-    checkReason: null,
-    checkNeedId: null,
     comparison: "changed_from",
     ...overrides,
 });
@@ -1032,9 +1030,15 @@ const readingWithPrior = (
         contributions: [
             {
                 ...base,
-                ...(checkReason !== undefined ? { checkReason } : {}),
-                ...(options.checkNeedId !== undefined
-                    ? { checkNeedId: options.checkNeedId }
+                ...(checkReason !== undefined
+                    ? {
+                          checkReasons: [
+                              {
+                                  reason: checkReason,
+                                  needId: options.checkNeedId ?? null,
+                              },
+                          ],
+                      }
                     : {}),
                 ...(options.currentDecisionId
                     ? { currentDecisionId: options.currentDecisionId }
@@ -1313,8 +1317,9 @@ test("the disclosure withholds raw identifiers and placeholder explanations", ()
                 diagnostic: "request id: 550e8400-e29b-41d4-a716-446655440000",
             },
         ],
-        checkReason: "SOURCES_QUALIFICATION_ENABLED",
-        checkNeedId: "workflow",
+        checkReasons: [
+            { reason: "SOURCES_QUALIFICATION_ENABLED", needId: "workflow" },
+        ],
     });
     convexReactHarness
         .query(api.sourcesWorkspace.getSource)
@@ -1490,7 +1495,7 @@ test("a note distinguishes no targeted check from a check with no readable reaso
     convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
         ...reading,
         contributions: [
-            { ...base, checkReason: null, checkNeedId: "workflow" },
+            { ...base, checkReasons: [{ reason: null, needId: "workflow" }] },
         ],
     });
     rerender(<ConnectedSources {...props} />);
@@ -1527,6 +1532,53 @@ test("a same-numbered passage from another capture cannot be opened from the dis
     const after = document.querySelectorAll("[data-citation]");
     expect(after[0]?.hasAttribute("data-active")).toBe(false);
     expect(after[1]?.hasAttribute("data-active")).toBe(true);
+});
+
+test("the disclosure shows the before and after uses when only a research need changes", () => {
+    const prior = normalPrior({
+        needIds: ["workflow", "context"],
+        needs: { workflow: "blocked", context: "blocked" },
+    });
+    const result = readingWithPrior(prior, undefined, "context_only");
+    const [current] = result.contributions;
+    assert(current);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...result,
+        contributions: [
+            {
+                ...current,
+                needIds: ["workflow", "context"],
+                needs: { workflow: "context_only", context: "blocked" },
+                checkReasons: [
+                    {
+                        needId: "workflow",
+                        reason: "The change is limited to the claims process.",
+                    },
+                    {
+                        needId: "context",
+                        reason: "The source does not establish company-wide results.",
+                    },
+                ],
+            },
+        ],
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    const disclosure = priorDisclosure();
+    assert(disclosure);
+    fireEvent.click(disclosure);
+    expect(
+        screen.getByText(
+            /Where the platform sits in the claims workflow.*Earlier use.*Inspection only.*Current use.*Context only/,
+        ),
+    ).toBeDefined();
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.textContent).toMatch(
+        /Check reason \([^)]*claims workflow[^)]*\): The change is limited to the claims process/,
+    );
+    expect(document.body.textContent).toMatch(
+        /Check reason \(Company context: segments and periods\): The source does not establish company-wide results/,
+    );
 });
 
 test("a new decision with unchanged copy still resets the disclosure", () => {

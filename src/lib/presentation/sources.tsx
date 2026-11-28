@@ -998,6 +998,17 @@ export function sourcesReaderDocument(
                 .join(" — ") || "Linked research need"
         );
     };
+    const checkReasonCopy = (
+        checks: Reading["contributions"][number]["checkReasons"],
+        label: "Check reason" | "Earlier check reason",
+    ) => {
+        const lines = (checks ?? []).map(({ needId, reason }) => {
+            const scope = needId ? ` (${needScope(needId)})` : "";
+            const copy = documentaryCommentary(documentaryExplanation(reason));
+            return `${label}${scope}: ${copy ?? "No readable explanation was recorded for this check."}`;
+        });
+        return [...new Set(lines)];
+    };
     const wording = (text: string | null | undefined) =>
         documentaryCommentary(documentaryExplanation(text));
     const priorCopy = (
@@ -1007,9 +1018,6 @@ export function sourcesReaderDocument(
         const reason = documentaryCommentary(
             documentaryExplanation(prior.reason),
         );
-        const checkReason = documentaryCommentary(
-            documentaryExplanation(prior.checkReason),
-        );
         const use =
             prior.useBasis === "unavailable"
                 ? "Earlier use unavailable"
@@ -1018,17 +1026,26 @@ export function sourcesReaderDocument(
                       ? `Reported earlier use · ${useLabels[prior.reportedUse]}`
                       : "Reported earlier use unavailable"
                   : `Earlier use · ${useLabels[prior.permittedUse]}`;
-        const reasons: string[] = [];
+        const reasons =
+            prior.useBasis === "effective"
+                ? Object.entries(prior.needs).flatMap(([id, earlier]) => {
+                      const now = current.needs[id];
+                      return now && now !== earlier
+                          ? [
+                                `${needScope(id)} · Earlier use: ${useLabels[earlier]} · Current use: ${useLabels[now]}`,
+                            ]
+                          : [];
+                  })
+                : [];
         if (prior.useBasis !== "unavailable") {
             reasons.push(
                 reason
                     ? `Earlier review reason: ${reason}`
                     : "No readable explanation was recorded for this earlier decision.",
             );
-            if (prior.checkReason !== undefined)
-                reasons.push(
-                    `Earlier check reason (${needScope(prior.checkNeedId ?? null)}): ${checkReason ?? "No readable explanation was recorded for this check."}`,
-                );
+            reasons.push(
+                ...checkReasonCopy(prior.checkReasons, "Earlier check reason"),
+            );
         }
         const objection = prior.objections.find((item) =>
             wording(item.diagnostic),
@@ -1066,16 +1083,11 @@ export function sourcesReaderDocument(
                 prior.comparison ?? "none",
                 prior.useBasis,
                 prior.permittedUse,
-                prior.checkNeedId ?? "none",
-                prior.checkReason ?? "none",
+                JSON.stringify(prior.checkReasons ?? []),
                 prior.statement,
                 current.currentDecisionId ?? "none",
                 current.permittedUse,
-                current.checkReason === undefined
-                    ? "absent"
-                    : current.checkReason === null
-                      ? "unreadable"
-                      : current.checkReason,
+                JSON.stringify(current.checkReasons ?? []),
             ].join(":"),
             summary:
                 prior.comparison === "amended_from"
@@ -1160,9 +1172,6 @@ export function sourcesReaderDocument(
                 contribution.reportedUse !== contribution.permittedUse
                     ? `Control reported ${useLabels[contribution.reportedUse].toLowerCase()}; effective use is ${useLabels[contribution.permittedUse].toLowerCase()}.`
                     : undefined;
-            const checkReason = documentaryCommentary(
-                documentaryExplanation(contribution.checkReason),
-            );
             return {
                 id: contribution.id,
                 kind:
@@ -1184,9 +1193,10 @@ export function sourcesReaderDocument(
                 note: [
                     useLabels[contribution.permittedUse],
                     diagnostic ? `Review reason: ${diagnostic}` : undefined,
-                    contribution.checkReason !== undefined
-                        ? `Check reason${contribution.checkNeedId ? ` (${needScope(contribution.checkNeedId)})` : ""}: ${checkReason ?? "No readable explanation was recorded for this check."}`
-                        : undefined,
+                    ...checkReasonCopy(
+                        contribution.checkReasons,
+                        "Check reason",
+                    ),
                     unavailableWording
                         ? "Some contribution wording is unavailable. Inspect the cited passage."
                         : undefined,
