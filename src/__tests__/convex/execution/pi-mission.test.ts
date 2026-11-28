@@ -556,23 +556,43 @@ test("Pi prepares the next tool round with one shared context read", async () =>
         }),
     ).toBe(true);
     const readContext = getFunctionName(internal.execution.context.build);
+    const renewLease = getFunctionName(internal.execution.piStore.renew);
+    const executeLocal = getFunctionName(
+        internal.execution.operations.executeLocal,
+    );
+    const dispatchOperation = getFunctionName(
+        internal.execution.operations.dispatch,
+    );
     let contextReads = 0;
+    let renewCalls = 0;
+    let localOperations = 0;
+    let dispatchedActions = 0;
+    let mutationCalls = 0;
     const readsAtAdmission: number[] = [];
     await t.action((ctx) =>
         runPiMission(
             {
                 ...ctx,
                 runMutation: (ref, ...args) => {
+                    mutationCalls++;
+                    const name = getFunctionName(ref);
                     if (
-                        getFunctionName(ref) ===
+                        name ===
                         getFunctionName(internal.execution.invocations.begin)
                     )
                         readsAtAdmission.push(contextReads);
+                    if (name === renewLease) renewCalls++;
+                    if (name === executeLocal) localOperations++;
                     return ctx.runMutation(ref, ...args);
                 },
                 runQuery: (ref, ...args) => {
                     if (getFunctionName(ref) === readContext) contextReads++;
                     return ctx.runQuery(ref, ...args);
+                },
+                runAction: (ref, ...args) => {
+                    if (getFunctionName(ref) === dispatchOperation)
+                        dispatchedActions++;
+                    return ctx.runAction(ref, ...args);
                 },
             },
             scope,
@@ -615,10 +635,20 @@ test("Pi prepares the next tool round with one shared context read", async () =>
             : [],
     );
     expect(configurations).toEqual([expect.any(Array)]);
-    expect({ contextReads, readsAtAdmission }).toEqual({
+    expect({
+        contextReads,
+        readsAtAdmission,
+        renewCalls,
+        localOperations,
+        dispatchedActions,
+    }).toEqual({
         contextReads: 5,
         readsAtAdmission: [2, 3, 4, 5],
+        renewCalls: 0,
+        localOperations: 1,
+        dispatchedActions: 2,
     });
+    expect(mutationCalls).toBeLessThanOrEqual(90);
 });
 
 test("a superseded Pi writer cannot retain a refusal on the replacement epoch's invocation", async () => {

@@ -1,13 +1,12 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as ts from "typescript/unstable/ast";
 import { API } from "typescript/unstable/sync";
 
-const TIER1_MODULES = [
+const TIER1_MUTATION_MODULES = [
     "convex/execution/piStore.ts",
     "convex/execution/piControl.ts",
-    "convex/execution/piControlReads.ts",
     "convex/execution/providerCallReceipts.ts",
 ];
 const TIER2_MODULES = [
@@ -20,12 +19,13 @@ const HEAVY_RUNTIME = [
     "@earendil-works/pi-ai",
     "@convex-dev/auth",
 ];
-const TIER1_FORBIDDEN = [
-    ...HEAVY_RUNTIME,
-    "ai",
-    "zod",
-    "convex-helpers/server/zod4",
+const TIER1_ALLOWED_EXTERNAL = [
+    "convex/server",
+    "convex/values",
+    "convex-helpers/validators",
 ];
+/** Guards Tier 1 mutation modules against organic internal closure bloat (~300 KB TS source compiles < 250 KB JS). */
+const TIER1_MUTATION_MAX_SOURCE_BYTES = 300 * 1024;
 
 function valueDependency(node: ts.Node): string | undefined {
     if (ts.isImportDeclaration(node)) {
@@ -89,13 +89,36 @@ function checkTierImports(
     imports: ReadonlyMap<string, ValueImport[]>,
 ) {
     const findings: BoundaryFinding[] = [];
-    const tiers = [
-        { name: "Tier 1", modules: TIER1_MODULES, forbidden: TIER1_FORBIDDEN },
+    const tiers: Array<{
+        name: string;
+        modules: readonly string[];
+        forbidden?: readonly string[];
+        allowedExternal?: readonly string[];
+        maxSourceBytes?: number;
+    }> = [
+        {
+            name: "Tier 1",
+            modules: TIER1_MUTATION_MODULES,
+            allowedExternal: TIER1_ALLOWED_EXTERNAL,
+            maxSourceBytes: TIER1_MUTATION_MAX_SOURCE_BYTES,
+        },
+        {
+            name: "Tier 1",
+            modules: ["convex/execution/piControlReads.ts"],
+            allowedExternal: TIER1_ALLOWED_EXTERNAL,
+        },
         { name: "Tier 2", modules: TIER2_MODULES, forbidden: HEAVY_RUNTIME },
     ];
-    for (const { name, modules, forbidden } of tiers)
+    for (const {
+        name,
+        modules,
+        forbidden,
+        allowedExternal,
+        maxSourceBytes,
+    } of tiers)
         for (const entry of modules) {
             const visited = new Set<string>();
+            let totalSourceBytes = 0;
             const walk = (
                 file: string,
                 chain: string[],
@@ -103,6 +126,11 @@ function checkTierImports(
             ) => {
                 if (visited.has(file)) return;
                 visited.add(file);
+                if (maxSourceBytes !== undefined) {
+                    const absolute = resolve(root, file);
+                    if (existsSync(absolute))
+                        totalSourceBytes += statSync(absolute).size;
+                }
                 for (const { specifier, line, unsupported } of imports.get(
                     file,
                 ) ?? []) {
@@ -119,14 +147,24 @@ function checkTierImports(
                         ? target
                         : target && `${target}.ts`;
                     const next = [...chain, specifier];
+                    const externalDisallowed =
+                        !path &&
+                        !unsupported &&
+                        (allowedExternal
+                            ? !allowedExternal.includes(specifier)
+                            : Boolean(
+                                  forbidden?.some(
+                                      (dependency) =>
+                                          specifier === dependency ||
+                                          specifier.startsWith(
+                                              `${dependency}/`,
+                                          ),
+                                  ),
+                              ));
                     if (
                         unsupported ||
                         path === "convex/schema.ts" ||
-                        forbidden.some(
-                            (dependency) =>
-                                specifier === dependency ||
-                                specifier.startsWith(`${dependency}/`),
-                        )
+                        externalDisallowed
                     ) {
                         findings.push({
                             file: entry,
@@ -155,6 +193,16 @@ function checkTierImports(
                 }
             };
             walk(entry, []);
+            if (
+                maxSourceBytes !== undefined &&
+                totalSourceBytes > maxSourceBytes
+            )
+                findings.push({
+                    file: entry,
+                    line: 1,
+                    rule: "execution-import",
+                    message: `${name} transitive source size ${totalSourceBytes} bytes exceeds ${maxSourceBytes} byte ceiling`,
+                });
         }
     return findings;
 }
