@@ -85,6 +85,7 @@ import type * as domain_sourceRetrievalPolicy from "../domain/sourceRetrievalPol
 import type * as domain_sourceRetrievalResult from "../domain/sourceRetrievalResult.js";
 import type * as domain_sourceReviewProjection from "../domain/sourceReviewProjection.js";
 import type * as domain_sourceReviewReads from "../domain/sourceReviewReads.js";
+import type * as domain_sourceRevisionHistory from "../domain/sourceRevisionHistory.js";
 import type * as domain_sourceSelectionPolicy from "../domain/sourceSelectionPolicy.js";
 import type * as domain_sourceUsage from "../domain/sourceUsage.js";
 import type * as domain_sources from "../domain/sources.js";
@@ -353,6 +354,7 @@ declare const fullApi: ApiFromModules<{
   "domain/sourceRetrievalResult": typeof domain_sourceRetrievalResult;
   "domain/sourceReviewProjection": typeof domain_sourceReviewProjection;
   "domain/sourceReviewReads": typeof domain_sourceReviewReads;
+  "domain/sourceRevisionHistory": typeof domain_sourceRevisionHistory;
   "domain/sourceSelectionPolicy": typeof domain_sourceSelectionPolicy;
   "domain/sourceUsage": typeof domain_sourceUsage;
   "domain/sources": typeof domain_sources;

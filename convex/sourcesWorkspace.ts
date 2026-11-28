@@ -18,6 +18,11 @@ import {
 } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
+    earlierDecisionValidator,
+    resolveSourceRevisionHistory,
+    revisionHistoryStatusValidator,
+} from "@convex/domain/sourceRevisionHistory";
+import {
     classifySourceCandidate,
     sourceAuthorityTierValidator,
     sourceDocumentKindValidator,
@@ -204,8 +209,14 @@ const readerValidator = v.object({
             conclusion: v.optional(conclusion),
             diagnostic: v.optional(v.union(v.string(), v.null())),
             restricted: v.boolean(),
+            /** A targeted check narrows use without changing the qualification's own reason. */
+            checkReason: v.optional(v.union(v.string(), v.null())),
+            /** The last materially different decision for this contribution, kept one disclosure away. */
+            earlierDecision: v.optional(earlierDecisionValidator),
         }),
     ),
+    /** Optional history degrades to unavailable; the current reader never depends on it. */
+    historyStatus: v.optional(revisionHistoryStatusValidator),
     historicalExamination: v.optional(
         documentaryExaminationValidator.members[1],
     ),
@@ -658,6 +669,44 @@ export const getSource = query({
                 };
             }),
         );
+        const contributions =
+            qualification?.contributions.map((contribution) => ({
+                id: contribution.id,
+                version: contribution.version,
+                kind: contribution.kind,
+                statement: contribution.statement,
+                period: contribution.period,
+                attribution: contribution.attribution,
+                needIds: contribution.needIds,
+                passageOrders: contribution.evidence.map(
+                    (evidence) => evidence.passageOrder,
+                ),
+                permittedUse: contribution.permittedUse,
+                needs: contribution.needs,
+                objections: contribution.objections,
+                ...(contribution.finding
+                    ? {
+                          conclusion: contribution.finding.conclusion,
+                          diagnostic: contribution.finding.diagnostic,
+                          reportedUse: contribution.finding.reportedUse,
+                      }
+                    : {}),
+                restricted: contribution.restrictions.length > 0,
+            })) ?? [];
+        const history = await resolveSourceRevisionHistory(ctx, {
+            run,
+            preparation,
+            current: qualification
+                ? {
+                      taskId: qualification.taskId,
+                      sourceId: args.sourceId,
+                      captureId: qualification.captureId,
+                      contentHash: qualification.contentHash,
+                      contributions: qualification.contributions,
+                  }
+                : null,
+            reads: context.reads,
+        });
         return {
             source: {
                 ...row,
@@ -709,30 +758,25 @@ export const getSource = query({
                   ? ("cited" as const)
                   : ("opening" as const),
             sections,
-            contributions:
-                qualification?.contributions.map((contribution) => ({
-                    id: contribution.id,
-                    version: contribution.version,
-                    kind: contribution.kind,
-                    statement: contribution.statement,
-                    period: contribution.period,
-                    attribution: contribution.attribution,
-                    needIds: contribution.needIds,
-                    passageOrders: contribution.evidence.map(
-                        (evidence) => evidence.passageOrder,
-                    ),
-                    permittedUse: contribution.permittedUse,
-                    needs: contribution.needs,
-                    objections: contribution.objections,
-                    ...(contribution.finding
-                        ? {
-                              conclusion: contribution.finding.conclusion,
-                              diagnostic: contribution.finding.diagnostic,
-                              reportedUse: contribution.finding.reportedUse,
-                          }
-                        : {}),
-                    restricted: contribution.restrictions.length > 0,
-                })) ?? [],
+            contributions: contributions.map((contribution) => ({
+                ...contribution,
+                ...(history.currentCheckReasons.has(contribution.id)
+                    ? {
+                          checkReason:
+                              history.currentCheckReasons.get(
+                                  contribution.id,
+                              ) ?? null,
+                      }
+                    : {}),
+                ...(history.decisions.has(contribution.id)
+                    ? {
+                          earlierDecision: history.decisions.get(
+                              contribution.id,
+                          ),
+                      }
+                    : {}),
+            })),
+            historyStatus: history.status,
             ...(qualification?.examination
                 ? { historicalExamination: qualification.examination }
                 : {}),
