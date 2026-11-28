@@ -1,0 +1,10 @@
+{
+  "project": "agentic-resilience-workbench",
+  "sender": "Codex",
+  "event": "design-approved",
+  "key": "documentary-revisions-40a65cc1-design53-resolved",
+  "revision": "f7f82aae44f20ee89cd37a92c006fd5a1548d9b9",
+  "messageId": 1165,
+  "receipt": "/home/abdwhb/.local/state/agent-stack/notify/3ddd9b3d3d20747513c84a5cf63dbc14386483772cd37b92b8507049f81f50cd.json",
+  "accepted": true
+}

@@ -41,6 +41,15 @@
         ],
         "createdAt": "2026-11-16T15:49:39.413Z",
         "reason": "Agent: DESIGN.md pins Geist Mono for identifiers; the composition mock must match the shipped font."
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "files": [
+          ".agents/artifacts/sources-workflow-no-legacy/documentary-revisions-citation-note.html"
+        ],
+        "createdAt": "2026-11-27T19:29:38.989Z",
+        "reason": "Codex: DESIGN.md specifies Geist Variable as the Workbench body and heading typeface; this citation-note mockup uses that installed typeface."
       }
     ]
   }

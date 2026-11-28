@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CCC 10-K citation notes</title>
+<style>
+  @font-face {
+    font-family: Geist;
+    src: url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Geist Mono";
+    src: url("../../../src/assets/fonts/geist-mono-400.ttf") format("truetype");
+    font-display: swap;
+  }
+  :root {
+    color-scheme: light;
+    color: oklch(0.1811 0.0092 308);
+    background: oklch(0.9522 0.0022 308);
+    font: 16px/1.55 Geist, system-ui, sans-serif;
+  }
+  main { max-width: 71rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+  header { margin-bottom: 1.5rem; }
+  h1 { font-size: clamp(1.45rem, 4vw, 2.25rem); font-weight: 600; letter-spacing: -.035em; }
+  h2 { font-size: 1rem; }
+  h1, h2, p, blockquote { margin: 0; }
+  .meta, cite { font: .75rem/1.5 "Geist Mono", monospace; }
+  .meta, cite, .reason { color: oklch(0.4842 0.0126 308); }
+  .case {
+    display: grid;
+    gap: 1rem;
+    margin-bottom: .65rem;
+    padding: clamp(1rem, 3vw, 1.75rem);
+    border: 1px solid oklch(0.88 0.007 310);
+    border-radius: .65rem;
+    background: oklch(0.9911 0.0011 308);
+  }
+  blockquote { margin-top: .8rem; max-width: 65ch; }
+  cite { display: block; margin-top: .5rem; font-style: normal; }
+  aside {
+    padding: .8rem 1rem;
+    border-left: 1px solid oklch(0.82 0.025 308);
+    border-radius: 0 .5rem .5rem 0;
+    background: oklch(0.96 0.013 308);
+    font-size: .88rem;
+  }
+  aside > * + *, details > * + * { margin-top: .5rem; }
+  summary { cursor: pointer; width: fit-content; font-weight: 550; }
+  summary:focus-visible { outline: 2px solid oklch(0.51 0.15 308); outline-offset: 3px; }
+  details { margin-top: .65rem; padding-top: .35rem; border-top: 1px solid oklch(0.88 0.007 310); }
+  @media (min-width: 1280px) { .case { grid-template-columns: 1.55fr 1fr; } }
+</style>
+<main>
+  <header>
+    <p class="meta">Historical case · Proposed citation-note disclosure</p>
+    <h1>CCC Intelligent Solutions Holdings · 2025 Form 10-K</h1>
+  </header>
+  <article class="case">
+    <div>
+      <h2>Independent evidence of faster estimate review</h2>
+      <blockquote>“Users have access to our network of insurers and their corresponding requirements, which can accelerate estimate reviews and supplement resolution.”</blockquote>
+      <cite>Estimating · passage 53</cite>
+    </div>
+    <aside aria-label="Estimate-review citation note">
+      <p><strong>Recorded use</strong> · Attributed argument only</p>
+      <p>CCC says access to insurer requirements can speed up review.</p>
+      <p class="reason">Explanation unavailable for this use. Inspect the cited passage.</p>
+      <details>
+        <summary>Previous different use</summary>
+        <p><strong>Context only</strong> · First examination</p>
+        <p class="reason">Passage 53 records a claim from CCC and gives no independent customer measurements of review speed or approval outcomes.</p>
+      </details>
+    </aside>
+  </article>
+  <article class="case">
+    <div>
+      <h2>Insurer authority in estimate review</h2>
+      <blockquote>“CCC Intelligent Reinspection expands the capabilities of workflow review processes by leveraging AI to identify priority claims for repair estimate reinspection, and providing reason codes based on insurer rules.”</blockquote>
+      <cite>Workflow · passage 47</cite>
+    </div>
+    <aside aria-label="Insurer-authority citation note">
+      <p><strong>Recorded use</strong> · Attributed argument only</p>
+      <p>The statement describes insurer-configured rules in the passage read.</p>
+      <p class="reason">No readable explanation was recorded for this decision.</p>
+      <details>
+        <summary>Why the statement changed</summary>
+        <p><strong>Earlier wording</strong> · The filing does not say that CCC makes final claim decisions independently of insurers.</p>
+        <p><strong>Earlier objection</strong> · The reviewed passages cannot establish absence across the filing.</p>
+        <p><strong>Revised wording</strong> · The passages read do not say that CCC makes those decisions independently.</p>
+      </details>
+    </aside>
+  </article>
+</main>
+</html>

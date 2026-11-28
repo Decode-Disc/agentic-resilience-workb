@@ -1,0 +1,10 @@
+{
+  "project": "agentic-resilience-workbench",
+  "sender": "Codex",
+  "event": "research-complete",
+  "key": "documentary-revisions-40a65cc1-research52",
+  "revision": "40a65cc1503ffde54f72e3ffa7174c6ed202f0da",
+  "messageId": 1164,
+  "receipt": "/home/abdwhb/.local/state/agent-stack/notify/96a4ed40cf00ced17e6f339f821c49407215dd5c0c6c6a6abd221327ba00d5a5.json",
+  "accepted": true
+}
