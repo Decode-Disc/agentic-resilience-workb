@@ -993,8 +993,9 @@ const normalPrior = (overrides: Partial<Earlier> = {}): Earlier => ({
     statement:
         "Users have access to our network of insurers, which can accelerate estimate reviews.",
     needIds: ["workflow"],
-    passageOrders: [3],
-    captureId: "capture-1" as Id<"sourceCaptures">,
+    evidence: [
+        { captureId: "capture-1" as Id<"sourceCaptures">, passageOrder: 3 },
+    ],
     contentHash: "hash-1",
     qualificationTaskId: "qualification-1" as Id<"aiTaskResults">,
     controlTaskId: "control-1" as Id<"aiTaskResults">,
@@ -1015,15 +1016,29 @@ const readingWithPrior = (
     prior: Earlier,
     checkReason?: string | null,
     currentUse?: Reading["contributions"][number]["permittedUse"],
+    options: {
+        checkNeedId?: string | null;
+        currentDecisionId?: string;
+        historyStatus?: Reading["historyStatus"];
+    } = {},
 ): Reading => {
     const [base] = reading.contributions;
     assert(base);
     return {
         ...reading,
+        ...(options.historyStatus
+            ? { historyStatus: options.historyStatus }
+            : {}),
         contributions: [
             {
                 ...base,
                 ...(checkReason !== undefined ? { checkReason } : {}),
+                ...(options.checkNeedId !== undefined
+                    ? { checkNeedId: options.checkNeedId }
+                    : {}),
+                ...(options.currentDecisionId
+                    ? { currentDecisionId: options.currentDecisionId }
+                    : {}),
                 ...(currentUse ? { permittedUse: currentUse } : {}),
                 earlierDecision: prior,
             },
@@ -1364,9 +1379,18 @@ const twoPassageReading = (prior: Earlier): Reading => {
 };
 
 test("an earlier citation opens its visible passage only from the same capture", () => {
-    convexReactHarness
-        .query(api.sourcesWorkspace.getSource)
-        .returns(twoPassageReading(normalPrior({ passageOrders: [5] })));
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 5,
+                    },
+                ],
+            }),
+        ),
+    );
     const props = {
         ...readerProps,
         search: { sourcesView: "reader" as const, source: sourceId },
@@ -1383,8 +1407,12 @@ test("an earlier citation opens its visible passage only from the same capture",
     convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
         twoPassageReading(
             normalPrior({
-                passageOrders: [5],
-                captureId: "other-capture" as Id<"sourceCaptures">,
+                evidence: [
+                    {
+                        captureId: "other-capture" as Id<"sourceCaptures">,
+                        passageOrder: 5,
+                    },
+                ],
             }),
         ),
     );
@@ -1395,21 +1423,134 @@ test("an earlier citation opens its visible passage only from the same capture",
     expect(
         screen.queryByRole("button", { name: "View cited passage" }),
     ).toBeNull();
-    convexReactHarness
-        .query(api.sourcesWorkspace.getSource)
-        .returns(twoPassageReading(normalPrior({ passageOrders: [7] })));
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 7,
+                    },
+                ],
+            }),
+        ),
+    );
     rerender(<ConnectedSources {...props} />);
     // A visible but uncited passage cannot be opened from the disclosure.
     expect(
         screen.queryByRole("button", { name: "View cited passage" }),
     ).toBeNull();
-    convexReactHarness
-        .query(api.sourcesWorkspace.getSource)
-        .returns(twoPassageReading(normalPrior({ passageOrders: [99] })));
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 99,
+                    },
+                ],
+            }),
+        ),
+    );
     rerender(<ConnectedSources {...props} />);
     expect(
         screen.queryByRole("button", { name: "View cited passage" }),
     ).toBeNull();
+});
+
+test("an unavailable history says so instead of looking like no change", () => {
+    const [base] = reading.contributions;
+    assert(base);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        historyStatus: "unavailable",
+        contributions: [{ ...base }],
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    expect(document.body.textContent).toContain(
+        "Earlier decisions unavailable.",
+    );
+    expect(priorDisclosure()).toBeNull();
+});
+
+test("a note distinguishes no targeted check from a check with no readable reason", () => {
+    const [base] = reading.contributions;
+    assert(base);
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: [{ ...base }],
+    });
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    expect(document.body.textContent).not.toContain("Check reason:");
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: [
+            { ...base, checkReason: null, checkNeedId: "workflow" },
+        ],
+    });
+    rerender(<ConnectedSources {...props} />);
+    expect(document.body.textContent).toMatch(
+        /Check reason \(.+\): No readable explanation was recorded for this check\./,
+    );
+});
+
+test("a same-numbered passage from another capture cannot be opened from the disclosure", () => {
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "other-capture" as Id<"sourceCaptures">,
+                        passageOrder: 3,
+                    },
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 5,
+                    },
+                ],
+            }),
+        ),
+    );
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "View cited passage" }));
+    const after = document.querySelectorAll("[data-citation]");
+    expect(after[0]?.hasAttribute("data-active")).toBe(false);
+    expect(after[1]?.hasAttribute("data-active")).toBe(true);
+});
+
+test("a new decision with unchanged copy still resets the disclosure", () => {
+    const prior = normalPrior();
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        readingWithPrior(prior, undefined, undefined, {
+            currentDecisionId: "decision-1",
+        }),
+    );
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("true");
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        readingWithPrior(prior, undefined, undefined, {
+            currentDecisionId: "decision-2",
+        }),
+    );
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("an unchecked contribution does not print an undefined qualification reason", () => {

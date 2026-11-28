@@ -213,8 +213,12 @@ export const readerValidator = v.object({
             conclusion: v.optional(conclusion),
             diagnostic: v.optional(v.union(v.string(), v.null())),
             restricted: v.boolean(),
-            /** A targeted check narrows use without changing the qualification's own reason. */
+            /** Absent when no targeted check applies; null when it gave no readable reason. */
             checkReason: v.optional(v.union(v.string(), v.null())),
+            /** Need or statement the applicable targeted check narrowed. */
+            checkNeedId: v.optional(v.union(v.string(), v.null())),
+            /** Identity of the decision that produced this contribution; resets the disclosure. */
+            currentDecisionId: v.optional(v.string()),
             /** The last materially different decision for this contribution, kept one disclosure away. */
             earlierDecision: v.optional(earlierDecisionValidator),
         }),
@@ -778,21 +782,33 @@ async function sourceReader(
               ? ("cited" as const)
               : ("opening" as const),
         sections,
-        contributions: contributions.map((contribution) => ({
-            ...contribution,
-            ...(history.currentCheckReasons.has(contribution.id)
-                ? {
-                      checkReason:
-                          history.currentCheckReasons.get(contribution.id) ??
-                          null,
-                  }
-                : {}),
-            ...(history.decisions.has(contribution.id)
-                ? {
-                      earlierDecision: history.decisions.get(contribution.id),
-                  }
-                : {}),
-        })),
+        contributions: contributions.map((contribution) => {
+            const check = history.currentChecks.get(contribution.id);
+            return {
+                ...contribution,
+                ...(check && check.state !== "absent"
+                    ? {
+                          checkReason: check.reason,
+                          checkNeedId: check.needId,
+                      }
+                    : {}),
+                ...(qualification
+                    ? {
+                          currentDecisionId:
+                              check && check.state !== "absent"
+                                  ? check.decisionId
+                                  : String(qualification.taskId),
+                      }
+                    : {}),
+                ...(history.decisions.has(contribution.id)
+                    ? {
+                          earlierDecision: history.decisions.get(
+                              contribution.id,
+                          ),
+                      }
+                    : {}),
+            };
+        }),
         historyStatus: history.status,
         ...(qualification?.examination
             ? { historicalExamination: qualification.examination }

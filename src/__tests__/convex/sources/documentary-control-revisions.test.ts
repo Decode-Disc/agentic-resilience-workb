@@ -145,6 +145,8 @@ test("the reader reports the first decision after a permission change and skips 
 
     const reader = await revisionReader(f);
     expect(reader.historyStatus).toBe("available");
+    // No targeted check ran, so the reader must not invent a reason gap.
+    expect(reader.contributions[0]).not.toHaveProperty("checkReason");
     expect(
         reader.contributions.find((item) => item.id === speed.id),
     ).toMatchObject({
@@ -164,8 +166,7 @@ test("the reader reports the first decision after a permission change and skips 
         useBasis: "effective",
         reason: firstReason,
         comparison: "changed_from",
-        captureId: f.captureId,
-        passageOrders: [f.passage.order],
+        evidence: [{ captureId: f.captureId, passageOrder: f.passage.order }],
     });
 });
 
@@ -416,6 +417,7 @@ test("a targeted check reason stays with the checked version and separates from 
         restricted: true,
         diagnostic: qualificationReason,
         checkReason,
+        checkNeedId: "common-context",
     });
 
     await submitDocumentaryRevision(
@@ -439,13 +441,14 @@ test("a targeted check reason stays with the checked version and separates from 
     expect(current).toMatchObject({
         statement: amended,
         permittedUse: "attributed_argument_only",
-        checkReason: null,
     });
+    expect(current).not.toHaveProperty("checkReason");
     expect(current?.earlierDecision).toMatchObject({
         version: contribution.version,
         statement,
         comparison: "amended_from",
         checkReason,
+        checkNeedId: "common-context",
         permittedUse: "attributed_argument_only",
         needs: { "common-context": "blocked" },
     });
@@ -1106,6 +1109,7 @@ test("a targeted check without a readable reason stays absent on both states", a
         restricted: true,
         needs: { "common-context": "blocked" },
         checkReason: null,
+        checkNeedId: "common-context",
         diagnostic: qualificationReason,
     });
 
@@ -1131,7 +1135,11 @@ test("a targeted check without a readable reason stays absent on both states", a
         (await revisionReader(f)).contributions.find(
             (item) => item.id === contribution.id,
         )?.earlierDecision,
-    ).toMatchObject({ checkReason: null, useBasis: "effective" });
+    ).toMatchObject({
+        checkReason: null,
+        checkNeedId: "common-context",
+        useBasis: "effective",
+    });
 });
 
 test("a source exclusion after the transition does not rewrite the earlier use", async () => {
@@ -1245,10 +1253,12 @@ test("a source exclusion after the transition does not rewrite the earlier use",
         (item) => item.id === firstContribution.id,
     );
     expect(current?.permittedUse).toBe("blocked");
+    // The exclusion is the latest transition: the use in force just before it
+    // was the second qualification's attributed argument, not the first one.
     expect(current?.earlierDecision).toMatchObject({
         useBasis: "effective",
-        permittedUse: "context_only",
-        needs: { "common-context": "context_only" },
+        permittedUse: "attributed_argument_only",
+        needs: { "common-context": "attributed_argument_only" },
         comparison: "changed_from",
     });
 });
@@ -1378,4 +1388,136 @@ test("recorded uses provide a reported earlier use without an adopted receipt", 
         reportedUse: "attributed_argument_only",
         permittedUse: "attributed_argument_only",
     });
+});
+
+test("a first qualification followed by a targeted check discloses the state before the restriction", async () => {
+    const statement =
+        "The workflow platform supports enterprise teams and their review processes.";
+    const f = await documentaryControlFixture("context", statement);
+    const [change] = f.input.changes;
+    assert(change);
+    const base = { ...change.contribution, statement };
+    const checkReason = "No independent measurement is given for this need.";
+    const first = await submitDocumentaryRevision(
+        f,
+        { expectedTaskId: null, changes: [{ contribution: base }] },
+        (contributions) => {
+            const [contribution] = contributions;
+            assert(contribution);
+            return scopedFixtureControl(contributions, [
+                {
+                    contributionId: contribution.id,
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    diagnostic: "The passage describes the product.",
+                },
+            ]);
+        },
+    );
+    const contribution = await qualifiedContribution(f, first.taskId);
+    const checkRequestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "targeted check after the first qualification",
+            input: {
+                kind: "request_documentary_check",
+                needId: "common-context",
+                sourceId: f.sourceId,
+                proposition: statement,
+                evidence: [
+                    {
+                        readRequestId: f.readRequestId,
+                        passageOrder: f.passage.order,
+                    },
+                ],
+                targets: [
+                    {
+                        qualificationTaskId: first.taskId,
+                        contributionId: contribution.id,
+                        version: contribution.version,
+                        needId: "common-context",
+                    },
+                ],
+            },
+        },
+    );
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) =>
+        fixtureExaminationReply(init, (contributions) => {
+            const [target] = contributions;
+            assert(target);
+            const control = scopedFixtureControl(contributions, [
+                {
+                    contributionId: target.id,
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    diagnostic: "Exact passage",
+                },
+            ]);
+            control.objections.push({
+                targets: [
+                    {
+                        contributionId: target.id,
+                        needId: "common-context",
+                    },
+                ],
+                maximumUse: "blocked",
+                diagnostic: checkReason,
+            });
+            return control;
+        }),
+    );
+    const check = await dispatchSourcesOperation(f.t, {
+        requestId: checkRequestId,
+        expectedGeneration: 4,
+    });
+    assert(check.kind === "success", JSON.stringify(check));
+    const current = (await revisionReader(f)).contributions.find(
+        (item) => item.id === contribution.id,
+    );
+    expect(current).toMatchObject({
+        restricted: true,
+        needs: { "common-context": "blocked" },
+        checkReason,
+    });
+    expect(current?.earlierDecision).toMatchObject({
+        useBasis: "effective",
+        permittedUse: "context_only",
+        needs: { "common-context": "context_only" },
+        comparison: "changed_from",
+    });
+    // The restriction itself is the transition, so no earlier check applies.
+    expect(current?.earlierDecision).not.toHaveProperty("checkReason");
+});
+
+test("a decision search stopped at its limit leaves the earlier use unestablished", async () => {
+    const f = await twoRevisionFixture();
+    await f.t.run(async (ctx) => {
+        for (let index = 0; index < 8; index++) {
+            const decisionId = await ctx.db.insert("sourceDecisions", {
+                runId: f.runId,
+                corpusRevisionId: f.corpusRevisionId,
+                sourceId: f.sourceId,
+                decisionKey: `e2e-many-decisions:${f.runId}:${index}`,
+                decision: "accepted",
+                occurredAt: Date.now() + index,
+            });
+            await recordContextObservation(ctx, f.runId, {
+                key: `source-decision:${decisionId}`,
+                topic: "documentary",
+                actor: { type: "system" },
+                value: {
+                    event: "source_decided",
+                    decisionId,
+                    sourceId: f.sourceId,
+                },
+            });
+        }
+    });
+    const earlier = (await revisionReader(f)).contributions.find(
+        (item) => item.id === f.firstContribution.id,
+    )?.earlierDecision;
+    expect(earlier?.useBasis).toBe("unavailable");
+    expect(earlier?.comparison).toBeUndefined();
 });

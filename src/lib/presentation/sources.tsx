@@ -1025,9 +1025,9 @@ export function sourcesReaderDocument(
                     ? `Earlier review reason: ${reason}`
                     : "No readable explanation was recorded for this earlier decision.",
             );
-            if (prior.checkNeedId)
+            if (prior.checkReason !== undefined)
                 reasons.push(
-                    `Earlier check reason (${needScope(prior.checkNeedId)}): ${checkReason ?? "No readable explanation was recorded for this check."}`,
+                    `Earlier check reason (${needScope(prior.checkNeedId ?? null)}): ${checkReason ?? "No readable explanation was recorded for this check."}`,
                 );
         }
         const objection = prior.objections.find((item) =>
@@ -1039,16 +1039,20 @@ export function sourcesReaderDocument(
         const objectionNeed = objection?.needIds.find((id) => id !== null);
         const statement = wording(prior.statement);
         const revised = wording(current.statement);
-        // A citation link needs both the earlier passage's identity and a current, visible citation.
-        const citationOrder = prior.passageOrders.find(
-            (order) => citing.has(order) && pageOf.has(`p${order}`),
+        // A citation link needs the passage's own capture and a current, visible
+        // citation: a same-numbered passage from another capture is not that evidence.
+        const citedEvidence = prior.evidence.find(
+            (item) =>
+                item.captureId === reading.capture?.captureId &&
+                citing.has(item.passageOrder) &&
+                pageOf.has(`p${item.passageOrder}`),
         );
-        const passageId = citationOrder ? `p${citationOrder}` : undefined;
+        const passageId = citedEvidence
+            ? `p${citedEvidence.passageOrder}`
+            : undefined;
         const pageId = passageId ? pageOf.get(passageId) : undefined;
         const cited =
-            prior.captureId === reading.capture?.captureId &&
-            pageId &&
-            passageId
+            pageId && passageId
                 ? {
                       label: "cited passage",
                       target: { pageId, passageId },
@@ -1065,6 +1069,7 @@ export function sourcesReaderDocument(
                 prior.checkNeedId ?? "none",
                 prior.checkReason ?? "none",
                 prior.statement,
+                current.currentDecisionId ?? "none",
                 current.permittedUse,
                 current.checkReason === undefined
                     ? "absent"
@@ -1180,7 +1185,7 @@ export function sourcesReaderDocument(
                     useLabels[contribution.permittedUse],
                     diagnostic ? `Review reason: ${diagnostic}` : undefined,
                     contribution.checkReason !== undefined
-                        ? `Check reason: ${checkReason ?? "No readable explanation was recorded for this check."}`
+                        ? `Check reason${contribution.checkNeedId ? ` (${needScope(contribution.checkNeedId)})` : ""}: ${checkReason ?? "No readable explanation was recorded for this check."}`
                         : undefined,
                     unavailableWording
                         ? "Some contribution wording is unavailable. Inspect the cited passage."
@@ -1242,6 +1247,9 @@ export function sourcesReaderDocument(
             .join(" · "),
         contributions,
         observedLinks,
+        ...(reading.historyStatus === "unavailable"
+            ? { historyNotice: "Earlier decisions unavailable." }
+            : {}),
         originalHref: row.url,
         questionTexts: Object.fromEntries(
             (overview?.questions ?? []).flatMap((question) => {

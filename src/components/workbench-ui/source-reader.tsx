@@ -131,6 +131,8 @@ export interface SourceReaderProps {
     focusConflict?: boolean;
     /** Full question text by label (Q1, Q2…), shown wherever a label appears. */
     questionTexts?: Readonly<Record<string, string>>;
+    /** Analyst-safe notice when optional decision history could not be loaded. */
+    historyNotice?: string;
 }
 
 const highlights = {
@@ -183,6 +185,7 @@ function ReaderDocument({
     focusNeedId,
     focusConflict = false,
     questionTexts = {},
+    historyNotice,
 }: SourceReaderProps) {
     const markerId = useId();
     const scroller = useRef<HTMLDivElement>(null);
@@ -445,6 +448,13 @@ function ReaderDocument({
                             {[contributionLabel, meta]
                                 .filter(Boolean)
                                 .join(" · ")}
+                            {historyNotice && (
+                                <span
+                                    role="status"
+                                    className={styles.historyNotice}>
+                                    {historyNotice}
+                                </span>
+                            )}
                         </span>
                         <div className={styles.controls}>
                             {citations.length > 0 && (

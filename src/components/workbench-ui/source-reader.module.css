@@ -26,6 +26,9 @@
 .meta {
     @apply min-w-[0];
 }
+.historyNotice {
+    @apply ml-[8px] text-[11px] text-muted-foreground italic;
+}
 .controls {
     @apply flex items-center flex-wrap gap-[8px] ml-auto;
 }
