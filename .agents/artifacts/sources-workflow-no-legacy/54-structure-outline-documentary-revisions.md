@@ -25,10 +25,10 @@ A missing explanation leaves the current effective permission in force for consu
 
 ## Implementation Overview
 
-- [ ] Phase 1 — Return the applicable earlier decision from the protected reader query
+- [x] Phase 1 — Return the applicable earlier decision from the protected reader query ✅
 - [ ] Phase 2 — Show the change inside the existing citation note
 
-## Phase 1 — Return the applicable earlier decision from the protected reader query
+## Phase 1 — Return the applicable earlier decision from the protected reader query ✅
 
 The reader needs historical provenance before it can say which use changed or explain what prompted a wording correction.
 

@@ -2,6 +2,7 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     type ActionCtx,
+    env,
     internalAction,
     internalMutation,
     internalQuery,
@@ -2134,5 +2135,42 @@ export const readScheduledInput = internalQuery({
                   }
                 : {}),
         };
+    },
+});
+
+/** E2E-only completed operation request for retained-receipt fixtures; never reachable without the local flag. */
+export const seedFixtureReceipt = internalMutation({
+    args: {
+        runId: v.id("researchRuns"),
+        sourceId: v.id("sources"),
+        captureId: v.id("sourceCaptures"),
+        expectedTaskId: v.union(v.id("aiTaskResults"), v.null()),
+        logicalKey: v.string(),
+        valueJson: v.string(),
+    },
+    returns: v.id("agentOperationRequests"),
+    handler: async (ctx, args) => {
+        if (env.E2E_FIXTURES_ENABLED !== "true")
+            throw new Error("E2E fixtures are disabled");
+        return ctx.db.insert("agentOperationRequests", {
+            runId: args.runId,
+            actor: "system",
+            cause: "e2e-retained-documentary-receipt",
+            logicalKey: args.logicalKey,
+            expectedGeneration: 1,
+            operationVersion: 1,
+            status: "completed",
+            createdAt: Date.now(),
+            completedAt: Date.now(),
+            adoptedAt: Date.now(),
+            input: {
+                kind: "submit_documentary_qualification",
+                sourceId: args.sourceId,
+                captureId: args.captureId,
+                expectedTaskId: args.expectedTaskId,
+                changes: [],
+            },
+            outcome: { kind: "success", valueJson: args.valueJson },
+        });
     },
 });

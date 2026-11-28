@@ -56,7 +56,11 @@ import {
     SOURCES_READER_CONTEXT_PASSAGES,
     SOURCES_READER_OPENING_PASSAGES,
 } from "@convex/resourcePolicy";
-import { requireWorkspaceRun } from "@convex/runWorkspace";
+import {
+    requireBrowserFixtureContext,
+    requireBrowserTestOwner,
+    requireWorkspaceRun,
+} from "@convex/runWorkspace";
 import schema from "@convex/schema";
 import { v } from "convex/values";
 
@@ -233,6 +237,14 @@ const readerValidator = v.object({
 /** Authorizes the owner and loads the mission preparation; legacy dossiers return null. */
 async function missionContext(ctx: QueryCtx, runId: Id<"researchRuns">) {
     const { run } = await requireWorkspaceRun(ctx, runId);
+    return buildMissionContext(ctx, run);
+}
+
+async function buildMissionContext(
+    ctx: QueryCtx,
+    run: Doc<"researchRuns">,
+    capacity?: { bytes: number; ranges: number },
+) {
     const preparation = run.sourcePreparationId
         ? await ctx.db.get(run.sourcePreparationId)
         : null;
@@ -245,7 +257,7 @@ async function missionContext(ctx: QueryCtx, runId: Id<"researchRuns">) {
     const reads = new SourceReviewReads(
         ctx.db,
         run._id,
-        SOURCES_HANDOFF_READ_CAPACITY,
+        capacity ?? SOURCES_HANDOFF_READ_CAPACITY,
     );
     const controlled = await controlledSourcesContributions(
         ctx,
@@ -561,226 +573,252 @@ export const getSource = query({
     returns: v.union(v.null(), readerValidator),
     handler: async (ctx, args) => {
         const context = await missionContext(ctx, args.runId);
-        if (!context) return null;
-        const row = (await sourceRows(ctx, context)).find(
-            (entry) => entry.sourceId === args.sourceId,
-        );
-        if (!row) return null;
-        const { run, preparation, controlled } = context;
-        const qualification = latestSourceQualifications(controlled).get(
-            args.sourceId,
-        );
-        const state = await sourceCaptureState(ctx, args.sourceId);
-        const capture =
-            (qualification
-                ? await ctx.db.get(qualification.captureId)
-                : state.committed) ?? null;
-        const index = capture
-            ? await findCaptureIndex(ctx.db, preparation, capture._id)
-            : null;
-        if (index && index.contentHash !== capture?.contentHash)
-            throw executionError("capture_identity_conflict");
-        const scopeKey = index?.scopeKey ?? sourceCaptureScopeKey(run._id);
-        const cited = new Set(
-            qualification?.contributions.flatMap((contribution) =>
-                contribution.evidence.map((evidence) => evidence.passageOrder),
-            ) ?? [],
-        );
-        let passages: Doc<"sourceSearchPassages">[] = [];
-        if (capture && cited.size) {
-            const orders = new Set<number>();
-            for (const order of cited)
-                for (
-                    let offset = -SOURCES_READER_CONTEXT_PASSAGES;
-                    offset <= SOURCES_READER_CONTEXT_PASSAGES;
-                    offset++
-                )
-                    if (order + offset >= 0) orders.add(order + offset);
-            const sorted = [...orders].sort((a, b) => a - b);
-            const runs: [number, number][] = [];
-            for (const order of sorted) {
-                const last = runs.at(-1);
-                if (last && last[1] + 1 === order) last[1] = order;
-                else runs.push([order, order]);
-            }
-            for (const [first, last] of runs)
-                passages.push(
-                    ...(await ctx.db
-                        .query("sourceSearchPassages")
-                        .withIndex("by_scope_capture_order", (q) =>
-                            q
-                                .eq("scopeKey", scopeKey)
-                                .eq("captureId", capture._id)
-                                .gte("order", first)
-                                .lte("order", last),
-                        )
-                        .take(last - first + 1)),
-                );
-        } else if (capture)
-            passages = await ctx.db
-                .query("sourceSearchPassages")
-                .withIndex("by_scope_capture_order", (q) =>
-                    q.eq("scopeKey", scopeKey).eq("captureId", capture._id),
-                )
-                .take(SOURCES_READER_OPENING_PASSAGES);
-        // Contiguous passages form one excerpt; a gap in order starts the next.
-        const sections: {
-            id: string;
-            heading?: string;
-            passages: { order: number; quotation: string }[];
-        }[] = [];
-        let previous: number | undefined;
-        for (const passage of passages) {
-            const heading = passage.headingPath.at(-1);
-            const current = sections.at(-1);
-            if (
-                !current ||
-                previous === undefined ||
-                passage.order !== previous + 1
-            )
-                sections.push({
-                    id: `excerpt-${passage.order}`,
-                    ...(heading ? { heading } : {}),
-                    passages: [],
-                });
-            sections.at(-1)?.passages.push({
-                order: passage.order,
-                quotation: passage.quotation,
-            });
-            previous = passage.order;
-        }
-        const observedLinks = await Promise.all(
-            (capture?.observedDestinations ?? []).map(async (link, index) => {
-                const destination = await ctx.db
-                    .query("sources")
-                    .withIndex("by_run_and_url", (q) =>
-                        q.eq("runId", run._id).eq("canonicalUrl", link.url),
-                    )
-                    .first();
-                const captured = destination
-                    ? !!(await sourceCaptureState(ctx, destination._id))
-                          .committed
-                    : false;
-                return {
-                    index,
-                    url: link.url,
-                    originText: link.originText,
-                    captured,
-                };
-            }),
-        );
-        const contributions =
-            qualification?.contributions.map((contribution) => ({
-                id: contribution.id,
-                version: contribution.version,
-                kind: contribution.kind,
-                statement: contribution.statement,
-                period: contribution.period,
-                attribution: contribution.attribution,
-                needIds: contribution.needIds,
-                passageOrders: contribution.evidence.map(
-                    (evidence) => evidence.passageOrder,
-                ),
-                permittedUse: contribution.permittedUse,
-                needs: contribution.needs,
-                objections: contribution.objections,
-                ...(contribution.finding
-                    ? {
-                          conclusion: contribution.finding.conclusion,
-                          diagnostic: contribution.finding.diagnostic,
-                          reportedUse: contribution.finding.reportedUse,
-                      }
-                    : {}),
-                restricted: contribution.restrictions.length > 0,
-            })) ?? [];
-        const history = await resolveSourceRevisionHistory(ctx, {
-            run,
-            preparation,
-            current: qualification
-                ? {
-                      taskId: qualification.taskId,
-                      sourceId: args.sourceId,
-                      captureId: qualification.captureId,
-                      contentHash: qualification.contentHash,
-                      contributions: qualification.contributions,
-                  }
-                : null,
-            reads: context.reads,
-        });
-        return {
-            source: {
-                ...row,
-                reading: captureAvailability(
-                    capture
-                        ? {
-                              committed: capture,
-                              capturing: false,
-                              unavailable: false,
-                          }
-                        : state,
-                ),
-                ...projectSourceDocumentState({
-                    preparationId: preparation._id,
-                    sourceId: args.sourceId,
-                    capture: capture
-                        ? {
-                              captureId: capture._id,
-                              contentHash: capture.contentHash ?? null,
-                          }
-                        : null,
-                    result: preparation.sourcesMission?.result,
-                    decision:
-                        qualification?.sourceDecision ??
-                        (await context.reads.decision(
-                            preparation.corpusRevisionId,
-                            args.sourceId,
-                        )),
-                    qualifications: controlled,
-                }),
-            },
-            capture: capture
-                ? {
-                      captureId: capture._id,
-                      ...(capture.mediaType
-                          ? { mediaType: capture.mediaType }
-                          : {}),
-                      ...(capture.retrievedAt !== undefined
-                          ? { retrievedAt: capture.retrievedAt }
-                          : {}),
-                      ...(capture.omittedPassageCount !== undefined
-                          ? { omittedPassageCount: capture.omittedPassageCount }
-                          : {}),
-                  }
-                : null,
-            excerpts: !passages.length
-                ? ("none" as const)
-                : cited.size
-                  ? ("cited" as const)
-                  : ("opening" as const),
-            sections,
-            contributions: contributions.map((contribution) => ({
-                ...contribution,
-                ...(history.currentCheckReasons.has(contribution.id)
-                    ? {
-                          checkReason:
-                              history.currentCheckReasons.get(
-                                  contribution.id,
-                              ) ?? null,
-                      }
-                    : {}),
-                ...(history.decisions.has(contribution.id)
-                    ? {
-                          earlierDecision: history.decisions.get(
-                              contribution.id,
-                          ),
-                      }
-                    : {}),
-            })),
-            historyStatus: history.status,
-            ...(qualification?.examination
-                ? { historicalExamination: qualification.examination }
-                : {}),
-            observedLinks,
-        };
+        return context ? sourceReader(ctx, args, context) : null;
     },
 });
+
+/** Shared reader projection; E2E inspection calls it only after slot-derived ownership is proven. */
+export async function sourceReader(
+    ctx: QueryCtx,
+    args: { runId: Id<"researchRuns">; sourceId: Id<"sources"> },
+    context: NonNullable<Awaited<ReturnType<typeof buildMissionContext>>>,
+) {
+    const row = (await sourceRows(ctx, context)).find(
+        (entry) => entry.sourceId === args.sourceId,
+    );
+    if (!row) return null;
+    const { run, preparation, controlled } = context;
+    const qualification = latestSourceQualifications(controlled).get(
+        args.sourceId,
+    );
+    const state = await sourceCaptureState(ctx, args.sourceId);
+    const capture =
+        (qualification
+            ? await ctx.db.get(qualification.captureId)
+            : state.committed) ?? null;
+    const index = capture
+        ? await findCaptureIndex(ctx.db, preparation, capture._id)
+        : null;
+    if (index && index.contentHash !== capture?.contentHash)
+        throw executionError("capture_identity_conflict");
+    const scopeKey = index?.scopeKey ?? sourceCaptureScopeKey(run._id);
+    const cited = new Set(
+        qualification?.contributions.flatMap((contribution) =>
+            contribution.evidence.map((evidence) => evidence.passageOrder),
+        ) ?? [],
+    );
+    let passages: Doc<"sourceSearchPassages">[] = [];
+    if (capture && cited.size) {
+        const orders = new Set<number>();
+        for (const order of cited)
+            for (
+                let offset = -SOURCES_READER_CONTEXT_PASSAGES;
+                offset <= SOURCES_READER_CONTEXT_PASSAGES;
+                offset++
+            )
+                if (order + offset >= 0) orders.add(order + offset);
+        const sorted = [...orders].sort((a, b) => a - b);
+        const runs: [number, number][] = [];
+        for (const order of sorted) {
+            const last = runs.at(-1);
+            if (last && last[1] + 1 === order) last[1] = order;
+            else runs.push([order, order]);
+        }
+        for (const [first, last] of runs)
+            passages.push(
+                ...(await ctx.db
+                    .query("sourceSearchPassages")
+                    .withIndex("by_scope_capture_order", (q) =>
+                        q
+                            .eq("scopeKey", scopeKey)
+                            .eq("captureId", capture._id)
+                            .gte("order", first)
+                            .lte("order", last),
+                    )
+                    .take(last - first + 1)),
+            );
+    } else if (capture)
+        passages = await ctx.db
+            .query("sourceSearchPassages")
+            .withIndex("by_scope_capture_order", (q) =>
+                q.eq("scopeKey", scopeKey).eq("captureId", capture._id),
+            )
+            .take(SOURCES_READER_OPENING_PASSAGES);
+    // Contiguous passages form one excerpt; a gap in order starts the next.
+    const sections: {
+        id: string;
+        heading?: string;
+        passages: { order: number; quotation: string }[];
+    }[] = [];
+    let previous: number | undefined;
+    for (const passage of passages) {
+        const heading = passage.headingPath.at(-1);
+        const current = sections.at(-1);
+        if (
+            !current ||
+            previous === undefined ||
+            passage.order !== previous + 1
+        )
+            sections.push({
+                id: `excerpt-${passage.order}`,
+                ...(heading ? { heading } : {}),
+                passages: [],
+            });
+        sections.at(-1)?.passages.push({
+            order: passage.order,
+            quotation: passage.quotation,
+        });
+        previous = passage.order;
+    }
+    const observedLinks = await Promise.all(
+        (capture?.observedDestinations ?? []).map(async (link, index) => {
+            const destination = await ctx.db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) =>
+                    q.eq("runId", run._id).eq("canonicalUrl", link.url),
+                )
+                .first();
+            const captured = destination
+                ? !!(await sourceCaptureState(ctx, destination._id)).committed
+                : false;
+            return {
+                index,
+                url: link.url,
+                originText: link.originText,
+                captured,
+            };
+        }),
+    );
+    const contributions =
+        qualification?.contributions.map((contribution) => ({
+            id: contribution.id,
+            version: contribution.version,
+            kind: contribution.kind,
+            statement: contribution.statement,
+            period: contribution.period,
+            attribution: contribution.attribution,
+            needIds: contribution.needIds,
+            passageOrders: contribution.evidence.map(
+                (evidence) => evidence.passageOrder,
+            ),
+            permittedUse: contribution.permittedUse,
+            needs: contribution.needs,
+            objections: contribution.objections,
+            ...(contribution.finding
+                ? {
+                      conclusion: contribution.finding.conclusion,
+                      diagnostic: contribution.finding.diagnostic,
+                      reportedUse: contribution.finding.reportedUse,
+                  }
+                : {}),
+            restricted: contribution.restrictions.length > 0,
+        })) ?? [];
+    const history = await resolveSourceRevisionHistory(ctx, {
+        run,
+        preparation,
+        current: qualification
+            ? {
+                  taskId: qualification.taskId,
+                  sourceId: args.sourceId,
+                  captureId: qualification.captureId,
+                  contentHash: qualification.contentHash,
+                  contributions: qualification.contributions,
+              }
+            : null,
+        reads: context.reads,
+    });
+    return {
+        source: {
+            ...row,
+            reading: captureAvailability(
+                capture
+                    ? {
+                          committed: capture,
+                          capturing: false,
+                          unavailable: false,
+                      }
+                    : state,
+            ),
+            ...projectSourceDocumentState({
+                preparationId: preparation._id,
+                sourceId: args.sourceId,
+                capture: capture
+                    ? {
+                          captureId: capture._id,
+                          contentHash: capture.contentHash ?? null,
+                      }
+                    : null,
+                result: preparation.sourcesMission?.result,
+                decision:
+                    qualification?.sourceDecision ??
+                    (await context.reads.decision(
+                        preparation.corpusRevisionId,
+                        args.sourceId,
+                    )),
+                qualifications: controlled,
+            }),
+        },
+        capture: capture
+            ? {
+                  captureId: capture._id,
+                  ...(capture.mediaType
+                      ? { mediaType: capture.mediaType }
+                      : {}),
+                  ...(capture.retrievedAt !== undefined
+                      ? { retrievedAt: capture.retrievedAt }
+                      : {}),
+                  ...(capture.omittedPassageCount !== undefined
+                      ? { omittedPassageCount: capture.omittedPassageCount }
+                      : {}),
+              }
+            : null,
+        excerpts: !passages.length
+            ? ("none" as const)
+            : cited.size
+              ? ("cited" as const)
+              : ("opening" as const),
+        sections,
+        contributions: contributions.map((contribution) => ({
+            ...contribution,
+            ...(history.currentCheckReasons.has(contribution.id)
+                ? {
+                      checkReason:
+                          history.currentCheckReasons.get(contribution.id) ??
+                          null,
+                  }
+                : {}),
+            ...(history.decisions.has(contribution.id)
+                ? {
+                      earlierDecision: history.decisions.get(contribution.id),
+                  }
+                : {}),
+        })),
+        historyStatus: history.status,
+        ...(qualification?.examination
+            ? { historicalExamination: qualification.examination }
+            : {}),
+        observedLinks,
+    };
+}
+
+/**
+ * E2E-only reader projection. Ownership comes from the claimed browser invitation slot,
+ * never from a caller-supplied identity, and the same projection serves the public query.
+ */
+export async function fixtureSourceReader(
+    ctx: QueryCtx,
+    args: {
+        runId: Id<"researchRuns">;
+        sourceId: Id<"sources">;
+        slotKey: string;
+        capacity?: { bytes: number; ranges: number };
+    },
+) {
+    const visitor = await requireBrowserTestOwner(ctx, args.slotKey);
+    const run = await ctx.db.get(args.runId);
+    if (!run || run.ownerVisitorId !== visitor._id) return null;
+    const contextId = await requireBrowserFixtureContext(ctx, visitor);
+    if (run.browserTestContextId !== contextId) return null;
+    const context = await buildMissionContext(ctx, run, args.capacity);
+    return context ? sourceReader(ctx, args, context) : null;
+}
