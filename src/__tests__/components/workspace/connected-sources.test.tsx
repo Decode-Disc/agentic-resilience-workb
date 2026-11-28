@@ -1049,7 +1049,7 @@ const openCitationNote = () => {
 
 const priorDisclosure = () =>
     screen.queryByRole("button", {
-        name: /Previous different use|Why the statement changed|Earlier decision/,
+        name: /Why the use changed|Why the statement changed|Earlier decision/,
     });
 
 test("the citation note attributes the current reason and keeps the earlier decision collapsed", () => {
@@ -1066,6 +1066,7 @@ test("the citation note attributes the current reason and keeps the earlier deci
     expect(document.body.textContent).toContain("Inspection only");
     const disclosure = priorDisclosure();
     assert(disclosure);
+    expect(disclosure.textContent).toContain("Why the use changed");
     expect(disclosure.getAttribute("aria-expanded")).toBe("false");
     expect(document.body.textContent).not.toContain(earlierReason);
     expect(document.body.textContent).not.toMatch(rawValues);

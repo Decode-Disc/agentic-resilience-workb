@@ -1076,7 +1076,7 @@ export function sourcesReaderDocument(
                 prior.comparison === "amended_from"
                     ? "Why the statement changed"
                     : prior.comparison === "changed_from"
-                      ? "Previous different use"
+                      ? "Why the use changed"
                       : "Earlier decision",
             use,
             reasons,
