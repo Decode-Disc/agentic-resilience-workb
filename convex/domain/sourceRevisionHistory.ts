@@ -67,6 +67,7 @@ export const revisionHistoryStatusValidator = v.union(
 const MAX_REVISIONS = 8;
 const STEP_RANGES = 6;
 const STEP_BYTES = 64 * 1024;
+const RECEIPT_BYTES = 8 * 1024;
 
 type Restriction = Infer<typeof restrictedContributionValidator>;
 type Contribution = {
@@ -312,340 +313,378 @@ async function resolveRevisionHistoryInner(
         decisions: new Map<string, EarlierDecision>(),
         currentCheckReasons,
     };
-    const data = preparation.sourcesMission;
-    if (!current || !data?.qualifications.length) {
-        return {
-            status: "available",
-            decisions: new Map(),
-            currentCheckReasons: new Map(),
-        };
-    }
+    try {
+        const data = preparation.sourcesMission;
+        if (!current || !data?.qualifications.length) {
+            return {
+                status: "available",
+                decisions: new Map(),
+                currentCheckReasons: new Map(),
+            };
+        }
 
-    const beforeStep = async (bytes = STEP_BYTES, ranges = STEP_RANGES) =>
-        reads.hasCapacity(bytes, ranges) &&
-        hasTransactionRoom(await ctx.meta.getTransactionMetrics());
+        const beforeStep = async (bytes = STEP_BYTES, ranges = STEP_RANGES) =>
+            reads.hasCapacity(bytes, ranges) &&
+            hasTransactionRoom(await ctx.meta.getTransactionMetrics());
 
-    // The current source decision is not the decision that applied to an older
-    // snapshot: resolve it from the journal at the transition boundary.
-    const decisionAt = async (sequence: number) => {
-        const rows = await ctx.db
-            .query("sourceDecisions")
-            .withIndex("by_revision_source_and_occurred_at", (q) =>
-                q
-                    .eq("corpusRevisionId", preparation.corpusRevisionId)
-                    .eq("sourceId", current.sourceId),
-            )
-            .order("desc")
-            .take(8);
-        for (const row of rows) {
+        // The current source decision is not the decision that applied to an older
+        // snapshot: resolve it from the journal at the transition boundary.
+        const decisionAt = async (sequence: number) => {
             if (!(await beforeStep())) return null;
+            const rows = await ctx.db
+                .query("sourceDecisions")
+                .withIndex("by_revision_source_and_occurred_at", (q) =>
+                    q
+                        .eq("corpusRevisionId", preparation.corpusRevisionId)
+                        .eq("sourceId", current.sourceId),
+                )
+                .order("desc")
+                .take(8);
+            for (const row of rows) {
+                if (!(await beforeStep())) return null;
+                const observation = await observationFor(
+                    ctx,
+                    run._id,
+                    `source-decision:${row._id}`,
+                );
+                if (
+                    !observation ||
+                    observation.nativeInputSequence === undefined
+                )
+                    return { rejected: false, established: false };
+                if (observation.nativeInputSequence < sequence)
+                    return {
+                        rejected: row.decision === "rejected",
+                        established: true,
+                    };
+            }
+            return { rejected: false, established: true };
+        };
+
+        // Qualification lineage, newest first, bounded to one run, preparation, source, corpus and capture.
+        const snapshots: Snapshot[] = [];
+        let taskId: Id<"aiTaskResults"> | undefined = current.taskId;
+        const seen = new Set<Id<"aiTaskResults">>();
+        while (
+            taskId &&
+            snapshots.length < MAX_REVISIONS &&
+            !seen.has(taskId)
+        ) {
+            if (!(await beforeStep())) return unavailable;
+            seen.add(taskId);
+            const task = await reads.task(taskId);
+            if (
+                !task ||
+                task.runId !== run._id ||
+                task.corpusRevisionId !== preparation.corpusRevisionId ||
+                task.output.kind !== "documentary_qualification" ||
+                task.output.preparationId !== preparation._id
+            )
+                break;
+            const output = task.output;
+            if (
+                output.captureId !== current.captureId ||
+                output.contentHash !== current.contentHash
+            )
+                break;
+            const capture = await reads.capture(output.captureId);
+            if (
+                !capture ||
+                capture.runId !== run._id ||
+                capture.sourceId !== current.sourceId ||
+                capture.contentHash !== output.contentHash
+            )
+                break;
+            const controlTask = await reads.task(output.controlTaskId);
+            if (
+                !controlTask ||
+                controlTask.runId !== run._id ||
+                controlTask.output.kind !== "documentary_control"
+            )
+                break;
             const observation = await observationFor(
                 ctx,
                 run._id,
-                `source-decision:${row._id}`,
+                `documentary-qualification:${task._id}`,
             );
             if (!observation || observation.nativeInputSequence === undefined)
-                return { rejected: false, established: false };
-            if (observation.nativeInputSequence < sequence)
-                return {
-                    rejected: row.decision === "rejected",
-                    established: true,
-                };
-        }
-        return { rejected: false, established: true };
-    };
-
-    // Qualification lineage, newest first, bounded to one run, preparation, source, corpus and capture.
-    const snapshots: Snapshot[] = [];
-    let taskId: Id<"aiTaskResults"> | undefined = current.taskId;
-    const seen = new Set<Id<"aiTaskResults">>();
-    while (taskId && snapshots.length < MAX_REVISIONS && !seen.has(taskId)) {
-        if (!(await beforeStep())) return unavailable;
-        seen.add(taskId);
-        const task = await reads.task(taskId);
-        if (
-            !task ||
-            task.runId !== run._id ||
-            task.corpusRevisionId !== preparation.corpusRevisionId ||
-            task.output.kind !== "documentary_qualification" ||
-            task.output.preparationId !== preparation._id
-        )
-            break;
-        const output = task.output;
-        if (
-            output.captureId !== current.captureId ||
-            output.contentHash !== current.contentHash
-        )
-            break;
-        const capture = await reads.capture(output.captureId);
-        if (
-            !capture ||
-            capture.runId !== run._id ||
-            capture.sourceId !== current.sourceId ||
-            capture.contentHash !== output.contentHash
-        )
-            break;
-        const controlTask = await reads.task(output.controlTaskId);
-        if (
-            !controlTask ||
-            controlTask.runId !== run._id ||
-            controlTask.output.kind !== "documentary_control"
-        )
-            break;
-        const observation = await observationFor(
-            ctx,
-            run._id,
-            `documentary-qualification:${task._id}`,
-        );
-        if (!observation || observation.nativeInputSequence === undefined)
-            break;
-        const examined = retainedDocumentaryControl(controlTask.output);
-        const recordedUses = new Map<string, DocumentaryUse>();
-        if (
-            !examined &&
-            controlTask.output.examination.state === "not_examined"
-        )
-            for (const entry of controlTask.output.examination.recordedUses)
-                if (entry.version === output.version)
-                    recordedUses.set(entry.contributionId, entry.permittedUse);
-        snapshots.push({
-            task,
-            output,
-            control: examined,
-            recordedUses,
-            observation,
-            sequence: observation.nativeInputSequence,
-        });
-        taskId = output.previousTaskId;
-    }
-    if (snapshots.length < 2)
-        return {
-            status: "available",
-            decisions: new Map(),
-            currentCheckReasons,
-        };
-
-    // Restrictions are ordered by their own journal observations, not by the qualification pointer.
-    const restrictionEvents: { restriction: Restriction; sequence: number }[] =
-        [];
-    for (const restriction of data.restrictedContributions) {
-        if (
-            !current.contributions.some(
-                (entry) => entry.id === restriction.contributionId,
-            )
-        )
-            continue;
-        if (!(await beforeStep())) return unavailable;
-        const observation = await observationFor(
-            ctx,
-            run._id,
-            `documentary-restrictions:${restriction.controlTaskId}`,
-        );
-        if (!observation || observation.nativeInputSequence === undefined)
-            continue;
-        restrictionEvents.push({
-            restriction,
-            sequence: observation.nativeInputSequence,
-        });
-    }
-    const candidates = new Set<Id<"agentOperationRequests">>();
-    for (const work of data.work)
-        if (work.sourceId === current.sourceId) candidates.add(work.requestId);
-    for (const snapshot of snapshots) {
-        const providerCallId = snapshot.task.providerCallId
-            ? snapshot.task.providerCallId
-            : undefined;
-        if (providerCallId) {
-            if (!(await beforeStep())) return unavailable;
-            const call = await ctx.db.get(providerCallId);
-            if (call?.operationRequestId)
-                candidates.add(call.operationRequestId);
-        }
-    }
-
-    const receipts = new Map<
-        Id<"aiTaskResults">,
-        Infer<typeof documentarySubmissionValue>
-    >();
-    for (const snapshot of snapshots.slice(1)) {
-        // Reserve the whole receipt-candidate batch, not just one range.
-        if (!(await beforeStep(candidates.size * STEP_BYTES, candidates.size)))
-            return unavailable;
-        const receipt = await adoptedReceipt(
-            ctx,
-            reads,
-            current.sourceId,
-            snapshot,
-            [...candidates],
-            restrictionEvents,
-        );
-        if (receipt) receipts.set(snapshot.task._id, receipt);
-    }
-
-    const decisions = new Map<string, EarlierDecision>();
-    for (const contribution of current.contributions) {
-        const chain = snapshots.flatMap((snapshot) => {
-            const entry = snapshot.output.contributions.find(
-                (item) => item.id === contribution.id,
-            );
-            return entry ? [{ snapshot, entry }] : [];
-        });
-        if (chain.length < 2) continue;
-        const basis = chain[0];
-        if (!basis) continue;
-        const currentState = {
-            permittedUse: contribution.permittedUse,
-            needs: contribution.needs,
-        };
-        let earlier: (typeof chain)[number] | undefined;
-        let earlierIndex = -1;
-        for (let index = 1; index < chain.length; index++) {
-            const candidate = chain[index];
-            if (!candidate) continue;
-            const candidateDecision = await decisionAt(
-                candidate.snapshot.sequence,
-            );
-            if (!candidateDecision) return unavailable;
-            const { permittedUse: use, needs } = controlledDocumentaryUses(
-                candidate.entry,
-                candidate.snapshot.control,
-                restrictionEvents
-                    .filter(
-                        (event) =>
-                            event.sequence <= candidate.snapshot.sequence &&
-                            event.restriction.contributionId ===
-                                candidate.entry.id &&
-                            event.restriction.version ===
-                                candidate.entry.version,
-                    )
-                    .map((event) => event.restriction),
-            );
-            const effective = candidateDecision.rejected
-                ? {
-                      permittedUse: "blocked" as const,
-                      needs: Object.fromEntries(
-                          candidate.entry.needIds.map((need) => [
-                              need,
-                              "blocked" as const,
-                          ]),
-                      ),
-                  }
-                : { permittedUse: use, needs };
+                break;
+            const examined = retainedDocumentaryControl(controlTask.output);
+            const recordedUses = new Map<string, DocumentaryUse>();
             if (
-                candidate.entry.version === contribution.version &&
-                usesMatch(effective, currentState)
+                !examined &&
+                controlTask.output.examination.state === "not_examined"
+            )
+                for (const entry of controlTask.output.examination.recordedUses)
+                    if (entry.version === output.version)
+                        recordedUses.set(
+                            entry.contributionId,
+                            entry.permittedUse,
+                        );
+            snapshots.push({
+                task,
+                output,
+                control: examined,
+                recordedUses,
+                observation,
+                sequence: observation.nativeInputSequence,
+            });
+            taskId = output.previousTaskId;
+        }
+        if (snapshots.length < 2)
+            return {
+                status: "available",
+                decisions: new Map(),
+                currentCheckReasons,
+            };
+
+        // Restrictions are ordered by their own journal observations, not by the qualification pointer.
+        const restrictionEvents: {
+            restriction: Restriction;
+            sequence: number;
+        }[] = [];
+        for (const restriction of data.restrictedContributions) {
+            if (
+                !current.contributions.some(
+                    (entry) => entry.id === restriction.contributionId,
+                )
             )
                 continue;
-            earlier = candidate;
-            earlierIndex = index;
-            break;
+            if (!(await beforeStep())) return unavailable;
+            const observation = await observationFor(
+                ctx,
+                run._id,
+                `documentary-restrictions:${restriction.controlTaskId}`,
+            );
+            if (!observation || observation.nativeInputSequence === undefined)
+                continue;
+            restrictionEvents.push({
+                restriction,
+                sequence: observation.nativeInputSequence,
+            });
         }
-        if (!earlier || earlierIndex < 1) continue;
-        const { snapshot, entry } = earlier;
-        // The earlier state is the one in force just before the newer snapshot's transition,
-        // including restrictions adopted between the two qualifications.
-        const transitionSequence =
-            chain[earlierIndex - 1]?.snapshot.sequence ?? snapshot.sequence;
-        const historical = await decisionAt(transitionSequence);
-        if (!historical) return unavailable;
-        const receipt = receipts.get(snapshot.task._id);
-        const receiptEntry = receipt?.effectiveContributions.find(
-            (item) => item.id === entry.id && item.version === entry.version,
-        );
-        const earlierRestrictions = restrictionEvents.filter(
-            (event) =>
-                event.sequence < transitionSequence &&
-                event.restriction.contributionId === entry.id &&
-                event.restriction.version === entry.version,
-        );
-        const computed = controlledDocumentaryUses(
-            entry,
-            snapshot.control,
-            historical.rejected
-                ? []
-                : earlierRestrictions.map((event) => event.restriction),
-        );
-        const finding = snapshot.control?.findings[entry.id];
-        const reportedUse = finding?.permittedUse;
-        const recordedUse = snapshot.recordedUses.get(entry.id);
-        const reported = reportedUse ?? recordedUse;
-        const useBasis: Infer<typeof earlierUseBasisValidator> =
-            !historical.established
-                ? "unavailable"
-                : receiptEntry
-                  ? "effective"
-                  : reported
-                    ? "reported"
-                    : "unavailable";
-        // The receipt establishes provenance; intervening restrictions decide what
-        // actually applied just before the transition, which can differ from submission.
-        const permittedUse = historical.rejected
-            ? "blocked"
-            : useBasis === "reported" && reported
-              ? reported
-              : computed.permittedUse;
-        const needs: Record<string, DocumentaryUse> = historical.rejected
-            ? Object.fromEntries(
-                  entry.needIds.map((need) => [need, "blocked" as const]),
-              )
-            : useBasis === "reported"
-              ? Object.fromEntries(
-                    entry.needIds.map((need) => [need, reported ?? "blocked"]),
+        const candidates = new Set<Id<"agentOperationRequests">>();
+        for (const work of data.work)
+            if (work.sourceId === current.sourceId)
+                candidates.add(work.requestId);
+        for (const snapshot of snapshots) {
+            const providerCallId = snapshot.task.providerCallId
+                ? snapshot.task.providerCallId
+                : undefined;
+            if (providerCallId) {
+                if (!(await beforeStep())) return unavailable;
+                const call = await ctx.db.get(providerCallId);
+                if (call?.operationRequestId)
+                    candidates.add(call.operationRequestId);
+            }
+        }
+
+        const receipts = new Map<
+            Id<"aiTaskResults">,
+            Infer<typeof documentarySubmissionValue>
+        >();
+        for (const snapshot of snapshots.slice(1)) {
+            // Reserve the whole receipt-candidate batch, not just one range.
+            if (
+                !(await beforeStep(
+                    candidates.size * RECEIPT_BYTES,
+                    candidates.size,
+                ))
+            )
+                return unavailable;
+            const receipt = await adoptedReceipt(
+                ctx,
+                reads,
+                current.sourceId,
+                snapshot,
+                [...candidates],
+                restrictionEvents,
+            );
+            if (receipt) receipts.set(snapshot.task._id, receipt);
+        }
+
+        const decisions = new Map<string, EarlierDecision>();
+        for (const contribution of current.contributions) {
+            const chain = snapshots.flatMap((snapshot) => {
+                const entry = snapshot.output.contributions.find(
+                    (item) => item.id === contribution.id,
+                );
+                return entry ? [{ snapshot, entry }] : [];
+            });
+            if (chain.length < 2) continue;
+            const basis = chain[0];
+            if (!basis) continue;
+            const currentState = {
+                permittedUse: contribution.permittedUse,
+                needs: contribution.needs,
+            };
+            let earlier: (typeof chain)[number] | undefined;
+            let earlierIndex = -1;
+            for (let index = 1; index < chain.length; index++) {
+                const candidate = chain[index];
+                if (!candidate) continue;
+                const candidateDecision = await decisionAt(
+                    candidate.snapshot.sequence,
+                );
+                if (!candidateDecision) return unavailable;
+                const { permittedUse: use, needs } = controlledDocumentaryUses(
+                    candidate.entry,
+                    candidate.snapshot.control,
+                    restrictionEvents
+                        .filter(
+                            (event) =>
+                                event.sequence <= candidate.snapshot.sequence &&
+                                event.restriction.contributionId ===
+                                    candidate.entry.id &&
+                                event.restriction.version ===
+                                    candidate.entry.version,
+                        )
+                        .map((event) => event.restriction),
+                );
+                const effective = candidateDecision.rejected
+                    ? {
+                          permittedUse: "blocked" as const,
+                          needs: Object.fromEntries(
+                              candidate.entry.needIds.map((need) => [
+                                  need,
+                                  "blocked" as const,
+                              ]),
+                          ),
+                      }
+                    : { permittedUse: use, needs };
+                if (
+                    candidate.entry.version === contribution.version &&
+                    usesMatch(effective, currentState)
                 )
-              : computed.needs;
-        const check = await checkReasonFor(
-            reads,
-            run._id,
-            earlierRestrictions.map((event) => event.restriction),
-            entry,
-        );
-        const objections =
-            snapshot.control?.objections
-                .filter((objection) =>
-                    objection.targets.some(
-                        (target) => target.contributionId === entry.id,
-                    ),
-                )
-                .map((objection) => ({
-                    needIds: objection.targets
-                        .filter((target) => target.contributionId === entry.id)
-                        .map((target) => target.needId),
-                    maximumUse: objection.maximumUse,
-                    diagnostic:
-                        documentaryExplanation(objection.diagnostic) ?? null,
-                })) ?? [];
-        decisions.set(entry.id, {
-            id: entry.id,
-            version: entry.version,
-            statement: entry.statement,
-            needIds: entry.needIds,
-            passageOrders: entry.evidence.map((item) => item.passageOrder),
-            captureId: snapshot.output.captureId,
-            contentHash: snapshot.output.contentHash,
-            qualificationTaskId: snapshot.task._id,
-            controlTaskId: snapshot.output.controlTaskId,
-            reference: snapshot.observation._id,
-            sequence: snapshot.sequence,
-            permittedUse,
-            needs,
-            useBasis,
-            ...(useBasis === "reported" && reported
-                ? { reportedUse: reported }
-                : {}),
-            reason: documentaryExplanation(finding?.diagnostic) ?? null,
-            objections,
-            checkReason: check.reason,
-            checkNeedId: check.needId,
-            ...(entry.version !== contribution.version ||
-            entry.statement !== contribution.statement
-                ? { comparison: "amended_from" as const }
-                : useBasis === "effective" &&
-                    permittedUse !== contribution.permittedUse
-                  ? { comparison: "changed_from" as const }
-                  : {}),
-        });
+                    continue;
+                earlier = candidate;
+                earlierIndex = index;
+                break;
+            }
+            if (!earlier || earlierIndex < 1) continue;
+            const { snapshot, entry } = earlier;
+            // The earlier state is the one in force just before the newer snapshot's transition,
+            // including restrictions adopted between the two qualifications.
+            const transitionSequence =
+                chain[earlierIndex - 1]?.snapshot.sequence ?? snapshot.sequence;
+            const historical = await decisionAt(transitionSequence);
+            if (!historical) return unavailable;
+            const receipt = receipts.get(snapshot.task._id);
+            const receiptEntry = receipt?.effectiveContributions.find(
+                (item) =>
+                    item.id === entry.id && item.version === entry.version,
+            );
+            const earlierRestrictions = restrictionEvents.filter(
+                (event) =>
+                    event.sequence < transitionSequence &&
+                    event.restriction.contributionId === entry.id &&
+                    event.restriction.version === entry.version,
+            );
+            const computed = controlledDocumentaryUses(
+                entry,
+                snapshot.control,
+                historical.rejected
+                    ? []
+                    : earlierRestrictions.map((event) => event.restriction),
+            );
+            const finding = snapshot.control?.findings[entry.id];
+            const reportedUse = finding?.permittedUse;
+            const recordedUse = snapshot.recordedUses.get(entry.id);
+            const reported = reportedUse ?? recordedUse;
+            const useBasis: Infer<typeof earlierUseBasisValidator> =
+                !historical.established
+                    ? "unavailable"
+                    : receiptEntry
+                      ? "effective"
+                      : reported
+                        ? "reported"
+                        : "unavailable";
+            // The receipt establishes provenance; intervening restrictions decide what
+            // actually applied just before the transition, which can differ from submission.
+            const permittedUse = historical.rejected
+                ? "blocked"
+                : useBasis === "reported" && reported
+                  ? reported
+                  : computed.permittedUse;
+            const needs: Record<string, DocumentaryUse> = historical.rejected
+                ? Object.fromEntries(
+                      entry.needIds.map((need) => [need, "blocked" as const]),
+                  )
+                : useBasis === "reported"
+                  ? Object.fromEntries(
+                        entry.needIds.map((need) => [
+                            need,
+                            reported ?? "blocked",
+                        ]),
+                    )
+                  : computed.needs;
+            const check = await checkReasonFor(
+                reads,
+                run._id,
+                earlierRestrictions.map((event) => event.restriction),
+                entry,
+            );
+            const objections =
+                snapshot.control?.objections
+                    .filter((objection) =>
+                        objection.targets.some(
+                            (target) => target.contributionId === entry.id,
+                        ),
+                    )
+                    .map((objection) => ({
+                        needIds: objection.targets
+                            .filter(
+                                (target) => target.contributionId === entry.id,
+                            )
+                            .map((target) => target.needId),
+                        maximumUse: objection.maximumUse,
+                        diagnostic:
+                            documentaryExplanation(objection.diagnostic) ??
+                            null,
+                    })) ?? [];
+            decisions.set(entry.id, {
+                id: entry.id,
+                version: entry.version,
+                statement: entry.statement,
+                needIds: entry.needIds,
+                passageOrders: entry.evidence.map((item) => item.passageOrder),
+                captureId: snapshot.output.captureId,
+                contentHash: snapshot.output.contentHash,
+                qualificationTaskId: snapshot.task._id,
+                controlTaskId: snapshot.output.controlTaskId,
+                reference: snapshot.observation._id,
+                sequence: snapshot.sequence,
+                permittedUse,
+                needs,
+                useBasis,
+                ...(useBasis === "reported" && reported
+                    ? { reportedUse: reported }
+                    : {}),
+                reason: documentaryExplanation(finding?.diagnostic) ?? null,
+                objections,
+                checkReason: check.reason,
+                checkNeedId: check.needId,
+                ...(useBasis === "unavailable"
+                    ? {}
+                    : entry.version !== contribution.version ||
+                        entry.statement !== contribution.statement
+                      ? { comparison: "amended_from" as const }
+                      : useBasis === "effective" &&
+                          permittedUse !== contribution.permittedUse
+                        ? { comparison: "changed_from" as const }
+                        : {}),
+            });
+        }
+        return { status: "available", decisions, currentCheckReasons };
+    } catch (error) {
+        if (executionFailureCode(error) === "source_review_capacity")
+            return {
+                status: "unavailable",
+                decisions: new Map(),
+                currentCheckReasons,
+            };
+        throw error;
     }
-    return { status: "available", decisions, currentCheckReasons };
 }
 
 /** Optional history must never fail the current reader; capacity exhaustion degrades to unavailable. */

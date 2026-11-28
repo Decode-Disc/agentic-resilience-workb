@@ -4879,3 +4879,198 @@ test("a source exclusion after the transition does not rewrite the earlier use",
         comparison: "changed_from",
     });
 });
+
+async function twoRevisionFixture() {
+    const f = await documentaryControlFixture("context");
+    const [change] = f.input.changes;
+    assert(change);
+    const base = change.contribution;
+    const extra = {
+        ...base,
+        statement: "The filing reports revenue mix for the workflow platform.",
+        needIds: ["common-context"],
+        kind: "context" as const,
+    };
+    const first = await submitDocumentaryRevision(
+        f,
+        { expectedTaskId: null, changes: [{ contribution: base }] },
+        (contributions) => {
+            const [contribution] = contributions;
+            assert(contribution);
+            return scopedFixtureControl(contributions, [
+                {
+                    contributionId: contribution.id,
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    diagnostic: "The passage describes the product.",
+                },
+            ]);
+        },
+    );
+    const firstContribution = await qualifiedContribution(f, first.taskId);
+    const second = await submitDocumentaryRevision(
+        f,
+        {
+            expectedTaskId: first.taskId,
+            changes: [
+                {
+                    contributionId: firstContribution.id,
+                    expectedVersion: firstContribution.version,
+                    contribution: base,
+                },
+                { contribution: extra },
+            ],
+        },
+        (contributions) => {
+            const target = contributions.find(
+                (item) => item.id === firstContribution.id,
+            );
+            const other = contributions.find(
+                (item) => item.id !== firstContribution.id,
+            );
+            assert(target && other);
+            return scopedFixtureControl(contributions, [
+                {
+                    contributionId: target.id,
+                    conclusion: "supported",
+                    permittedUse: "attributed_argument_only",
+                    diagnostic: "exact_support",
+                },
+                {
+                    contributionId: other.id,
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    diagnostic: "The revenue mix is described in the passage.",
+                },
+            ]);
+        },
+    );
+    return { ...f, first, second, firstContribution };
+}
+
+test("a receipt with a divergent effective use is not established", async () => {
+    const f = await twoRevisionFixture();
+    await f.t.run(async (ctx) => {
+        for await (const request of ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_run_and_status", (q) =>
+                q.eq("runId", f.runId).eq("status", "completed"),
+            )) {
+            if (
+                request.input.kind === "submit_documentary_qualification" &&
+                request.input.expectedTaskId === null &&
+                request.outcome?.kind === "success"
+            ) {
+                const value = JSON.parse(request.outcome.valueJson);
+                value.effectiveContributions[0].permittedUse =
+                    "attributed_argument_only";
+                await ctx.db.patch(request._id, {
+                    outcome: {
+                        ...request.outcome,
+                        valueJson: JSON.stringify(value),
+                    },
+                });
+                return;
+            }
+        }
+        throw new Error("First qualification receipt not found");
+    });
+    const earlier = (await revisionReader(f)).contributions.find(
+        (item) => item.id === f.firstContribution.id,
+    )?.earlierDecision;
+    expect(earlier).toMatchObject({
+        useBasis: "reported",
+        reportedUse: "context_only",
+        permittedUse: "context_only",
+    });
+    expect(earlier).not.toHaveProperty("comparison");
+});
+
+test("an undated source decision makes the earlier state unavailable", async () => {
+    const f = await twoRevisionFixture();
+    await f.t.run(async (ctx) => {
+        await ctx.db.insert("sourceDecisions", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decisionKey: `undated-exclusion:${f.runId}`,
+            decision: "rejected",
+            occurredAt: Date.now(),
+        });
+        for await (const request of ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_run_and_status", (q) =>
+                q.eq("runId", f.runId).eq("status", "completed"),
+            )) {
+            if (
+                request.input.kind === "submit_documentary_qualification" &&
+                request.input.expectedTaskId === null
+            ) {
+                await ctx.db.patch(request._id, { status: "waiting" });
+                return;
+            }
+        }
+        throw new Error("First qualification receipt not found");
+    });
+    const earlier = (await revisionReader(f)).contributions.find(
+        (item) => item.id === f.firstContribution.id,
+    )?.earlierDecision;
+    expect(earlier).toMatchObject({
+        useBasis: "unavailable",
+        reason: "The passage describes the product.",
+    });
+    expect(earlier).not.toHaveProperty("reportedUse");
+    expect(earlier).not.toHaveProperty("comparison");
+});
+
+test("recorded uses provide a reported earlier use without an adopted receipt", async () => {
+    const f = await twoRevisionFixture();
+    await f.t.run(async (ctx) => {
+        const task = await ctx.db.get(f.first.taskId);
+        assert(task?.output.kind === "documentary_qualification");
+        const controlId = task.output.controlTaskId;
+        const control = await ctx.db.get(controlId);
+        assert(control?.output.kind === "documentary_control");
+        await ctx.db.patch(controlId, {
+            output: {
+                kind: "documentary_control",
+                preparationId: f.preparationId,
+                evidence: [],
+                inputHash: control.output.inputHash,
+                examination: {
+                    state: "not_examined",
+                    originalReference: f.first.reference,
+                    recordedUses: [
+                        {
+                            contributionId: f.firstContribution.id,
+                            version: f.firstContribution.version,
+                            permittedUse: "attributed_argument_only",
+                        },
+                    ],
+                },
+            },
+        });
+        for await (const request of ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_run_and_status", (q) =>
+                q.eq("runId", f.runId).eq("status", "completed"),
+            )) {
+            if (
+                request.input.kind === "submit_documentary_qualification" &&
+                request.input.expectedTaskId === null
+            ) {
+                await ctx.db.patch(request._id, { status: "waiting" });
+                return;
+            }
+        }
+        throw new Error("First qualification receipt not found");
+    });
+    const earlier = (await revisionReader(f)).contributions.find(
+        (item) => item.id === f.firstContribution.id,
+    )?.earlierDecision;
+    expect(earlier).toMatchObject({
+        useBasis: "reported",
+        reportedUse: "attributed_argument_only",
+        permittedUse: "attributed_argument_only",
+    });
+});
