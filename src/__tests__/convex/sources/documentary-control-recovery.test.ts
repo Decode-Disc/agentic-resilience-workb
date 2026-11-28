@@ -1,0 +1,1343 @@
+// biome-ignore assist/source/organizeImports: harness import must stay first to register the DNS mock
+import {
+    documentaryControlFixture,
+    fixture,
+    mockControlReply,
+    registeredSourcesWorker,
+    fixtureExaminationReply,
+    lookup,
+} from "@/__tests__/setup/documentary-control";
+
+import { api, internal } from "@convex/_generated/api";
+import {
+    initializeQualificationUsage,
+    readQualificationUsage,
+    updateQualificationUsage,
+} from "@convex/qualificationUsage";
+import { getFunctionName } from "convex/server";
+import { assert, expect, test, vi } from "vitest";
+import {
+    documentaryReply,
+    providerFixtureResponse,
+    scopedFixtureControl,
+} from "@/__tests__/setup/model-stream";
+import {
+    beginFixtureInvocation,
+    dispatchFixtureOperation,
+    recordFixtureAttempt,
+} from "@/__tests__/setup/pi-mission";
+import {
+    dispatchSourcesOperation,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
+test.each([
+    { hasIdentity: true, cancelled: true },
+    { hasIdentity: true, cancelled: false },
+    { hasIdentity: true, cancelled: undefined },
+    { hasIdentity: false, cancelled: undefined },
+])("an interrupted documentary control retains its observations without replay or adoption: $hasIdentity / cancellation $cancelled", async ({
+    hasIdentity,
+    cancelled,
+}) => {
+    expect(await lookup("openrouter.ai")).toEqual([
+        { address: "93.184.216.34", family: 4 },
+    ]);
+    const f = await fixture();
+    let dispatches = 0;
+    let observedBeforeRead: unknown;
+    let billingReads = 0;
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (url) => {
+            if (
+                String(url).startsWith(
+                    "https://openrouter.ai/api/v1/generation?",
+                )
+            ) {
+                billingReads++;
+                return providerFixtureResponse({
+                    data: {
+                        id: "documentary-generation",
+                        total_cost: 0.0002137,
+                        cancelled,
+                    },
+                });
+            }
+            dispatches++;
+            return new Response(
+                new ReadableStream(
+                    {
+                        async pull(controller) {
+                            observedBeforeRead = await f.t.run((ctx) =>
+                                ctx.db
+                                    .query("providerCalls")
+                                    .withIndex("by_run", (q) =>
+                                        q.eq("runId", f.runId),
+                                    )
+                                    .first(),
+                            );
+                            controller.error(
+                                new DOMException(
+                                    "Documentary deadline elapsed token=fixture-private-token",
+                                    "TimeoutError",
+                                ),
+                            );
+                        },
+                    },
+                    { highWaterMark: 0 },
+                ),
+                {
+                    headers: {
+                        "content-type": "text/event-stream",
+                        ...(hasIdentity
+                            ? { "x-generation-id": "documentary-generation" }
+                            : {}),
+                        "x-request-id": "documentary-request",
+                    },
+                },
+            );
+        }),
+    );
+    const result = await dispatchSourcesOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    expect(result).toMatchObject(
+        hasIdentity
+            ? { kind: "waiting", reference: `operation:${f.requestId}` }
+            : { kind: "unavailable", code: "request_timeout" },
+    );
+    expect(observedBeforeRead).toMatchObject({
+        status: "started",
+        providerObservation: {
+            ...(hasIdentity ? { generationId: "documentary-generation" } : {}),
+            requestId: "documentary-request",
+            httpStatus: 200,
+        },
+    });
+    const saved = await f.t.run(async (ctx) => ({
+        calls: await ctx.db
+            .query("providerCalls")
+            .withIndex("by_run", (q) => q.eq("runId", f.runId))
+            .take(5),
+        preparation: await ctx.db.get(f.preparationId),
+    }));
+    expect(saved.calls).toHaveLength(1);
+    expect(saved.calls[0]).toMatchObject({
+        status: "failed",
+        dispatchOutcome: "response_received",
+        errorCode: "request_timeout",
+        transportDiagnostic: {
+            phase: "provider_transport",
+            name: "TimeoutError",
+            message: "Documentary deadline elapsed token=[redacted]",
+        },
+    });
+    const call = saved.calls[0];
+    assert(call);
+    expect(call.reportedCost).toBeUndefined();
+    const contextId = await f.t.run(async (ctx) => {
+        const contextId = await ctx.db.insert("browserTestContexts", {
+            ownerVisitorId: f.visitorId,
+            authUserId: f.userId,
+            contextKey: "documentary-cancellation-accounting",
+            status: "active",
+            expiresAt: Date.now() + 60000,
+            createdAt: Date.now(),
+        });
+        await initializeQualificationUsage(ctx, contextId, [f.runId]);
+        const tracking = {
+            qualificationContextId: contextId,
+            costAccountingPolicy: "known_final_v1" as const,
+            qualificationReservationUsd: 1,
+        };
+        await ctx.db.patch(call._id, tracking);
+        await updateQualificationUsage(ctx, null, { ...call, ...tracking });
+        return contextId;
+    });
+    expect(
+        await f.t.run((ctx) => readQualificationUsage(ctx, contextId)),
+    ).toMatchObject({ unknown: 1 });
+    const beforeBudget = (await f.t.run((ctx) => ctx.db.get(f.runId)))
+        ?.sourcePreparationBudget;
+    assert(beforeBudget);
+    if (hasIdentity) {
+        expect(call.billing).toMatchObject({ state: "pending" });
+        await f.t.action(internal.integrations.openRouterGeneration.reconcile, {
+            providerCallId: call._id,
+            attempt: 1,
+        });
+        expect(await f.t.run((ctx) => ctx.db.get(call._id))).toMatchObject({
+            status: "failed",
+            errorCode: "request_timeout",
+            reportedCost: 0.0002137,
+            billing: { state: "confirmed" },
+        });
+        expect(billingReads).toBe(1);
+    } else {
+        expect(call.billing).toBeUndefined();
+        expect(billingReads).toBe(0);
+    }
+    const verified = hasIdentity && cancelled === true;
+    const after = await f.t.run(async (ctx) => ({
+        call: await ctx.db.get(call._id),
+        run: await ctx.db.get(f.runId),
+        preparation: await ctx.db.get(f.preparationId),
+        lotUsage: await readQualificationUsage(ctx, contextId),
+        runUsage: await readQualificationUsage(ctx, contextId, f.runId),
+    }));
+    expect(after.lotUsage).toMatchObject({
+        unknown: verified ? 0 : 1,
+        pending: 0,
+        usage: { model: 1 },
+    });
+    expect(after.lotUsage?.usage.costUsd).toBeCloseTo(
+        hasIdentity ? 0.0002137 : 1,
+        12,
+    );
+    expect(after.runUsage).toMatchObject({ unknown: verified ? 0 : 1 });
+    expect(after.run?.sourcePreparationBudget).toEqual({
+        ...beforeBudget,
+        reserved: beforeBudget.reserved - (verified ? 1 : 0),
+        incidents: beforeBudget.incidents + (verified ? 1 : 0),
+    });
+    expect(after.call?.reportedCostFinal).not.toBe(true);
+    expect(after.call).toMatchObject({
+        status: "failed",
+        errorCode: "request_timeout",
+    });
+    if (verified)
+        expect(after.call?.providerObservation).toMatchObject({
+            generationId: "documentary-generation",
+            termination: {
+                kind: "cancelled",
+                source: "generation_lookup",
+                generationId: "documentary-generation",
+            },
+        });
+    expect(after.preparation?.sourcesMission?.qualifications).toEqual([]);
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId: f.requestId,
+            expectedGeneration: 4,
+        }),
+    ).toEqual(result);
+    if (hasIdentity)
+        await f.t.action(internal.integrations.openRouterGeneration.reconcile, {
+            providerCallId: call._id,
+            attempt: 1,
+        });
+    expect(await f.t.run((ctx) => ctx.db.get(call._id))).toEqual(after.call);
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.runId)))?.sourcePreparationBudget,
+    ).toEqual(after.run?.sourcePreparationBudget);
+    assert(call.inputHash);
+    expect(
+        await f.t.query(internal.providerCalls.nextPreparationAttemptForInput, {
+            preparationId: f.preparationId,
+            sourceId: f.sourceId,
+            operation: "source_documentary_control",
+            inputHash: call.inputHash,
+            now: Date.now(),
+        }),
+    ).toMatchObject(
+        verified ? { attempt: 2 } : { errorCode: "attempt_outcome_unknown" },
+    );
+    if (cancelled === false) {
+        assert(after.call?.billing?.retryAt);
+        vi.setSystemTime(after.call.billing.retryAt);
+        const lookup = { providerCallId: call._id, attempt: 2 };
+        expect(
+            await f.t.mutation(internal.providerCalls.claimBilling, lookup),
+        ).toEqual({ generationId: "documentary-generation" });
+        const usage = () =>
+            f.t.run(async (ctx) =>
+                Promise.all([
+                    readQualificationUsage(ctx, contextId),
+                    readQualificationUsage(ctx, contextId, f.runId),
+                ]),
+            );
+        for (const scope of await usage())
+            expect(scope?.usage.costUsd).toBeCloseTo(0.0002137, 12);
+        await f.t.mutation(internal.providerCalls.settleBilling, {
+            ...lookup,
+            generationId: "documentary-generation",
+            cancelled: true,
+            reason: "invalid_response",
+        });
+        for (const scope of await usage()) {
+            expect(scope?.unknown).toBe(0);
+            expect(scope?.usage.costUsd).toBeCloseTo(0.0002137, 12);
+        }
+    }
+    if (verified) {
+        await recordFixtureAttempt(f.t, {
+            preparationId: call.preparationId,
+            runId: call.runId,
+            corpusRevisionId: call.corpusRevisionId,
+            sourceId: call.sourceId,
+            executionGeneration: call.executionGeneration,
+            workflowVersion: call.workflowVersion,
+            stepKey: call.stepKey,
+            inputHash: call.inputHash,
+            service: "model",
+            operation: call.operation,
+            operationKey: call.operationKey,
+            operationEpoch: call.operationEpoch,
+            attempt: call.attempt,
+            status: "failed",
+            dispatchOutcome: call.dispatchOutcome,
+            errorCode: "request_timeout",
+            reportedCost: 0.5,
+        });
+        const conflict = await f.t.run(async (ctx) => ({
+            call: await ctx.db.get(call._id),
+            run: await ctx.db.get(f.runId),
+            usage: await readQualificationUsage(ctx, contextId),
+        }));
+        expect(conflict.call).toMatchObject({
+            reportedCost: 0.0002137,
+            billing: { state: "conflict", reason: "amount_conflict" },
+        });
+        expect(conflict.usage).toMatchObject({
+            unknown: 0,
+            conflicts: 1,
+            usage: { costUsd: 1 },
+        });
+        expect(conflict.run?.sourcePreparationBudget).toEqual(
+            after.run?.sourcePreparationBudget,
+        );
+        expect(
+            await f.t.query(
+                internal.providerCalls.nextPreparationAttemptForInput,
+                {
+                    preparationId: f.preparationId,
+                    sourceId: f.sourceId,
+                    operation: call.operation,
+                    inputHash: call.inputHash,
+                    now: Date.now(),
+                },
+            ),
+        ).toEqual(expect.objectContaining({ errorCode: "billing_conflict" }));
+    }
+    expect(dispatches).toBe(1);
+});
+
+test("an oversized Sources submission returns the capacity field and its corrected proposal can be controlled", async () => {
+    const f = await fixture();
+    const input = f.input;
+    const change = input.changes[0];
+    assert(change);
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "oversized-documentary-submission",
+            input: {
+                ...input,
+                changes: Array.from({ length: 16 }, () => change),
+            },
+        },
+    );
+    const refused = await dispatchSourcesOperation(f.t, {
+        requestId,
+        expectedGeneration: 4,
+    });
+    expect(refused).toMatchObject({
+        kind: "unavailable",
+        code: "qualification_invalid",
+        validation: {
+            path: "changes",
+            expected: expect.stringContaining("15"),
+        },
+    });
+    expect(
+        await f.t.run((ctx) =>
+            ctx.db
+                .query("providerCalls")
+                .withIndex("by_run", (q) => q.eq("runId", f.runId))
+                .take(2),
+        ),
+    ).toEqual([]);
+    mockControlReply("context_only");
+    const correctedId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "corrected-documentary-submission",
+            input: {
+                ...input,
+                changes: Array.from({ length: 15 }, () => change),
+            },
+        },
+    );
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId: correctedId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    expect(preparation?.sourcesMission?.qualifications).toHaveLength(1);
+    const taskId = preparation?.sourcesMission?.qualifications[0];
+    assert(taskId);
+    const overflowId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "resulting-qualification-overflow",
+            input: { ...input, expectedTaskId: taskId },
+        },
+    );
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId: overflowId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({
+        kind: "unavailable",
+        code: "qualification_capacity",
+        validation: {
+            path: "changes",
+            expected: expect.stringContaining("15"),
+        },
+    });
+    const retained = await f.t.run(async (ctx) => ({
+        task: await ctx.db.get(taskId),
+        preparation: await ctx.db.get(f.preparationId),
+        calls: await ctx.db
+            .query("providerCalls")
+            .withIndex("by_run", (q) => q.eq("runId", f.runId))
+            .take(3),
+    }));
+    expect(retained.task?.output).toMatchObject({
+        kind: "documentary_qualification",
+        contributions: expect.arrayContaining([
+            expect.objectContaining({
+                statement: change.contribution.statement,
+            }),
+        ]),
+    });
+    assert(retained.task?.output.kind === "documentary_qualification");
+    expect(retained.task.output.contributions).toHaveLength(15);
+    expect(retained.preparation?.sourcesMission?.qualifications).toEqual([
+        taskId,
+    ]);
+    expect(retained.calls).toHaveLength(1);
+});
+
+test("Sources refresh reserves one new provider attempt and preserves the earlier captured bytes", async () => {
+    const f = await seedCapturedSources();
+    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 7 }));
+    vi.stubEnv("EXA_API_KEY", "offline-only");
+    const source = await f.t.run((ctx) => ctx.db.get(f.sourceId));
+    assert(source);
+    const original =
+        "The initial publication lists local approval of enterprise workflows.";
+    const revised =
+        "The updated publication lists centralized approval of enterprise workflows.";
+    const provider = vi.fn();
+    for (const text of [original, revised])
+        provider.mockImplementationOnce(async () =>
+            providerFixtureResponse({
+                results: [
+                    { id: source.canonicalUrl, url: source.canonicalUrl, text },
+                ],
+                searchTime: 1,
+                costDollars: { total: 0.01 },
+            }),
+        );
+    vi.stubGlobal("fetch", provider);
+    const acquire = async (reference: string, cause: string) => {
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 4,
+                cause,
+                input: { kind: "acquire_document", reference },
+            },
+        );
+        const result = await dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        });
+        assert(result.kind === "success", JSON.stringify(result));
+        return JSON.parse(result.valueJson);
+    };
+    const first = await acquire(
+        JSON.stringify({ version: 2, issuer: "source", sourceId: f.sourceId }),
+        "capture-first",
+    );
+    const context = await f.t.query(internal.execution.context.build, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+    });
+    assert(context.kind === "ready");
+    const entry = JSON.parse(context.inputJson).activeWork.captures.find(
+        (capture: { captureId: string }) =>
+            capture.captureId === first.captureId,
+    );
+    const refresh = entry.readingReferences[0].refreshReference;
+    const second = await acquire(refresh, "capture-revised");
+    expect(second).toMatchObject({ sourceId: first.sourceId });
+    expect(second.captureId).not.toBe(first.captureId);
+    expect(second.contentHash).not.toBe(first.contentHash);
+    expect((await acquire(refresh, "reuse-revised")).captureId).toBe(
+        second.captureId,
+    );
+    const state = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const older = await ctx.db.get("sourceCaptures", first.captureId);
+        const newer = await ctx.db.get("sourceCaptures", second.captureId);
+        assert(older?.storageId && newer?.storageId);
+        return {
+            ids: preparation?.sourcesMission?.captureIds,
+            originalText: await (
+                await ctx.storage.get(older.storageId)
+            )?.text(),
+            refreshedText: await (
+                await ctx.storage.get(newer.storageId)
+            )?.text(),
+        };
+    });
+    expect(state).toMatchObject({
+        ids: expect.arrayContaining([first.captureId, second.captureId]),
+        originalText: original,
+        refreshedText: revised,
+    });
+    expect(provider).toHaveBeenCalledTimes(2);
+});
+
+test("Sources 7 controls the capture cited before a newer capture was registered", async () => {
+    const f = await documentaryControlFixture("context");
+
+    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 7 }));
+    const readRequestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "review-v7-first-capture",
+            input: {
+                kind: "search_available_material",
+                reference: JSON.stringify({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                    version: 2,
+                }),
+                query: "workflow",
+            },
+        },
+    );
+    const read = await dispatchSourcesOperation(f.t, {
+        requestId: readRequestId,
+        expectedGeneration: 4,
+    });
+    assert(read.kind === "success", JSON.stringify(read));
+    const passageOrder = JSON.parse(read.valueJson).passages[0]?.passageOrder;
+    expect(passageOrder).toBeTypeOf("number");
+    const submission = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "review-v7-submit-first-capture",
+            input: {
+                ...f.input,
+                changes: f.input.changes.map(({ contribution }) => ({
+                    contribution: {
+                        ...contribution,
+                        evidence: [{ readRequestId, passageOrder }],
+                    },
+                })),
+            },
+        },
+    );
+    const newer = await f.t.run(async (ctx) => {
+        const capture = await ctx.db.get(f.captureId);
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(capture && preparation?.sourcesMission);
+        const { _id, _creationTime, ...original } = capture;
+        const captureId = await ctx.db.insert("sourceCaptures", {
+            ...original,
+            captureKey: `review-second-capture-${_id}`,
+            updatedAt: original.updatedAt + 1,
+        });
+        await ctx.db.patch(preparation._id, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                captureIds: [
+                    ...preparation.sourcesMission.captureIds,
+                    captureId,
+                ],
+            },
+        });
+        return captureId;
+    });
+    expect(newer).not.toBe(f.captureId);
+    const evidence: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+        const wire = JSON.parse(String(init?.body));
+        evidence.push(...JSON.parse(wire.messages.at(-1).content).evidence);
+        return documentaryReply(init);
+    });
+    const outcome = await dispatchSourcesOperation(f.t, {
+        requestId: submission,
+        expectedGeneration: 4,
+    });
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const expected = {
+        captureId: f.captureId,
+        contentHash: f.passage.contentHash,
+        passage: expect.objectContaining({
+            order: passageOrder,
+            quotation: f.passage.quotation,
+        }),
+    };
+    expect(evidence).toEqual([expect.objectContaining(expected)]);
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "complete-exact-capture",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready", JSON.stringify(begun));
+    const completed = await f.t.mutation(
+        internal.execution.invocations.finish,
+        {
+            invocationId: begun.invocationId,
+            expectedGeneration: 4,
+            response: {
+                kind: "complete",
+                needs: [{ needId: "common-context", unfinished: [] }],
+            },
+        },
+    );
+    expect(completed.kind).toBe("completed");
+    await f.t.mutation(internal.sourcesMission.finish, {
+        preparationId: f.preparationId,
+        missionId: f.missionId,
+        expectedGeneration: 4,
+    });
+    const reader = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.getSource, {
+            runId: f.runId,
+            sourceId: f.sourceId,
+        });
+    expect(reader?.capture).toMatchObject({ captureId: f.captureId });
+    expect(
+        reader?.sections.flatMap((section) => section.passages),
+    ).toContainEqual({
+        order: passageOrder,
+        quotation: f.passage.quotation,
+    });
+});
+
+test("Sources control uses publication metadata retained only on the capture", async () => {
+    const f = await fixture();
+    const { sourceDocumentMetadata } = await import(
+        "@convex/domain/sourceRetrievalPolicy"
+    );
+    const publishedAt = Date.parse("2020-01-11T00:00:00.000Z");
+    await f.t.run(async (ctx) => {
+        const source = await ctx.db.get(f.sourceId);
+        assert(source);
+        await ctx.db.patch(f.sourceId, {
+            origin: "exa",
+            publishedAt: undefined,
+        });
+        await ctx.db.patch(f.captureId, {
+            document: sourceDocumentMetadata({
+                ...source,
+                origin: "exa",
+                publishedAt,
+            }),
+        });
+    });
+    const received: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+        const wire = JSON.parse(String(init?.body));
+        const input = JSON.parse(wire.messages.at(-1).content);
+        received.push(input.evidence[0].document);
+        return documentaryReply(init);
+    });
+    const outcome = await dispatchSourcesOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(received).toEqual([expect.objectContaining({ publishedAt })]);
+});
+
+test.each([
+    "stop",
+    null,
+    "unknown-provider-reason",
+] as const)("structured stream finish %s is retained only when supplied by the provider", async (finishReason) => {
+    const f = await fixture();
+    mockControlReply("context_only", finishReason);
+    await dispatchSourcesOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    const [call] = await f.t.run((ctx) =>
+        ctx.db.query("providerCalls").collect(),
+    );
+    assert(call);
+    if (finishReason !== "stop") {
+        expect(call.providerObservation?.termination).toBeUndefined();
+        expect(call.status).toBe("failed");
+    } else {
+        expect(call.providerObservation?.termination).toEqual({
+            kind: "finished",
+            source: "stream",
+            rawFinishReason: "stop",
+            observedAt: expect.any(Number),
+        });
+        expect(call.status).toBe("succeeded");
+    }
+});
+
+test.each([
+    "execution/invocationLifecycle:finishOneShot",
+    "sourcesMission:retainControl",
+    "execution/operations:recordResult",
+])("a lost acknowledgement after %s recovers the committed qualification exactly once", async (committedMutation) => {
+    const f = await fixture();
+    mockControlReply("context_only");
+    const args = { requestId: f.requestId, expectedGeneration: 4 };
+    await dispatchFixtureOperation(f.t, args);
+    const execute = await registeredSourcesWorker();
+    let lost = false;
+    const result = await f.t.action(async (ctx) => {
+        const transport: typeof ctx = {
+            ...ctx,
+            runMutation: async (reference, ...mutationArgs) => {
+                const committed = await ctx.runMutation(
+                    reference,
+                    ...mutationArgs,
+                );
+                if (!lost && getFunctionName(reference) === committedMutation) {
+                    lost = true;
+                    throw new Error("Response lost after commit");
+                }
+                return committed;
+            },
+        };
+        return execute._handler(transport, { ...args, epoch: 1 });
+    });
+    expect(lost).toBe(true);
+    assert(result?.kind === "success");
+    const state = await f.t.run(async (ctx) => ({
+        request: await ctx.db.get(f.requestId),
+        preparation: await ctx.db.get(f.preparationId),
+        calls: await ctx.db.query("providerCalls").collect(),
+    }));
+    expect(state.request?.status).toBe("completed");
+    expect(state.preparation?.sourcesMission?.qualifications).toHaveLength(1);
+    expect(JSON.parse(result.valueJson).taskId).toBe(
+        state.preparation?.sourcesMission?.qualifications[0],
+    );
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]?.status).toBe("succeeded");
+});
+
+test("a lost acknowledgement after committing a provider wait leaves it recoverable", async () => {
+    const f = await fixture();
+    mockControlReply("context_only", null, "wait-ack-generation");
+    const args = { requestId: f.requestId, expectedGeneration: 4, epoch: 1 };
+    await dispatchFixtureOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    const execute = await registeredSourcesWorker();
+    let lost = false;
+    const received = await f.t.action((ctx) =>
+        execute._handler(
+            {
+                ...ctx,
+                async runMutation(reference, ...mutationArgs) {
+                    const result = await ctx.runMutation(
+                        reference,
+                        ...mutationArgs,
+                    );
+                    if (
+                        !lost &&
+                        getFunctionName(reference) ===
+                            "execution/operations:recordResult"
+                    ) {
+                        lost = true;
+                        expect(result).toMatchObject({ kind: "waiting" });
+                        throw new Error(
+                            "Acknowledgement lost after committing the wait",
+                        );
+                    }
+                    return result;
+                },
+            },
+            args,
+        ),
+    );
+    expect(lost).toBe(true);
+    expect(received).toMatchObject({ kind: "waiting" });
+    const waiting = await f.t.run(async (ctx) => ({
+        request: await ctx.db.get(f.requestId),
+        call: await ctx.db.query("providerCalls").first(),
+        mission: await ctx.db.get(f.missionId),
+    }));
+    expect(waiting.request).toMatchObject({
+        status: "waiting",
+        scheduledExecution: {
+            phase: "waiting_provider",
+            wakeId: expect.any(String),
+        },
+    });
+    expect(waiting.mission?.status).not.toBe("blocked");
+    assert(waiting.call);
+    vi.stubGlobal("fetch", async () =>
+        Response.json({ data: { id: "wait-ack-generation", cancelled: true } }),
+    );
+    await f.t.action(internal.integrations.openRouterGeneration.reconcile, {
+        providerCallId: waiting.call._id,
+        attempt: 1,
+    });
+    await f.t.mutation(
+        internal.execution.operations.wakeStructuredExecution,
+        args,
+    );
+    mockControlReply("context_only");
+    expect(
+        await f.t.action(internal.sourcesMissionActions.execute, {
+            ...args,
+            epoch: 2,
+        }),
+    ).toMatchObject({ kind: "success" });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.qualifications,
+    ).toHaveLength(1);
+});
+
+test("a fenced worker cannot adopt a successful one-shot after Pause takes effect", async () => {
+    const f = await fixture();
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            startMode: "framed",
+            agentExecutionVersion: 3,
+        }),
+    );
+    mockControlReply("context_only");
+    const client = f.t.withIdentity({ subject: f.userId });
+    const args = { requestId: f.requestId, expectedGeneration: 4, epoch: 1 };
+    await dispatchFixtureOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    const execute = await registeredSourcesWorker();
+    let fenced = false;
+    await f.t.action((ctx) =>
+        execute._handler(
+            {
+                ...ctx,
+                async runMutation(reference, ...mutationArgs) {
+                    const result = await ctx.runMutation(
+                        reference,
+                        ...mutationArgs,
+                    );
+                    if (
+                        getFunctionName(reference) ===
+                        "execution/invocationLifecycle:finishOneShot"
+                    ) {
+                        expect(
+                            await client.mutation(
+                                api.execution.researchControl.pause,
+                                {
+                                    runId: f.runId,
+                                    expectedGeneration: 4,
+                                },
+                            ),
+                        ).toBe(4);
+                        await f.t.run(async (db) => {
+                            const request = await db.db.get(f.requestId);
+                            assert(
+                                request?.scheduledExecution?.phase ===
+                                    "running",
+                            );
+                            await db.scheduler.cancel(
+                                request.scheduledExecution.jobId,
+                            );
+                        });
+                        await f.t.mutation(
+                            internal.execution.operations
+                                .wakeStructuredExecution,
+                            args,
+                        );
+                        expect(
+                            await f.t.run((db) => db.db.get(f.runId)),
+                        ).toMatchObject({
+                            executionStatus: "paused",
+                            executionGeneration: 5,
+                            researchPauseRequested: false,
+                        });
+                        fenced = true;
+                        throw new Error(
+                            "Successful result acknowledgement arrived after the worker was fenced",
+                        );
+                    }
+                    return result;
+                },
+            },
+            args,
+        ),
+    );
+    expect(fenced).toBe(true);
+    const paused = await f.t.run(async (ctx) => ({
+        request: await ctx.db.get(f.requestId),
+        preparation: await ctx.db.get(f.preparationId),
+        calls: await ctx.db.query("providerCalls").collect(),
+    }));
+    expect(paused.request).toMatchObject({
+        status: "waiting",
+        scheduledExecution: { phase: "waiting_provider", epoch: 1 },
+    });
+    expect(paused.preparation?.sourcesMission?.qualifications).toEqual([]);
+    expect(paused.calls).toHaveLength(1);
+    expect(paused.calls[0]?.status).toBe("succeeded");
+});
+
+test("terminal v2 documentary history replays unchanged and an unfinished v2 request cannot run", async () => {
+    const f = await fixture();
+    const captured = {
+        kind: "success" as const,
+        valueJson: JSON.stringify({
+            taskId: "historical-task",
+            control: { coherence: true, findings: [], limitations: [] },
+        }),
+    };
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.requestId, {
+            operationVersion: 2,
+            status: "completed",
+            outcome: captured,
+        }),
+    );
+    const args = { requestId: f.requestId, expectedGeneration: 4 };
+    expect(await dispatchFixtureOperation(f.t, args)).toEqual(captured);
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.requestId, {
+            status: "waiting",
+            outcome: undefined,
+        }),
+    );
+    expect(await dispatchFixtureOperation(f.t, args)).toEqual({
+        kind: "refused",
+        code: "operation_version_conflict",
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(f.requestId))).toMatchObject({
+        status: "waiting",
+        operationVersion: 2,
+    });
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
+});
+
+test("a safe documentary wait cannot settle Pause while another research operation is live", async () => {
+    const f = await fixture();
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            startMode: "framed",
+            agentExecutionVersion: 3,
+        }),
+    );
+    const client = f.t.withIdentity({ subject: f.userId });
+    const otherId = await f.t.mutation(
+        internal.execution.operations.enqueueNative,
+        {
+            runId: f.runId,
+            expectedGeneration: 4,
+            cause: "other-engaged-research",
+            input: {
+                kind: "discover_sources_for_need",
+                needId: "common-context",
+                query: "Workflow software",
+            },
+        },
+    );
+    await dispatchFixtureOperation(f.t, {
+        requestId: otherId,
+        expectedGeneration: 4,
+    });
+    expect(
+        await f.t.mutation(
+            internal.execution.operations.beginScheduledExecution,
+            {
+                requestId: otherId,
+                expectedGeneration: 4,
+                epoch: 1,
+            },
+        ),
+    ).toBe(true);
+    mockControlReply("context_only", null, "mixed-pause-generation");
+    const args = { requestId: f.requestId, expectedGeneration: 4, epoch: 1 };
+    await dispatchFixtureOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    const execute = await registeredSourcesWorker();
+    await f.t.action((ctx) =>
+        execute._handler(
+            {
+                ...ctx,
+                async runMutation(reference, ...mutationArgs) {
+                    const result = await ctx.runMutation(
+                        reference,
+                        ...mutationArgs,
+                    );
+                    if (
+                        getFunctionName(reference) ===
+                        getFunctionName(
+                            internal.execution.providerCallReceipts
+                                .observeGeneration,
+                        )
+                    ) {
+                        expect(
+                            await client.mutation(
+                                api.execution.researchControl.pause,
+                                {
+                                    runId: f.runId,
+                                    expectedGeneration: 4,
+                                },
+                            ),
+                        ).toBe(4);
+                    }
+                    return result;
+                },
+            },
+            args,
+        ),
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.requestId))).toMatchObject({
+        status: "waiting",
+        scheduledExecution: { phase: "waiting_provider", epoch: 1 },
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
+        executionStatus: "running",
+        researchPauseRequested: true,
+        executionGeneration: 4,
+    });
+    await f.t.mutation(internal.execution.operations.recordResult, {
+        requestId: otherId,
+        expectedGeneration: 4,
+        epoch: 1,
+        outcome: { kind: "unavailable", code: "missing_configuration" },
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
+        executionStatus: "paused",
+        researchPauseRequested: false,
+        executionGeneration: 5,
+    });
+    const first = await f.t.run((ctx) => ctx.db.get(f.requestId));
+    await f.t.mutation(
+        internal.execution.operations.wakeStructuredExecution,
+        args,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.requestId))).toEqual(first);
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toHaveLength(1);
+});
+
+test.each([
+    ["unknown need", "documentary_control_target_invalid"],
+    ["duplicate target", "documentary_control_target_invalid"],
+    ["split group", "documentary_control_objection_invalid"],
+    ["blank diagnostic", "documentary_control_objection_invalid"],
+    ["unexplained narrower use", "documentary_control_objection_required"],
+] as const)("the scheduled examiner rejects %s without adopting a qualification", async (defect, reason) => {
+    const f = await fixture();
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) =>
+        fixtureExaminationReply(init, (contributions) => {
+            const [contribution] = contributions;
+            assert(contribution);
+            const id = contribution.id;
+            const control = scopedFixtureControl(contributions, [
+                {
+                    contributionId: id,
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    diagnostic: "Exact passage",
+                },
+            ]);
+            const finding = control.findings[id];
+            assert(finding);
+            const target = { contributionId: id, needId: "common-context" };
+            const objection = {
+                targets: [target],
+                maximumUse: "blocked" as const,
+                diagnostic: "Limited evidence",
+            };
+            if (defect === "unknown need")
+                control.objections = [
+                    {
+                        ...objection,
+                        targets: [{ ...target, needId: "foreign-need" }],
+                    },
+                ];
+            else if (defect === "duplicate target")
+                control.objections = [
+                    { ...objection, targets: [target, target] },
+                ];
+            else if (defect === "split group")
+                control.objections = [
+                    objection,
+                    { ...objection, targets: [{ ...target, needId: null }] },
+                ];
+            else if (defect === "blank diagnostic")
+                control.objections = [{ ...objection, diagnostic: "  " }];
+            else finding.needs["common-context"] = "blocked";
+            return control;
+        }),
+    );
+    const outcome = await dispatchSourcesOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    expect(outcome.kind).not.toBe("success");
+    const state = await f.t.run(async (ctx) => ({
+        preparation: await ctx.db.get(f.preparationId),
+        budget: (await ctx.db.get(f.runId))?.sourcePreparationBudget,
+        calls: await ctx.db.query("providerCalls").collect(),
+    }));
+    expect(state.preparation?.sourcesMission?.qualifications).toEqual([]);
+    expect(state.preparation?.sourcesMission?.restrictedContributions).toEqual(
+        [],
+    );
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]).toMatchObject({
+        status: "failed",
+        errorCode: "invalid_output",
+        diagnostic: { reason },
+    });
+    expect(state.budget).toMatchObject({
+        dispatches: 1,
+        incidents: 1,
+        reserved: 0,
+        work: 0,
+    });
+});
+
+test("losing the acknowledgement of failed reply retention completes with the retained failure", async () => {
+    const f = await documentaryControlFixture("context");
+    const [change] = f.input.changes;
+    assert(change);
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "lost-retention-failure",
+            input: {
+                ...f.input,
+                changes: Array.from({ length: 15 }, (_, i) => ({
+                    contribution: {
+                        ...change.contribution,
+                        statement: `The document establishes observation ${i}.`,
+                    },
+                })),
+            },
+        },
+    );
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) =>
+        fixtureExaminationReply(init, (contributions) =>
+            scopedFixtureControl(
+                contributions,
+                contributions.map(({ id }) => ({
+                    contributionId: id,
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    diagnostic: "界".repeat(1800),
+                })),
+            ),
+        ),
+    );
+    const args = { requestId, expectedGeneration: 4 };
+    await dispatchFixtureOperation(f.t, args);
+    const execute = await registeredSourcesWorker();
+    let unavailable = false;
+    let lost = false;
+    const outcome = await f.t.action((ctx) =>
+        execute._handler(
+            {
+                ...ctx,
+                async runMutation(reference, ...mutationArgs) {
+                    const name = getFunctionName(reference);
+                    if (
+                        name ===
+                        "execution/invocationLifecycle:stageObservedReply"
+                    ) {
+                        unavailable = true;
+                        throw new Error("Observation storage was unavailable");
+                    }
+                    const result = await ctx.runMutation(
+                        reference,
+                        ...mutationArgs,
+                    );
+                    if (
+                        name === "execution/invocationLifecycle:finishOneShot"
+                    ) {
+                        lost = true;
+                        throw new Error(
+                            "Acknowledgement lost after recording retention failure",
+                        );
+                    }
+                    return result;
+                },
+            },
+            { ...args, epoch: 1 },
+        ),
+    );
+    expect(unavailable && lost).toBe(true);
+    expect(outcome).toEqual({
+        kind: "unavailable",
+        code: "observable_reply_unavailable",
+    });
+    const state = await f.t.run(async (ctx) => ({
+        request: await ctx.db.get(requestId),
+        preparation: await ctx.db.get(f.preparationId),
+        calls: await ctx.db.query("providerCalls").collect(),
+    }));
+    expect(state.request).toMatchObject({ status: "completed", outcome });
+    expect(state.preparation?.sourcesMission?.qualifications).toEqual([]);
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]?.status).toBe("succeeded");
+});
+
+test("a priced structured stream lacking a finish still reconciles remote termination", async () => {
+    vi.useFakeTimers();
+    const f = await fixture();
+    mockControlReply("context_only", null, "offline-priced-eof");
+    await dispatchSourcesOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    const call = await f.t.run((ctx) => ctx.db.query("providerCalls").first());
+    assert(call);
+    expect(call).toMatchObject({
+        status: "failed",
+        reportedCost: 0.00001,
+        billing: { state: "pending", attempt: 0 },
+    });
+    expect(call.providerObservation?.termination).toBeUndefined();
+    const lookup = vi.fn(async (url: RequestInfo | URL) => {
+        expect(String(url)).toBe(
+            "https://openrouter.ai/api/v1/generation?id=offline-priced-eof",
+        );
+        return Response.json({
+            data: { id: "offline-priced-eof", total_cost: 0.00001 },
+        });
+    });
+    vi.stubGlobal("fetch", lookup);
+    await f.t.action(internal.integrations.openRouterGeneration.reconcile, {
+        providerCallId: call._id,
+        attempt: 1,
+    });
+    const reconciled = await f.t.run((ctx) => ctx.db.get(call._id));
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(reconciled).toMatchObject({
+        status: "failed",
+        reportedCost: 0.00001,
+        billing: { state: "confirmed", attempt: 1 },
+    });
+    expect(reconciled?.providerObservation?.termination).toBeUndefined();
+    assert(call.inputHash);
+    expect(
+        await f.t.query(internal.providerCalls.nextPreparationAttemptForInput, {
+            preparationId: f.preparationId,
+            sourceId: f.sourceId,
+            operation: "source_documentary_control",
+            inputHash: call.inputHash,
+            now: Date.now(),
+        }),
+    ).toMatchObject({ errorCode: "attempt_outcome_unknown" });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.qualifications,
+    ).toEqual([]);
+});
+
+test("a corrected examination of the same launch passage preserves the launch but excludes the unsupported promise", async () => {
+    const text = "The issuer launched workflow software for insurance claims.";
+    const f = await documentaryControlFixture("attributed_argument", text);
+    const [change] = f.input.changes;
+    assert(change);
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "qualify launch and promise independently",
+            input: {
+                ...f.input,
+                changes: [text, "The issuer promises faster reviews."].map(
+                    (statement) => ({
+                        contribution: { ...change.contribution, statement },
+                    }),
+                ),
+            },
+        },
+    );
+    const args = { requestId, expectedGeneration: 4 };
+    let attempt = 0;
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) =>
+        fixtureExaminationReply(init, (contributions) => {
+            attempt++;
+            return scopedFixtureControl(
+                contributions,
+                contributions.map((c) => ({
+                    contributionId: c.id,
+                    conclusion:
+                        c.statement === text ? "supported" : "not_established",
+                    permittedUse:
+                        c.statement === text || attempt === 1
+                            ? "attributed_argument_only"
+                            : "blocked",
+                    diagnostic:
+                        "The quoted sentence announces the launch only.",
+                })),
+            );
+        }),
+    );
+    expect(await dispatchSourcesOperation(f.t, args)).toMatchObject({
+        kind: "waiting",
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.qualifications,
+    ).toEqual([]);
+    await f.t.mutation(internal.execution.operations.wakeStructuredExecution, {
+        ...args,
+        epoch: 1,
+    });
+    const receipt = await f.t.action(internal.sourcesMissionActions.execute, {
+        ...args,
+        epoch: 2,
+    });
+    assert(receipt?.kind === "success", JSON.stringify(receipt));
+    const result = JSON.parse(receipt.valueJson);
+    expect(
+        result.effectiveContributions.map(
+            (c: { permittedUse: string }) => c.permittedUse,
+        ),
+    ).toEqual(["attributed_argument_only", "blocked"]);
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.qualifications,
+    ).toEqual([result.taskId]);
+    expect(attempt).toBe(2);
+});

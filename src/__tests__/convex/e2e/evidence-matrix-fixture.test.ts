@@ -2,7 +2,7 @@
 import type { Id } from "@convex/_generated/dataModel";
 import { clearShowcaseManifests } from "@convex/domain/showcaseManifest";
 import { preparePassageReproduction } from "@convex/domain/sourcePassages";
-import { executeEvidenceMatrixSeedPipeline } from "@convex/e2eFixtures";
+import { executeEvidenceMatrixSeedPipeline } from "@convex/e2eFixtureSeeding";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
