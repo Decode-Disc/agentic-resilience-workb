@@ -446,6 +446,53 @@ export function checkExecutionBoundaries(
                 node.forEachChild(register);
             };
             register(source);
+            const isRegisteredModule = source.statements.some(
+                (statement) =>
+                    ts.isVariableStatement(statement) &&
+                    statement.modifiers?.some(
+                        (modifier) =>
+                            modifier.kind === ts.SyntaxKind.ExportKeyword,
+                    ) &&
+                    statement.declarationList.declarations.some(
+                        (declaration) =>
+                            declaration.initializer &&
+                            ts.isCallExpression(declaration.initializer) &&
+                            /(?:\.|^)(?:internalQuery|internalMutation|internalAction|query|mutation|action)$/.test(
+                                chain(declaration.initializer.expression) ?? "",
+                            ),
+                    ),
+            );
+            const isFunctionBody = (node: ts.Node) =>
+                ts.isArrowFunction(node) ||
+                ts.isFunctionExpression(node) ||
+                ts.isFunctionDeclaration(node) ||
+                ts.isMethodDeclaration(node) ||
+                ts.isConstructorDeclaration(node) ||
+                ts.isGetAccessorDeclaration(node) ||
+                ts.isSetAccessorDeclaration(node);
+            const referencesInternal = (node: ts.Node): boolean => {
+                if (isFunctionBody(node)) return false;
+                const value = chain(node) ?? "";
+                if (value === "internal" || value.startsWith("internal."))
+                    return true;
+                let found = false;
+                node.forEachChild((child) => {
+                    found ||= referencesInternal(child);
+                });
+                return found;
+            };
+            const typeReferencesInternal = (node: ts.Node): boolean => {
+                if (
+                    ts.isIdentifier(node) &&
+                    aliases.get(identity(node)) === "internal"
+                )
+                    return true;
+                let found = false;
+                node.forEachChild((child) => {
+                    found ||= typeReferencesInternal(child);
+                });
+                return found;
+            };
             const permitted = (owners: readonly string[] | undefined) =>
                 owners?.some(
                     (name) =>
@@ -455,6 +502,26 @@ export function checkExecutionBoundaries(
                             : executionFile(name)),
                 ) ?? false;
             const visit = (node: ts.Node) => {
+                if (
+                    !isRegisteredModule &&
+                    ts.isVariableStatement(node) &&
+                    node.modifiers?.some(
+                        (modifier) =>
+                            modifier.kind === ts.SyntaxKind.ExportKeyword,
+                    )
+                )
+                    for (const declaration of node.declarationList.declarations)
+                        if (
+                            declaration.type
+                                ? typeReferencesInternal(declaration.type)
+                                : declaration.initializer &&
+                                  referencesInternal(declaration.initializer)
+                        )
+                            report(
+                                declaration,
+                                "plain-module-internal-ref",
+                                "Plain Convex modules must not export internal-derived consts; generated fullApi would recurse",
+                            );
                 const name = chain(node)
                     ?.replace(/^internal\./, "")
                     .replace(/^generated\.internal\./, "");

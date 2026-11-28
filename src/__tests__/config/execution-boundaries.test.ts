@@ -66,7 +66,7 @@ test("the real architecture checker rejects aliases, protected writes and privat
         const findings = checkExecutionBoundaries(root);
         const expectedRules: Record<string, string[]> = {
             imported: ["executor-owner"],
-            generated: ["executor-owner"],
+            generated: ["executor-owner", "plain-module-internal-ref"],
             shadowed: ["executor-owner"],
             namespace: ["executor-owner"],
             accounting: ["field-owner"],
@@ -77,8 +77,11 @@ test("the real architecture checker rejects aliases, protected writes and privat
             directTable: ["table-owner"],
             retainedTextStage: ["executor-owner"],
             retainedTextWrite: ["table-owner"],
-            providerReceiptOwner: ["executor-owner"],
-            localExecutorOwner: ["executor-owner"],
+            providerReceiptOwner: [
+                "executor-owner",
+                "plain-module-internal-ref",
+            ],
+            localExecutorOwner: ["executor-owner", "plain-module-internal-ref"],
             misplacedRuntime: ["runtime-directive"],
             parenthesizedRuntime: ["runtime-directive"],
         };
@@ -177,6 +180,48 @@ test("execution import tiers distinguish heavy dependencies, runtime Zod, and ty
                 }),
             ]),
         );
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("a plain Convex module cannot export an internal-derived const", async () => {
+    const { checkExecutionBoundaries } = await import(
+        /* @vite-ignore */ pathToFileURL(
+            resolve("scripts/check-execution-boundaries.ts"),
+        ).href
+    );
+    const root = mkdtempSync(join(tmpdir(), "plain-module-api-"));
+    const cases: Record<string, string> = {
+        direct: 'import { internal } from "@convex/_generated/api"; export const ref = internal.evidenceWorkflow.run;',
+        aliased:
+            'import { internal as executor } from "@convex/_generated/api"; const target = executor.evidenceWorkflow; export const ref = target.run;',
+        nested: 'import { internal } from "@convex/_generated/api"; export const refs = { run: internal.evidenceWorkflow.run };',
+        typed: 'import { internal } from "@convex/_generated/api"; export const ref: typeof internal.evidenceWorkflow.run = undefined as never;',
+        registered:
+            'import { internal } from "@convex/_generated/api"; import { internalMutation } from "./_generated/server"; export const ref = internal.evidenceWorkflow.run; export const run = internalMutation({ args: {}, handler: async () => { await Promise.resolve(internal.evidenceWorkflow.run); } });',
+        bodyOnly:
+            'import { internal } from "@convex/_generated/api"; export function read() { return internal.evidenceWorkflow.run; }',
+        localValue:
+            'import { internal } from "@convex/_generated/api"; const local = { run: "ordinary" }; export const ref = local.run;',
+    };
+    const forbidden = new Set(["direct", "aliased", "nested", "typed"]);
+    try {
+        mkdirSync(join(root, "convex"), { recursive: true });
+        writeFileSync(join(root, "tsconfig.json"), "{}");
+        for (const [name, code] of Object.entries(cases))
+            writeFileSync(join(root, `convex/${name}.ts`), code);
+        const findings = checkExecutionBoundaries(root).filter(
+            (finding: { rule: string }) =>
+                finding.rule === "plain-module-internal-ref",
+        );
+        for (const name of Object.keys(cases)) {
+            const actual = findings.filter(
+                (finding: { file: string }) =>
+                    finding.file === `convex/${name}.ts`,
+            );
+            expect(actual.length > 0, name).toBe(forbidden.has(name));
+        }
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

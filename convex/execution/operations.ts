@@ -2,14 +2,20 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     type ActionCtx,
+    env,
     internalAction,
     internalMutation,
     internalQuery,
     type MutationCtx,
     type QueryCtx,
 } from "@convex/_generated/server";
+import {
+    isLoopbackDeployment,
+    requireBrowserTestOwner,
+} from "@convex/domain/browserFixtureAccess";
 import { readResearchState } from "@convex/domain/researchState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
 import { requireInstructionVersion } from "@convex/execution/conversationCore";
 import { pauseResearchAtBoundary } from "@convex/execution/researchControlCore";
 import {
@@ -2134,5 +2140,55 @@ export const readScheduledInput = internalQuery({
                   }
                 : {}),
         };
+    },
+});
+
+/** E2E-only completed operation request for retained-receipt fixtures; never reachable without the local flag. */
+export const seedFixtureReceipt = internalMutation({
+    args: {
+        runId: v.id("researchRuns"),
+        sourceId: v.id("sources"),
+        captureId: v.id("sourceCaptures"),
+        expectedTaskId: v.union(v.id("aiTaskResults"), v.null()),
+        slotKey: v.string(),
+        logicalKey: v.string(),
+        valueJson: v.string(),
+    },
+    returns: v.id("agentOperationRequests"),
+    handler: async (ctx, args) => {
+        if (env.E2E_FIXTURES_ENABLED !== "true" || !isLoopbackDeployment())
+            throw new Error("E2E fixtures are disabled");
+        const visitor = await requireBrowserTestOwner(ctx, args.slotKey.trim());
+        const run = await ctx.db.get(args.runId);
+        if (!run || run.ownerVisitorId !== visitor._id)
+            throw new Error("Fixture run belongs to another visitor");
+        let value: unknown;
+        try {
+            value = JSON.parse(args.valueJson);
+        } catch {
+            throw new Error("Invalid retained receipt payload");
+        }
+        if (!validate(documentarySubmissionValue, value, { db: ctx.db }))
+            throw new Error("Invalid retained receipt payload");
+        return ctx.db.insert("agentOperationRequests", {
+            runId: args.runId,
+            actor: "system",
+            cause: "e2e-retained-documentary-receipt",
+            logicalKey: args.logicalKey,
+            expectedGeneration: 1,
+            operationVersion: 1,
+            status: "completed",
+            createdAt: Date.now(),
+            completedAt: Date.now(),
+            adoptedAt: Date.now(),
+            input: {
+                kind: "submit_documentary_qualification",
+                sourceId: args.sourceId,
+                captureId: args.captureId,
+                expectedTaskId: args.expectedTaskId,
+                changes: [],
+            },
+            outcome: { kind: "success", valueJson: args.valueJson },
+        });
     },
 });

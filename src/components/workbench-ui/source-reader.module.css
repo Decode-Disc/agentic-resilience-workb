@@ -26,6 +26,9 @@
 .meta {
     @apply min-w-[0];
 }
+.historyNotice {
+    @apply ml-[8px] text-[11px] text-muted-foreground italic;
+}
 .controls {
     @apply flex items-center flex-wrap gap-[8px] ml-auto;
 }
@@ -310,6 +313,49 @@
     @apply text-[12.5px] leading-[17px] text-muted-foreground;
 }
 
+/* The previous decision is one small disclosure below the current note, never a second note. */
+.prior {
+    @apply mt-[2px] min-w-[0];
+}
+.priorToggle {
+    all: unset;
+    @apply inline-flex items-center gap-[5px] rounded-[5px] py-[2px] px-[4px] -mx-[4px] text-[12px] font-medium text-accent-foreground cursor-pointer;
+}
+.priorToggle svg {
+    @apply shrink-0;
+    transition: rotate 0.2s var(--wb-ease-arrive);
+}
+.priorToggle[data-panel-open] svg {
+    rotate: 90deg;
+}
+.priorToggle:hover {
+    @apply bg-foreground/5 bg-none;
+}
+.priorToggle:focus-visible {
+    outline: 2px solid var(--ring);
+    @apply outline-offset-[1px];
+}
+.priorBody {
+    @apply flex flex-col gap-[4px] pt-[5px];
+}
+.priorUse {
+    @apply text-[12.5px] leading-[17px];
+}
+.priorReason {
+    @apply text-[12px] leading-[16px] text-muted-foreground;
+}
+.priorText {
+    @apply text-[12.5px] leading-[17px];
+}
+.priorLink {
+    all: unset;
+    @apply w-fit rounded-[3px] text-[12px] font-medium text-accent-foreground underline cursor-pointer;
+}
+.priorLink:focus-visible {
+    outline: 2px solid var(--ring);
+    @apply outline-offset-[2px];
+}
+
 .links {
     @apply mx-auto max-w-[860px] flex flex-col gap-[8px];
 }
@@ -388,7 +434,8 @@
         animation: reader-fade 0.16s ease-out both;
     }
     .marker,
-    .linksToggle svg {
+    .linksToggle svg,
+    .priorToggle svg {
         transition: none;
     }
     .line[data-active] .marker {

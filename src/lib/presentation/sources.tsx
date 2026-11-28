@@ -16,6 +16,7 @@ import type {
     ReaderContribution,
     ReaderObservedLink,
     ReaderPage,
+    ReaderPriorDecision,
 } from "@/components/workbench-ui/source-reader";
 import type { SourceReaderListItem } from "@/components/workbench-ui/source-reader-list";
 import type {
@@ -986,9 +987,132 @@ export function sourcesReaderDocument(
             page.passages.map((passage) => [passage.id, page.id] as const),
         ),
     );
+    const needScope = (id: string | null) => {
+        if (!id) return "the passage";
+        const need = needs.get(id);
+        const linked =
+            need?.questionIds.flatMap((q) => labels.get(q) ?? []) ?? [];
+        return (
+            [...linked, documentaryCommentary(need?.information)]
+                .filter(Boolean)
+                .join(" — ") || "Linked research need"
+        );
+    };
+    const checkReasonCopy = (
+        checks: Reading["contributions"][number]["checkReasons"],
+        label: "Check reason" | "Earlier check reason",
+    ) => {
+        const lines = (checks ?? []).map(({ needId, reason }) => {
+            const scope = needId ? ` (${needScope(needId)})` : "";
+            const copy = documentaryCommentary(documentaryExplanation(reason));
+            return `${label}${scope}: ${copy ?? "No readable explanation was recorded for this check."}`;
+        });
+        return [...new Set(lines)];
+    };
+    const wording = (text: string | null | undefined) =>
+        documentaryCommentary(documentaryExplanation(text));
+    const priorCopy = (
+        prior: NonNullable<Reading["contributions"][number]["earlierDecision"]>,
+        current: Reading["contributions"][number],
+    ): ReaderPriorDecision => {
+        const reason = documentaryCommentary(
+            documentaryExplanation(prior.reason),
+        );
+        const use =
+            prior.useBasis === "unavailable"
+                ? "Earlier use unavailable"
+                : prior.useBasis === "reported"
+                  ? prior.reportedUse
+                      ? `Reported earlier use · ${useLabels[prior.reportedUse]}`
+                      : "Reported earlier use unavailable"
+                  : `Earlier use · ${useLabels[prior.permittedUse]}`;
+        const reasons =
+            prior.useBasis === "effective"
+                ? Object.entries(prior.needs).flatMap(([id, earlier]) => {
+                      const now = current.needs[id];
+                      return now && now !== earlier
+                          ? [
+                                `${needScope(id)} · Earlier use: ${useLabels[earlier]} · Current use: ${useLabels[now]}`,
+                            ]
+                          : [];
+                  })
+                : [];
+        if (prior.useBasis !== "unavailable") {
+            reasons.push(
+                reason
+                    ? `Earlier review reason: ${reason}`
+                    : "No readable explanation was recorded for this earlier decision.",
+            );
+            reasons.push(
+                ...checkReasonCopy(prior.checkReasons, "Earlier check reason"),
+            );
+        }
+        const objection = prior.objections.find((item) =>
+            wording(item.diagnostic),
+        );
+        const objectionText = objection
+            ? wording(objection.diagnostic)
+            : undefined;
+        const objectionNeed = objection?.needIds.find((id) => id !== null);
+        const statement = wording(prior.statement);
+        const revised = wording(current.statement);
+        // A citation link needs the passage's own capture and a current, visible
+        // citation: a same-numbered passage from another capture is not that evidence.
+        const citedEvidence = prior.evidence.find(
+            (item) =>
+                item.captureId === reading.capture?.captureId &&
+                citing.has(item.passageOrder) &&
+                pageOf.has(`p${item.passageOrder}`),
+        );
+        const passageId = citedEvidence
+            ? `p${citedEvidence.passageOrder}`
+            : undefined;
+        const pageId = passageId ? pageOf.get(passageId) : undefined;
+        const cited =
+            pageId && passageId
+                ? {
+                      label: "cited passage",
+                      target: { pageId, passageId },
+                  }
+                : undefined;
+        return {
+            key: [
+                prior.reference,
+                prior.sequence,
+                prior.version,
+                prior.comparison ?? "none",
+                prior.useBasis,
+                prior.permittedUse,
+                JSON.stringify(prior.checkReasons ?? []),
+                prior.statement,
+                current.currentDecisionId ?? "none",
+                current.permittedUse,
+                JSON.stringify(current.checkReasons ?? []),
+            ].join(":"),
+            summary:
+                prior.comparison === "amended_from"
+                    ? "Why the statement changed"
+                    : prior.comparison === "changed_from"
+                      ? "Why the use changed"
+                      : "Earlier decision",
+            use,
+            reasons,
+            ...(prior.comparison === "amended_from"
+                ? {
+                      earlierWording:
+                          statement ?? "Earlier wording unavailable.",
+                      earlierObjection: objectionText
+                          ? `${objectionNeed ? needScope(objectionNeed) : "the passage"}: ${objectionText}`
+                          : "Objection details unavailable.",
+                      revisedWording: revised ?? "Revised wording unavailable.",
+                  }
+                : {}),
+            ...(cited ? { citedPassage: cited } : {}),
+        };
+    };
     const contributions: ReaderContribution[] = reading.contributions.map(
         (contribution) => {
-            const statement = documentaryCommentary(contribution.statement);
+            const statement = wording(contribution.statement);
             const commentary = documentaryCommentary(
                 documentaryExplanation(contribution.diagnostic),
             );
@@ -1035,13 +1159,7 @@ export function sourcesReaderDocument(
                     (use === contribution.permittedUse && !objections.length)
                 )
                     return [];
-                const need = needs.get(id);
-                const linked =
-                    need?.questionIds.flatMap((q) => labels.get(q) ?? []) ?? [];
-                const scope =
-                    [...linked, documentaryCommentary(need?.information)]
-                        .filter(Boolean)
-                        .join(" — ") || "Linked research need";
+                const scope = needScope(id);
                 return [
                     [
                         `${scope}: ${useLabels[use]}`,
@@ -1074,7 +1192,11 @@ export function sourcesReaderDocument(
                 text: statement ?? "Contribution wording unavailable.",
                 note: [
                     useLabels[contribution.permittedUse],
-                    diagnostic,
+                    diagnostic ? `Review reason: ${diagnostic}` : undefined,
+                    ...checkReasonCopy(
+                        contribution.checkReasons,
+                        "Check reason",
+                    ),
                     unavailableWording
                         ? "Some contribution wording is unavailable. Inspect the cited passage."
                         : undefined,
@@ -1089,6 +1211,14 @@ export function sourcesReaderDocument(
                 ]
                     .filter(Boolean)
                     .join(" · "),
+                ...(contribution.earlierDecision
+                    ? {
+                          priorDecision: priorCopy(
+                              contribution.earlierDecision,
+                              contribution,
+                          ),
+                      }
+                    : {}),
                 ...(pageId ? { target: { pageId, passageId } } : {}),
                 needIds: contribution.needIds,
                 ...(questions.length ? { questions } : {}),
@@ -1127,6 +1257,9 @@ export function sourcesReaderDocument(
             .join(" · "),
         contributions,
         observedLinks,
+        ...(reading.historyStatus === "unavailable"
+            ? { historyNotice: "Earlier decisions unavailable." }
+            : {}),
         originalHref: row.url,
         questionTexts: Object.fromEntries(
             (overview?.questions ?? []).flatMap((question) => {

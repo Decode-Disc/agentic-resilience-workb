@@ -223,6 +223,7 @@ const reading: Reading = {
             captured: false,
         },
     ],
+    historyStatus: "available",
 };
 
 const run: ComponentProps<typeof ConnectedSources>["run"] = {
@@ -507,7 +508,7 @@ test("the reader shows effective use apart from the reported one and hands a fol
     );
     expect(
         screen.getAllByText(
-            /Inspection only · The call defines scope differently\. · Control reported attributed argument only; effective use is inspection only\./,
+            /Inspection only · Review reason: The call defines scope differently\. · Control reported attributed argument only; effective use is inspection only\./,
         ).length,
     ).toBeGreaterThan(0);
     expect(screen.getAllByText("Attributed argument").length).toBeGreaterThan(
@@ -981,4 +982,722 @@ test.each([
             screen.getByText("Dossier status: The dossier needs attention."),
         ).toBeTruthy();
     else expect(screen.queryByText(/Dossier status:/)).toBeNull();
+});
+
+// Phase 2 — documentary decision history in the citation note.
+type Earlier = NonNullable<Reading["contributions"][number]["earlierDecision"]>;
+
+const normalPrior = (overrides: Partial<Earlier> = {}): Earlier => ({
+    id: "c1",
+    version: 1,
+    statement:
+        "Users have access to our network of insurers, which can accelerate estimate reviews.",
+    needIds: ["workflow"],
+    evidence: [
+        { captureId: "capture-1" as Id<"sourceCaptures">, passageOrder: 3 },
+    ],
+    contentHash: "hash-1",
+    qualificationTaskId: "qualification-1" as Id<"aiTaskResults">,
+    controlTaskId: "control-1" as Id<"aiTaskResults">,
+    reference: "reference-1" as Id<"agentExecutionEvents">,
+    sequence: 10,
+    permittedUse: "context_only",
+    needs: { workflow: "context_only" },
+    useBasis: "effective",
+    reason: "The passage records a claim from CCC and gives no independent customer measurements.",
+    objections: [],
+    comparison: "changed_from",
+    ...overrides,
+});
+
+const readingWithPrior = (
+    prior: Earlier,
+    checkReason?: string | null,
+    currentUse?: Reading["contributions"][number]["permittedUse"],
+    options: {
+        checkNeedId?: string | null;
+        currentDecisionId?: string;
+        historyStatus?: Reading["historyStatus"];
+    } = {},
+): Reading => {
+    const [base] = reading.contributions;
+    assert(base);
+    return {
+        ...reading,
+        ...(options.historyStatus
+            ? { historyStatus: options.historyStatus }
+            : {}),
+        contributions: [
+            {
+                ...base,
+                ...(checkReason !== undefined
+                    ? {
+                          checkReasons: [
+                              {
+                                  reason: checkReason,
+                                  needId: options.checkNeedId ?? null,
+                              },
+                          ],
+                      }
+                    : {}),
+                ...(options.currentDecisionId
+                    ? { currentDecisionId: options.currentDecisionId }
+                    : {}),
+                ...(currentUse ? { permittedUse: currentUse } : {}),
+                earlierDecision: prior,
+            },
+        ],
+    };
+};
+
+const readerProps = {
+    runId,
+    run,
+    onSearchChange: vi.fn(),
+    navigation: <nav aria-label="Research workspace sections" />,
+    fallback: <p>Corpus review</p>,
+};
+
+const openCitationNote = () => {
+    fireEvent.click(
+        screen.getAllByRole("button", {
+            name: /^Show note for citation 1/,
+        })[0] as HTMLElement,
+    );
+};
+
+const priorDisclosure = () =>
+    screen.queryByRole("button", {
+        name: /Why the use changed|Why the statement changed|Earlier decision/,
+    });
+
+test("the citation note attributes the current reason and keeps the earlier decision collapsed", () => {
+    const earlierReason = normalPrior().reason;
+    assert(earlierReason);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(normalPrior()));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    expect(document.body.textContent).toContain(
+        "Review reason: The call defines scope differently.",
+    );
+    expect(document.body.textContent).toContain("Inspection only");
+    const disclosure = priorDisclosure();
+    assert(disclosure);
+    expect(disclosure.textContent).toContain("Why the use changed");
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).not.toContain(earlierReason);
+    expect(document.body.textContent).not.toMatch(rawValues);
+});
+
+test("the collapsed prior decision opens with its effective use and attributed reason", () => {
+    const prior = normalPrior();
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.textContent).toContain("Earlier use · Context only");
+    expect(document.body.textContent).toContain(
+        `Earlier review reason: ${prior.reason}`,
+    );
+    expect(document.body.textContent).not.toMatch(rawValues);
+});
+
+test("an amended statement shows its earlier wording, scoped objection and revision together", () => {
+    const prior = normalPrior({
+        comparison: "amended_from",
+        statement: "CCC makes final claim decisions independently of insurers.",
+        reason: null,
+        permittedUse: "context_only",
+        objections: [
+            {
+                needIds: ["workflow"],
+                maximumUse: "context_only",
+                diagnostic:
+                    "The reviewed passages cannot establish absence across the filing.",
+            },
+        ],
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const copy = document.body.textContent ?? "";
+    expect(copy).toContain("Why the statement changed");
+    expect(copy).toContain(prior.statement);
+    expect(copy).toContain(
+        "Q1 — Where the platform sits in the claims workflow: The reviewed passages cannot establish absence across the filing.",
+    );
+    expect(copy).toContain(
+        "Revised wording · Management argues the platform coordinates claims.",
+    );
+    expect(copy).not.toMatch(rawValues);
+});
+
+test("a reported earlier use is named as reported rather than an established change", () => {
+    const prior = normalPrior({
+        useBasis: "reported",
+        reportedUse: "context_only",
+        permittedUse: "attributed_argument_only",
+        reason: null,
+        comparison: undefined,
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const copy = document.body.textContent ?? "";
+    expect(copy).toContain("Earlier decision");
+    expect(copy).toContain("Reported earlier use · Context only");
+    expect(copy).not.toContain("changed from");
+    expect(copy).not.toMatch(rawValues);
+});
+
+test("an unavailable earlier effective use says so without inventing a comparison", () => {
+    const prior = normalPrior({
+        useBasis: "unavailable",
+        reason: null,
+        comparison: undefined,
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const copy = document.body.textContent ?? "";
+    expect(copy).toContain("Earlier use unavailable");
+    expect(copy).not.toContain("changed from");
+    expect(copy).not.toContain("amended from");
+});
+
+test("the first qualification has no disclosure and switching source shows that source's own decision", () => {
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    expect(priorDisclosure()).toBeNull();
+    const other: Reading = {
+        ...readingWithPrior(normalPrior()),
+        source: rows[1] as Row,
+    };
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returnsFrom(({ args }) =>
+            args !== "skip" && args.sourceId === otherId ? other : reading,
+        );
+    rerender(
+        <ConnectedSources
+            {...props}
+            search={{ sourcesView: "reader", source: otherId }}
+        />,
+    );
+    openCitationNote();
+    const disclosure = priorDisclosure();
+    assert(disclosure);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(disclosure);
+    expect(document.body.textContent).toContain(
+        "Earlier review reason: The passage records a claim from CCC and gives no independent customer measurements.",
+    );
+});
+
+test("a requalification resets only the disclosure and keeps the note, passage and follow-up", () => {
+    const first = normalPrior();
+    const second = normalPrior({
+        reference: "reference-2" as Id<"agentExecutionEvents">,
+        sequence: 11,
+        reason: "A fresh examination recorded a different explanation.",
+    });
+    const firstReason = first.reason;
+    const secondReason = second.reason;
+    assert(firstReason && secondReason);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(first));
+    const onFollowUp = vi.fn();
+    const props = {
+        ...readerProps,
+        onFollowUp,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(document.body.textContent).toContain(firstReason);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(second));
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).not.toContain(secondReason);
+    expect(document.body.textContent).toContain(
+        "The platform connects insurers.",
+    );
+    expect(
+        screen.queryByRole("button", { name: /^Show note for citation 1/ }),
+    ).toBeNull();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(document.body.textContent).toContain(secondReason);
+    fireEvent.click(
+        screen.getAllByRole("button", { name: "Follow up" })[0] as HTMLElement,
+    );
+    fireEvent.click(
+        screen.getByRole("menuitem", { name: "Request a targeted check" }),
+    );
+    expect(onFollowUp).toHaveBeenCalled();
+});
+
+test("a restriction-only update resets the disclosure and keeps the current check reason", () => {
+    const prior = normalPrior();
+    const onFollowUp = vi.fn();
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(
+            readingWithPrior(prior, "The first targeted check narrowed use."),
+        );
+    const props = {
+        ...readerProps,
+        onFollowUp,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(document.body.textContent).toContain(
+        "Check reason: The first targeted check narrowed use.",
+    );
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(
+            readingWithPrior(prior, "The second targeted check narrowed use."),
+        );
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).not.toContain(
+        "Check reason: The first targeted check narrowed use.",
+    );
+    expect(document.body.textContent).toContain(
+        "Check reason: The second targeted check narrowed use.",
+    );
+    expect(document.body.textContent).toContain(
+        "The platform connects insurers.",
+    );
+    expect(
+        screen.queryByRole("button", { name: /^Show note for citation 1/ }),
+    ).toBeNull();
+    fireEvent.click(
+        screen.getAllByRole("button", { name: "Follow up" })[0] as HTMLElement,
+    );
+    fireEvent.click(
+        screen.getByRole("menuitem", { name: "Request a targeted check" }),
+    );
+    expect(onFollowUp).toHaveBeenCalled();
+});
+
+test("the disclosure withholds raw identifiers and placeholder explanations", () => {
+    const prior = normalPrior({
+        comparison: "amended_from",
+        statement: "target-42",
+        reason: "source_qualification: ECONNRESET",
+        objections: [
+            {
+                needIds: ["workflow"],
+                maximumUse: "context_only",
+                diagnostic: "request id: 550e8400-e29b-41d4-a716-446655440000",
+            },
+        ],
+        checkReasons: [
+            { reason: "SOURCES_QUALIFICATION_ENABLED", needId: "workflow" },
+        ],
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const copy = document.body.textContent ?? "";
+    for (const raw of [
+        "target-42",
+        "source_qualification",
+        "ECONNRESET",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "SOURCES_QUALIFICATION_ENABLED",
+    ])
+        expect(copy).not.toContain(raw);
+    expect(copy).toContain("Earlier wording unavailable.");
+    expect(copy).toContain(
+        "No readable explanation was recorded for this earlier decision.",
+    );
+    expect(copy).toContain("Objection details unavailable.");
+});
+
+const twoPassageReading = (prior: Earlier): Reading => {
+    const [first] = reading.contributions;
+    assert(first);
+    return {
+        ...readingWithPrior(prior),
+        sections: [
+            {
+                id: "excerpt-3",
+                heading: "Business",
+                passages: [
+                    { order: 3, quotation: "The platform connects insurers." },
+                ],
+            },
+            {
+                id: "excerpt-4",
+                heading: "Operations",
+                passages: [
+                    {
+                        order: 5,
+                        quotation: "The platform lists insurer requirements.",
+                    },
+                    {
+                        order: 7,
+                        quotation: "The platform records claim notes.",
+                    },
+                ],
+            },
+        ],
+        contributions: [
+            { ...first, earlierDecision: prior },
+            {
+                ...first,
+                id: "c2",
+                statement: "The platform lists insurer requirements.",
+                passageOrders: [5],
+            },
+        ],
+    };
+};
+
+test("an earlier citation opens its visible passage only from the same capture", () => {
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 5,
+                    },
+                ],
+            }),
+        ),
+    );
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const lines = document.querySelectorAll("[data-citation]");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]?.hasAttribute("data-active")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "View cited passage" }));
+    const after = document.querySelectorAll("[data-citation]");
+    expect(after[1]?.hasAttribute("data-active")).toBe(true);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "other-capture" as Id<"sourceCaptures">,
+                        passageOrder: 5,
+                    },
+                ],
+            }),
+        ),
+    );
+    rerender(<ConnectedSources {...props} />);
+    // Following the link moves to the second citation, so reopen the first note to inspect its disclosure.
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(
+        screen.queryByRole("button", { name: "View cited passage" }),
+    ).toBeNull();
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 7,
+                    },
+                ],
+            }),
+        ),
+    );
+    rerender(<ConnectedSources {...props} />);
+    // A visible but uncited passage cannot be opened from the disclosure.
+    expect(
+        screen.queryByRole("button", { name: "View cited passage" }),
+    ).toBeNull();
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 99,
+                    },
+                ],
+            }),
+        ),
+    );
+    rerender(<ConnectedSources {...props} />);
+    expect(
+        screen.queryByRole("button", { name: "View cited passage" }),
+    ).toBeNull();
+});
+
+test("an unavailable history says so instead of looking like no change", () => {
+    const [base] = reading.contributions;
+    assert(base);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        historyStatus: "unavailable",
+        contributions: [{ ...base }],
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    expect(document.body.textContent).toContain(
+        "Earlier decisions unavailable.",
+    );
+    expect(priorDisclosure()).toBeNull();
+});
+
+test("a note distinguishes no targeted check from a check with no readable reason", () => {
+    const [base] = reading.contributions;
+    assert(base);
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: [{ ...base }],
+    });
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    expect(document.body.textContent).not.toContain("Check reason:");
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: [
+            { ...base, checkReasons: [{ reason: null, needId: "workflow" }] },
+        ],
+    });
+    rerender(<ConnectedSources {...props} />);
+    expect(document.body.textContent).toMatch(
+        /Check reason \(.+\): No readable explanation was recorded for this check\./,
+    );
+});
+
+test("a same-numbered passage from another capture cannot be opened from the disclosure", () => {
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "other-capture" as Id<"sourceCaptures">,
+                        passageOrder: 3,
+                    },
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 5,
+                    },
+                ],
+            }),
+        ),
+    );
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "View cited passage" }));
+    const after = document.querySelectorAll("[data-citation]");
+    expect(after[0]?.hasAttribute("data-active")).toBe(false);
+    expect(after[1]?.hasAttribute("data-active")).toBe(true);
+});
+
+test("the disclosure shows the before and after uses when only a research need changes", () => {
+    const prior = normalPrior({
+        needIds: ["workflow", "context"],
+        needs: { workflow: "blocked", context: "blocked" },
+    });
+    const result = readingWithPrior(prior, undefined, "context_only");
+    const [current] = result.contributions;
+    assert(current);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...result,
+        contributions: [
+            {
+                ...current,
+                needIds: ["workflow", "context"],
+                needs: { workflow: "context_only", context: "blocked" },
+                checkReasons: [
+                    {
+                        needId: "workflow",
+                        reason: "The change is limited to the claims process.",
+                    },
+                    {
+                        needId: "context",
+                        reason: "The source does not establish company-wide results.",
+                    },
+                ],
+            },
+        ],
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    const disclosure = priorDisclosure();
+    assert(disclosure);
+    fireEvent.click(disclosure);
+    expect(
+        screen.getByText(
+            /Where the platform sits in the claims workflow.*Earlier use.*Inspection only.*Current use.*Context only/,
+        ),
+    ).toBeDefined();
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.textContent).toMatch(
+        /Check reason \([^)]*claims workflow[^)]*\): The change is limited to the claims process/,
+    );
+    expect(document.body.textContent).toMatch(
+        /Check reason \(Company context: segments and periods\): The source does not establish company-wide results/,
+    );
+});
+
+test("a new decision with unchanged copy still resets the disclosure", () => {
+    const prior = normalPrior();
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        readingWithPrior(prior, undefined, undefined, {
+            currentDecisionId: "decision-1",
+        }),
+    );
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("true");
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        readingWithPrior(prior, undefined, undefined, {
+            currentDecisionId: "decision-2",
+        }),
+    );
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("an unchecked contribution does not print an undefined qualification reason", () => {
+    const [base] = reading.contributions;
+    assert(base);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: [
+            { ...base, conclusion: undefined, diagnostic: undefined },
+        ],
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    const copy = document.body.textContent ?? "";
+    expect(copy).not.toContain("undefined");
+    expect(document.body.textContent).toContain("Unchecked");
+});
+
+test("a reported earlier use without a recorded use says it is unavailable", () => {
+    const prior = normalPrior({
+        useBasis: "reported",
+        reportedUse: undefined,
+        permittedUse: "attributed_argument_only",
+        reason: null,
+        comparison: undefined,
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(document.body.textContent).toContain(
+        "Reported earlier use unavailable",
+    );
+    expect(document.body.textContent).not.toContain("changed from");
+});
+
+test("a current use change resets the disclosure without moving the reader", () => {
+    const prior = normalPrior();
+    const onFollowUp = vi.fn();
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(
+            readingWithPrior(prior, undefined, "attributed_argument_only"),
+        );
+    const props = {
+        ...readerProps,
+        onFollowUp,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior, undefined, "blocked"));
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).toContain(
+        "The platform connects insurers.",
+    );
+    expect(
+        screen.queryByRole("button", { name: /^Show note for citation 1/ }),
+    ).toBeNull();
+    expect(screen.getAllByText("Attributed argument").length).toBeGreaterThan(
+        0,
+    );
+    fireEvent.click(
+        screen.getAllByRole("button", { name: "Follow up" })[0] as HTMLElement,
+    );
+    fireEvent.click(
+        screen.getByRole("menuitem", { name: "Request a targeted check" }),
+    );
+    expect(onFollowUp).toHaveBeenCalled();
+});
+
+test("an adopted check with no readable reason still resets the disclosure", () => {
+    const prior = normalPrior();
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior, null));
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).toContain(
+        "Check reason: No readable explanation was recorded for this check.",
+    );
 });

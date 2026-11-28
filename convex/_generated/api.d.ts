@@ -85,6 +85,7 @@ import type * as domain_sourceRetrievalPolicy from "../domain/sourceRetrievalPol
 import type * as domain_sourceRetrievalResult from "../domain/sourceRetrievalResult.js";
 import type * as domain_sourceReviewProjection from "../domain/sourceReviewProjection.js";
 import type * as domain_sourceReviewReads from "../domain/sourceReviewReads.js";
+import type * as domain_sourceRevisionHistory from "../domain/sourceRevisionHistory.js";
 import type * as domain_sourceSelectionPolicy from "../domain/sourceSelectionPolicy.js";
 import type * as domain_sourceUsage from "../domain/sourceUsage.js";
 import type * as domain_sources from "../domain/sources.js";
@@ -107,7 +108,12 @@ import type * as domain_workbenchOperationResults from "../domain/workbenchOpera
 import type * as domain_workbenchResponseControlContracts from "../domain/workbenchResponseControlContracts.js";
 import type * as domain_workbenchScope from "../domain/workbenchScope.js";
 import type * as dossierPurge from "../dossierPurge.js";
+import type * as e2eFixtureSeeding from "../e2eFixtureSeeding.js";
 import type * as e2eFixtures from "../e2eFixtures.js";
+import type * as e2eFixturesDocumentary from "../e2eFixturesDocumentary.js";
+import type * as e2eFixturesEvidenceMatrix from "../e2eFixturesEvidenceMatrix.js";
+import type * as e2eFixturesPreparation from "../e2eFixturesPreparation.js";
+import type * as e2eFixturesSourceReview from "../e2eFixturesSourceReview.js";
 import type * as evidenceActions from "../evidenceActions.js";
 import type * as evidenceArtifacts from "../evidenceArtifacts.js";
 import type * as evidenceExecution from "../evidenceExecution.js";
@@ -353,6 +359,7 @@ declare const fullApi: ApiFromModules<{
   "domain/sourceRetrievalResult": typeof domain_sourceRetrievalResult;
   "domain/sourceReviewProjection": typeof domain_sourceReviewProjection;
   "domain/sourceReviewReads": typeof domain_sourceReviewReads;
+  "domain/sourceRevisionHistory": typeof domain_sourceRevisionHistory;
   "domain/sourceSelectionPolicy": typeof domain_sourceSelectionPolicy;
   "domain/sourceUsage": typeof domain_sourceUsage;
   "domain/sources": typeof domain_sources;
@@ -375,7 +382,12 @@ declare const fullApi: ApiFromModules<{
   "domain/workbenchResponseControlContracts": typeof domain_workbenchResponseControlContracts;
   "domain/workbenchScope": typeof domain_workbenchScope;
   dossierPurge: typeof dossierPurge;
+  e2eFixtureSeeding: typeof e2eFixtureSeeding;
   e2eFixtures: typeof e2eFixtures;
+  e2eFixturesDocumentary: typeof e2eFixturesDocumentary;
+  e2eFixturesEvidenceMatrix: typeof e2eFixturesEvidenceMatrix;
+  e2eFixturesPreparation: typeof e2eFixturesPreparation;
+  e2eFixturesSourceReview: typeof e2eFixturesSourceReview;
   evidenceActions: typeof evidenceActions;
   evidenceArtifacts: typeof evidenceArtifacts;
   evidenceExecution: typeof evidenceExecution;

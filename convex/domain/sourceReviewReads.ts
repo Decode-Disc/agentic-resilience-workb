@@ -90,12 +90,16 @@ export class SourceReviewReads {
 
     /** Leaves capacity for not-yet-written dependencies before authorizing more work. */
     requireCapacity(bytes = 0, ranges = 0) {
-        if (
-            this.capacity &&
-            (this.bytes + bytes > this.capacity.bytes ||
-                this.ranges + ranges > this.capacity.ranges)
-        )
+        if (!this.hasCapacity(bytes, ranges))
             throw sourcePreparationError("source_review_capacity");
+    }
+    /** Preflight for optional work that must degrade rather than fail the current reader. */
+    hasCapacity(bytes = 0, ranges = 0) {
+        return (
+            !this.capacity ||
+            (this.bytes + bytes <= this.capacity.bytes &&
+                this.ranges + ranges <= this.capacity.ranges)
+        );
     }
     private range() {
         this.ranges++;

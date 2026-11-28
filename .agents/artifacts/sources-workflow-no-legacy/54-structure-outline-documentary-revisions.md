@@ -25,10 +25,10 @@ A missing explanation leaves the current effective permission in force for consu
 
 ## Implementation Overview
 
-- [ ] Phase 1 — Return the applicable earlier decision from the protected reader query
-- [ ] Phase 2 — Show the change inside the existing citation note
+- [x] Phase 1 — Return the applicable earlier decision from the protected reader query ✅
+- [x] Phase 2 — Show the change inside the existing citation note ✅
 
-## Phase 1 — Return the applicable earlier decision from the protected reader query
+## Phase 1 — Return the applicable earlier decision from the protected reader query ✅
 
 The reader needs historical provenance before it can say which use changed or explain what prompted a wording correction.
 
@@ -64,8 +64,8 @@ Start with failing cases at the existing Convex reader and operation boundaries.
 | No material change, mismatched lineage or unauthorized access | Equivalent decisions alone produce no disclosure. A predecessor from another scope or an attempt receipt without adoption contributes no decision. An unauthorized caller receives neither current nor historical data. |
 | Substantial current reader with a long retained lineage | The history stops before the next read would exceed the remaining total budget. The response still includes the current excerpts, links and uses, and labels the comparison unavailable. |
 
-- [ ] Run `pnpm exec vitest run src/__tests__/convex/sources/documentary-control-integration.test.ts src/__tests__/convex/sources/sources-workspace.test.ts`. Use the existing provider-wire and captured-source fixtures. Use `dispatchSourcesOperation` and `beginFixtureInvocation` where the fixture drives a Pi-backed operation or invocation so the real writer-lease checks apply. Keep submission, retention, reader, consultation and handoff real. Check adjacent completion and version-binding suites individually when touching their owners. [Sources fixtures](../../../src/__tests__/setup/sources-mission.ts) · [Pi fixtures](https://github.com/Decode-Disc/agentic-resilience-workb/blob/9e99ea06ac7059f6559921d71779c0e516fd2453/src/__tests__/setup/pi-mission.ts#L205)
-- [ ] Run `pnpm convex:check`, scoped Biome checks on the changed files, and `node --experimental-strip-types scripts/check-execution-boundaries.ts` to check imports against the current execution module boundaries.
+- [x] Run `pnpm exec vitest run src/__tests__/convex/sources/documentary-control-integration.test.ts src/__tests__/convex/sources/sources-workspace.test.ts`. Use the existing provider-wire and captured-source fixtures. Use `dispatchSourcesOperation` and `beginFixtureInvocation` where the fixture drives a Pi-backed operation or invocation so the real writer-lease checks apply. Keep submission, retention, reader, consultation and handoff real. Check adjacent completion and version-binding suites individually when touching their owners. [Sources fixtures](../../../src/__tests__/setup/sources-mission.ts) · [Pi fixtures](https://github.com/Decode-Disc/agentic-resilience-workb/blob/9e99ea06ac7059f6559921d71779c0e516fd2453/src/__tests__/setup/pi-mission.ts#L205)
+- [x] Run `pnpm convex:check`, scoped Biome checks on the changed files, and `node --experimental-strip-types scripts/check-execution-boundaries.ts` to check imports against the current execution module boundaries.
 
 #### Manual Verification
 
@@ -85,8 +85,8 @@ The analyst can read the current use at a glance and inspect the earlier decisio
 
 #### Automated Verification
 
-- [ ] Run `pnpm exec vitest run src/__tests__/components/workspace/connected-sources.test.tsx`. Start with failing connected-reader assertions for current use and reason attribution, collapsed prior reason, expanded earlier wording and objection, and reported-use fallback. Check first qualification and source switching. Open the disclosure and update the same source's query result for a requalification with unchanged contribution ID, version and passage, then test a restriction-only update with unchanged qualification. In each case assert the new decision and history, reset disclosure, and preserved passage, note toggle and follow-up behavior. Check that raw identifiers and placeholder explanations stay out of analyst copy.
-- [ ] Run `pnpm typecheck`, scoped Biome checks and `pnpm docs:check`. Run `pnpm design:check` if the visual guidance changes.
+- [x] Run `pnpm exec vitest run src/__tests__/components/workspace/connected-sources.test.tsx`. Start with failing connected-reader assertions for current use and reason attribution, collapsed prior reason, expanded earlier wording and objection, and reported-use fallback. Check first qualification and source switching. Open the disclosure and update the same source's query result for a requalification with unchanged contribution ID, version and passage, then test a restriction-only update with unchanged qualification. In each case assert the new decision and history, reset disclosure, and preserved passage, note toggle and follow-up behavior. Check that raw identifiers and placeholder explanations stay out of analyst copy.
+- [x] Run `pnpm typecheck`, scoped Biome checks and `pnpm docs:check`. Run `pnpm design:check` if the visual guidance changes.
 
 #### Manual Verification
 
