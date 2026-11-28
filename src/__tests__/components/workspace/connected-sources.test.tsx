@@ -223,6 +223,7 @@ const reading: Reading = {
             captured: false,
         },
     ],
+    historyStatus: "available",
 };
 
 const run: ComponentProps<typeof ConnectedSources>["run"] = {

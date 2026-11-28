@@ -1,5 +1,6 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
+import { executionFailureCode } from "@convex/execution/errors";
 import { isContextObservation } from "@convex/execution/journalReads";
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
@@ -149,6 +150,10 @@ async function adoptedReceipt(
     sourceId: Id<"sources">,
     snapshot: Snapshot,
     candidates: readonly Id<"agentOperationRequests">[],
+    restrictionEvents: readonly {
+        restriction: Restriction;
+        sequence: number;
+    }[],
 ) {
     for (const requestId of candidates) {
         const request = await reads.request(requestId);
@@ -181,6 +186,51 @@ async function adoptedReceipt(
             value.reference !== snapshot.observation._id
         )
             continue;
+        let provenanceEstablished = true;
+        for (const contribution of snapshot.output.contributions) {
+            const entry = value.effectiveContributions.find(
+                (item) =>
+                    item.id === contribution.id &&
+                    item.version === contribution.version,
+            );
+            if (!entry) {
+                provenanceEstablished = false;
+                break;
+            }
+            if (
+                contribution.needIds.some(
+                    (need) => !value.needOrder.includes(need),
+                )
+            ) {
+                provenanceEstablished = false;
+                break;
+            }
+            const expected = controlledDocumentaryUses(
+                contribution,
+                snapshot.control,
+                restrictionEvents
+                    .filter(
+                        (event) =>
+                            event.sequence <= snapshot.sequence &&
+                            event.restriction.contributionId ===
+                                contribution.id &&
+                            event.restriction.version === contribution.version,
+                    )
+                    .map((event) => event.restriction),
+            );
+            if (
+                entry.permittedUse !== expected.permittedUse ||
+                contribution.needIds.some(
+                    (need) =>
+                        entry.usesByNeed[value.needOrder.indexOf(need)] !==
+                        expected.needs[need],
+                )
+            ) {
+                provenanceEstablished = false;
+                break;
+            }
+        }
+        if (!provenanceEstablished) continue;
         return value;
     }
     return null;
@@ -226,7 +276,7 @@ async function checkReasonFor(
  * qualifications, restrictions and receipts. Optional: callers degrade to the
  * current reader when the returned status is unavailable.
  */
-export async function resolveSourceRevisionHistory(
+async function resolveRevisionHistoryInner(
     ctx: QueryCtx,
     args: {
         run: Doc<"researchRuns">;
@@ -239,12 +289,29 @@ export async function resolveSourceRevisionHistory(
     decisions: Map<string, EarlierDecision>;
     currentCheckReasons: Map<string, string | null>;
 }> {
+    const { run, preparation, current, reads } = args;
+    const currentCheckReasons = new Map<string, string | null>();
+    // The current restriction reason belongs to the current reader even when the
+    // optional history has to be dropped, so resolve it before any history gate.
+    for (const contribution of current?.contributions ?? []) {
+        try {
+            const check = await checkReasonFor(
+                reads,
+                run._id,
+                contribution.restrictions,
+                contribution,
+            );
+            currentCheckReasons.set(contribution.id, check.reason);
+        } catch (error) {
+            if (executionFailureCode(error) !== "source_review_capacity")
+                throw error;
+        }
+    }
     const unavailable = {
         status: "unavailable" as const,
         decisions: new Map<string, EarlierDecision>(),
-        currentCheckReasons: new Map<string, string | null>(),
+        currentCheckReasons,
     };
-    const { run, preparation, current, reads } = args;
     const data = preparation.sourcesMission;
     if (!current || !data?.qualifications.length) {
         return {
@@ -254,9 +321,39 @@ export async function resolveSourceRevisionHistory(
         };
     }
 
-    const beforeStep = async () =>
-        reads.hasCapacity(STEP_BYTES, STEP_RANGES) &&
+    const beforeStep = async (bytes = STEP_BYTES, ranges = STEP_RANGES) =>
+        reads.hasCapacity(bytes, ranges) &&
         hasTransactionRoom(await ctx.meta.getTransactionMetrics());
+
+    // The current source decision is not the decision that applied to an older
+    // snapshot: resolve it from the journal at the transition boundary.
+    const decisionAt = async (sequence: number) => {
+        const rows = await ctx.db
+            .query("sourceDecisions")
+            .withIndex("by_revision_source_and_occurred_at", (q) =>
+                q
+                    .eq("corpusRevisionId", preparation.corpusRevisionId)
+                    .eq("sourceId", current.sourceId),
+            )
+            .order("desc")
+            .take(8);
+        for (const row of rows) {
+            if (!(await beforeStep())) return null;
+            const observation = await observationFor(
+                ctx,
+                run._id,
+                `source-decision:${row._id}`,
+            );
+            if (!observation || observation.nativeInputSequence === undefined)
+                return { rejected: false, established: false };
+            if (observation.nativeInputSequence < sequence)
+                return {
+                    rejected: row.decision === "rejected",
+                    established: true,
+                };
+        }
+        return { rejected: false, established: true };
+    };
 
     // Qualification lineage, newest first, bounded to one run, preparation, source, corpus and capture.
     const snapshots: Snapshot[] = [];
@@ -321,16 +418,6 @@ export async function resolveSourceRevisionHistory(
         });
         taskId = output.previousTaskId;
     }
-    const currentCheckReasons = new Map<string, string | null>();
-    for (const contribution of current.contributions) {
-        const check = await checkReasonFor(
-            reads,
-            run._id,
-            contribution.restrictions,
-            contribution,
-        );
-        currentCheckReasons.set(contribution.id, check.reason);
-    }
     if (snapshots.length < 2)
         return {
             status: "available",
@@ -361,12 +448,6 @@ export async function resolveSourceRevisionHistory(
             sequence: observation.nativeInputSequence,
         });
     }
-    const decision = await reads.decision(
-        preparation.corpusRevisionId,
-        current.sourceId,
-        true,
-    );
-
     const candidates = new Set<Id<"agentOperationRequests">>();
     for (const work of data.work)
         if (work.sourceId === current.sourceId) candidates.add(work.requestId);
@@ -375,6 +456,7 @@ export async function resolveSourceRevisionHistory(
             ? snapshot.task.providerCallId
             : undefined;
         if (providerCallId) {
+            if (!(await beforeStep())) return unavailable;
             const call = await ctx.db.get(providerCallId);
             if (call?.operationRequestId)
                 candidates.add(call.operationRequestId);
@@ -386,13 +468,16 @@ export async function resolveSourceRevisionHistory(
         Infer<typeof documentarySubmissionValue>
     >();
     for (const snapshot of snapshots.slice(1)) {
-        if (!(await beforeStep())) return unavailable;
+        // Reserve the whole receipt-candidate batch, not just one range.
+        if (!(await beforeStep(candidates.size * STEP_BYTES, candidates.size)))
+            return unavailable;
         const receipt = await adoptedReceipt(
             ctx,
             reads,
             current.sourceId,
             snapshot,
             [...candidates],
+            restrictionEvents,
         );
         if (receipt) receipts.set(snapshot.task._id, receipt);
     }
@@ -417,6 +502,10 @@ export async function resolveSourceRevisionHistory(
         for (let index = 1; index < chain.length; index++) {
             const candidate = chain[index];
             if (!candidate) continue;
+            const candidateDecision = await decisionAt(
+                candidate.snapshot.sequence,
+            );
+            if (!candidateDecision) return unavailable;
             const { permittedUse: use, needs } = controlledDocumentaryUses(
                 candidate.entry,
                 candidate.snapshot.control,
@@ -431,18 +520,17 @@ export async function resolveSourceRevisionHistory(
                     )
                     .map((event) => event.restriction),
             );
-            const effective =
-                decision === "rejected"
-                    ? {
-                          permittedUse: "blocked" as const,
-                          needs: Object.fromEntries(
-                              candidate.entry.needIds.map((need) => [
-                                  need,
-                                  "blocked" as const,
-                              ]),
-                          ),
-                      }
-                    : { permittedUse: use, needs };
+            const effective = candidateDecision.rejected
+                ? {
+                      permittedUse: "blocked" as const,
+                      needs: Object.fromEntries(
+                          candidate.entry.needIds.map((need) => [
+                              need,
+                              "blocked" as const,
+                          ]),
+                      ),
+                  }
+                : { permittedUse: use, needs };
             if (
                 candidate.entry.version === contribution.version &&
                 usesMatch(effective, currentState)
@@ -458,6 +546,8 @@ export async function resolveSourceRevisionHistory(
         // including restrictions adopted between the two qualifications.
         const transitionSequence =
             chain[earlierIndex - 1]?.snapshot.sequence ?? snapshot.sequence;
+        const historical = await decisionAt(transitionSequence);
+        if (!historical) return unavailable;
         const receipt = receipts.get(snapshot.task._id);
         const receiptEntry = receipt?.effectiveContributions.find(
             (item) => item.id === entry.id && item.version === entry.version,
@@ -471,38 +561,38 @@ export async function resolveSourceRevisionHistory(
         const computed = controlledDocumentaryUses(
             entry,
             snapshot.control,
-            decision === "rejected"
+            historical.rejected
                 ? []
                 : earlierRestrictions.map((event) => event.restriction),
         );
         const finding = snapshot.control?.findings[entry.id];
         const reportedUse = finding?.permittedUse;
-        const useBasis: Infer<typeof earlierUseBasisValidator> = receiptEntry
-            ? "effective"
-            : reportedUse
-              ? "reported"
-              : "unavailable";
+        const recordedUse = snapshot.recordedUses.get(entry.id);
+        const reported = reportedUse ?? recordedUse;
+        const useBasis: Infer<typeof earlierUseBasisValidator> =
+            !historical.established
+                ? "unavailable"
+                : receiptEntry
+                  ? "effective"
+                  : reported
+                    ? "reported"
+                    : "unavailable";
         // The receipt establishes provenance; intervening restrictions decide what
         // actually applied just before the transition, which can differ from submission.
-        const permittedUse =
-            decision === "rejected"
-                ? "blocked"
-                : useBasis === "reported" && reportedUse
-                  ? reportedUse
-                  : computed.permittedUse;
-        const needs: Record<string, DocumentaryUse> =
-            decision === "rejected"
-                ? Object.fromEntries(
-                      entry.needIds.map((need) => [need, "blocked" as const]),
-                  )
-                : useBasis === "reported"
-                  ? Object.fromEntries(
-                        entry.needIds.map((need) => [
-                            need,
-                            reportedUse ?? "blocked",
-                        ]),
-                    )
-                  : computed.needs;
+        const permittedUse = historical.rejected
+            ? "blocked"
+            : useBasis === "reported" && reported
+              ? reported
+              : computed.permittedUse;
+        const needs: Record<string, DocumentaryUse> = historical.rejected
+            ? Object.fromEntries(
+                  entry.needIds.map((need) => [need, "blocked" as const]),
+              )
+            : useBasis === "reported"
+              ? Object.fromEntries(
+                    entry.needIds.map((need) => [need, reported ?? "blocked"]),
+                )
+              : computed.needs;
         const check = await checkReasonFor(
             reads,
             run._id,
@@ -539,7 +629,9 @@ export async function resolveSourceRevisionHistory(
             permittedUse,
             needs,
             useBasis,
-            ...(useBasis === "reported" && reportedUse ? { reportedUse } : {}),
+            ...(useBasis === "reported" && reported
+                ? { reportedUse: reported }
+                : {}),
             reason: documentaryExplanation(finding?.diagnostic) ?? null,
             objections,
             checkReason: check.reason,
@@ -554,4 +646,26 @@ export async function resolveSourceRevisionHistory(
         });
     }
     return { status: "available", decisions, currentCheckReasons };
+}
+
+/** Optional history must never fail the current reader; capacity exhaustion degrades to unavailable. */
+export async function resolveSourceRevisionHistory(
+    ctx: QueryCtx,
+    args: Parameters<typeof resolveRevisionHistoryInner>[1],
+): Promise<Awaited<ReturnType<typeof resolveRevisionHistoryInner>>> {
+    try {
+        return await resolveRevisionHistoryInner(ctx, args);
+    } catch (error) {
+        if (executionFailureCode(error) === "source_review_capacity") {
+            const reasons = new Map<string, string | null>();
+            for (const contribution of args.current?.contributions ?? [])
+                reasons.set(contribution.id, null);
+            return {
+                status: "unavailable",
+                decisions: new Map(),
+                currentCheckReasons: reasons,
+            };
+        }
+        throw error;
+    }
 }

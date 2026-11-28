@@ -169,7 +169,7 @@ const sourceRowValidator = v.object({
     ...sourceDocumentStateValidator.fields,
 });
 
-const readerValidator = v.object({
+export const readerValidator = v.object({
     source: sourceRowValidator,
     capture: v.union(
         v.null(),
@@ -220,7 +220,7 @@ const readerValidator = v.object({
         }),
     ),
     /** Optional history degrades to unavailable; the current reader never depends on it. */
-    historyStatus: v.optional(revisionHistoryStatusValidator),
+    historyStatus: revisionHistoryStatusValidator,
     historicalExamination: v.optional(
         documentaryExaminationValidator.members[1],
     ),
@@ -578,7 +578,7 @@ export const getSource = query({
 });
 
 /** Shared reader projection; E2E inspection calls it only after slot-derived ownership is proven. */
-export async function sourceReader(
+async function sourceReader(
     ctx: QueryCtx,
     args: { runId: Id<"researchRuns">; sourceId: Id<"sources"> },
     context: NonNullable<Awaited<ReturnType<typeof buildMissionContext>>>,

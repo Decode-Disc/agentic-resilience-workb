@@ -53,7 +53,7 @@ import {
 } from "./runWorkspace";
 import schema from "./schema";
 import { createSourceSelectionProposal } from "./sourceSelectionProposals";
-import { fixtureSourceReader } from "./sourcesWorkspace";
+import { fixtureSourceReader, readerValidator } from "./sourcesWorkspace";
 import { corpusRevisionApproved, workflow } from "./workflow";
 
 /** Context-scoped identity prevents another browser session from adopting a prior fixture. */
@@ -3364,6 +3364,7 @@ export const seedDocumentaryRevisionScenario = internalMutation({
                     runId,
                     sourceId,
                     captureId,
+                    slotKey,
                     expectedTaskId:
                         index > 0 ? qualificationIds[index - 1]! : null,
                     logicalKey: `documentary-fixture:${fixtureKey}:${index}`,
@@ -3408,6 +3409,7 @@ export const inspectDocumentaryRevisionScenario = internalQuery({
         sourceId: v.id("sources"),
         budgetLimited: v.optional(v.boolean()),
     },
+    returns: v.union(v.null(), readerValidator),
     handler: async (ctx, args) => {
         if (
             env.E2E_FIXTURES_ENABLED !== "true" ||
