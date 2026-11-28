@@ -18,6 +18,7 @@ Read `PRODUCT.md` before product planning or implementation, relevant sections o
 | Path | Role | Word warning | Responsibility |
 | --- | --- | --- | --- |
 | `AGENTS.md` | reference | - | Agent conduct, authorization, development and verification rules. |
+| `convex/execution/AGENTS.md` | reference | - | Scoped execution hot-path and lease-fencing invariants for `convex/execution/**`. |
 | `PRODUCT.md` | reference | - | Stable product requirements, analyst workflow, invariants and acceptance; not edited for routine changes. |
 | `agent-skills/workbench-framing/SKILL.md` | reference | - | Runtime Workbench framing method. |
 | `agent-skills/source-preparation/SKILL.md` | reference | - | Runtime Sources preparation method. |

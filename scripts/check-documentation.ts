@@ -365,6 +365,7 @@ try {
     collect("", rules, true);
     for (const directory of [
         "context",
+        "convex/execution",
         "docs",
         "scripts/evaluations",
         "agent-skills",
