@@ -49,6 +49,28 @@ export interface ReaderPage {
     heading?: ReactNode;
     passages: readonly ReaderPassage[];
 }
+/** Earlier decision shown one disclosure below the current note; copy is prepared at the presentation boundary. */
+export interface ReaderPriorDecision {
+    /** Identity of the displayed decision; a change resets only this disclosure. */
+    key: string;
+    /** Label on the collapsed disclosure. */
+    summary: string;
+    /** Earlier permitted use with how it was established. */
+    use: string;
+    /** Reasons attributed to the qualification or check that supplied them. */
+    reasons: readonly string[];
+    /** Earlier wording when the statement was amended. */
+    earlierWording?: string;
+    /** Scoped objection raised against that earlier wording. */
+    earlierObjection?: string;
+    /** Current wording shown beside the earlier one after an amendment. */
+    revisedWording?: string;
+    /** A currently cited, visible passage of the matching capture; absent otherwise. */
+    citedPassage?: {
+        label: string;
+        target: { pageId: string; passageId: string };
+    };
+}
 export interface ReaderContribution {
     id: string;
     kind: ClaimTone;
@@ -57,6 +79,8 @@ export interface ReaderContribution {
     status: ReactNode;
     text: ReactNode;
     note?: string;
+    /** The last materially different decision, kept one disclosure away. */
+    priorDecision?: ReaderPriorDecision;
     /** The passage this contribution comes from; without one it is listed as an unplaced note. */
     target?: { pageId: string; passageId: string };
     /** Question labels this contribution serves, such as Q1. */
@@ -376,6 +400,13 @@ function ReaderDocument({
               : questionTexts[question];
     const citationByKey = new Map(citations.map((c) => [c.key, c]));
     const visibleKeys = new Set(visible.map((citation) => citation.key));
+    // An earlier citation opens its passage only when that passage is part of this document.
+    const revealPassage = (target: { pageId: string; passageId: string }) => {
+        const citation = citationByKey.get(
+            passageKey(target.pageId, target.passageId),
+        );
+        if (citation) goTo(citation);
+    };
 
     return (
         <MotionConfig reducedMotion="user">
@@ -584,6 +615,7 @@ function ReaderDocument({
                                     key={contribution.id}
                                     contribution={contribution}
                                     questionTexts={questionTexts}
+                                    onRevealPassage={revealPassage}
                                 />
                             ))}
                         </section>
@@ -701,6 +733,10 @@ function ReaderDocument({
                                                         }
                                                         questionTexts={
                                                             questionTexts
+                                                        }
+                                                        citationKey={key}
+                                                        onRevealPassage={
+                                                            revealPassage
                                                         }
                                                     />
                                                 ),
@@ -910,14 +946,76 @@ function markerSummary(citation: Citation) {
     return first ? (first.label ?? claimLabels[first.kind]) : "";
 }
 
+/** The earlier decision stays folded until the analyst asks for it; remounting resets only this disclosure. */
+function PriorDecisionDisclosure({
+    decision,
+    onRevealPassage,
+}: {
+    decision: ReaderPriorDecision;
+    onRevealPassage?: (target: { pageId: string; passageId: string }) => void;
+}) {
+    const cited = decision.citedPassage;
+    return (
+        <Collapsible className={styles.prior}>
+            <CollapsibleTrigger className={styles.priorToggle}>
+                <WorkbenchIcon name="chevron" size={11} strokeWidth={2} />
+                {decision.summary}
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+                <div className={styles.priorBody}>
+                    <span className={styles.priorUse}>{decision.use}</span>
+                    {decision.reasons.map((reason) => (
+                        <span
+                            key={reason}
+                            className={cn("wb-meta", styles.priorReason)}>
+                            {reason}
+                        </span>
+                    ))}
+                    {decision.earlierWording && (
+                        <span className={styles.priorText}>
+                            <strong>Earlier wording</strong> ·{" "}
+                            {decision.earlierWording}
+                        </span>
+                    )}
+                    {decision.earlierObjection && (
+                        <span className={styles.priorText}>
+                            <strong>Earlier objection</strong> ·{" "}
+                            {decision.earlierObjection}
+                        </span>
+                    )}
+                    {decision.revisedWording && (
+                        <span className={styles.priorText}>
+                            <strong>Revised wording</strong> ·{" "}
+                            {decision.revisedWording}
+                        </span>
+                    )}
+                    {cited && (
+                        <button
+                            type="button"
+                            className={styles.priorLink}
+                            onClick={() => onRevealPassage?.(cited.target)}>
+                            View {cited.label}
+                        </button>
+                    )}
+                </div>
+            </CollapsibleContent>
+        </Collapsible>
+    );
+}
+
 /** One contribution: what the passage establishes first, its control and provenance after. */
 function NoteEntry({
     contribution,
     questionTexts,
+    citationKey = "unplaced",
+    onRevealPassage,
 }: {
     contribution: ReaderContribution;
     questionTexts: Readonly<Record<string, string>>;
+    citationKey?: string;
+    onRevealPassage?: (target: { pageId: string; passageId: string }) => void;
 }) {
+    const prior = contribution.priorDecision;
     return (
         <div className={styles.entry}>
             <span className={styles.entryHead}>
@@ -941,6 +1039,13 @@ function NoteEntry({
             )}
             {contribution.note && (
                 <span className={styles.entryNote}>{contribution.note}</span>
+            )}
+            {prior && (
+                <PriorDecisionDisclosure
+                    key={`${citationKey}:${prior.key}`}
+                    decision={prior}
+                    onRevealPassage={onRevealPassage}
+                />
             )}
         </div>
     );

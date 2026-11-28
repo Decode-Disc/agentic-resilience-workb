@@ -26,7 +26,7 @@ A missing explanation leaves the current effective permission in force for consu
 ## Implementation Overview
 
 - [x] Phase 1 — Return the applicable earlier decision from the protected reader query ✅
-- [ ] Phase 2 — Show the change inside the existing citation note
+- [x] Phase 2 — Show the change inside the existing citation note ✅
 
 ## Phase 1 — Return the applicable earlier decision from the protected reader query ✅
 
@@ -85,8 +85,8 @@ The analyst can read the current use at a glance and inspect the earlier decisio
 
 #### Automated Verification
 
-- [ ] Run `pnpm exec vitest run src/__tests__/components/workspace/connected-sources.test.tsx`. Start with failing connected-reader assertions for current use and reason attribution, collapsed prior reason, expanded earlier wording and objection, and reported-use fallback. Check first qualification and source switching. Open the disclosure and update the same source's query result for a requalification with unchanged contribution ID, version and passage, then test a restriction-only update with unchanged qualification. In each case assert the new decision and history, reset disclosure, and preserved passage, note toggle and follow-up behavior. Check that raw identifiers and placeholder explanations stay out of analyst copy.
-- [ ] Run `pnpm typecheck`, scoped Biome checks and `pnpm docs:check`. Run `pnpm design:check` if the visual guidance changes.
+- [x] Run `pnpm exec vitest run src/__tests__/components/workspace/connected-sources.test.tsx`. Start with failing connected-reader assertions for current use and reason attribution, collapsed prior reason, expanded earlier wording and objection, and reported-use fallback. Check first qualification and source switching. Open the disclosure and update the same source's query result for a requalification with unchanged contribution ID, version and passage, then test a restriction-only update with unchanged qualification. In each case assert the new decision and history, reset disclosure, and preserved passage, note toggle and follow-up behavior. Check that raw identifiers and placeholder explanations stay out of analyst copy.
+- [x] Run `pnpm typecheck`, scoped Biome checks and `pnpm docs:check`. Run `pnpm design:check` if the visual guidance changes.
 
 #### Manual Verification
 

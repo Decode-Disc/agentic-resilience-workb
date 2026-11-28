@@ -16,6 +16,7 @@ import type {
     ReaderContribution,
     ReaderObservedLink,
     ReaderPage,
+    ReaderPriorDecision,
 } from "@/components/workbench-ui/source-reader";
 import type { SourceReaderListItem } from "@/components/workbench-ui/source-reader-list";
 import type {
@@ -986,9 +987,115 @@ export function sourcesReaderDocument(
             page.passages.map((passage) => [passage.id, page.id] as const),
         ),
     );
+    const needScope = (id: string | null) => {
+        if (!id) return "the passage";
+        const need = needs.get(id);
+        const linked =
+            need?.questionIds.flatMap((q) => labels.get(q) ?? []) ?? [];
+        return (
+            [...linked, documentaryCommentary(need?.information)]
+                .filter(Boolean)
+                .join(" — ") || "Linked research need"
+        );
+    };
+    const wording = (text: string | null | undefined) =>
+        documentaryCommentary(documentaryExplanation(text));
+    const priorCopy = (
+        prior: NonNullable<Reading["contributions"][number]["earlierDecision"]>,
+        current: Reading["contributions"][number],
+    ): ReaderPriorDecision => {
+        const reason = documentaryCommentary(
+            documentaryExplanation(prior.reason),
+        );
+        const checkReason = documentaryCommentary(
+            documentaryExplanation(prior.checkReason),
+        );
+        const use =
+            prior.useBasis === "unavailable"
+                ? "Earlier effective use unavailable"
+                : prior.useBasis === "reported"
+                  ? prior.reportedUse
+                      ? `Earlier reported use · ${useLabels[prior.reportedUse]}`
+                      : "Earlier reported use unavailable"
+                  : `Earlier effective use · ${useLabels[prior.permittedUse]}`;
+        const reasons: string[] = [];
+        if (prior.useBasis !== "unavailable") {
+            reasons.push(
+                reason
+                    ? `Earlier qualification: ${reason}`
+                    : "No readable explanation was recorded for this earlier decision.",
+            );
+            if (prior.checkNeedId)
+                reasons.push(
+                    `Earlier check (${needScope(prior.checkNeedId)}): ${checkReason ?? "No readable explanation was recorded for this check."}`,
+                );
+        }
+        const objection = prior.objections.find((item) =>
+            wording(item.diagnostic),
+        );
+        const objectionText = objection
+            ? wording(objection.diagnostic)
+            : undefined;
+        const objectionNeed = objection?.needIds.find((id) => id !== null);
+        const statement = wording(prior.statement);
+        const revised = wording(current.statement);
+        // A citation link needs both the earlier passage's identity and a current, visible citation.
+        const citationOrder = prior.passageOrders.find(
+            (order) => citing.has(order) && pageOf.has(`p${order}`),
+        );
+        const passageId = citationOrder ? `p${citationOrder}` : undefined;
+        const pageId = passageId ? pageOf.get(passageId) : undefined;
+        const cited =
+            prior.captureId === reading.capture?.captureId &&
+            pageId &&
+            passageId
+                ? {
+                      label: "cited passage",
+                      target: { pageId, passageId },
+                  }
+                : undefined;
+        return {
+            key: [
+                prior.reference,
+                prior.sequence,
+                prior.version,
+                prior.comparison ?? "none",
+                prior.useBasis,
+                prior.permittedUse,
+                prior.checkNeedId ?? "none",
+                prior.checkReason ?? "none",
+                prior.statement,
+                current.permittedUse,
+                current.checkReason === undefined
+                    ? "absent"
+                    : current.checkReason === null
+                      ? "unreadable"
+                      : current.checkReason,
+            ].join(":"),
+            summary:
+                prior.comparison === "amended_from"
+                    ? "Why the statement changed"
+                    : prior.comparison === "changed_from"
+                      ? "Previous different use"
+                      : "Earlier decision",
+            use,
+            reasons,
+            ...(prior.comparison === "amended_from"
+                ? {
+                      earlierWording:
+                          statement ?? "Earlier wording unavailable.",
+                      earlierObjection: objectionText
+                          ? `${objectionNeed ? needScope(objectionNeed) : "the passage"}: ${objectionText}`
+                          : "Objection details unavailable.",
+                      revisedWording: revised ?? "Revised wording unavailable.",
+                  }
+                : {}),
+            ...(cited ? { citedPassage: cited } : {}),
+        };
+    };
     const contributions: ReaderContribution[] = reading.contributions.map(
         (contribution) => {
-            const statement = documentaryCommentary(contribution.statement);
+            const statement = wording(contribution.statement);
             const commentary = documentaryCommentary(
                 documentaryExplanation(contribution.diagnostic),
             );
@@ -1035,13 +1142,7 @@ export function sourcesReaderDocument(
                     (use === contribution.permittedUse && !objections.length)
                 )
                     return [];
-                const need = needs.get(id);
-                const linked =
-                    need?.questionIds.flatMap((q) => labels.get(q) ?? []) ?? [];
-                const scope =
-                    [...linked, documentaryCommentary(need?.information)]
-                        .filter(Boolean)
-                        .join(" — ") || "Linked research need";
+                const scope = needScope(id);
                 return [
                     [
                         `${scope}: ${useLabels[use]}`,
@@ -1054,6 +1155,9 @@ export function sourcesReaderDocument(
                 contribution.reportedUse !== contribution.permittedUse
                     ? `Control reported ${useLabels[contribution.reportedUse].toLowerCase()}; effective use is ${useLabels[contribution.permittedUse].toLowerCase()}.`
                     : undefined;
+            const checkReason = documentaryCommentary(
+                documentaryExplanation(contribution.checkReason),
+            );
             return {
                 id: contribution.id,
                 kind:
@@ -1074,7 +1178,10 @@ export function sourcesReaderDocument(
                 text: statement ?? "Contribution wording unavailable.",
                 note: [
                     useLabels[contribution.permittedUse],
-                    diagnostic,
+                    diagnostic ? `Qualification: ${diagnostic}` : undefined,
+                    contribution.checkReason !== undefined
+                        ? `Targeted check: ${checkReason ?? "No readable explanation was recorded for this check."}`
+                        : undefined,
                     unavailableWording
                         ? "Some contribution wording is unavailable. Inspect the cited passage."
                         : undefined,
@@ -1089,6 +1196,14 @@ export function sourcesReaderDocument(
                 ]
                     .filter(Boolean)
                     .join(" · "),
+                ...(contribution.earlierDecision
+                    ? {
+                          priorDecision: priorCopy(
+                              contribution.earlierDecision,
+                              contribution,
+                          ),
+                      }
+                    : {}),
                 ...(pageId ? { target: { pageId, passageId } } : {}),
                 needIds: contribution.needIds,
                 ...(questions.length ? { questions } : {}),
