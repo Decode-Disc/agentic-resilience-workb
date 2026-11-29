@@ -18,10 +18,8 @@ import {
     researchSlotBlock,
 } from "@convex/execution/authority";
 import { ensureDossierConversation } from "@convex/execution/conversations";
-import {
-    initialCampaignWorkbenchModel,
-    requireLocalFixtureRun,
-} from "@convex/execution/fixtures";
+import { initialCampaignWorkbenchModel } from "@convex/execution/fixtures";
+import { requireLocalFixtureRun } from "@convex/execution/fixtureRunScope";
 import { missionObjectiveKey } from "@convex/execution/missionData";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";

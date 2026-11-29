@@ -2,7 +2,7 @@
 import {
     documentaryControlIssue,
     documentaryPermittedUses,
-} from "@convex/domain/sourceSelectionPolicy";
+} from "@convex/domain/documentaryUsePolicy";
 import type {
     DocumentaryContribution,
     DocumentaryControlV2,

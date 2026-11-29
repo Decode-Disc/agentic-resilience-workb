@@ -28,6 +28,10 @@ import { getConvexSize, getDocumentSize, type Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { agentName } from "./agentIdentities";
 import { reusableFramingCaptureIds } from "./documentaryAccess";
+import {
+    controlledDocumentaryUses,
+    documentaryFindingFor,
+} from "./documentaryUsePolicy";
 import { readResearchContext } from "./researchContext";
 import {
     type CoveragePreset,
@@ -43,10 +47,6 @@ import {
     readPreparationLimits,
 } from "./sourcePreparationAuthority";
 import { SourceReviewReads } from "./sourceReviewReads";
-import {
-    controlledDocumentaryUses,
-    documentaryFindingFor,
-} from "./sourceSelectionPolicy";
 import {
     type authorizedDiscovery,
     type DocumentaryContribution,

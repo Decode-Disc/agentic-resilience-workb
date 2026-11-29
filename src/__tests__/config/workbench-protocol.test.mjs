@@ -687,6 +687,47 @@ test("preflight does not trust a shared cache with group access", async () => {
     }
 });
 
+test("preflight runs and lints every split campaign suite and extracted support owner", async () => {
+    const f = fixture();
+    const commands = [];
+    try {
+        await verifyQualificationCandidate(
+            f.root,
+            f.fingerprints,
+            (_binary, args) => {
+                commands.push([...args]);
+                return { status: 0, stdout: "ok" };
+            },
+        );
+        const suites = [
+            "src/__tests__/config/qualification-campaign.test.mjs",
+            "src/__tests__/config/qualification-campaign-evidence.test.mjs",
+            "src/__tests__/config/qualification-campaign-reviewer.test.mjs",
+            "src/__tests__/config/qualification-v2.test.mjs",
+        ];
+        const support = [
+            "scripts/evaluations/workbench-browser/campaign-assessment.ts",
+            "src/__tests__/config/qualification-campaign-setup.mjs",
+            "convex/execution/fixtureQualificationInspection.ts",
+            "convex/execution/fixtureRunScope.ts",
+        ];
+        const nodeTests = commands.find((args) => args.includes("--test"));
+        const lint = commands.find(
+            (args) => args[0] === "exec" && args[1] === "biome",
+        );
+        assert.ok(nodeTests, "protocol-tests command is missing");
+        assert.ok(lint, "lint command is missing");
+        for (const path of suites) {
+            assert.ok(nodeTests.includes(path), `preflight omits ${path}`);
+            assert.ok(lint.includes(path), `preflight lint omits ${path}`);
+        }
+        for (const path of support)
+            assert.ok(lint.includes(path), `preflight lint omits ${path}`);
+    } finally {
+        rmSync(f.root, { recursive: true, force: true });
+    }
+});
+
 test("preflight output inside the checkout does not invalidate its own input fingerprint", async () => {
     const f = fixture();
     const checkout = join(f.root, "checkout");

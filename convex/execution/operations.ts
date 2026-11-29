@@ -96,6 +96,30 @@ import { missionDocument } from "./tableValidators";
 type Outcome = Infer<typeof operationOutcomeValidator>;
 type Input = Infer<typeof requestInputValidator>;
 
+export async function hasOutstandingOperations(
+    ctx: QueryCtx,
+    missionId: Id<"agentMissions">,
+) {
+    for (const status of [
+        "pending",
+        "running",
+        "waiting",
+        "observed",
+        "unknown",
+    ] as const) {
+        if (
+            await ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission_and_status", (q) =>
+                    q.eq("missionId", missionId).eq("status", status),
+                )
+                .first()
+        )
+            return true;
+    }
+    return false;
+}
+
 /** Remove dossier-owned observations before the request that names them. */
 export async function purgeDossierOperationBatch(
     ctx: MutationCtx,

@@ -51,7 +51,7 @@ import {
     retainCampaignReviewReport,
     searchCampaignReviewEvidence,
     validateCampaignReview,
-} from "./campaign.ts";
+} from "./campaign-assessment.ts";
 import {
     type AnalysisCallPurpose,
     analysisCallPurposes,

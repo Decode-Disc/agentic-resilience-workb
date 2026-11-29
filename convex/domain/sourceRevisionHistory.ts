@@ -6,7 +6,7 @@ import { CONVEX_MAX_DOCUMENT_BYTES } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import type { SourceReviewReads } from "./sourceReviewReads";
-import { controlledDocumentaryUses } from "./sourceSelectionPolicy";
+import { controlledDocumentaryUses } from "./documentaryUsePolicy";
 import {
     type DocumentaryControlV2,
     type DocumentaryUse,

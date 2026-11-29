@@ -321,3 +321,12 @@ export async function recordInvocationEvent(
         });
     }
 }
+
+/** Cancellation can retain engaged diagnostics. Withdrawal starts permanent ownership removal. */
+export async function dossierAcceptsDiagnostics(
+    ctx: QueryCtx,
+    runId: Doc<"researchRuns">["_id"],
+) {
+    const run = await ctx.db.get(runId);
+    return !!run && run.withdrawnAt === undefined;
+}

@@ -504,6 +504,8 @@ export const SOURCES_HANDOFF_BASE_READ_RESERVE_BYTES = 64 * 1024;
 
 /** Local process/ownership probes and archive subprocesses; independent from application mission authority. */
 export const GIT_METADATA_TIMEOUT_MS = 5_000;
+/** Bounded capture of git path inventories for repository-wide tooling checks. */
+export const GIT_INVENTORY_MAX_BUFFER_BYTES = 256 * 1024;
 export const LOCAL_RUNTIME_POLICY = {
     maxStartupTimeoutMs: 600_000,
     /** Post-backend web readiness for test:e2e; Convex typechecking belongs to the quality job. */

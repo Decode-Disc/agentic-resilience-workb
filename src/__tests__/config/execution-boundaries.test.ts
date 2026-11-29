@@ -226,3 +226,92 @@ test("a plain Convex module cannot export an internal-derived const", async () =
         rmSync(root, { recursive: true, force: true });
     }
 });
+
+test("the extracted adoption owner keeps exactly its moved execution allowances", async () => {
+    const { checkExecutionBoundaries } = await import(
+        /* @vite-ignore */ pathToFileURL(
+            resolve("scripts/check-execution-boundaries.ts"),
+        ).href
+    );
+    const root = mkdtempSync(join(tmpdir(), "adoption-allowances-"));
+    const body = `import { internal } from "@convex/_generated/api";
+export function adopt(ctx: unknown, id: unknown) {
+    const request = internal.execution.operations.persistOperationRequest;
+    return {
+        request,
+        updated: ctx.db.patch(id, { noProgressTurns: 1, recoveryRead: undefined, lastSettledInvocationId: "id" }),
+    };
+}`;
+    try {
+        mkdirSync(join(root, "convex/execution"), { recursive: true });
+        writeFileSync(join(root, "tsconfig.json"), "{}");
+        writeFileSync(
+            join(root, "convex/execution/invocationResponseAdoption.ts"),
+            body,
+        );
+        writeFileSync(join(root, "convex/execution/unrelatedSibling.ts"), body);
+        writeFileSync(
+            join(root, "convex/execution/invocationLifecycle.ts"),
+            'import { adopt } from "./invocationResponseAdoption"; export const run = adopt;',
+        );
+        const findings = checkExecutionBoundaries(root);
+        const owner = findings.filter(
+            (finding: { file: string }) =>
+                finding.file ===
+                "convex/execution/invocationResponseAdoption.ts",
+        );
+        expect(owner.map(({ rule }: { rule: string }) => rule)).not.toContain(
+            "executor-owner",
+        );
+        expect(owner.map(({ rule }: { rule: string }) => rule)).not.toContain(
+            "field-owner",
+        );
+        const sibling = findings.filter(
+            (finding: { file: string }) =>
+                finding.file === "convex/execution/unrelatedSibling.ts",
+        );
+        expect(
+            new Set(sibling.map(({ rule }: { rule: string }) => rule)),
+        ).toEqual(new Set(["executor-owner", "field-owner"]));
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("Tier 2 traversal reaches a heavy dependency behind the adoption owner", async () => {
+    const { checkExecutionBoundaries } = await import(
+        /* @vite-ignore */ pathToFileURL(
+            resolve("scripts/check-execution-boundaries.ts"),
+        ).href
+    );
+    const root = mkdtempSync(join(tmpdir(), "adoption-tier2-"));
+    try {
+        mkdirSync(join(root, "convex/execution"), { recursive: true });
+        writeFileSync(join(root, "tsconfig.json"), "{}");
+        writeFileSync(
+            join(root, "convex/execution/invocationLifecycle.ts"),
+            'import { adopt } from "./invocationResponseAdoption"; export const run = adopt;',
+        );
+        writeFileSync(
+            join(root, "convex/execution/invocationResponseAdoption.ts"),
+            'export { value } from "./heavyBridge";',
+        );
+        writeFileSync(
+            join(root, "convex/execution/heavyBridge.ts"),
+            'export { value } from "@earendil-works/pi-ai";',
+        );
+        expect(checkExecutionBoundaries(root)).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    file: "convex/execution/invocationLifecycle.ts",
+                    rule: "execution-import",
+                    message: expect.stringMatching(
+                        /invocationResponseAdoption.*heavyBridge.*pi-ai/,
+                    ),
+                }),
+            ]),
+        );
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});

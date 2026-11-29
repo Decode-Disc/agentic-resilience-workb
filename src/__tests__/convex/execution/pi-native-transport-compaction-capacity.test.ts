@@ -1,0 +1,780 @@
+import { api, internal } from "@convex/_generated/api";
+import { executionError } from "@convex/execution/errors";
+import { runPiMission } from "@convex/integrations/piMission";
+import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
+import { getFunctionName } from "convex/server";
+import { assert, expect, test, vi } from "vitest";
+import {
+    claimFixturePiLease,
+    retainFixtureOutput,
+} from "@/__tests__/setup/pi-mission";
+import { nativeToolReply } from "@/__tests__/setup/pi-native";
+import { readRetainedBody } from "@/__tests__/setup/retained-history";
+import {
+    fixture,
+    installTransportCleanup,
+    reply,
+} from "@/__tests__/setup/pi-native-transport";
+
+installTransportCleanup();
+
+test("the compaction adoption owner refuses a retained blocked response", async () => {
+    const f = await fixture();
+    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        piLease: await claimFixturePiLease(f.t, f.missionId, 4),
+        taskKey: "refused-compaction",
+        purpose: "compaction",
+        provenance: "live",
+    });
+    if (begun.kind !== "ready")
+        throw new Error("Expected compaction invocation");
+    const args = { invocationId: begun.invocationId, expectedGeneration: 4 };
+    await retainFixtureOutput(f.t, {
+        ...args,
+        responseJson: JSON.stringify({
+            kind: "blocked",
+            code: "invalid_output",
+        }),
+    });
+    await expect(
+        f.t.mutation(internal.execution.piControl.finishAuxiliary, args),
+    ).rejects.toMatchObject({ data: { code: "invalid_output" } });
+    expect(
+        await f.t.run((ctx) => ctx.db.get(begun.invocationId)),
+    ).not.toMatchObject({ status: "returned" });
+});
+
+test("native compaction shares the provider ledger and leaves original history and the required state available", async () => {
+    let calls = 0;
+    let completion: object = {};
+    const network = vi.fn(async () =>
+        reply(
+            ++calls === 1
+                ? { summary: "Working aid; exact originals remain retained." }
+                : completion,
+        ),
+    );
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 8, 56000);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const retained = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        calls: await ctx.db.query("providerCalls").collect(),
+        invocations: await ctx.db.query("agentInvocations").collect(),
+        commits: await ctx.db.query("piCommits").collect(),
+    }));
+    expect(retained.mission).toMatchObject({
+        status: "completed",
+        result: { captureIds: [f.captureId] },
+    });
+    expect(retained.calls).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                operation: "agent_compaction",
+                status: "succeeded",
+                dispatchOutcome: "response_received",
+            }),
+        ]),
+    );
+    expect(retained.invocations).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                purpose: "compaction",
+                status: "returned",
+            }),
+        ]),
+    );
+    expect(
+        retained.commits.some((commit) =>
+            commit.payload?.includes("EXACT-ORIGINAL-0"),
+        ),
+    ).toBe(true);
+    expect(network).toHaveBeenCalledTimes(2);
+}, 30000);
+
+test("an interrupted native compaction retains an unknown attempt and cannot redispatch on Resume", async () => {
+    const network = vi.fn(async () => {
+        throw new TypeError("Simulated compaction connection loss");
+    });
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 8, 56000);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "blocked",
+        blockCode: "attempt_outcome_unknown",
+    });
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                operation: "agent_compaction",
+                status: "started",
+            }),
+        ]),
+    );
+    await expect(
+        f.t.mutation(internal.execution.missions.resume, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            simulation: false,
+        }),
+    ).rejects.toThrow("attempt_outcome_unknown");
+    expect(network).toHaveBeenCalledOnce();
+}, 30000);
+
+test("an admitted compaction response is retained after public Pause and Resume changes its generation", async () => {
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    const network = vi.fn(async () => {
+        enter();
+        await released;
+        return reply({ summary: "Confirmed compaction summary" });
+    });
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.args.runId, { agentExecutionVersion: 3 }),
+    );
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 8, 56000);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    const scheduled = await f.t.run((ctx) => ctx.db.get(f.missionId));
+    if (!scheduled?.piWakeToken) throw new Error("Expected worker wake");
+    const running = f.t.action(internal.execution.piWorker.run, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        token: scheduled.piWakeToken,
+    });
+    try {
+        await entered;
+        const client = f.t.withIdentity({ subject: f.userId });
+        await client.mutation(api.execution.researchControl.pause, {
+            runId: f.args.runId,
+            expectedGeneration: 4,
+        });
+        const generation = await client.mutation(
+            api.execution.researchControl.resume,
+            { runId: f.args.runId, expectedGeneration: 5 },
+        );
+        await f.t.mutation(internal.execution.researchControl.resumeMissions, {
+            runId: f.args.runId,
+            generation,
+            paginationOpts: { numItems: 20, cursor: null },
+        });
+        expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+            generation: 6,
+        });
+    } finally {
+        release();
+    }
+    await running;
+    const observed = await f.t.run(async (ctx) => ({
+        calls: await ctx.db.query("providerCalls").collect(),
+        invocations: await ctx.db
+            .query("agentInvocations")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect(),
+        mission: await ctx.db.get(f.missionId),
+    }));
+    expect(network).toHaveBeenCalledOnce();
+    expect(
+        observed.calls.filter((c) => c.operation === "agent_compaction"),
+    ).toEqual([
+        expect.objectContaining({
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+        }),
+    ]);
+    expect(
+        observed.invocations.filter((i) => i.purpose === "compaction"),
+    ).toEqual([
+        expect.objectContaining({
+            receivedOutputJson: expect.any(String),
+            receivedWhileAuthorized: false,
+        }),
+    ]);
+    expect(observed.mission).not.toMatchObject({ status: "completed" });
+}, 30000);
+
+test("native model capacity admits a request above 128 KiB and preserves its complete journal", async () => {
+    let completion: object = {};
+    let body = "";
+    const network = vi.fn<typeof fetch>(async (_url, init) => {
+        body = String(init?.body);
+        return reply(completion);
+    });
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 3, 48000);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(network).toHaveBeenCalledOnce();
+    expect(new TextEncoder().encode(body).length).toBeGreaterThan(128 * 1024);
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+    });
+    const payload = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentInvocationPayloads")
+            .filter((q) => q.eq(q.field("part"), "request"))
+            .first(),
+    );
+    expect(payload).toMatchObject({ state: "complete" });
+    expect(payload?.json).toContain("EXACT-ORIGINAL-0");
+}, 30000);
+
+test("native compaction retains its own output budget through final HTTP serialization", async () => {
+    const budgets: number[] = [];
+    let completion: object = {};
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            const body = JSON.parse(String(init?.body));
+            budgets.push(body.max_completion_tokens ?? body.max_tokens);
+            return reply(
+                budgets.length === 1
+                    ? "A complete qualitative summary with its caveats."
+                    : completion,
+            );
+        }),
+    );
+    const f = await fixture();
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 8, 56000);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(budgets).toHaveLength(2);
+    expect(budgets[0]).toBe(8192);
+}, 30000);
+
+test("a context-reduced native output cap and a fragmented request are retained before provider I/O", async () => {
+    let f: Awaited<ReturnType<typeof fixture>>;
+    let count = 0;
+    const budgets: number[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            const body = JSON.parse(String(init?.body));
+            budgets.push(body.max_completion_tokens ?? body.max_tokens);
+            if (++count === 1) {
+                const request = await f.t.run((ctx) =>
+                    ctx.db
+                        .query("agentInvocationPayloads")
+                        .filter((q) => q.eq(q.field("part"), "request"))
+                        .first(),
+                );
+                expect(request).toMatchObject({
+                    state: "complete",
+                    effectiveMaxOutputTokens: 1,
+                });
+                if (!request?.textId)
+                    throw new Error(
+                        "Expected complete fragmented request before I/O",
+                    );
+                const textId = request.textId;
+                const retained = await readRetainedBody(f.t, textId);
+                expect(JSON.parse(retained).input).toEqual(body);
+                return reply("Context.", "stop", {
+                    prompt_tokens: 100,
+                    completion_tokens: 1,
+                    total_tokens: 101,
+                });
+            }
+            return reply({ kind: "complete", captureIds: [f.captureId] });
+        }),
+    );
+    f = await fixture();
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 16, 48000);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(budgets).toEqual([1, 8192]);
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+    });
+}, 30000);
+
+test("a confirmed context overflow after a native tool round compacts and refreshes execution with the original receipts retained", async () => {
+    let count = 0;
+    let completion: object = {};
+    const network = vi.fn(async () => {
+        if (++count === 1) return nativeToolReply("consult_run_state", {});
+        if (count === 2)
+            return new Response(
+                JSON.stringify({
+                    error: { message: "maximum context length exceeded" },
+                }),
+                {
+                    status: 400,
+                    headers: { "content-type": "application/json" },
+                },
+            );
+        return reply(
+            count === 3
+                ? "A complete qualitative summary with its limitations."
+                : completion,
+        );
+    });
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 3, 48000);
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+    });
+    expect(network).toHaveBeenCalledTimes(4);
+    const read = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .filter((q) => q.eq(q.field("input.kind"), "consult_run_state"))
+            .first(),
+    );
+    expect(read).toMatchObject({
+        input: { kind: "consult_run_state" },
+        status: "completed",
+        outcome: { kind: "success" },
+    });
+    const receipts = await f.t.run((ctx) =>
+        ctx.db.query("providerCalls").collect(),
+    );
+    expect(receipts[1]).toMatchObject({
+        status: "failed",
+        errorCode: "context_capacity",
+        dispatchOutcome: "response_received",
+    });
+    expect(receipts[2]).toMatchObject({
+        operation: "agent_compaction",
+        status: "succeeded",
+    });
+}, 30000);
+
+test("ordinary native generation uses the model context budget instead of the one-shot ceiling", async () => {
+    let f: Awaited<ReturnType<typeof fixture>>;
+    let effectiveLimit: number | undefined;
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            const body = JSON.parse(String(init?.body));
+            effectiveLimit = body.max_completion_tokens ?? body.max_tokens;
+            const request = await f.t.run((ctx) =>
+                ctx.db
+                    .query("agentInvocationPayloads")
+                    .filter((q) => q.eq(q.field("part"), "request"))
+                    .first(),
+            );
+            expect(request?.effectiveMaxOutputTokens).toBe(effectiveLimit);
+            return reply({ kind: "complete", captureIds: [f.captureId] });
+        }),
+    );
+    f = await fixture("high");
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(effectiveLimit).toBeGreaterThan(6144);
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+    });
+}, 30000);
+
+test.each([
+    false,
+    true,
+])("a complete long native compaction is successful and its exact summary reaches the following request (reopen=%s)", async (reopen) => {
+    const summary = "Validated context. ".repeat(2400);
+    const requests: Array<{ messages: unknown[] }> = [];
+    let completion: object = {};
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            requests.push(JSON.parse(String(init?.body)));
+            return reply(requests.length === 1 ? summary : completion, "stop", {
+                prompt_tokens: 10,
+                completion_tokens: requests.length === 1 ? 5000 : 5,
+                cost: 0.001,
+            });
+        }),
+    );
+    const f = await fixture();
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+    await seedPiHistory(f.t, f.missionId, 4, 8, 56000);
+    if (reopen) {
+        let lostWrites = 0;
+        await expect(
+            f.t.action((ctx) =>
+                runPiMission(
+                    {
+                        ...ctx,
+                        runMutation: async (reference, ...args) => {
+                            const name = getFunctionName(reference);
+                            if (
+                                [
+                                    "execution/piStore:append",
+                                    "execution/piStore:publishCommit",
+                                ].includes(name)
+                            ) {
+                                const retained = await f.t.run(async (dbCtx) =>
+                                    (
+                                        await dbCtx.db
+                                            .query("agentInvocations")
+                                            .collect()
+                                    ).some(
+                                        (i) =>
+                                            i.purpose === "compaction" &&
+                                            i.receivedOutputJson,
+                                    ),
+                                );
+                                if (retained) {
+                                    lostWrites++;
+                                    throw executionError(
+                                        "execution_interrupted",
+                                    );
+                                }
+                            }
+                            return ctx.runMutation(reference, ...args);
+                        },
+                    },
+                    { missionId: f.missionId, expectedGeneration: 4 },
+                    "lost-compaction-commit",
+                    nodeActionGenerationDeadline(Date.now()),
+                ),
+            ),
+        ).rejects.toMatchObject({ data: { code: "execution_interrupted" } });
+        expect(lostWrites).toBeGreaterThan(0);
+        expect(requests).toHaveLength(1);
+    }
+    await f.t.mutation(internal.execution.missions.resume, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        simulation: false,
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const state = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        calls: await ctx.db.query("providerCalls").collect(),
+        invocations: await ctx.db.query("agentInvocations").collect(),
+    }));
+    const compaction = state.invocations.find(
+        (i) => i.purpose === "compaction",
+    );
+    expect(
+        state.calls.find((c) => c.operation === "agent_compaction"),
+    ).toMatchObject({ status: "succeeded", reportedCost: 0.001 });
+    expect(
+        state.calls.filter((c) => c.operation === "agent_compaction"),
+    ).toHaveLength(1);
+    expect(compaction).toMatchObject({ status: "returned" });
+    expect(JSON.parse(compaction?.receivedOutputJson ?? "null")).toEqual({
+        kind: "operations",
+        requests: [],
+    });
+    expect(state.mission).toMatchObject({
+        status: "completed",
+        result: { captureIds: [f.captureId] },
+    });
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1]?.messages)).toContain(summary.trim());
+}, 30000);
+
+test("native Pi tool execution delivers >50 KiB and exact 64 KiB + wrapper history outcomes intact for both history tools without truncation", async () => {
+    const { getAgentDefinition } = await import(
+        "@convex/execution/agentCatalog"
+    );
+    const { modelOperationOutcome } = await import(
+        "@convex/execution/agentDefinition"
+    );
+    const { piToolMetadata } = await import(
+        "@convex/integrations/piModelAdapter"
+    );
+    const { PI_MISSION_EXTENSION } = await import(
+        "@convex/integrations/modelInput"
+    );
+    const { MAX_OPERATION_RESULT_BYTES } = await import(
+        "@convex/resourcePolicy"
+    );
+    const { BACKGROUND_CONTEXT } = await import(
+        "@earendil-works/chord/context"
+    );
+    const { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } =
+        await import("@earendil-works/pi-ai");
+    const {
+        createRegistry,
+        defineExtension,
+        defineTool,
+        Harness,
+        MemoryStorage,
+    } = await import("@earendil-works/pi-durable");
+
+    const definition = getAgentDefinition("workbench_v1");
+
+    const runNativeToolOutcome = async (
+        toolName: "consult_mission_state" | "consult_conversation",
+        outcome: import("@convex/execution/agentDefinition").OperationOutcome,
+    ) => {
+        const operation = definition.operations[toolName];
+        assert(operation);
+        const faux = fauxProvider({
+            models: [
+                {
+                    id: "native-output-check",
+                    contextWindow: 128000,
+                    maxTokens: 4096,
+                },
+            ],
+        });
+        let seenToolResultText: string | undefined;
+        let seenToolResultError: boolean | undefined;
+        faux.setResponses([
+            () =>
+                fauxAssistantMessage([fauxToolCall(toolName, {})], {
+                    stopReason: "toolUse",
+                }),
+            (context) => {
+                const toolMsg = context.messages.find(
+                    (message) => message.role === "toolResult",
+                );
+                if (toolMsg && toolMsg.role === "toolResult") {
+                    seenToolResultError = toolMsg.isError;
+                    const first = toolMsg.content[0];
+                    if (first && first.type === "text")
+                        seenToolResultText = first.text;
+                }
+                return fauxAssistantMessage("Observed intact tool result.");
+            },
+        ]);
+        const registry = createRegistry();
+        registry.install(
+            defineExtension({
+                name: PI_MISSION_EXTENSION,
+                tools: [
+                    defineTool({
+                        ...(await piToolMetadata(toolName, operation)),
+                        async execute() {
+                            const text = modelOperationOutcome(
+                                definition,
+                                outcome,
+                            );
+                            return {
+                                output: [{ type: "text" as const, text }],
+                                isError: outcome.kind !== "success",
+                            };
+                        },
+                    }),
+                ],
+            }),
+        );
+        const models = createModels();
+        models.setProvider(faux.provider);
+        const harness = await Harness.open(
+            new MemoryStorage(),
+            { models, registry },
+            BACKGROUND_CONTEXT,
+        );
+        try {
+            const agent = {
+                model: {
+                    provider: faux.provider.id,
+                    modelId: faux.getModel().id,
+                },
+                thinkingLevel: "off" as const,
+                instructions: "Observe tool output.",
+            };
+            const root = await harness.root(BACKGROUND_CONTEXT, { agent });
+            await root.configure(agent, BACKGROUND_CONTEXT);
+            const submitted = await root.submit(
+                {
+                    type: "input",
+                    content: "Check history",
+                    requestId: toolName,
+                },
+                BACKGROUND_CONTEXT,
+            );
+            await submitted.wait(BACKGROUND_CONTEXT);
+        } finally {
+            await harness.close(BACKGROUND_CONTEXT);
+        }
+        return { text: seenToolResultText, isError: seenToolResultError };
+    };
+
+    for (const toolName of [
+        "consult_mission_state",
+        "consult_conversation",
+    ] as const) {
+        // Build an exact MAX_OPERATION_RESULT_BYTES (65,536 byte) canonical JSON payload with multiline content & continueCursor
+        const cursor = "history:req_exact_boundary_12345";
+        const baseObj =
+            toolName === "consult_mission_state"
+                ? {
+                      kind: "consult_mission_state",
+                      state: { version: 2 },
+                      history: {
+                          entries: [
+                              {
+                                  sequence: 1,
+                                  offset: 0,
+                                  totalCharacters: 90000,
+                                  content: "",
+                              },
+                          ],
+                          continueCursor: cursor,
+                      },
+                  }
+                : {
+                      entries: [
+                          {
+                              messageId: "msg_1",
+                              role: "user",
+                              offset: 0,
+                              totalCharacters: 90000,
+                              content: "",
+                          },
+                      ],
+                      continueCursor: cursor,
+                  };
+        const baseBytes = Buffer.byteLength(JSON.stringify(baseObj));
+        const multilinePrefix = "line1\nline2\n";
+        const multilinePrefixEscapedBytes =
+            Buffer.byteLength(JSON.stringify(multilinePrefix)) - 2;
+        const padLen =
+            MAX_OPERATION_RESULT_BYTES -
+            baseBytes -
+            multilinePrefixEscapedBytes;
+        const exactContent = `${multilinePrefix}${"x".repeat(padLen)}`;
+        const targetEntry =
+            toolName === "consult_mission_state"
+                ? (baseObj as { history: { entries: { content: string }[] } })
+                      .history.entries[0]
+                : (baseObj as { entries: { content: string }[] }).entries[0];
+        assert(targetEntry);
+        targetEntry.content = exactContent;
+        const exactValueJson = JSON.stringify(baseObj);
+        expect(Buffer.byteLength(exactValueJson)).toBe(
+            MAX_OPERATION_RESULT_BYTES,
+        );
+
+        const expectedRendered = modelOperationOutcome(definition, {
+            kind: "success",
+            valueJson: exactValueJson,
+        });
+        expect(Buffer.byteLength(expectedRendered)).toBe(
+            MAX_OPERATION_RESULT_BYTES + 27,
+        );
+
+        const delivered = await runNativeToolOutcome(toolName, {
+            kind: "success",
+            valueJson: exactValueJson,
+        });
+        expect(delivered.isError).toBe(false);
+        expect(delivered.text).toBe(expectedRendered);
+        const reparsed = JSON.parse(delivered.text ?? "");
+        expect(reparsed).toEqual({ kind: "success", value: baseObj });
+
+        // Noncanonical historical JSON (extra whitespace) is normalized to canonical JSON and delivered intact
+        const noncanonical = `  ${exactValueJson.replace('"continueCursor":', '"continueCursor":   ')}  `;
+        expect(Buffer.byteLength(noncanonical)).toBeGreaterThan(
+            MAX_OPERATION_RESULT_BYTES,
+        );
+        const deliveredNoncanonical = await runNativeToolOutcome(toolName, {
+            kind: "success",
+            valueJson: noncanonical,
+        });
+        expect(deliveredNoncanonical.text).toBe(expectedRendered);
+
+        // Refusal feedback renders cleanly through the same native tool boundary
+        const refusalOutcome = {
+            kind: "refused" as const,
+            code: "history_cursor_invalid",
+        };
+        const deliveredRefusal = await runNativeToolOutcome(
+            toolName,
+            refusalOutcome,
+        );
+        expect(deliveredRefusal.isError).toBe(true);
+        expect(deliveredRefusal.text).toBe(
+            modelOperationOutcome(definition, refusalOutcome),
+        );
+    }
+
+    // Oversized value that still exceeds capacity after canonical normalization is rejected explicitly
+    expect(() =>
+        modelOperationOutcome(definition, {
+            kind: "success",
+            valueJson: JSON.stringify({
+                oversized: "z".repeat(MAX_OPERATION_RESULT_BYTES),
+            }),
+        }),
+    ).toThrow(/operation_result_capacity/);
+});

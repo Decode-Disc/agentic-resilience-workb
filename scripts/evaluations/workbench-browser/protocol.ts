@@ -275,6 +275,20 @@ export function preserveQualificationCandidate(
     return fingerprints;
 }
 
+/** Campaign suites run under Node's test runner and are linted by the same preflight. */
+const campaignSuitePaths = [
+    "src/__tests__/config/qualification-campaign.test.mjs",
+    "src/__tests__/config/qualification-campaign-evidence.test.mjs",
+    "src/__tests__/config/qualification-campaign-reviewer.test.mjs",
+    "src/__tests__/config/qualification-v2.test.mjs",
+];
+const extractedCampaignSupportPaths = [
+    "scripts/evaluations/workbench-browser/campaign-assessment.ts",
+    "src/__tests__/config/qualification-campaign-setup.mjs",
+    "convex/execution/fixtureQualificationInspection.ts",
+    "convex/execution/fixtureRunScope.ts",
+];
+
 const checks = [
     { id: "types", args: ["typecheck"] },
     {
@@ -288,8 +302,7 @@ const checks = [
             "src/__tests__/config/workbench-qualification.test.mjs",
             "src/__tests__/config/workbench-relay.test.mjs",
             "src/__tests__/config/workbench-model-preparation.test.mjs",
-            "src/__tests__/config/qualification-campaign.test.mjs",
-            "src/__tests__/config/qualification-v2.test.mjs",
+            ...campaignSuitePaths,
         ],
     },
     {
@@ -330,8 +343,8 @@ const checks = [
             "src/__tests__/config/workbench-qualification.test.mjs",
             "src/__tests__/config/workbench-relay.test.mjs",
             "src/__tests__/config/workbench-model-preparation.test.mjs",
-            "src/__tests__/config/qualification-campaign.test.mjs",
-            "src/__tests__/config/qualification-v2.test.mjs",
+            ...campaignSuitePaths,
+            ...extractedCampaignSupportPaths,
             "src/__tests__/config/qualification-backend-keys.test.ts",
             "convex/qualificationCampaignPolicy.ts",
             "convex/qualificationCampaigns.ts",

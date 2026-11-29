@@ -1,0 +1,1632 @@
+import { internal } from "@convex/_generated/api";
+import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
+import { runPiMission } from "@convex/integrations/piMission";
+import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
+import { type FunctionArgs, getFunctionName } from "convex/server";
+import { assert, expect, test, vi } from "vitest";
+import { originalOperationArguments } from "@/__tests__/setup/agent-harness";
+import { claimFixturePiLease } from "@/__tests__/setup/pi-mission";
+import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import {
+    fixture,
+    installTransportCleanup,
+    inspectReplies,
+    reply,
+} from "@/__tests__/setup/pi-native-transport";
+
+installTransportCleanup();
+
+test.each([
+    false,
+    true,
+])("a large incomplete native reply retains its receipt and exact recovery bytes (compaction=%s)", async (compaction) => {
+    const text = "Incomplete observed summary. ".repeat(21000);
+    const network = vi.fn(async () =>
+        reply(text, "length", {
+            prompt_tokens: 10,
+            completion_tokens: 6144,
+            total_tokens: 6154,
+            cost: 0.01,
+        }),
+    );
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    if (compaction) {
+        const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
+        await seedPiHistory(f.t, f.missionId, 4, 8, 56000);
+        await f.t.mutation(internal.execution.missions.resume, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            simulation: false,
+        });
+    }
+    let verifiedStagedReceipt = false;
+    if (!compaction) {
+        await expect(
+            f.t.action((ctx) =>
+                runPiMission(
+                    {
+                        ...ctx,
+                        runMutation: async (reference, ...args) => {
+                            if (
+                                getFunctionName(reference) ===
+                                "execution/invocationLifecycle:recordModelReply"
+                            ) {
+                                const settlement = args[0] as FunctionArgs<
+                                    typeof internal.execution.invocationLifecycle.recordModelReply
+                                >;
+                                const raw =
+                                    settlement.prepared?.rawOutputTextId;
+                                const envelope =
+                                    settlement.observableReplyTextId;
+                                assert(
+                                    raw &&
+                                        envelope &&
+                                        settlement.attempt.invocationId,
+                                );
+                                expect(settlement.reply).toBeUndefined();
+                                expect(
+                                    settlement.observableReplyJson,
+                                ).toBeUndefined();
+                                const invocationId =
+                                    settlement.attempt.invocationId;
+                                const original = await f.t.run((db) =>
+                                    db.db.get(invocationId),
+                                );
+                                assert(original?.providerCallId);
+                                const providerCallId = original.providerCallId;
+                                const wrong = {
+                                    ...settlement,
+                                    prepared: {
+                                        ...settlement.prepared,
+                                        rawOutputTextId: envelope,
+                                    },
+                                };
+                                await expect(
+                                    ctx.runMutation(
+                                        internal.execution.invocationLifecycle
+                                            .recordModelReply,
+                                        wrong,
+                                    ),
+                                ).rejects.toThrow("invocation_result_invalid");
+                                expect(
+                                    await f.t.run((db) =>
+                                        db.db.get(providerCallId),
+                                    ),
+                                ).toMatchObject({ status: "started" });
+                                expect(
+                                    await f.t.run((db) =>
+                                        db.db.get(invocationId),
+                                    ),
+                                ).not.toHaveProperty("receivedOutputJson");
+                                verifiedStagedReceipt = true;
+                            }
+                            return ctx.runMutation(reference, ...args);
+                        },
+                    },
+                    { missionId: f.missionId, expectedGeneration: 4 },
+                    "staged-receipt-test",
+                    nodeActionGenerationDeadline(Date.now()),
+                ),
+            ),
+        ).rejects.toMatchObject({ data: { code: "invalid_output" } });
+        expect(verifiedStagedReceipt).toBe(true);
+    }
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const state = await f.t.run(async (ctx) => ({
+        receipts: await ctx.db.query("providerCalls").collect(),
+        invocations: await ctx.db.query("agentInvocations").collect(),
+        payloads: await ctx.db.query("agentInvocationPayloads").collect(),
+    }));
+    expect(network).toHaveBeenCalledOnce();
+    expect(state.receipts).toEqual([
+        expect.objectContaining({
+            status: "failed",
+            reportedCost: 0.01,
+            dispatchOutcome: "response_received",
+        }),
+    ]);
+    expect(
+        state.payloads.some(
+            (payload) =>
+                payload.part === "reply" && payload.state === "complete",
+        ),
+    ).toBe(true);
+    const invocation = state.invocations.find(
+        (item) => item.providerCallId === state.receipts[0]?._id,
+    );
+    if (!invocation) throw new Error("Expected observed invocation");
+    if (compaction) expect(invocation.status).not.toBe("returned");
+    const session = await f.t.run((ctx) =>
+        ctx.db
+            .query("piSessions")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .unique(),
+    );
+    assert(session);
+    const restored = await f.t.action((ctx) =>
+        recoverPiInvocationBody(ctx, invocation, "raw", {
+            expectedGeneration: 4,
+            sessionId: session._id,
+        }),
+    );
+    expect(restored?.includes(text)).toBe(true);
+    expect(invocation.rawOutputJson).toBeUndefined();
+    await f.t.action(internal.execution.piWorker.run, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        token: "expired-wake",
+    });
+    expect(network).toHaveBeenCalledOnce();
+}, 30000);
+
+test("native receipts distinguish requested identity from resolved model, upstream provider and reported cost", async () => {
+    let captureId: string;
+    const network = vi.fn(async () =>
+        reply(
+            { kind: "complete", captureIds: [captureId] },
+            "stop",
+            {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                total_tokens: 15,
+                cost: 0.1234,
+            },
+            { model: "resolved/model-revision", provider: "resolved-upstream" },
+        ),
+    );
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    captureId = f.captureId;
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const { nativePiFixtureRoute } = await import(
+        "@/__tests__/setup/pi-native"
+    );
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([
+        expect.objectContaining({
+            status: "succeeded",
+            reportedCost: 0.1234,
+            usage: expect.objectContaining({
+                model: nativePiFixtureRoute.model,
+                resolvedModel: "resolved/model-revision",
+                provider: "resolved-upstream",
+            }),
+        }),
+    ]);
+    expect(network).toHaveBeenCalledOnce();
+}, 30000);
+
+test.each([
+    "low",
+    "high",
+    "max",
+    "none",
+] as const)("native Pi dispatch preserves the pinned %s effort in its HTTP request", async (reasoningEffort) => {
+    let captureId: string;
+    let body: Record<string, unknown> | undefined;
+    const network = vi.fn<typeof fetch>(async (_url, init) => {
+        body = JSON.parse(String(init?.body));
+        return reply({ kind: "complete", captureIds: [captureId] });
+    });
+    vi.stubGlobal("fetch", network);
+    const f = await fixture(reasoningEffort);
+    captureId = f.captureId;
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(body).toMatchObject({
+        reasoning: {
+            enabled: reasoningEffort !== "none",
+            effort: reasoningEffort,
+            exclude: true,
+        },
+        max_completion_tokens: 8192,
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+        reasoningEffort,
+    });
+    expect(network).toHaveBeenCalledOnce();
+}, 30000);
+
+test.each([
+    { repeat: false, format: "malformed" },
+    { repeat: true, format: "malformed" },
+    { repeat: false, format: "wrong_schema" },
+    { repeat: true, format: "wrong_schema" },
+])("native Pi corrects received completions ($format, repeated=$repeat)", async ({
+    repeat,
+    format,
+}) => {
+    const malformed =
+        'Preparation is finished.\n```json\n{"kind":"complete","captureIds":[]}\n```';
+    const invalid =
+        format === "malformed"
+            ? malformed
+            : JSON.stringify({ kind: "complete", text: "Finished." });
+    const code =
+        format === "malformed" ? "invalid_output" : "invalid_completion";
+    let f: Awaited<ReturnType<typeof fixture>>;
+    const bodies: { messages: { content: unknown }[] }[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)));
+            return reply(
+                bodies.length <= (repeat ? 5 : 1)
+                    ? invalid
+                    : { kind: "complete", captureIds: [f.captureId] },
+                "stop",
+                {
+                    prompt_tokens: 10,
+                    completion_tokens: 5,
+                    total_tokens: 15,
+                    cost: 0.001,
+                },
+            );
+        }),
+    );
+    f = await fixture();
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const observed = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        calls: await ctx.db.query("providerCalls").collect(),
+        invocations: await ctx.db
+            .query("agentInvocations")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect(),
+        requests: await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect(),
+    }));
+    expect(observed.mission).toMatchObject({
+        status: "completed",
+        noProgressTurns: repeat ? 5 : 1,
+    });
+    expect(observed.calls).toHaveLength(repeat ? 6 : 2);
+    expect(observed.calls[0]).toMatchObject({
+        status: format === "malformed" ? "failed" : "succeeded",
+        dispatchOutcome: "response_received",
+        reportedCost: 0.001,
+        ...(format === "malformed"
+            ? { errorCode: code, diagnostic: { output: invalid } }
+            : {}),
+    });
+    expect(
+        observed.calls.reduce((sum, call) => sum + (call.reportedCost ?? 0), 0),
+    ).toBe(repeat ? 0.006 : 0.002);
+    expect(observed.invocations).toHaveLength(repeat ? 6 : 2);
+    expect(observed.invocations[0]).toMatchObject({
+        correction: { code },
+        blockCode: "completion_correction_required",
+    });
+    expect(JSON.stringify(bodies[1]?.messages)).toContain(
+        format === "malformed" ? "Preparation is finished." : "Finished.",
+    );
+    expect(JSON.stringify(bodies[1]?.messages)).toContain(code);
+    expect(JSON.stringify(bodies[1]?.messages)).toContain(f.captureId);
+    expect(observed.requests).toHaveLength(1);
+    expect(observed.requests[0]?.input.kind).toBe("read_in_context");
+}, 30000);
+
+test.each([
+    false,
+    true,
+])("native Pi delivers first completion feedback after two non-progress consultations (repeat=%s)", async (repeat) => {
+    const malformed =
+        'Preparation is finished.\n```json\n{"kind":"complete","captureIds":[]}\n```';
+    let f: Awaited<ReturnType<typeof fixture>>;
+    const bodies: { messages: { content: unknown }[]; tools: unknown[] }[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)));
+            const usage = {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                total_tokens: 15,
+                cost: 0.001,
+            };
+            if (bodies.length <= 2) {
+                const name = "consult_run_state";
+                return new Response(
+                    `data: ${JSON.stringify({ id: name, choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: `consult-${bodies.length}`, type: "function", function: { name, arguments: "{}" } }] }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ id: name, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage })}\n\ndata: [DONE]\n\n`,
+                    { headers: { "content-type": "text/event-stream" } },
+                );
+            }
+            if (bodies.length === 3) {
+                expect(
+                    (await f.t.run((ctx) => ctx.db.get(f.missionId)))
+                        ?.noProgressTurns,
+                ).toBe(2);
+            }
+            return reply(
+                bodies.length <= (repeat ? 5 : 3)
+                    ? malformed
+                    : { kind: "complete", captureIds: [f.captureId] },
+                "stop",
+                usage,
+            );
+        }),
+    );
+    f = await fixture();
+    const before = await f.t.run((ctx) => ctx.db.get(f.missionId));
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const state = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        receipts: await ctx.db.query("providerCalls").collect(),
+        invocations: await ctx.db
+            .query("agentInvocations")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect(),
+    }));
+    const rejected = state.invocations.find((i) => i.correction);
+    expect(rejected?.blockCode).toBe("completion_correction_required");
+    expect(state.mission).toMatchObject({
+        status: "completed",
+        deadlineAt: before?.deadlineAt,
+        generation: before?.generation,
+        progressKeys: before?.progressKeys,
+        noProgressTurns: repeat ? 5 : 3,
+        result: {
+            kind: "saved_material_inspection_v1",
+            captureIds: [f.captureId],
+        },
+    });
+    expect(state.receipts).toHaveLength(repeat ? 6 : 4);
+    expect(state.receipts.at(-1)?.status).toBe("succeeded");
+    expect(state.receipts[2]).toMatchObject({
+        status: "failed",
+        errorCode: "invalid_output",
+        dispatchOutcome: "response_received",
+        reportedCost: 0.001,
+        diagnostic: { output: malformed },
+    });
+    expect(state.receipts[3]).toMatchObject({
+        status: repeat ? "failed" : "succeeded",
+        reportedCost: 0.001,
+    });
+    expect(rejected).toMatchObject({ correction: { code: "invalid_output" } });
+    expect(JSON.stringify(bodies[3]?.messages)).toContain(
+        "Preparation is finished.",
+    );
+    expect(JSON.stringify(bodies[3]?.messages)).toContain(
+        "without surrounding prose or Markdown fences",
+    );
+    expect(JSON.stringify(bodies[3]?.messages)).toContain(f.captureId);
+    expect(bodies[3]?.tools).toEqual(bodies[2]?.tools);
+}, 30000);
+
+test.each([
+    "invalid JSON",
+    "rebound call identity",
+] as const)("a structured mission does not execute an untrusted call with %s", async (fault) => {
+    let captureId: string;
+    let original = '{"sourceId":';
+    const network = vi.fn(async () => {
+        if (network.mock.calls.length > 1)
+            return reply({ kind: "complete", captureIds: [captureId] });
+        const events = [
+            {
+                id: "invalid-tool",
+                choices: [
+                    {
+                        index: 0,
+                        delta: {
+                            role: "assistant",
+                            tool_calls: [
+                                {
+                                    index: 0,
+                                    id: "bad-call",
+                                    type: "function",
+                                    function: {
+                                        name: "read_in_context",
+                                        arguments: original,
+                                    },
+                                },
+                            ],
+                        },
+                        finish_reason: null,
+                    },
+                ],
+            },
+            ...(fault === "rebound call identity"
+                ? [
+                      {
+                          id: "invalid-tool",
+                          choices: [
+                              {
+                                  index: 0,
+                                  delta: {
+                                      tool_calls: [
+                                          {
+                                              index: 0,
+                                              id: "rebound-call",
+                                              function: { arguments: "" },
+                                          },
+                                      ],
+                                  },
+                                  finish_reason: null,
+                              },
+                          ],
+                      },
+                  ]
+                : []),
+            {
+                id: "invalid-tool",
+                choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+            },
+        ];
+        return new Response(
+            `${events
+                .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+                .join("")}data: [DONE]\n\n`,
+            { headers: { "content-type": "text/event-stream" } },
+        );
+    });
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    captureId = f.captureId;
+    if (fault === "rebound call identity")
+        original = JSON.stringify({
+            sourceId: f.args.sourceId,
+            passageOrder: 0,
+        });
+    const existing = new Set(
+        (
+            await f.t.run((ctx) =>
+                ctx.db
+                    .query("agentOperationRequests")
+                    .withIndex("by_mission", (q) =>
+                        q.eq("missionId", f.missionId),
+                    )
+                    .collect(),
+            )
+        ).map((r) => r._id),
+    );
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const result = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        requests: await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect(),
+        receipts: await ctx.db.query("providerCalls").collect(),
+    }));
+    if (fault === "rebound call identity") {
+        expect(result.mission).toMatchObject({
+            status: "blocked",
+            blockCode: "invalid_output",
+        });
+        expect(result.requests.filter((r) => !existing.has(r._id))).toEqual([]);
+        expect(result.receipts).toEqual([
+            expect.objectContaining({
+                status: "failed",
+                errorCode: "invalid_output",
+            }),
+        ]);
+        expect(network).toHaveBeenCalledTimes(1);
+    } else {
+        expect(result.mission?.status).toBe("completed");
+        expect(
+            result.requests.filter((r) => r.input.kind === "invalid"),
+        ).toEqual([
+            expect.objectContaining({
+                input: expect.objectContaining({
+                    kind: "invalid",
+                    inputReference: expect.objectContaining({
+                        callId: "bad-call",
+                    }),
+                }),
+                outcome: expect.objectContaining({ kind: "refused" }),
+            }),
+        ]);
+        const refused = result.requests.find(
+            (request) => request.input.kind === "invalid",
+        );
+        assert(refused);
+        expect(await originalOperationArguments(f.t, refused)).toBe(original);
+        expect(result.receipts).toHaveLength(2);
+        expect(network).toHaveBeenCalledTimes(2);
+    }
+    expect(
+        result.requests.some(
+            (r) => !existing.has(r._id) && r.input.kind === "read_in_context",
+        ),
+    ).toBe(false);
+}, 30000);
+
+test.each([
+    "literal newline",
+    "non-JSON whitespace",
+])("SDK-repaired %s JSON is refused before effect adoption and corrected through the native loop", async (malformation) => {
+    let original = "";
+    let current: Awaited<ReturnType<typeof fixture>>;
+    const network = vi.fn(
+        async (): Promise<Response> =>
+            network.mock.calls.length === 1
+                ? new Response(
+                      [
+                          `data: ${JSON.stringify({ id: "repaired-tool", choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "NON_OBSERVABLE_REASONING", tool_calls: [{ index: 0, id: "repair-call", type: "function", function: { name: "search_available_material", arguments: original } }] }, finish_reason: null }] })}`,
+                          `data: ${JSON.stringify({ id: "repaired-tool", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}`,
+                          "data: [DONE]",
+                          "",
+                      ].join("\n\n"),
+                      { headers: { "content-type": "text/event-stream" } },
+                  )
+                : reply({ kind: "complete", captureIds: [current.captureId] }),
+    );
+    vi.stubGlobal("fetch", network);
+    current = await fixture();
+    original =
+        malformation === "literal newline"
+            ? `{ "sourceId": "${current.args.sourceId}", "query": "line\nline" }`
+            : `\u00a0${JSON.stringify({ sourceId: current.args.sourceId, query: "line" })}\u00a0`;
+    await current.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const observed = await current.t.run(async (ctx) => ({
+        calls: await ctx.db.query("providerCalls").collect(),
+        replies: (
+            await ctx.db.query("agentInvocationPayloads").collect()
+        ).filter((p) => p.part === "reply"),
+        requests: await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) =>
+                q.eq("missionId", current.missionId),
+            )
+            .collect(),
+        mission: await ctx.db.get(current.missionId),
+    }));
+    expect(observed.calls.map((call) => call.status)).toEqual([
+        "succeeded",
+        "succeeded",
+    ]);
+    const payload = observed.replies[0];
+    if (payload?.state !== "complete" || payload.json === undefined)
+        throw new Error("Expected complete observable reply");
+    const content = JSON.parse(payload.json).content;
+    expect(content).toEqual([
+        expect.objectContaining({
+            id: "repair-call",
+            rawArguments: original,
+            arguments:
+                malformation === "literal newline"
+                    ? { sourceId: current.args.sourceId, query: "line\nline" }
+                    : {},
+            argumentsError: expect.any(String),
+        }),
+    ]);
+    expect(payload.json).not.toContain("NON_OBSERVABLE_REASONING");
+    expect(observed.requests.filter((r) => r.input.kind === "invalid")).toEqual(
+        [
+            expect.objectContaining({
+                input: expect.objectContaining({
+                    inputReference: expect.objectContaining({
+                        callId: "repair-call",
+                    }),
+                }),
+                outcome: expect.objectContaining({ kind: "refused" }),
+            }),
+        ],
+    );
+    const refused = observed.requests.find(
+        (request) => request.input.kind === "invalid",
+    );
+    assert(refused);
+    expect(await originalOperationArguments(current.t, refused)).toBe(original);
+    expect(observed.mission).toMatchObject({
+        status: "completed",
+    });
+    expect(network).toHaveBeenCalledTimes(2);
+}, 30000);
+
+test.each([
+    0, 70_000,
+])("valid interleaved argument fragments retain their exact JSON and complete through the native tool loop (%i leading space bytes)", async (leadingSpaces) => {
+    let current: Awaited<ReturnType<typeof fixture>>;
+    let originals: string[] = [];
+    const chunks = (tool_calls: object[]) => ({
+        id: "fragmented-native",
+        choices: [{ index: 0, delta: { tool_calls }, finish_reason: null }],
+    });
+    const network = vi.fn(async (): Promise<Response> => {
+        if (network.mock.calls.length > 1)
+            return reply({ kind: "complete", captureIds: [current.captureId] });
+        const first = originals[0];
+        const second = originals[1];
+        if (first === undefined || second === undefined)
+            throw new Error("Expected original argument text");
+        const events = [
+            chunks([
+                {
+                    index: 4,
+                    type: "function",
+                    function: {
+                        name: "search_available_material",
+                        arguments: first.slice(0, 10),
+                    },
+                },
+            ]),
+            chunks([
+                {
+                    index: 2,
+                    id: "second-call",
+                    type: "function",
+                    function: {
+                        name: "search_available_material",
+                        arguments: second.slice(0, 20),
+                    },
+                },
+            ]),
+            chunks([
+                {
+                    index: 4,
+                    id: "first-call",
+                    function: { arguments: first.slice(10, 25) },
+                },
+                { index: 2, function: { arguments: second.slice(20) } },
+            ]),
+            chunks([
+                { id: "first-call", function: { arguments: first.slice(25) } },
+            ]),
+            {
+                id: "fragmented-native",
+                choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+            },
+        ];
+        return new Response(
+            [
+                ...events.map((event) => `data: ${JSON.stringify(event)}`),
+                "data: [DONE]",
+                "",
+            ].join("\n\n"),
+            { headers: { "content-type": "text/event-stream" } },
+        );
+    });
+    vi.stubGlobal("fetch", network);
+    current = await fixture();
+    originals = [
+        `${" ".repeat(leadingSpaces)}\r\n { "query": "line\\nline", "sourceId": "${current.args.sourceId}" } \t`,
+        `{ "sourceId": "${current.args.sourceId}", "query": "résilience" }`,
+    ];
+    await current.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const observed = await current.t.run(async (ctx) => ({
+        calls: await ctx.db.query("providerCalls").collect(),
+        replies: (
+            await ctx.db.query("agentInvocationPayloads").collect()
+        ).filter((p) => p.part === "reply"),
+        requests: await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) =>
+                q.eq("missionId", current.missionId),
+            )
+            .collect(),
+        mission: await ctx.db.get(current.missionId),
+    }));
+    const firstReply = observed.replies[0];
+    assert(firstReply?.state === "complete");
+    const [replyJson] = await inspectReplies(current, [firstReply]);
+    assert(replyJson);
+    expect(JSON.parse(replyJson).content).toEqual([
+        {
+            type: "toolCall",
+            id: "first-call",
+            name: "search_available_material",
+            rawArguments: originals[0],
+            arguments: { sourceId: current.args.sourceId, query: "line\nline" },
+        },
+        {
+            type: "toolCall",
+            id: "second-call",
+            name: "search_available_material",
+            rawArguments: originals[1],
+            arguments: { sourceId: current.args.sourceId, query: "résilience" },
+        },
+    ]);
+    expect(observed.calls.map((c) => c.status)).toEqual([
+        "succeeded",
+        "succeeded",
+    ]);
+    expect(
+        observed.requests.filter(
+            (r) => r.input.kind === "search_available_material",
+        ),
+    ).toEqual([
+        expect.objectContaining({
+            status: "completed",
+            outcome: expect.objectContaining({ kind: "success" }),
+        }),
+        expect.objectContaining({
+            status: "completed",
+            outcome: expect.objectContaining({ kind: "success" }),
+        }),
+    ]);
+    expect(observed.mission).toMatchObject({ status: "completed" });
+    expect(network).toHaveBeenCalledTimes(2);
+}, 30000);
+
+test.each([
+    { label: "empty", arguments: "", complete: true },
+    { label: "missing", arguments: undefined, complete: false },
+])("native arguments must have an observable valid JSON object ($label)", async ({
+    arguments: argumentText,
+    complete,
+}) => {
+    const network = vi.fn(
+        async () =>
+            new Response(
+                [
+                    `data: ${JSON.stringify({ id: "missing-native", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "missing-call", type: "function", function: { name: "consult_mission_state", arguments: argumentText } }] }, finish_reason: null }] })}`,
+                    `data: ${JSON.stringify({ id: "missing-native", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}`,
+                    "data: [DONE]",
+                    "",
+                ].join("\n\n"),
+                { headers: { "content-type": "text/event-stream" } },
+            ),
+    );
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        await ctx.db.patch(f.missionId, {
+            modelLimits: { ...mission.modelLimits, work: 5 },
+        });
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const observed = await f.t.run(async (ctx) => ({
+        calls: await ctx.db.query("providerCalls").collect(),
+        replies: (
+            await ctx.db.query("agentInvocationPayloads").collect()
+        ).filter((p) => p.part === "reply"),
+        requests: await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect(),
+    }));
+    if (complete) {
+        expect(observed.calls.length).toBeGreaterThan(1);
+        expect(
+            observed.calls.every((call) => call.status === "succeeded"),
+        ).toBe(true);
+        expect(
+            observed.requests.some(
+                (r) =>
+                    r.input.kind === "invalid" && r.outcome?.kind === "refused",
+            ),
+        ).toBe(true);
+        expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+            status: "blocked",
+            blockCode: "work_budget_exhausted",
+        });
+    } else {
+        expect(observed.calls).toEqual([
+            expect.objectContaining({
+                status: "failed",
+                errorCode: "invalid_output",
+                diagnostic: expect.objectContaining({
+                    reason: "tool_arguments_invalid",
+                }),
+            }),
+        ]);
+        expect(observed.requests).toHaveLength(1);
+        expect(network).toHaveBeenCalledOnce();
+    }
+    const payload = observed.replies[0];
+    expect(payload?.state).toBe(complete ? "complete" : "incomplete");
+    if (complete && payload?.json !== undefined)
+        expect(JSON.parse(payload.json).content[0].rawArguments).toBe("");
+    if (!complete) expect(payload?.json).toBeUndefined();
+}, 30000);
+
+test.each([
+    { label: "short", original: '{"sourceId":' },
+    {
+        label: "large escaped",
+        original: `{"sourceId":${"\\".repeat(150_000)}`,
+    },
+])("malformed original tool arguments remain inspectable through correction until the work budget is exhausted ($label)", async ({
+    original,
+}) => {
+    const network = vi.fn(
+        async () =>
+            new Response(
+                [
+                    `data: ${JSON.stringify({ id: "malformed-tool", choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "NON_OBSERVABLE_REASONING", tool_calls: [{ index: 0, id: "malformed-call", type: "function", function: { name: "read_in_context", arguments: original } }] }, finish_reason: null }] })}`,
+                    `data: ${JSON.stringify({ id: "malformed-tool", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}`,
+                    "data: [DONE]",
+                    "",
+                ].join("\n\n"),
+                { headers: { "content-type": "text/event-stream" } },
+            ),
+    );
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        await ctx.db.patch(f.missionId, {
+            modelLimits: { ...mission.modelLimits, work: 5 },
+        });
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const observed = await f.t.run(async (ctx) => ({
+        calls: await ctx.db.query("providerCalls").collect(),
+        replies: (
+            await ctx.db.query("agentInvocationPayloads").collect()
+        ).filter((payload) => payload.part === "reply"),
+        requests: await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission_and_status", (q) =>
+                q.eq("missionId", f.missionId),
+            )
+            .collect(),
+        mission: await ctx.db.get(f.missionId),
+    }));
+    const completeReplies = observed.replies.filter(
+        (reply) => reply.state === "complete",
+    );
+    expect(completeReplies).toHaveLength(observed.calls.length);
+    expect(
+        observed.replies
+            .filter((reply) => reply.state !== "complete")
+            .map(({ state, code, json }) => ({ state, code, json })),
+    ).toEqual([
+        { state: "incomplete", code: "not_dispatched", json: undefined },
+    ]);
+    const replies = await inspectReplies(f, completeReplies);
+    expect(
+        replies.map((json) => JSON.parse(json).content[0].rawArguments),
+    ).toEqual(Array(completeReplies.length).fill(original));
+    expect(replies.join("")).toContain("argumentsError");
+    expect(replies.join("")).not.toContain("NON_OBSERVABLE_REASONING");
+
+    expect(observed.calls.length).toBeGreaterThan(1);
+    expect(observed.calls.every((call) => call.status === "succeeded")).toBe(
+        true,
+    );
+    expect(
+        observed.requests.some(
+            (r) => r.input.kind === "invalid" && r.outcome?.kind === "refused",
+        ),
+    ).toBe(true);
+    expect(observed.mission).toMatchObject({
+        status: "blocked",
+        blockCode: "work_budget_exhausted",
+    });
+}, 30000);
+
+test.each([
+    { status: 429, errorCode: "transport_unavailable", retryable: true },
+    { status: 401, errorCode: "access_unavailable", retryable: false },
+])("native HTTP $status uses the shared confirmed-failure policy", async ({
+    status,
+    errorCode,
+    retryable,
+}) => {
+    const network = vi.fn(
+        async () =>
+            new Response(
+                JSON.stringify({
+                    error: { message: "Fixture provider refusal" },
+                }),
+                {
+                    status,
+                    headers: { "content-type": "application/json" },
+                },
+            ),
+    );
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([
+        expect.objectContaining({
+            status: "failed",
+            errorCode,
+            retryable,
+            dispatchOutcome: "response_received",
+            httpStatus: status,
+        }),
+    ]);
+    expect(network).toHaveBeenCalledOnce();
+}, 30000);
+
+test.each([
+    "length",
+    "content_filter",
+])("native %s termination settles a confirmed invalid-output incident", async (finishReason) => {
+    let completion: object = {};
+    const network = vi.fn(async () => reply(completion, finishReason));
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([
+        expect.objectContaining({
+            status: "failed",
+            errorCode: "invalid_output",
+            dispatchOutcome: "response_received",
+        }),
+    ]);
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "blocked",
+    });
+    expect(network).toHaveBeenCalledOnce();
+}, 30000);
+
+test("native Pi transport journals the complete request and reply and accounts its admitted provider call", async () => {
+    let completion: object = {};
+    const network = vi.fn(async () => reply(completion));
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const final = await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        return {
+            mission,
+            invocation: mission?.lastInvocationId
+                ? await ctx.db.get(mission.lastInvocationId)
+                : null,
+        };
+    });
+    expect(final.invocation?.receivedOutputJson).not.toContain("blocked");
+    expect(final.mission).toMatchObject({ status: "completed" });
+    expect(network).toHaveBeenCalledOnce();
+    const observed = await f.t.run(async (ctx) => ({
+        calls: await ctx.db.query("providerCalls").collect(),
+        payloads: await ctx.db.query("agentInvocationPayloads").collect(),
+    }));
+    expect(observed.calls).toEqual([
+        expect.objectContaining({
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+            operation: "agent_reasoning",
+        }),
+    ]);
+    expect(observed.payloads).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({ part: "request", state: "complete" }),
+            expect.objectContaining({ part: "reply", state: "complete" }),
+        ]),
+    );
+    expect(JSON.stringify(observed.payloads)).not.toContain("test-only-key");
+}, 30000);
+
+test("an interrupted dispatched native request blocks without redispatch on Resume", async () => {
+    const network = vi.fn(async () => {
+        throw new TypeError("Simulated connection loss");
+    });
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    const before = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        calls: await ctx.db.query("providerCalls").collect(),
+    }));
+    expect(before.mission).toMatchObject({
+        status: "blocked",
+        blockCode: "attempt_outcome_unknown",
+    });
+    expect(before.calls).toEqual([
+        expect.objectContaining({ status: "started" }),
+    ]);
+    await expect(
+        f.t.mutation(internal.execution.missions.resume, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            simulation: false,
+        }),
+    ).rejects.toThrow("attempt_outcome_unknown");
+    expect(network).toHaveBeenCalledOnce();
+}, 30000);
+
+test("disabled paid work prevents native Pi dispatch and preserves an explicit non-dispatch outcome", async () => {
+    const network = vi.fn(async () => {
+        throw new Error("Unexpected provider dispatch");
+    });
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    await f.t.run((ctx) =>
+        ctx.db.insert("paidWorkControls", {
+            key: "global",
+            enabled: false,
+            updatedAt: Date.now(),
+        }),
+    );
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "blocked",
+        blockCode: "paid_work_disabled",
+    });
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
+    expect(network).not.toHaveBeenCalled();
+}, 30000);
+
+for (const stop of ["cancel", "revoke"] as const) {
+    test(`a native reply arriving after ${stop} retains its receipt without adopting the result`, async () => {
+        let entered!: () => void;
+        const dispatched = new Promise<void>((resolve) => {
+            entered = resolve;
+        });
+        let release!: () => void;
+        const response = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let completion: object = {};
+        const network = vi.fn(async () => {
+            entered();
+            await response;
+            return reply(completion);
+        });
+        vi.stubGlobal("fetch", network);
+        const f = await fixture();
+        completion = { kind: "complete", captureIds: [f.captureId] };
+        const running = f.t.finishAllScheduledFunctions(
+            () => vi.advanceTimersByTime(10),
+            500,
+        );
+        try {
+            await dispatched;
+            if (stop === "cancel") {
+                const { api } = await import("@convex/_generated/api");
+                await f.t
+                    .withIdentity({ subject: f.userId })
+                    .mutation(api.workflowControls.cancel, {
+                        runId: f.args.runId,
+                    });
+            } else
+                await f.t.run((ctx) =>
+                    ctx.db.patch(f.visitorId, { status: "revoked" }),
+                );
+        } finally {
+            release();
+        }
+        await running;
+        const observed = await f.t.run(async (ctx) => ({
+            mission: await ctx.db.get(f.missionId),
+            invocations: await ctx.db.query("agentInvocations").collect(),
+            calls: await ctx.db.query("providerCalls").collect(),
+        }));
+        expect(observed.mission).not.toHaveProperty("result");
+        expect(observed.calls).toEqual([
+            expect.objectContaining({
+                status: "succeeded",
+                dispatchOutcome: "response_received",
+            }),
+        ]);
+        expect(observed.invocations).toEqual([
+            expect.objectContaining({ receivedWhileAuthorized: false }),
+        ]);
+        expect(network).toHaveBeenCalledOnce();
+    }, 30000);
+}
+
+const nodeGenerationWindowMs = nodeActionGenerationDeadline(0);
+test.each([
+    75_000,
+    nodeGenerationWindowMs + 1,
+])("responsive native generation after %s ms respects mission authority and the Node host boundary", async (elapsedMs) => {
+    let entered!: () => void;
+    let release!: () => void;
+    const dispatched = new Promise<void>((resolve) => {
+        entered = resolve;
+    });
+    const response = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let signal: AbortSignal | null | undefined;
+    let completion: object = {};
+    const network = vi.fn(
+        async (_url: RequestInfo | URL, init?: RequestInit) => {
+            signal = init?.signal;
+            entered();
+            const aborted = new Promise<never>((_resolve, reject) => {
+                signal?.addEventListener(
+                    "abort",
+                    () => reject(signal?.reason),
+                    { once: true },
+                );
+            });
+            await Promise.race([response, aborted]);
+            return reply(completion);
+        },
+    );
+    vi.stubGlobal("fetch", network);
+    const f = await fixture();
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const clock = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const controller = new AbortController();
+        timers.push(
+            setTimeout(
+                () =>
+                    controller.abort(
+                        new DOMException("Authority expired", "TimeoutError"),
+                    ),
+                ms,
+            ),
+        );
+        return controller.signal;
+    });
+    const running = f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    try {
+        await dispatched;
+        // Virtual timer callbacks need the Convex action context used by the storage heartbeat.
+        await f.t.action(async () => {
+            await vi.advanceTimersByTimeAsync(elapsedMs);
+        });
+        expect(signal?.aborted, String(signal?.reason)).toBe(
+            elapsedMs > nodeGenerationWindowMs,
+        );
+        const call = await f.t.run((ctx) =>
+            ctx.db.query("providerCalls").first(),
+        );
+        const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
+        if (!call || !mission)
+            throw new Error("Missing admitted native attempt");
+        expect(call.leaseExpiresAt).toBe(mission.deadlineAt + 10000);
+        const active = await f.t.run((ctx) =>
+            ctx.db
+                .query("piSessions")
+                .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+                .unique(),
+        );
+        if (!active) throw new Error("Missing active writer");
+        const duplicate = f.t.mutation(internal.providerCalls.recordAttempt, {
+            piLease: {
+                sessionId: active._id,
+                writer: active.writer,
+                epoch: active.epoch,
+            },
+            missionId: call.missionId,
+            invocationId: call.invocationId,
+            inputHash: call.inputHash,
+            runId: call.runId,
+            corpusRevisionId: call.corpusRevisionId,
+            executionGeneration: call.executionGeneration,
+            workflowVersion: call.workflowVersion,
+            stepKey: call.stepKey,
+            service: "model",
+            operation: call.operation,
+            operationKey: call.operationKey,
+            attempt: call.attempt,
+            status: "started",
+        });
+        if (elapsedMs > nodeGenerationWindowMs)
+            await expect(duplicate).rejects.toThrow("execution_interrupted");
+        else
+            expect(await duplicate).toMatchObject({
+                providerCallId: call._id,
+                shouldExecute: false,
+                status: "started",
+            });
+    } finally {
+        release();
+        try {
+            await running;
+        } finally {
+            clock.mockRestore();
+            for (const timer of timers) clearTimeout(timer);
+        }
+    }
+    const result = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        calls: await ctx.db.query("providerCalls").collect(),
+        invocations: await ctx.db.query("agentInvocations").collect(),
+    }));
+    if (elapsedMs > nodeGenerationWindowMs) {
+        expect(result.mission).toMatchObject({
+            status: "blocked",
+            blockCode: "execution_interrupted",
+        });
+        expect(
+            await f.t.run((ctx) =>
+                ctx.db.query("agentExecutionEvents").collect(),
+            ),
+        ).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    missionId: f.missionId,
+                    kind: "mission_blocked",
+                    code: "node_action_deadline",
+                }),
+            ]),
+        );
+        expect(result.calls).toHaveLength(1);
+        expect(result.calls[0]?.status).not.toBe("succeeded");
+        expect(result.calls[0]?.reportedCost).toBeUndefined();
+        expect(result.mission).not.toHaveProperty("result");
+        await f.t.action(internal.execution.piWorker.run, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            token: "expired-wake",
+        });
+    } else {
+        expect(result.mission).toMatchObject({ status: "completed" });
+        expect(result.calls).toEqual([
+            expect.objectContaining({
+                status: "succeeded",
+                dispatchOutcome: "response_received",
+            }),
+        ]);
+    }
+    expect(result.invocations).toHaveLength(1);
+    expect(network).toHaveBeenCalledOnce();
+});
+
+test("the native HTTP request observes the shared mission-deadline abort signal", async () => {
+    let entered!: () => void;
+    const dispatched = new Promise<void>((resolve) => {
+        entered = resolve;
+    });
+    let release!: () => void;
+    const response = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let signal: AbortSignal | null | undefined;
+    const deadline = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const clock = vi
+        .spyOn(AbortSignal, "timeout")
+        .mockImplementation((ms) =>
+            ms < 60_000 ? deadline.signal : timeout(ms),
+        );
+    let completion: object = {};
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+            signal = init?.signal;
+            entered();
+            await response;
+            return reply(completion);
+        }),
+    );
+    const f = await fixture();
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.missionId, { deadlineAt: Date.now() + 30_000 }),
+    );
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    const running = f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    try {
+        await dispatched;
+        deadline.abort();
+        expect(signal?.aborted).toBe(true);
+    } finally {
+        release();
+        await running;
+        clock.mockRestore();
+    }
+}, 30000);
+
+test("a stale Pi writer cannot reserve provider spend and a late generation receipt can still be retained", async () => {
+    const { t, missionId, sourceId } = await fixture();
+    const expectedGeneration = 4;
+    const scope = { missionId, expectedGeneration };
+    const piLease = await claimFixturePiLease(t, missionId, expectedGeneration);
+    const begun = await t.mutation(internal.execution.invocations.begin, {
+        ...scope,
+        piLease,
+        taskKey: "provider-fence",
+        purpose: "compaction",
+        provenance: "live",
+        returnInputReference: true,
+    });
+    assert(begun.kind === "ready_reference");
+    await t.mutation(internal.execution.invocations.retainRequest, {
+        invocationId: begun.invocationId,
+        expectedGeneration,
+        piLease,
+        requestJson: '{"messages":[]}',
+    });
+    const invocation = await t.run((ctx) => ctx.db.get(begun.invocationId));
+    assert(invocation);
+    const attempt = {
+        missionId,
+        invocationId: begun.invocationId,
+        runId: invocation.runId,
+        corpusRevisionId: invocation.corpusRevisionId,
+        executionGeneration: expectedGeneration,
+        workflowVersion: invocation.definitionVersion,
+        stepKey: "agent_compaction",
+        service: "model" as const,
+        operation: "agent_compaction",
+        operationKey: `mission:${missionId}:invocation:${begun.invocationId}:attempt:1`,
+        attempt: 1,
+        inputHash: begun.inputHash,
+        status: "started" as const,
+    };
+    await t.run((ctx) =>
+        ctx.db.patch(piLease.sessionId, { leaseUntil: Date.now() }),
+    );
+    const expectNoReservation = async () => {
+        for (const receipt of [
+            internal.execution.providerCallReceipts.recordMissionModelAttempt,
+            internal.providerCalls.recordAttempt,
+        ]) {
+            await expect(
+                t.mutation(receipt, { ...attempt, piLease }),
+            ).rejects.toThrow("pi_writer_fenced");
+        }
+        expect(
+            await t.run((ctx) => ctx.db.query("providerCalls").first()),
+        ).toBeNull();
+    };
+    await expectNoReservation();
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...attempt,
+            sourceId,
+            piLease,
+        }),
+    ).rejects.toThrow("qualification_attempt_invalid");
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").first()),
+    ).toBeNull();
+
+    const { sessionId, writer, epoch } = await t.mutation(
+        internal.execution.piStore.claim,
+        {
+            ...scope,
+            writer: piLease.writer,
+        },
+    );
+    expect(epoch).toBe(piLease.epoch + 1);
+    await expectNoReservation();
+
+    const granted = await t.mutation(
+        internal.execution.providerCallReceipts.recordMissionModelAttempt,
+        {
+            ...attempt,
+            piLease: { sessionId, writer, epoch },
+        },
+    );
+    expect(granted.shouldExecute).toBe(true);
+    await t.run((ctx) => ctx.db.patch(sessionId, { leaseUntil: Date.now() }));
+    await t.mutation(internal.providerCalls.observeGeneration, {
+        invocationId: begun.invocationId,
+        generationId: "generation-receipt",
+    });
+    await t.mutation(internal.providerCalls.requestBilling, {
+        invocationId: begun.invocationId,
+    });
+    expect(
+        await t.run((ctx) => ctx.db.get(granted.providerCallId)),
+    ).toMatchObject({
+        invocationId: begun.invocationId,
+        providerObservation: { generationId: "generation-receipt" },
+        billing: { state: "pending" },
+    });
+});
+
+test("native receipts retain total input, cached input and reasoning usage", async () => {
+    let completion: object = {};
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            reply(completion, "stop", {
+                prompt_tokens: 100,
+                prompt_tokens_details: { cached_tokens: 80 },
+                completion_tokens: 5,
+                completion_tokens_details: { reasoning_tokens: 3 },
+                total_tokens: 105,
+            }),
+        ),
+    );
+    const f = await fixture();
+    completion = { kind: "complete", captureIds: [f.captureId] };
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
+        status: "completed",
+    });
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([
+        expect.objectContaining({
+            status: "succeeded",
+            usage: expect.objectContaining({
+                inputTokens: 100,
+                cachedInputTokens: 80,
+                outputTokens: 5,
+                reasoningTokens: 3,
+            }),
+        }),
+    ]);
+}, 30000);
+
+test("a fresh native turn preserves the real stop over a historical time-limit explanation", async () => {
+    const { seedResearchStateScenario } = await import(
+        "@/__tests__/setup/research-state"
+    );
+    const { readResearchState } = await import("@convex/domain/researchState");
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-research-state-fixture");
+    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
+    const requests: Array<{
+        messages: Array<{ role: string; content: unknown }>;
+    }> = [];
+    const network = vi.fn<typeof fetch>(async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)));
+        if (requests.length === 1)
+            return new Response(
+                `data: ${JSON.stringify({ id: "research-consultation", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "consult-current-state", type: "function", function: { name: "consult_run_state", arguments: "{}" } }] }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\ndata: [DONE]\n\n`,
+                { headers: { "content-type": "text/event-stream" } },
+            );
+        if (requests.length > 2)
+            throw new Error("Unexpected additional provider request");
+        return reply(
+            "Sources preparation ended with partial material. The Sources Agent's model response could not be used. Four retained documents are distinct from five consultable captures. The economic investigation remains unfinished.",
+        );
+    });
+    vi.stubGlobal("fetch", network);
+    const f = await seedResearchStateScenario(
+        {
+            outcome: "partial",
+            blockCode: "invalid_output",
+            historicalTimeLimitNote: true,
+            retainedDocumentCount: 4,
+            capturedDocumentCount: 5,
+        },
+        { route: nativePiFixtureRoute },
+    );
+    const before = await f.t.run(async (ctx) => ({
+        run: await ctx.db.get(f.runId),
+        preparation: await ctx.db.get(f.preparationId),
+        observation: await ctx.db.get(f.observationId),
+        sourceMission: await ctx.db.get(f.missionId),
+    }));
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        500,
+    );
+    expect(requests).toHaveLength(2);
+    const system = requests[0]?.messages.find(
+        (message) => message.role === "system",
+    )?.content;
+    expect(typeof system).toBe("string");
+    const text = String(system);
+    const state = JSON.parse(
+        text.slice(text.indexOf("\n") + 1, text.indexOf("\n\n<instructions>")),
+    );
+    expect(state.domain.research).toMatchObject({
+        status: "idle",
+        sources: {
+            outcome: "partial",
+            executionStop: {
+                blockCode: "invalid_output",
+                missionId: f.missionId,
+            },
+            retainedDocuments: f.sourceIds.slice(0, 4).map((sourceId, i) => ({
+                sourceId,
+                title:
+                    i === 0
+                        ? "Workflow products"
+                        : `Retained workflow document ${i + 1}`,
+            })),
+        },
+        actions: {
+            resume: { applicable: false },
+            usePrepared: { applicable: false },
+        },
+    });
+    expect(state.domain.availableMaterials).toHaveLength(5);
+    const after = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        if (!run) throw new Error("Missing run");
+        return {
+            run,
+            preparation: await ctx.db.get(f.preparationId),
+            observation: await ctx.db.get(f.observationId),
+            sourceMission: await ctx.db.get(f.missionId),
+            research: await readResearchState(ctx, run),
+            operations: await ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission", (q) =>
+                    q.eq("missionId", f.workbenchMissionId),
+                )
+                .collect(),
+            calls: await ctx.db.query("providerCalls").collect(),
+            messages: await ctx.db
+                .query("agentMessageDeliveries")
+                .withIndex("by_run", (q) => q.eq("runId", f.runId))
+                .collect(),
+        };
+    });
+    const consultation = after.operations.find(
+        (request) => request.input.kind === "consult_run_state",
+    );
+    expect(consultation).toMatchObject({
+        operationVersion: 3,
+        status: "completed",
+        outcome: { kind: "success" },
+    });
+    if (consultation?.outcome?.kind !== "success")
+        throw new Error("Missing retained consultation");
+    expect(JSON.parse(consultation.outcome.valueJson).research).toEqual(
+        after.research,
+    );
+    const {
+        sourcePreparationBudget: beforeBudget,
+        sourceQualificationAttemptCount: beforeAttempts,
+        ...beforeAuthority
+    } = before.run ?? {};
+    const {
+        sourcePreparationBudget: afterBudget,
+        sourceQualificationAttemptCount: afterAttempts,
+        ...afterAuthority
+    } = after.run;
+    expect(afterAuthority).toEqual(beforeAuthority);
+    expect(afterBudget).toEqual({
+        ...beforeBudget,
+        dispatches: (beforeBudget?.dispatches ?? 0) + 2,
+        work: (beforeBudget?.work ?? 0) + 2,
+    });
+    expect(afterAttempts).toBe((beforeAttempts ?? 0) + 2);
+    expect(after.preparation).toEqual(before.preparation);
+    expect(after.observation).toEqual(before.observation);
+    expect(after.sourceMission).toEqual(before.sourceMission);
+    expect(after.calls).toHaveLength(2);
+    expect(after.calls.every((call) => call.status === "succeeded")).toBe(true);
+    expect(
+        after.messages.filter((message) => message.role === "assistant"),
+    ).toHaveLength(1);
+});

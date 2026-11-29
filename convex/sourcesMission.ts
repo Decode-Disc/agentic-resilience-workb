@@ -31,7 +31,7 @@ import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
     controlledDocumentaryUses,
     documentaryControlIssue,
-} from "@convex/domain/sourceSelectionPolicy";
+} from "@convex/domain/documentaryUsePolicy";
 import {
     assertSourcesCompletionCapacity,
     authorizeDocumentaryDiscovery,

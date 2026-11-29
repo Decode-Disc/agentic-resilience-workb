@@ -1,0 +1,755 @@
+// qualification-campaign-reviewer.test.mjs
+import {
+    assert,
+    campaignReviewTemplate,
+    existsSync,
+    join,
+    makeManifest,
+    mkdirSync,
+    mkdtempSync,
+    qualificationReviewApiAnalysis,
+    qualificationReviewReport,
+    qualificationReviewResponse,
+    qualificationReviewRuntime,
+    readFileSync,
+    reviewerReasoningFixture,
+    runCampaign,
+    test,
+    tmpdir,
+    withReviewerReasoningProject,
+    writeFileSync,
+} from "./qualification-campaign-setup.mjs";
+
+test("fresh preparation refuses a subscription draft when a shared API key is configured", async (t) => {
+    const previous = process.env.OPENAI_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    t.after(() => {
+        if (previous === undefined) delete process.env.OPENAI_API_KEY;
+        else process.env.OPENAI_API_KEY = previous;
+    });
+    const { configurableCampaign } = await import(
+        "../setup/qualification-v2.ts"
+    );
+    const runtime = await qualificationReviewRuntime("openai-codex");
+    await withReviewerReasoningProject(
+        async () => {
+            const root = mkdtempSync(
+                join(tmpdir(), "reviewer-api-preparation-"),
+            );
+            const input = join(root, "input.json");
+            writeFileSync(
+                input,
+                JSON.stringify({
+                    ...configurableCampaign(),
+                    version: 3,
+                    analysis: {
+                        scope: "evidence_review",
+                        accounting: "native_subscription",
+                        routes: [
+                            { provider: "openai-codex", model: "gpt-6.1-sol" },
+                        ],
+                        perLot: { requests: 2 },
+                        total: { requests: 2 },
+                        timeoutMs: 10000,
+                    },
+                }),
+            );
+            await assert.rejects(
+                runCampaign("prepare", root, { manifest: input }, undefined, {
+                    modelRuntime: runtime,
+                }),
+                /OpenAI API.*preferred/,
+            );
+            assert.equal(existsSync(join(root, "campaign.json")), false);
+            assert.equal(process.env.OPENAI_API_KEY, undefined);
+        },
+        {
+            linked: true,
+            shared: "high\nOPENAI_API_KEY=sk-synthetic-shared-api-key\nUNRELATED_PRIVATE_SETTING=fixture-never-loaded",
+        },
+    );
+});
+
+for (const condition of [
+    "shared",
+    "process",
+    "native",
+    "subscription",
+    "empty",
+    "unreadable",
+    "malformed",
+    "legacy-accounting",
+    "pricing-drift",
+    "unknown-model",
+    "future-pricing",
+    "native-auth-error",
+    "native-stored-empty",
+    "native-stored-unresolved",
+    "native-runtime-empty",
+]) {
+    test(`fresh preparation resolves native credentials and pricing (${condition})`, async (t) => {
+        const previous = process.env.OPENAI_API_KEY;
+        const unresolved = process.env.UNSET_REVIEW_API_PROBE;
+        delete process.env.OPENAI_API_KEY;
+        delete process.env.UNSET_REVIEW_API_PROBE;
+        if (condition === "process")
+            process.env.OPENAI_API_KEY = "sk-synthetic-process-key";
+        t.after(() => {
+            if (previous === undefined) delete process.env.OPENAI_API_KEY;
+            else process.env.OPENAI_API_KEY = previous;
+            if (unresolved === undefined)
+                delete process.env.UNSET_REVIEW_API_PROBE;
+            else process.env.UNSET_REVIEW_API_PROBE = unresolved;
+        });
+        const { configurableCampaign } = await import(
+            "../setup/qualification-v2.ts"
+        );
+        const nativeUnusable = [
+            "native-stored-empty",
+            "native-stored-unresolved",
+            "native-runtime-empty",
+        ].includes(condition);
+        if (nativeUnusable) {
+            const network = t.mock.method(globalThis, "fetch", async () => {
+                throw new Error(
+                    "Unexpected network during credential preparation",
+                );
+            });
+            t.after(() => assert.equal(network.mock.callCount(), 0));
+        }
+        const subscription =
+            nativeUnusable ||
+            ["subscription", "empty", "unreadable", "malformed"].includes(
+                condition,
+            );
+        const runtime = await qualificationReviewRuntime(
+            condition === "native" ? "both" : "openai-codex",
+            condition === "native-stored-empty"
+                ? ""
+                : condition === "native-stored-unresolved"
+                  ? "$UNSET_REVIEW_API_PROBE"
+                  : undefined,
+        );
+        if (condition === "native-runtime-empty")
+            await runtime.setRuntimeApiKey("openai", "");
+        if (condition === "native-auth-error")
+            runtime.setRuntimeApiKey = async () => {
+                throw new Error(
+                    "Synthetic SDK credential failure: sk-synthetic-shared-api-key",
+                );
+            };
+        await withReviewerReasoningProject(
+            async (project) => {
+                if (condition === "unreadable") {
+                    const { rmSync } = await import("node:fs");
+                    rmSync(join(project, ".env.local"));
+                    mkdirSync(join(project, ".env.local"));
+                }
+                if (condition === "malformed")
+                    writeFileSync(
+                        join(project, ".env.local"),
+                        "OPENAI_API_KEY\n",
+                    );
+                const analysis = subscription
+                    ? {
+                          scope: "evidence_review",
+                          accounting: "native_subscription",
+                          routes: [
+                              {
+                                  provider: "openai-codex",
+                                  model: "gpt-6.1-sol",
+                              },
+                          ],
+                          perLot: { requests: 2 },
+                          total: { requests: 2 },
+                          timeoutMs: 10000,
+                      }
+                    : qualificationReviewApiAnalysis();
+                if (condition === "legacy-accounting") {
+                    delete analysis.accounting;
+                    delete analysis.pricing;
+                    analysis.maxInputTokens = 32000;
+                }
+                if (condition === "pricing-drift")
+                    analysis.pricing.cost.output = 0.5;
+                if (condition === "future-pricing")
+                    analysis.pricing.verifiedAt = Date.now() + 60000;
+                if (condition === "unknown-model")
+                    analysis.routes[0].model = analysis.pricing.model =
+                        "missing-native-model";
+                const root = mkdtempSync(
+                    join(tmpdir(), "reviewer-preparation-"),
+                );
+                const input = join(root, "input.json");
+                writeFileSync(
+                    input,
+                    JSON.stringify({
+                        ...configurableCampaign(),
+                        version: 3,
+                        analysis,
+                    }),
+                );
+                const prepare = () =>
+                    runCampaign(
+                        "prepare",
+                        root,
+                        { manifest: input },
+                        undefined,
+                        { modelRuntime: runtime },
+                    );
+                const error = {
+                    empty: /API key is empty/,
+                    unreadable: /Cannot read shared reviewer/,
+                    malformed: /Malformed.*OPENAI_API_KEY/,
+                    "legacy-accounting": /explicit api_cost/,
+                    "pricing-drift": /pricing.*changed/i,
+                    "unknown-model": /model is unavailable/,
+                    "future-pricing": /pricing.*future/i,
+                    "native-auth-error":
+                        /Cannot configure Pi reviewer API credentials/,
+                    "native-stored-empty":
+                        /Configured native OpenAI API credentials cannot be resolved/,
+                    "native-stored-unresolved":
+                        /Configured native OpenAI API credentials cannot be resolved/,
+                    "native-runtime-empty":
+                        /Configured native OpenAI API credentials cannot be resolved/,
+                }[condition];
+                if (error) {
+                    await assert.rejects(prepare, (failure) => {
+                        assert.match(failure.message, error);
+                        if (condition === "native-auth-error")
+                            assert.equal(failure.cause, undefined);
+                        return true;
+                    });
+                    assert.equal(
+                        existsSync(join(root, "campaign.json")),
+                        false,
+                    );
+                    return;
+                }
+                await prepare();
+                const recorded = readFileSync(
+                    join(root, "campaign.json"),
+                    "utf8",
+                );
+                const saved = JSON.parse(recorded).manifest;
+                assert.equal(
+                    saved.analysis.routes[0].provider,
+                    subscription ? "openai-codex" : "openai",
+                );
+                assert.equal(
+                    saved.analysis.accounting,
+                    subscription ? "native_subscription" : "api_cost",
+                );
+                assert.equal(recorded.includes("sk-synthetic"), false);
+                assert.equal(recorded.includes("fixture-never-loaded"), false);
+                assert.equal(process.env.UNRELATED_PRIVATE_SETTING, undefined);
+                assert.equal(
+                    process.env.OPENAI_API_KEY,
+                    condition === "process"
+                        ? "sk-synthetic-process-key"
+                        : undefined,
+                );
+                if (!subscription) {
+                    const auth = JSON.stringify(
+                        await runtime.getAuth("openai"),
+                    );
+                    assert.equal(
+                        auth.includes(
+                            condition === "process"
+                                ? "sk-synthetic-process-key"
+                                : condition === "native"
+                                  ? "sk-synthetic-offline-qualification-key"
+                                  : "sk-synthetic-shared-api-key",
+                        ),
+                        true,
+                    );
+                }
+            },
+            {
+                linked: true,
+                shared:
+                    nativeUnusable ||
+                    ["subscription", "native"].includes(condition)
+                        ? "off"
+                        : `off\nOPENAI_API_KEY=${condition === "empty" || condition === "process" ? "" : "sk-synthetic-shared-api-key"}\nUNRELATED_PRIVATE_SETTING=fixture-never-loaded`,
+            },
+        );
+    });
+}
+
+for (const pinChange of [
+    {
+        label: "missing policy",
+        field: "resourcePolicy",
+        value: undefined,
+        reason: "resource_policy_unsupported",
+    },
+    {
+        label: "unsupported policy",
+        field: "resourcePolicy",
+        value: "unsupported_policy",
+        reason: "resource_policy_unsupported",
+    },
+    {
+        label: "missing reasoning",
+        field: "reasoning",
+        value: undefined,
+        reason: "reviewer_pin_incomplete",
+    },
+    {
+        label: "missing deadline",
+        field: "deadlineAt",
+        value: undefined,
+        reason: "reviewer_pin_incomplete",
+    },
+    {
+        label: "expired deadline",
+        field: "deadlineAt",
+        value: 1,
+        reason: "execution_deadline",
+    },
+    {
+        label: "missing model",
+        field: "model",
+        value: undefined,
+        reason: "reviewer_pin_incomplete",
+    },
+    {
+        label: "changed model capacity",
+        field: "model",
+        value: {
+            provider: "openai-codex",
+            id: "gpt-6.1-sol",
+            api: "openai-codex-responses",
+            contextWindow: 1,
+            maxTokens: 1,
+        },
+        reason: "reviewer_model_changed",
+    },
+])
+    test(`retained reviewer pin with ${pinChange.label} blocks continuation without rewriting evidence or dispatching`, async () => {
+        const { runPiCampaignReview } = await import(
+            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        );
+        const fixture = await reviewerReasoningFixture();
+        await withReviewerReasoningProject(async () => {
+            assert.equal(
+                (await runPiCampaignReview(fixture.options)).status,
+                "completed",
+            );
+            const pinPath = join(
+                fixture.options.root,
+                "automated-review-mission.json",
+            );
+            const pin = JSON.parse(readFileSync(pinPath, "utf8"));
+            pin[pinChange.field] = pinChange.value;
+            writeFileSync(pinPath, JSON.stringify(pin));
+            const original = readFileSync(pinPath);
+            const requests = fixture.requests.length;
+            const reservations = [...fixture.reservations];
+            const settlements = [...fixture.settlements];
+            assert.deepEqual(await runPiCampaignReview(fixture.options), {
+                status: "pending",
+                reason: pinChange.reason,
+            });
+            assert.equal(fixture.requests.length, requests);
+            assert.deepEqual(fixture.reservations, reservations);
+            assert.deepEqual(fixture.settlements, settlements);
+            assert.deepEqual(readFileSync(pinPath), original);
+        });
+    });
+
+test("reviewer reasoning defaults to high in the native Codex request", async () => {
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const fixture = await reviewerReasoningFixture();
+    await withReviewerReasoningProject(async () => {
+        const result = await runPiCampaignReview(fixture.options);
+        assert.equal(result.status, "completed");
+        assert.equal(fixture.requests[0].reasoning.effort, "high");
+        assert.equal(fixture.requests.length, 2);
+        assert.deepEqual(fixture.settlements, [1, 2]);
+        const pin = JSON.parse(
+            readFileSync(
+                join(fixture.options.root, "automated-review-mission.json"),
+                "utf8",
+            ),
+        );
+        assert.deepEqual(pin.reasoning, {
+            requested: "high",
+            effective: "high",
+        });
+    });
+});
+
+test("reviewer reasoning defaults with an unrelated shared setting without loading it", async () => {
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const fixture = await reviewerReasoningFixture();
+    const previous = process.env.UNRELATED_REVIEWER_SETTING;
+    await withReviewerReasoningProject(async (project) => {
+        writeFileSync(
+            join(project, ".env.local"),
+            "UNRELATED_REVIEWER_SETTING=EXCLUDED_ENV_SENTINEL\n",
+        );
+        const result = await runPiCampaignReview(fixture.options);
+        assert.equal(result.status, "completed");
+        assert.equal(fixture.requests[0].reasoning.effort, "high");
+        assert.equal(process.env.UNRELATED_REVIEWER_SETTING, previous);
+        assert.doesNotMatch(
+            JSON.stringify(fixture.requests),
+            /EXCLUDED_ENV_SENTINEL/,
+        );
+    });
+});
+
+test("reviewer reasoning uses process configuration before the shared file", async () => {
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const fixture = await reviewerReasoningFixture();
+    await withReviewerReasoningProject(
+        async () => {
+            const result = await runPiCampaignReview(fixture.options);
+            assert.equal(result.status, "completed");
+            assert.deepEqual(
+                fixture.requests.map((request) => request.reasoning.effort),
+                ["medium", "medium"],
+            );
+        },
+        { environment: "medium", shared: "high" },
+    );
+});
+
+test("reviewer reasoning reads the shared main-worktree file from a linked checkout", async () => {
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const fixture = await reviewerReasoningFixture();
+    await withReviewerReasoningProject(
+        async () => {
+            const result = await runPiCampaignReview(fixture.options);
+            assert.equal(result.status, "completed");
+            assert.deepEqual(
+                fixture.requests.map((request) => request.reasoning.effort),
+                ["medium", "medium"],
+            );
+        },
+        { shared: "medium", linked: true },
+    );
+});
+
+test("reviewer reasoning reports shared configuration I/O failure without dispatch", async () => {
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const fixture = await reviewerReasoningFixture();
+    await withReviewerReasoningProject(async (project) => {
+        mkdirSync(join(project, ".env.local"));
+        await assert.rejects(runPiCampaignReview(fixture.options), (error) => {
+            assert.match(
+                error.message,
+                /Cannot read shared reviewer reasoning configuration/,
+            );
+            assert.equal(error.cause?.code, "EISDIR");
+            return true;
+        });
+        assert.deepEqual(fixture.reservations, []);
+        assert.deepEqual(fixture.requests, []);
+        assert.equal(
+            existsSync(
+                join(fixture.options.root, "automated-review-mission.json"),
+            ),
+            false,
+        );
+    });
+});
+
+for (const invalid of ["", "hgh", "off"])
+    test(`reviewer reasoning blocks invalid or unsupported selection ${JSON.stringify(invalid)}`, async () => {
+        const { runPiCampaignReview } = await import(
+            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        );
+        const fixture = await reviewerReasoningFixture();
+        await withReviewerReasoningProject(
+            async () => {
+                const result = await runPiCampaignReview(fixture.options);
+                assert.deepEqual(result, {
+                    status: "pending",
+                    reason: "reviewer_reasoning_unavailable",
+                });
+                assert.deepEqual(fixture.reservations, []);
+                assert.deepEqual(fixture.requests, []);
+                assert.equal(
+                    existsSync(
+                        join(
+                            fixture.options.root,
+                            "automated-review-mission.json",
+                        ),
+                    ),
+                    false,
+                );
+            },
+            { environment: invalid },
+        );
+    });
+
+for (const provider of ["openai", "openai-codex"])
+    test(`investigator receives its mission and searches archived source through Pi (${provider})`, async () => {
+        const { runPiCampaignReview } = await import(
+            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        );
+        const { qualificationReviewPayload } = await import(
+            "../setup/qualification-review.ts"
+        );
+        const { mkdirSync } = await import("node:fs");
+        const root = mkdtempSync(
+            join(tmpdir(), "campaign-investigator-tools-"),
+        );
+        writeFileSync(
+            join(root, "campaign-lot.json"),
+            JSON.stringify({
+                manifest: makeManifest(),
+                candidateHash: "b".repeat(64),
+                fingerprints: {},
+            }),
+        );
+        writeFileSync(
+            join(root, "campaign-result.json"),
+            JSON.stringify({ completed: false, cleanupCompleted: true }),
+        );
+        writeFileSync(
+            join(root, "reconciliation.json"),
+            JSON.stringify({ reconciled: false, usage: { model: 9 } }),
+        );
+        mkdirSync(join(root, "code"));
+        writeFileSync(
+            join(root, "code", "owner.ts"),
+            "export const reportedCostFinal = false;\n",
+        );
+        const template = campaignReviewTemplate(root);
+        const review = structuredClone(template);
+        review.cases[0].finding =
+            "The finality flag is false; inspect its source owner.";
+        review.cases[0].evidence = ["code/owner.ts"];
+        const runtime = await qualificationReviewRuntime(provider);
+        process.env.WORKBENCH_REVIEW_REASONING =
+            provider === "openai-codex" ? "low" : "off";
+        let requests = 0;
+        const result = await runPiCampaignReview({
+            root,
+            reportRoot: root,
+            template,
+            runtime,
+            model: runtime.getModel(
+                provider,
+                provider === "openai" ? "gpt-4o-mini" : "gpt-6.1-sol",
+            ),
+            transport: {
+                kind: "mock-openai",
+                fetch: () => async (_input, init) => {
+                    const body = await qualificationReviewPayload(init);
+                    const serialized = JSON.stringify(body);
+                    requests++;
+                    if (requests === 1) {
+                        assert.match(serialized, /grep/);
+                        assert.match(
+                            serialized,
+                            /Qualify the protected Workbench path/,
+                        );
+                        assert.match(serialized, /source-supported/);
+                        assert.match(serialized, /reconciled/);
+                        assert.doesNotMatch(
+                            serialized,
+                            /"name":"(?:bash|edit)"/,
+                        );
+                        assert.match(serialized, /"name":"write"/);
+                        assert.match(serialized, /automated-review-report\.md/);
+                    } else {
+                        assert.match(serialized, /code\/owner\.ts/);
+                        assert.match(serialized, /reportedCostFinal = false/);
+                    }
+                    return qualificationReviewResponse(
+                        qualificationReviewReport(review),
+                        requests,
+                        requests === 1
+                            ? {
+                                  name: "grep",
+                                  arguments: {
+                                      pattern: "reportedCostFinal",
+                                      literal: true,
+                                      path: "code",
+                                  },
+                              }
+                            : null,
+                    );
+                },
+            },
+            limits: {
+                maxInputTokens: 32000,
+                maxOutputTokens: 1000,
+                timeoutMs: 10000,
+            },
+            reserve: async (attempt) => assert(attempt <= 2),
+            settle: async () => {},
+        });
+        assert.equal(result.status, "completed");
+        assert.equal(requests, 2);
+    });
+
+test("real Pi OpenAI transport does not retry a mocked HTTP 503 when retries are disabled", async () => {
+    const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+    const root = mkdtempSync(join(tmpdir(), "campaign-openai-transport-"));
+    const runtime = await ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath: null,
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+    const model = runtime.getModel("openai", "gpt-4o-mini");
+    assert.ok(model);
+    await runtime.setRuntimeApiKey("openai", "sk-synthetic-test-key");
+    let calls = 0;
+    const stream = runtime.streamSimple(
+        model,
+        {
+            messages: [
+                { role: "user", content: "test", timestamp: Date.now() },
+            ],
+        },
+        {
+            maxRetries: 0,
+            fetch: async () => {
+                calls++;
+                return new Response("unavailable", { status: 503 });
+            },
+        },
+    );
+    const result = await stream.result();
+    assert.equal(result.stopReason, "error");
+    assert.equal(calls, 1);
+});
+
+test("Pi reviewer does not continue after settlement fails", async () => {
+    const pi = await import("@earendil-works/pi-coding-agent");
+    const { dirname } = await import("node:path");
+    const { fileURLToPath, pathToFileURL } = await import("node:url");
+    const sdkDir = dirname(
+        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
+    );
+    const ai = await import(
+        pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
+    );
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const root = mkdtempSync(join(tmpdir(), "campaign-pi-settlement-"));
+    writeFileSync(
+        join(root, "campaign-lot.json"),
+        JSON.stringify({
+            manifest: makeManifest(),
+            candidateHash: "b".repeat(64),
+            fingerprints: {},
+        }),
+    );
+    writeFileSync(join(root, "published.json"), "captured evidence");
+    const template = campaignReviewTemplate(root);
+    const faux = ai.fauxProvider();
+    const runtime = await pi.ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath: null,
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(faux.provider);
+    faux.setResponses([
+        ai.fauxAssistantMessage(
+            [ai.fauxToolCall("read", { path: "published.json" })],
+            { stopReason: "toolUse" },
+        ),
+        ai.fauxAssistantMessage("unexpected"),
+    ]);
+    const result = await runPiCampaignReview({
+        root,
+        template,
+        runtime,
+        model: faux.getModel(),
+        transport: "mock",
+        limits: {
+            maxInputTokens: 10000,
+            maxOutputTokens: 1000,
+            timeoutMs: 10000,
+        },
+        reserve: async () => {},
+        settle: async () => {
+            throw new Error("settlement unavailable");
+        },
+    });
+    assert.equal(result.status, "pending");
+    assert.equal(faux.state.callCount, 1);
+});
+
+test("Pi reviewer fails closed when a later model reservation is denied", async () => {
+    const pi = await import("@earendil-works/pi-coding-agent");
+    const { dirname } = await import("node:path");
+    const { fileURLToPath, pathToFileURL } = await import("node:url");
+    const sdkDir = dirname(
+        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
+    );
+    const ai = await import(
+        pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
+    );
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const root = mkdtempSync(join(tmpdir(), "campaign-pi-reservation-"));
+    writeFileSync(
+        join(root, "campaign-lot.json"),
+        JSON.stringify({
+            manifest: makeManifest(),
+            candidateHash: "b".repeat(64),
+            fingerprints: {},
+        }),
+    );
+    writeFileSync(join(root, "published.json"), "captured evidence");
+    const faux = ai.fauxProvider();
+    const runtime = await pi.ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath: null,
+        modelsStorePath: join(root, "models.json"),
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(faux.provider);
+    faux.setResponses([
+        ai.fauxAssistantMessage(
+            [ai.fauxToolCall("read", { path: "published.json" })],
+            { stopReason: "toolUse" },
+        ),
+        ai.fauxAssistantMessage("unexpected"),
+    ]);
+    const attempts = [];
+    const result = await runPiCampaignReview({
+        root,
+        template: campaignReviewTemplate(root),
+        runtime,
+        model: faux.getModel(),
+        transport: "mock",
+        limits: {
+            maxInputTokens: 10000,
+            maxOutputTokens: 1000,
+            timeoutMs: 10000,
+        },
+        reserve: async (attempt) => {
+            attempts.push(attempt);
+            if (attempt === 2) throw new Error("allowance exhausted");
+        },
+        settle: async () => {},
+    });
+    assert.equal(result.status, "pending");
+    assert.deepEqual(attempts, [1, 2]);
+    assert.equal(faux.state.callCount, 1);
+});

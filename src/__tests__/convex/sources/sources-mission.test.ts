@@ -160,7 +160,7 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
     ).toMatchObject({ status: "draft" });
 });
 
-import { controlledDocumentaryUse } from "@convex/domain/sourceSelectionPolicy";
+import { controlledDocumentaryUse } from "@convex/domain/documentaryUsePolicy";
 
 test("a coherence objection restricts affected contributions without erasing independently controlled context", () => {
     const contribution = {

@@ -13,6 +13,7 @@ const TIER1_MODULES = [
 const TIER2_MODULES = [
     "convex/execution/operations.ts",
     "convex/execution/invocationLifecycle.ts",
+    "convex/execution/invocationResponseAdoption.ts",
 ];
 const HEAVY_RUNTIME = [
     "typebox",
@@ -161,9 +162,17 @@ function checkTierImports(
 
 const FIELD_OWNERS: Record<string, readonly string[]> = {
     progressKeys: ["operations", "missions"],
-    noProgressTurns: ["missions", "invocationLifecycle"],
-    recoveryRead: ["invocationLifecycle"],
-    lastSettledInvocationId: ["missions", "invocationLifecycle"],
+    noProgressTurns: [
+        "missions",
+        "invocationLifecycle",
+        "invocationResponseAdoption",
+    ],
+    recoveryRead: ["invocationLifecycle", "invocationResponseAdoption"],
+    lastSettledInvocationId: [
+        "missions",
+        "invocationLifecycle",
+        "invocationResponseAdoption",
+    ],
     historyRead: ["operations"],
     historySourceSequence: ["authority", "journal"],
     historyMaterialSequence: ["authority"],
@@ -192,6 +201,7 @@ const FUNCTION_OWNERS: Record<string, readonly string[]> = {
     "execution.operations.persistOperationRequest": [
         "operations",
         "invocationLifecycle",
+        "invocationResponseAdoption",
     ],
     "execution.providerCallReceipts.recordMissionModelAttempt": [
         "invokeAgentModel",

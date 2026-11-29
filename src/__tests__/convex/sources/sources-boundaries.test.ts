@@ -1,5 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
-import { controlledDocumentaryUse } from "@convex/domain/sourceSelectionPolicy";
+import { controlledDocumentaryUse } from "@convex/domain/documentaryUsePolicy";
 import { completeSources } from "@convex/domain/sources";
 import { retainedDocumentaryControl } from "@convex/domain/sourcesContracts";
 import { afterEach, assert, expect, test, vi } from "vitest";
