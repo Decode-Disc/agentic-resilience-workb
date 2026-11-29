@@ -9,6 +9,10 @@ const metrics = (bytes: number, queries: number) => ({
     documentsWritten: { used: 0, remaining: 10 },
     functionsScheduled: { used: 0, remaining: 10 },
     scheduledFunctionArgsBytes: { used: 0, remaining: 1024 },
+    filesWritten: { used: 0, remaining: 10 },
+    fileWriteBytes: { used: 0, remaining: 1024 },
+    filesRead: { used: 0, remaining: 10 },
+    fileReadBytes: { used: 0, remaining: 1024 },
 });
 
 test("a reserved batch checks transaction room against the batch, not a fixed step", () => {

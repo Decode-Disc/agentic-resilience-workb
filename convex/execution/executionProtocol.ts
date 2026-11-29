@@ -212,6 +212,15 @@ export function ownsScheduledEpoch(
     );
 }
 
+/** A scheduled mutation sees its own wake as in progress, and Convex rejects self-cancellation. */
+export async function cancelPendingWake(
+    ctx: MutationCtx,
+    id: Id<"_scheduled_functions">,
+) {
+    const job = await ctx.db.system.get(id);
+    if (job?.state.kind === "pending") await ctx.scheduler.cancel(id);
+}
+
 /** Waiting is executable only after the scheduler's worker has claimed its retained job. */
 export function operationHasStarted(request: Doc<"agentOperationRequests">) {
     return (

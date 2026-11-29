@@ -46,6 +46,7 @@ import {
 import { classifyDispatchFailure, protectedDiagnostic } from "./errors";
 import {
     type AgentOperationDefinition,
+    cancelPendingWake,
     type OperationExecutionResult,
     operationHasStarted,
     operationInputValidator,
@@ -994,7 +995,7 @@ async function deferStructuredExecution(
     const execution = request.scheduledExecution;
     if (execution?.phase !== "running" || !call.invocationId)
         throw executionError("operation_not_dispatched");
-    if (execution.wakeId) await ctx.scheduler.cancel(execution.wakeId);
+    if (execution.wakeId) await cancelPendingWake(ctx, execution.wakeId);
     const args = {
         requestId: request._id,
         expectedGeneration: execution.dispatchGeneration,
@@ -1471,7 +1472,7 @@ async function recordResultInTx(
                 execution?.phase === "waiting_provider") &&
             execution.wakeId
         )
-            await ctx.scheduler.cancel(execution.wakeId);
+            await cancelPendingWake(ctx, execution.wakeId);
         if (request.expiryJobId)
             await ctx.scheduler.cancel(request.expiryJobId);
         await ctx.db.patch(request._id, {
