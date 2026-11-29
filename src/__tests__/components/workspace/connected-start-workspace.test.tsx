@@ -1927,3 +1927,68 @@ test("an old timeline link opens Progress with History expanded instead of a sep
         screen.queryByRole("button", { name: /Back to research/ }),
     ).toBeNull();
 });
+
+const conditionalFraming = (
+    secondText: string,
+    hypothesis = "The analyst means the July 2024 launch.",
+) => ({
+    ...readySnapshot.framing,
+    content: {
+        scope: "Claims coordination",
+        questions: [
+            readySnapshot.framing.content.questions[0],
+            {
+                id: "q2",
+                shortLabel: "Bypass",
+                text: secondText,
+                rationale: "Test substitution.",
+            },
+        ],
+    },
+    eventBasis: {
+        kind: "open",
+        activityExcerpt: "Claims coordination",
+        conditions: [
+            {
+                questionId: "q2",
+                hypothesis,
+                basis: { kind: "public", references: ["passage-a"] },
+            },
+        ],
+    },
+});
+
+test("a structured condition stays collapsed and never enters the question editor", () => {
+    const hypothesis = "The analyst means the July 2024 launch.";
+    const clean = "Could insurers bypass review?";
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        framing: conditionalFraming(clean, hypothesis),
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(screen.getByRole("button", { name: /Bypass/ }));
+    const summary = screen.getByText("Condition");
+    expect(summary.closest("details")?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(summary.closest("details")?.open).toBe(true);
+    expect(screen.getByText(hypothesis)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
+    expect(
+        screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Edit research question",
+        }).value,
+    ).toBe(clean);
+});
+
+test("a historical prefixed question does not repeat its condition", () => {
+    const hypothesis = "The analyst means the July 2024 launch.";
+    const prefixed = `If ${hypothesis}, Could insurers bypass review?`;
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        framing: conditionalFraming(prefixed, hypothesis),
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(screen.getByRole("button", { name: /Bypass/ }));
+    expect(screen.getByText(prefixed)).toBeTruthy();
+    expect(screen.queryByText("Condition")).toBeNull();
+});

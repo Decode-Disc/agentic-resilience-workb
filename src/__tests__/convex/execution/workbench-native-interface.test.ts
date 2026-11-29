@@ -799,7 +799,12 @@ test.each([
             payloads.push(request.messages);
             if (payloads.length === 1)
                 return toolReply("adjust_framing", {
-                    eventBasis: { kind: "open", activityExcerpt: angle },
+                    eventBasis: {
+                        kind: "open",
+                        activityExcerpt: angle,
+                        commonQuestionIds: ["review"],
+                        conditions: [],
+                    },
                     content: {
                         scope: angle,
                         questions: [
@@ -937,7 +942,12 @@ test("a documentary token copied into the framing scope is refused before it is 
             if (generations > 3)
                 throw new Error("Unexpected extra framing generation");
             return toolReply("adjust_framing", {
-                eventBasis: { kind: "open", activityExcerpt: angle },
+                eventBasis: {
+                    kind: "open",
+                    activityExcerpt: angle,
+                    commonQuestionIds: ["review"],
+                    conditions: [],
+                },
                 content: {
                     scope:
                         generations === 1

@@ -1,4 +1,12 @@
 import { type Infer, v } from "convex/values";
+import {
+    analystEvent,
+    noEvent,
+    openFramingActivity,
+    provisionalOpenEvent,
+    publicEvent,
+    publicReadEvent,
+} from "./framingBasisContracts";
 
 export const framingCitationPolicy = v.object({
     revision: v.number(),
@@ -9,24 +17,7 @@ export const DEFAULT_FRAMING_CITATION_POLICY = {
     requireContextRead: false,
 } as const;
 
-const noEvent = v.object({ kind: v.literal("none") });
-const openEvent = v.object({ kind: v.literal("open") });
-const publicEvent = v.object({
-    kind: v.literal("public"),
-    label: v.string(),
-    lookupRequestId: v.id("agentOperationRequests"),
-    referenceIndexes: v.array(v.number()),
-});
-const analystEvent = v.object({
-    kind: v.literal("analyst"),
-    excerpt: v.string(),
-});
-
-const publicReadEvent = v.object({
-    kind: v.literal("public"),
-    label: v.string(),
-    readIds: v.array(v.id("agentOperationRequests")),
-});
+/** Adopted displayed passages cited by a public basis; the only v14 condition basis. */
 export const adoptedDocumentaryBasis = v.object({
     kind: v.literal("public"),
     references: v.array(v.string()),
@@ -34,26 +25,35 @@ export const adoptedDocumentaryBasis = v.object({
 const documentaryPublicEvent = adoptedDocumentaryBasis.extend({
     label: v.string(),
 });
-const openFramingActivity = openEvent.extend({
-    activityExcerpt: v.optional(v.string()),
+/** One condition shared by one or more questions of an open v14 program. */
+export const attributedOpenCondition = v.object({
+    questionIds: v.array(v.string()),
+    hypothesis: v.string(),
+    basis: adoptedDocumentaryBasis,
 });
-export const provisionalOpenEvent = openFramingActivity.extend({
-    conditions: v.optional(
-        v.array(
-            v.object({
-                questionId: v.string(),
-                hypothesis: v.string(),
-                basis: v.union(
-                    analystEvent,
-                    v.object({
-                        kind: v.literal("public"),
-                        readIds: v.array(v.id("agentOperationRequests")),
-                    }),
-                ),
-            }),
-        ),
-    ),
+/**
+ * v14 open input: every question is classified once as common or conditional.
+ * `commonQuestionIds` and grouped conditions are request-only; the write
+ * boundary unfolds them into per-question stored conditions.
+ */
+export const attributedOpenEventInput = openFramingActivity.extend({
+    commonQuestionIds: v.optional(v.array(v.string())),
+    conditions: v.optional(v.array(attributedOpenCondition)),
 });
+/**
+ * True when an open request supplies no partition field. Such a payload can
+ * only repeat an unchanged saved open program; it never classifies questions.
+ */
+export function isMinimalAttributedOpenInput(
+    basis: Infer<typeof attributedOpenEventInput>,
+): boolean {
+    return (
+        basis.activityExcerpt === undefined &&
+        basis.conditions === undefined &&
+        basis.commonQuestionIds === undefined
+    );
+}
+/** v10-v13 per-question conditions: an analyst excerpt or adopted references. */
 const documentaryOpenEvent = openFramingActivity.extend({
     conditions: v.optional(
         v.array(
@@ -81,35 +81,30 @@ export const initialDocumentaryFramingEventBasisInput = v.union(
     analystEvent,
     documentaryPublicEvent,
 );
-export const legacyFramingEventBasisInput = v.union(
+export const attributedFramingEventBasisInput = v.union(
     noEvent,
-    openEvent,
+    attributedOpenEventInput,
     analystEvent,
-    publicEvent,
+    documentaryPublicEvent,
 );
-export const directedFramingEventBasisInput = v.union(
+export const initialAttributedFramingEventBasisInput = v.union(
     noEvent,
-    provisionalOpenEvent,
+    attributedOpenEventInput.extend({ activityExcerpt: v.string() }),
     analystEvent,
-    publicReadEvent,
-);
-
-/** Initial writes cannot inherit an activity anchor from an empty scope. */
-export const initialDirectedFramingEventBasisInput = v.union(
-    noEvent,
-    provisionalOpenEvent.extend({ activityExcerpt: v.string() }),
-    analystEvent,
-    publicReadEvent,
+    documentaryPublicEvent,
 );
 
+/** Request union: every accepted historical input shape plus the v14 grouped contract. */
 export const framingEventBasisInput = v.union(
     noEvent,
+    attributedOpenEventInput,
     supportedProvisionalOpenEvent,
     analystEvent,
     publicEvent,
     publicReadEvent,
     documentaryPublicEvent,
 );
+/** Stored revision union: per-question conditions only; grouped v14 input is never persisted. */
 export const framingEventBasis = v.union(
     noEvent,
     supportedProvisionalOpenEvent,
@@ -154,6 +149,7 @@ export const FRAMING_RECEIPT_OPERATION_VERSION = 3;
 export const WORKBENCH_FRAMING_RECEIPT_VERSION = 11;
 export const WORKBENCH_FRAMING_METHOD_VERSION = 12;
 export const WORKBENCH_SCOPED_DOCUMENTARY_VERSION = 13;
+export const WORKBENCH_FRAMING_ATTRIBUTION_VERSION = 14;
 
 export const framingQuestionValidator = v.object({
     id: v.string(),

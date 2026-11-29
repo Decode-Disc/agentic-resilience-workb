@@ -450,3 +450,58 @@ it("lets a clamped question reveal its full wording and rationale on request", (
     ).toBe("true");
     expect(summary.hasAttribute("data-full")).toBe(true);
 });
+
+it("keeps a conditional question collapsed beside clean, unmutated question text", () => {
+    const hypothesis = "The analyst means the July 2024 reinspection launch.";
+    const questions = [
+        {
+            id: "review",
+            label: "1 Review",
+            shortLabel: "Review",
+            text: "Who controls estimate review?",
+            rationale: "Identify workflow authority.",
+            condition: hypothesis,
+        },
+        {
+            id: "bypass",
+            label: "2 Bypass",
+            shortLabel: "Bypass",
+            text: "How does the launch affect bypass?",
+            rationale: "Test substitution.",
+        },
+    ];
+    const { rerender } = render(<FramingProposal questions={questions} />);
+    const first = screen.getByRole("button", { name: "1 Review" });
+    expect(first.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Who controls estimate review?")).toBeTruthy();
+    // The condition is available on demand and does not read as a description.
+    const summary = screen.getByText("Condition", {
+        selector: ".chat-question-condition > summary",
+    });
+    expect(summary.closest("details")?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(summary.closest("details")?.open).toBe(true);
+    expect(screen.getByText(hypothesis)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "2 Bypass" }));
+    expect(screen.queryByText(hypothesis)).toBeNull();
+    rerender(
+        <FramingProposal
+            questions={questions}
+            editing={{
+                questionId: "review",
+                text: "Who controls estimate review?",
+            }}
+            onEditChange={vi.fn()}
+            onEditCancel={vi.fn()}
+            onEditSave={vi.fn()}
+        />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "1 Review" }));
+    expect(
+        screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Edit research question",
+        }).value,
+    ).toBe("Who controls estimate review?");
+    const editingSummary = screen.getByText("Condition");
+    expect(editingSummary.closest("details")?.open).toBe(false);
+});

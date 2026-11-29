@@ -610,6 +610,8 @@ export interface StartFramingQuestion {
     label: string;
     text: string;
     rationale?: string;
+    /** The unresolved condition this question depends on, when the event remains open. */
+    condition?: string;
 }
 export interface StartFramingContextQuestion {
     id: string;
@@ -1007,6 +1009,14 @@ export function FramingProposal({
                                                             </p>
                                                         )}
                                                     </>
+                                                )}
+                                                {q.condition && (
+                                                    <details className="chat-question-condition">
+                                                        <summary>
+                                                            Condition
+                                                        </summary>
+                                                        <p>{q.condition}</p>
+                                                    </details>
                                                 )}
                                                 <div className="chat-question-detail-actions">
                                                     {/* Narrow screens clamp the wording; this restores it with the rationale. */}
@@ -1427,6 +1437,14 @@ function FramingDialog({
                                                     <b>{item.shortLabel}</b>
                                                 )}
                                                 <span>{item.text}</span>
+                                                {item.condition && (
+                                                    <span
+                                                        className={
+                                                            styles.framingQuestionCondition
+                                                        }>
+                                                        {`Condition: ${item.condition}`}
+                                                    </span>
+                                                )}
                                             </span>
                                         </li>
                                     ))}

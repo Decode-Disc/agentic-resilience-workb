@@ -1,5 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
-import type { provisionalOpenEvent } from "@convex/domain/framingContracts";
+import type { provisionalOpenEvent } from "@convex/domain/framingBasisContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import {
     agentToolSchemas,

@@ -96,7 +96,11 @@ const overviewValidator = v.object({
         v.null(),
     ),
     questions: v.array(
-        v.object({ id: v.string(), text: v.string(), shortLabel: v.string() }),
+        v.object({
+            id: v.string(),
+            text: v.string(),
+            shortLabel: v.string(),
+        }),
     ),
     needs: v.array(
         v.object({
@@ -512,12 +516,13 @@ export const overview = query({
             ...(mission ? { missionStatus: mission.status } : {}),
             materialOutcome: result?.outcome ?? null,
             ...(coverage ? { coverage } : {}),
-            questions:
-                framing?.content.questions.map(({ id, text, shortLabel }) => ({
+            questions: (framing?.content.questions ?? []).map(
+                ({ id, text, shortLabel }) => ({
                     id,
                     text,
                     shortLabel,
-                })) ?? [],
+                }),
+            ),
             needs,
             collect: {
                 candidates: rows.length,

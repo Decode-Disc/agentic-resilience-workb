@@ -1,9 +1,13 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
 import {
+    attributedOpenEventInput,
     FRAMING_RECEIPT_OPERATION_VERSION,
     type framingContentValidator,
+    framingEventBasis,
     framingRevisionResult,
+    isMinimalAttributedOpenInput,
+    type supportedProvisionalOpenEvent,
 } from "@convex/domain/framingContracts";
 import {
     requireFramingEditAuthority,
@@ -12,6 +16,7 @@ import {
 import {
     companyProvisionalProgram,
     framingBasisAfterEdit,
+    prepareAttributedFraming,
     prepareProvisionalFraming,
     requireFramingDocumentaryFields,
     savedFramingReceipt,
@@ -21,6 +26,7 @@ import { MAX_RESEARCH_PLAN_QUESTIONS } from "@convex/domain/researchPlan";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
     supportsDirectedFraming,
+    supportsFramingAttribution,
     supportsFramingContractCorrections,
 } from "@convex/domain/workbenchContracts";
 import {
@@ -44,6 +50,19 @@ import { validate } from "convex-helpers/validators";
 export function validateFramingRequestKey(key: string) {
     if (!/^[a-zA-Z0-9._:-]{1,120}$/.test(key))
         throw executionError("invalid_request_key");
+}
+
+/** Rejects a per-question or unexpected shape before the v14 boundary reads grouped fields. */
+function requireAttributedOpenInput(basis: { kind: "open" }) {
+    if (!validate(attributedOpenEventInput, basis))
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis",
+                expected:
+                    "On an open write, classify every question once across commonQuestionIds and group conditional questions by questionIds, hypothesis and a public basis.",
+            },
+        ]);
+    return basis as Infer<typeof attributedOpenEventInput>;
 }
 
 type FramingSave = {
@@ -231,27 +250,68 @@ export async function prepareWorkbenchFraming(
     )
         throw executionError("framing_version_conflict");
     const { messageId: causingMessageId } = request.input;
-    let { content, eventBasis: proposedBasis } = request.input;
-    if (
-        !proposedBasis &&
-        currentRevision.eventBasis?.kind === "open" &&
-        currentRevision.content.scope === content.scope
-    )
-        proposedBasis = currentRevision.eventBasis;
-    if (
-        supportsDirectedFraming(mission.definitionVersion) &&
-        proposedBasis?.kind === "open" &&
-        proposedBasis.activityExcerpt === undefined &&
-        proposedBasis.conditions === undefined &&
-        currentRevision.content.scope.trim()
-    ) {
+    const attributed = supportsFramingAttribution(mission.definitionVersion);
+    let { content } = request.input;
+    let proposedBasis = request.input.eventBasis;
+    const inheritSavedOpenBasis = () => {
+        const saved = currentRevision.eventBasis;
+        if (!currentRevision.content.scope.trim() || saved?.kind !== "open")
+            throw executionError("framing_event_basis_invalid", [
+                {
+                    path: "eventBasis",
+                    expected:
+                        "Declare the event basis explicitly on an established write: none for ordinary framing, or a full open partition (commonQuestionIds plus conditions). Omitting it only repeats an unchanged open program.",
+                },
+            ]);
         if (
-            currentRevision.eventBasis?.kind !== "open" ||
             stableStringify(currentRevision.content) !==
-                stableStringify(content)
+            stableStringify(content)
         )
-            throw executionError("framing_open_preserve_program");
-        proposedBasis = currentRevision.eventBasis;
+            throw executionError("framing_event_basis_invalid", [
+                {
+                    path: "eventBasis",
+                    expected:
+                        "A changed program requires a full open write: classify every question once in commonQuestionIds or a condition group, and supply the public references for each condition.",
+                },
+            ]);
+        return saved;
+    };
+    let inheritedOpenBasis = false;
+    if (attributed) {
+        // A minimal open round-trip is resolved against the raw request before any stored basis is considered.
+        const basis =
+            proposedBasis?.kind === "open"
+                ? requireAttributedOpenInput(proposedBasis)
+                : undefined;
+        if (
+            proposedBasis === undefined ||
+            (basis !== undefined && isMinimalAttributedOpenInput(basis))
+        ) {
+            proposedBasis = inheritSavedOpenBasis();
+            inheritedOpenBasis = true;
+        }
+    } else {
+        if (
+            !proposedBasis &&
+            currentRevision.eventBasis?.kind === "open" &&
+            currentRevision.content.scope === content.scope
+        )
+            proposedBasis = currentRevision.eventBasis;
+        if (
+            supportsDirectedFraming(mission.definitionVersion) &&
+            proposedBasis?.kind === "open" &&
+            proposedBasis.activityExcerpt === undefined &&
+            proposedBasis.conditions === undefined &&
+            currentRevision.content.scope.trim()
+        ) {
+            if (
+                currentRevision.eventBasis?.kind !== "open" ||
+                stableStringify(currentRevision.content) !==
+                    stableStringify(content)
+            )
+                throw executionError("framing_open_preserve_program");
+            proposedBasis = currentRevision.eventBasis;
+        }
     }
     if (
         proposedBasis?.kind === "open" &&
@@ -261,15 +321,21 @@ export async function prepareWorkbenchFraming(
     )
         throw executionError("framing_event_basis_invalid");
     if (
+        !attributed &&
         proposedBasis?.kind === "open" &&
-        supportsDirectedFraming(mission.definitionVersion) &&
-        (supportsFramingContractCorrections(mission.definitionVersion) ||
-            proposedBasis.activityExcerpt !== undefined ||
-            proposedBasis.conditions !== undefined ||
-            currentRevision.content.scope.trim())
-    ) {
-        const prepared = await prepareProvisionalFraming(ctx, {
-            basis: proposedBasis,
+        "commonQuestionIds" in proposedBasis &&
+        proposedBasis.commonQuestionIds !== undefined
+    )
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis.commonQuestionIds",
+                expected:
+                    "Classified common questions require Workbench version 14 or later. Classify each conditional question with its own condition.",
+            },
+        ]);
+    if (!inheritedOpenBasis && attributed && proposedBasis?.kind === "open") {
+        const prepared = await prepareAttributedFraming(ctx, {
+            basis: requireAttributedOpenInput(proposedBasis),
             content,
             current: currentRevision,
             mission,
@@ -279,7 +345,27 @@ export async function prepareWorkbenchFraming(
         });
         content = prepared.content;
         proposedBasis = prepared.basis;
-    } else if (proposedBasis?.kind === "open") {
+    } else if (
+        !attributed &&
+        proposedBasis?.kind === "open" &&
+        supportsDirectedFraming(mission.definitionVersion) &&
+        (supportsFramingContractCorrections(mission.definitionVersion) ||
+            proposedBasis.activityExcerpt !== undefined ||
+            proposedBasis.conditions !== undefined ||
+            currentRevision.content.scope.trim())
+    ) {
+        const prepared = await prepareProvisionalFraming(ctx, {
+            basis: proposedBasis as Infer<typeof supportedProvisionalOpenEvent>,
+            content,
+            current: currentRevision,
+            mission,
+            request,
+            messageId: causingMessageId,
+            citationPolicy,
+        });
+        content = prepared.content;
+        proposedBasis = prepared.basis;
+    } else if (!inheritedOpenBasis && proposedBasis?.kind === "open") {
         if (
             currentRevision.origin !== "initial" &&
             (currentRevision.origin !== "workbench" ||
@@ -331,8 +417,19 @@ export async function prepareWorkbenchFraming(
             messageId: causingMessageId,
             citationPolicy,
         });
+    } else if (proposedBasis === undefined) {
+        eventBasis = undefined;
+    } else if (validate(framingEventBasis, proposedBasis)) {
+        // Every remaining basis must already be a stored per-question revision shape.
+        eventBasis = proposedBasis as Doc<"framingRevisions">["eventBasis"];
     } else {
-        eventBasis = proposedBasis;
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis",
+                expected:
+                    "Save only an event basis the revision format supports; grouped v14 input is unfolded before storage.",
+            },
+        ]);
     }
     if (reportsCitations) requireFramingDocumentaryFields(content);
     const prepared = await prepareFramingSave(ctx, {

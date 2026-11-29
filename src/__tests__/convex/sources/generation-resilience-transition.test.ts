@@ -23,7 +23,7 @@ afterEach(() => {
 
 test.each([
     ["sources_v1", 8, 9],
-    ["workbench_v1", 12, 13],
+    ["workbench_v1", 12, 14],
     ["saved_material_inspection_v1", 4, 5],
 ] as const)("%s accepts its current runtime and profile binding without registering the replaced version", (definitionId, replaced, current) => {
     expect(getAgentDefinition(definitionId).version).toBe(current);
@@ -395,14 +395,14 @@ test("a converted paused Sources session can resume with its history and fences 
     expect(resumed.calls).toEqual([]);
 });
 
-test("an idle Workbench conversion admits the original queued instruction on v13", async () => {
+test("an idle Workbench conversion admits the original queued instruction on v14", async () => {
     const { t, client, runId } = await seedWorkbench(
         true,
         undefined,
         undefined,
         undefined,
         undefined,
-        13,
+        14,
     );
     await t.mutation(internal.execution.piControl.holdPublication, {
         held: true,
@@ -425,7 +425,7 @@ test("an idle Workbench conversion admits the original queued instruction on v13
     }));
     assert(original.conversation && original.message);
     expect(original.conversation).toMatchObject({
-        definitionVersion: 13,
+        definitionVersion: 14,
         queuedCount: 2,
     });
     await t.mutation(internal.execution.piControl.holdPublication, {
@@ -439,7 +439,7 @@ test("an idle Workbench conversion admits the original queued instruction on v13
     });
     assert(turn);
     expect(await t.run((ctx) => ctx.db.get(turn.missionId))).toMatchObject({
-        definitionVersion: 13,
+        definitionVersion: 14,
         conversationTurnId: turn.turnId,
     });
     expect(await t.run((ctx) => ctx.db.get(messageId))).toMatchObject({

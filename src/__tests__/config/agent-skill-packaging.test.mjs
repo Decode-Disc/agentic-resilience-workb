@@ -51,8 +51,8 @@ test("native skill packaging is deterministic and excludes developer resources",
             "workbench-framing",
         ]);
         assert.ok(!bytes.includes(".agents/skills"));
-        assert.equal(data.packages[0].id, "research-methods-v3");
-        assert.ok(bytes.includes("/agent-skills/research-methods-v3/"));
+        assert.equal(data.packages[0].id, "research-methods-v5");
+        assert.ok(bytes.includes("/agent-skills/research-methods-v5/"));
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

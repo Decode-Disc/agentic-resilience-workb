@@ -1,4 +1,4 @@
-import type { Doc } from "@convex/_generated/dataModel";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import { conversationInstructions } from "@convex/execution/conversationCore";
 import { executionError } from "@convex/execution/errors";
@@ -6,16 +6,14 @@ import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { unambiguousDocumentTime } from "./documentDates";
 import type {
+    attributedOpenEventInput,
     framingCitationPolicy,
     framingContentValidator,
     framingWriteReceipt,
     supportedProvisionalOpenEvent,
 } from "./framingContracts";
-import {
-    adoptedDocumentaryBasis,
-    framingWriteState,
-    provisionalOpenEvent,
-} from "./framingContracts";
+import { adoptedDocumentaryBasis, framingWriteState } from "./framingContracts";
+import { provisionalOpenEvent } from "./framingBasisContracts";
 import {
     displayedDocumentaryPassage,
     resolveDocumentaryPinCapture,
@@ -455,16 +453,15 @@ export function companyProvisionalProgram(company: string) {
     };
 }
 
-/** Validates the activity anchor and each question's conditional association, then renders each condition once. */
-export async function prepareProvisionalFraming(
+/** The exact text of the analyst message that authorizes this framing proposal. */
+async function requireActiveAnalystMessage(
     ctx: QueryCtx,
-    args: FramingWriteAuthority & {
-        basis: Infer<typeof supportedProvisionalOpenEvent>;
-        content: Infer<typeof framingContentValidator>;
-    },
+    mission: Doc<"agentMissions">,
+    messageId: Id<"agentMessageDeliveries"> | undefined,
 ) {
-    const { basis, content, current, mission, messageId } = args;
-    const instructions = await conversationInstructions(ctx, mission);
+    const instructions = messageId
+        ? await conversationInstructions(ctx, mission)
+        : undefined;
     const original = instructions?.messages.find(
         (message) => message.messageId === messageId,
     )?.text;
@@ -476,54 +473,128 @@ export async function prepareProvisionalFraming(
                     "Use the active analyst message that authorizes this framing proposal.",
             },
         ]);
+    return original;
+}
+
+const ACTIVITY_EXCERPT_COPY =
+    "Copy a nonblank activity excerpt exactly from the active analyst message, or preserve the unchanged authorized scope and its activity excerpt.";
+const SCOPE_INCLUDES_EXCERPT_COPY =
+    "Include eventBasis.activityExcerpt verbatim in content.scope. Correct the scope wording rather than changing unrelated conditional hypotheses.";
+const MISSING_INITIAL_EXCERPT_COPY =
+    "Supply eventBasis.activityExcerpt with a nonblank verbatim excerpt of the active analyst request. Changing content.scope alone does not supply this missing field.";
+const CHANGED_SCOPE_COPY =
+    "Preserve the authorized scope, or supply an exact analyst activityExcerpt also included in the changed scope.";
+const NO_SAVED_ANCHOR_COPY =
+    "Supply a nonblank verbatim activityExcerpt from the active analyst request; the saved scope has no anchor to carry forward.";
+
+function framingBasisRefusal(
+    path: string,
+    expected: string,
+): ReturnType<typeof executionError> {
+    return executionError("framing_event_basis_invalid", [{ path, expected }]);
+}
+
+type OpenRevisionBasis = Extract<
+    NonNullable<Doc<"framingRevisions">["eventBasis"]>,
+    { kind: "open" }
+>;
+
+/**
+ * Validates the activity anchor shared by provisional and attributed framing.
+ * `carryForward` requires an established open program to supply its saved
+ * anchor when the write omits one; the historical provisional path leaves it
+ * absent instead of requiring a stored anchor.
+ */
+function requireActivityAnchor(input: {
+    activityExcerpt: string | undefined;
+    content: Infer<typeof framingContentValidator>;
+    current: Doc<"framingRevisions">;
+    original: string;
+    previous: OpenRevisionBasis | undefined;
+    carryForward: true;
+}): string;
+function requireActivityAnchor(input: {
+    activityExcerpt: string | undefined;
+    content: Infer<typeof framingContentValidator>;
+    current: Doc<"framingRevisions">;
+    original: string;
+    previous: OpenRevisionBasis | undefined;
+    carryForward: false;
+}): string | undefined;
+function requireActivityAnchor({
+    activityExcerpt,
+    content,
+    current,
+    original,
+    previous,
+    carryForward,
+}: {
+    activityExcerpt: string | undefined;
+    content: Infer<typeof framingContentValidator>;
+    current: Doc<"framingRevisions">;
+    original: string;
+    previous: OpenRevisionBasis | undefined;
+    carryForward: boolean;
+}): string | undefined {
+    const scope = content.scope;
+    const unchangedScope = current.content.scope === scope;
+    let resolved = activityExcerpt;
+    if (resolved === undefined) {
+        if (framingWriteState(current.content) === "initial") {
+            if (!scope.trim())
+                throw framingBasisRefusal(
+                    "content.scope",
+                    "Supply a nonblank scope.",
+                );
+            throw framingBasisRefusal(
+                "eventBasis.activityExcerpt",
+                MISSING_INITIAL_EXCERPT_COPY,
+            );
+        }
+        if (!unchangedScope)
+            throw framingBasisRefusal("content.scope", CHANGED_SCOPE_COPY);
+        if (!carryForward) return undefined;
+        if (!previous?.activityExcerpt?.trim())
+            throw framingBasisRefusal(
+                "eventBasis.activityExcerpt",
+                NO_SAVED_ANCHOR_COPY,
+            );
+        resolved = previous.activityExcerpt;
+    } else {
+        const inherited =
+            unchangedScope && resolved === previous?.activityExcerpt;
+        if (!resolved.trim() || (!inherited && !original.includes(resolved)))
+            throw framingBasisRefusal(
+                "eventBasis.activityExcerpt",
+                ACTIVITY_EXCERPT_COPY,
+            );
+    }
+    if (!scope.includes(resolved))
+        throw framingBasisRefusal("content.scope", SCOPE_INCLUDES_EXCERPT_COPY);
+    return resolved;
+}
+
+/** Validates the activity anchor and each question's conditional association, then renders each condition once. */
+export async function prepareProvisionalFraming(
+    ctx: QueryCtx,
+    args: FramingWriteAuthority & {
+        basis: Infer<typeof supportedProvisionalOpenEvent>;
+        content: Infer<typeof framingContentValidator>;
+    },
+) {
+    const { basis, content, current, mission, messageId } = args;
+    const original = await requireActiveAnalystMessage(ctx, mission, messageId);
     const previous =
         current.eventBasis?.kind === "open" ? current.eventBasis : undefined;
-    const excerpt = basis.activityExcerpt;
     const scope = content.scope;
-    if (excerpt !== undefined) {
-        const inherited =
-            current.content.scope === scope &&
-            previous?.activityExcerpt === excerpt;
-        if (!excerpt.trim() || (!inherited && !original.includes(excerpt)))
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path: "eventBasis.activityExcerpt",
-                    expected:
-                        "Copy a nonblank activity excerpt exactly from the active analyst message, or preserve the unchanged authorized scope and its activity excerpt.",
-                },
-            ]);
-        if (!scope.includes(excerpt))
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path: "content.scope",
-                    expected:
-                        "Include eventBasis.activityExcerpt verbatim in content.scope. Correct the scope wording rather than changing unrelated conditional hypotheses.",
-                },
-            ]);
-    } else if (framingWriteState(current.content) === "initial") {
-        if (!scope.trim())
-            throw executionError("framing_event_basis_invalid", [
-                {
-                    path: "content.scope",
-                    expected: "Supply a nonblank scope.",
-                },
-            ]);
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "eventBasis.activityExcerpt",
-                expected:
-                    "Supply eventBasis.activityExcerpt with a nonblank verbatim excerpt of the active analyst request. Changing content.scope alone does not supply this missing field.",
-            },
-        ]);
-    } else if (scope !== current.content.scope) {
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "content.scope",
-                expected:
-                    "Preserve the authorized scope, or supply an exact analyst activityExcerpt also included in the changed scope.",
-            },
-        ]);
-    }
+    requireActivityAnchor({
+        activityExcerpt: basis.activityExcerpt,
+        content,
+        current,
+        original,
+        previous,
+        carryForward: false,
+    });
     const conditions = basis.conditions ?? [];
     if (
         new Set(conditions.map((condition) => condition.questionId)).size !==
@@ -634,6 +705,154 @@ export async function prepareProvisionalFraming(
         question.text = canonicalText;
     }
     return { content: { ...content, scope, questions }, basis };
+}
+
+/** Validates the v14 question partition, carries or checks the activity anchor, and unfolds grouped conditions. */
+export async function prepareAttributedFraming(
+    ctx: QueryCtx,
+    args: FramingWriteAuthority & {
+        basis: Infer<typeof attributedOpenEventInput>;
+        content: Infer<typeof framingContentValidator>;
+    },
+) {
+    const { basis, content, current, mission, messageId } = args;
+    const original = await requireActiveAnalystMessage(ctx, mission, messageId);
+    const previous =
+        current.eventBasis?.kind === "open" ? current.eventBasis : undefined;
+    const scope = content.scope;
+    const activityExcerpt = requireActivityAnchor({
+        activityExcerpt: basis.activityExcerpt,
+        content,
+        current,
+        original,
+        previous,
+        carryForward: true,
+    });
+    const unchangedScope = current.content.scope === scope;
+    const questionIds = content.questions.map((question) => question.id);
+    if (new Set(questionIds).size !== questionIds.length)
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "content.questions",
+                expected: "Use a distinct id for each question.",
+            },
+        ]);
+    const commonQuestionIds = basis.commonQuestionIds;
+    const conditions = basis.conditions;
+    if (commonQuestionIds === undefined)
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis.commonQuestionIds",
+                expected:
+                    "Classify every question in content.questions as common or conditional. commonQuestionIds is required on an open write; use [] when every question is conditional.",
+            },
+        ]);
+    if (conditions === undefined)
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis.conditions",
+                expected:
+                    "Classify every question in content.questions as common or conditional. conditions is required on an open write; use [] when every question is common.",
+            },
+        ]);
+    // An ID appears exactly once across commonQuestionIds and one condition group.
+    const assigned = new Set<string>();
+    const classify = (id: string, path: string) => {
+        if (!questionIds.includes(id))
+            throw executionError("framing_event_basis_invalid", [
+                {
+                    path,
+                    expected: "Refer to an id present in content.questions.",
+                },
+            ]);
+        if (assigned.has(id))
+            throw executionError("framing_event_basis_invalid", [
+                {
+                    path,
+                    expected:
+                        "Assign each question exactly once across commonQuestionIds and one condition group.",
+                },
+            ]);
+        assigned.add(id);
+    };
+    for (const [index, questionId] of commonQuestionIds.entries())
+        classify(questionId, `eventBasis.commonQuestionIds[${index}]`);
+    for (const [groupIndex, condition] of conditions.entries()) {
+        if (!condition.questionIds.length)
+            throw executionError("framing_event_basis_invalid", [
+                {
+                    path: `eventBasis.conditions[${groupIndex}].questionIds`,
+                    expected:
+                        "Associate at least one question with this condition, or remove the condition.",
+                },
+            ]);
+        for (const [index, questionId] of condition.questionIds.entries())
+            classify(
+                questionId,
+                `eventBasis.conditions[${groupIndex}].questionIds[${index}]`,
+            );
+        if (!condition.hypothesis.trim())
+            throw executionError("framing_event_basis_invalid", [
+                {
+                    path: `eventBasis.conditions[${groupIndex}].hypothesis`,
+                    expected:
+                        "Supply a nonblank hypothesis or remove this condition.",
+                },
+            ]);
+    }
+    const unclassified = questionIds.filter((id) => !assigned.has(id));
+    if (unclassified.length)
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis.conditions",
+                expected: `Classify every question in content.questions as common or conditional. Unclassified: ${unclassified.join(", ")}.`,
+            },
+        ]);
+    for (const [groupIndex, condition] of conditions.entries()) {
+        const needsFresh = condition.questionIds.some((questionId) => {
+            const stored = previous?.conditions?.find(
+                (item) => item.questionId === questionId,
+            );
+            const oldQuestion = current.content.questions.find(
+                (item) => item.id === questionId,
+            );
+            const newQuestion = content.questions.find(
+                (item) => item.id === questionId,
+            );
+            return (
+                !unchangedScope ||
+                oldQuestion?.text !== newQuestion?.text ||
+                stored?.hypothesis !== condition.hypothesis ||
+                stableStringify(stored?.basis) !==
+                    stableStringify(condition.basis)
+            );
+        });
+        if (!needsFresh) continue;
+        await requireFreshDocumentaryReferences(
+            ctx,
+            args,
+            condition.basis.references,
+            `eventBasis.conditions[${groupIndex}].basis.references`,
+        );
+    }
+    return {
+        content,
+        basis: {
+            kind: "open" as const,
+            activityExcerpt,
+            conditions: conditions.flatMap(
+                ({ questionIds: members, hypothesis, basis: conditionBasis }) =>
+                    members.map((questionId) => ({
+                        questionId,
+                        hypothesis,
+                        basis: conditionBasis,
+                    })),
+            ),
+        } satisfies Extract<
+            NonNullable<Doc<"framingRevisions">["eventBasis"]>,
+            { kind: "open" }
+        >,
+    };
 }
 
 /** Historical question evidence uses the retained association, without current-turn authorization or I/O. */

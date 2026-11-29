@@ -61,6 +61,24 @@ import { sha256 } from "./protocol.ts";
 
 type Template = ReturnType<typeof campaignReviewTemplate>;
 type Model = NonNullable<ReturnType<ModelRuntime["getModel"]>>;
+
+/**
+ * Reviewer-facing scenarios. Historical v1 manifests already carry their
+ * expectations directly; current manifests project each scenario's declared
+ * checks beside its identity so the independent reviewer receives the same
+ * per-scenario criteria the campaign was authorized with.
+ */
+export function reviewerScenarioContext(manifest: CampaignManifest) {
+    if (manifest.version === 1) return manifest.expectations;
+    return manifest.scenarios.map(({ id, company, framing }) => ({
+        id,
+        company,
+        framing,
+        checks:
+            manifest.expectations.find((expectation) => expectation.id === id)
+                ?.checks ?? [],
+    }));
+}
 export type CampaignReviewTransport = {
     kind: "mock-openai";
     fetch: (
@@ -1268,12 +1286,7 @@ export async function runPiCampaignReview(options: {
             captured.manifest.version === 1
                 ? "browser"
                 : (captured.manifest.executionSurface ?? "browser"),
-        scenarios:
-            captured.manifest.version === 1
-                ? captured.manifest.expectations
-                : captured.manifest.scenarios.map(
-                      ({ id, company, framing }) => ({ id, company, framing }),
-                  ),
+        scenarios: reviewerScenarioContext(captured.manifest),
         milestoneEvidence:
             captured.manifest.version === 1
                 ? []

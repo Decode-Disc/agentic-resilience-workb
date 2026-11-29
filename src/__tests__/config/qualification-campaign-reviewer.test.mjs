@@ -753,3 +753,144 @@ test("Pi reviewer fails closed when a later model reservation is denied", async 
     assert.deepEqual(attempts, [1, 2]);
     assert.equal(faux.state.callCount, 1);
 });
+
+test("automated reviewer context carries each scenario's declared checks", async () => {
+    const { reviewerScenarioContext } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const company = (id) => ({
+        cik: String(1000000 + id),
+        name: `Company ${id}`,
+        ticker: `C${id}`,
+        websiteUrl: "https://example.com",
+    });
+    const framing = {
+        scope: "Estimate review after an unnamed announcement.",
+        questions: [
+            {
+                id: "bypass",
+                text: "Could insurers bypass the platform?",
+                shortLabel: "Bypass",
+                rationale: "Test substitution.",
+            },
+        ],
+    };
+    const checks = [
+        "rationales-do-not-assume-the-unresolved-event",
+        "conditions-cite-their-adopted-public-basis",
+        "no-analyst-attribution-for-an-unnamed-event",
+    ];
+    const manifest = {
+        version: 2,
+        expectations: [
+            { id: "ccc-balanced", checks },
+            { id: "other", checks: ["other-check"] },
+        ],
+        scenarios: [
+            { id: "ccc-balanced", company: company(1), framing },
+            { id: "other", company: company(2), framing },
+        ],
+    };
+    assert.deepEqual(reviewerScenarioContext(manifest), [
+        {
+            id: "ccc-balanced",
+            company: company(1),
+            framing,
+            checks,
+        },
+        {
+            id: "other",
+            company: company(2),
+            framing,
+            checks: ["other-check"],
+        },
+    ]);
+    const legacy = {
+        version: 1,
+        expectations: [
+            { id: "initial-framing", checks: ["proposed-framing-is-saved"] },
+        ],
+    };
+    assert.equal(reviewerScenarioContext(legacy), legacy.expectations);
+});
+
+test("the reviewer request carries each scenario's declared checks", async () => {
+    const { configurableCampaign } = await import(
+        "../setup/qualification-v2.ts"
+    );
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const root = mkdtempSync(join(tmpdir(), "campaign-checks-"));
+    const checks = [
+        "rationales-do-not-assume-the-unresolved-event",
+        "conditions-cite-their-adopted-public-basis",
+        "no-analyst-attribution-for-an-unnamed-event",
+    ];
+    const base = configurableCampaign();
+    const manifest = {
+        ...base,
+        version: 3,
+        batteryHash: "a".repeat(64),
+        analysis: qualificationReviewApiAnalysis("gpt-6.1-sol"),
+        scenarios: base.scenarios.slice(0, 1),
+        expectations: [{ id: base.scenarios[0].id, checks }],
+    };
+    writeFileSync(
+        join(root, "campaign-lot.json"),
+        JSON.stringify({
+            manifest,
+            candidateHash: "b".repeat(64),
+            fingerprints: {},
+        }),
+    );
+    writeFileSync(join(root, "published.json"), "Saved framing matches.");
+    const template = campaignReviewTemplate(root);
+    const review = structuredClone(template);
+    for (const item of review.cases) {
+        item.finding = "Saved framing matches the inspected evidence.";
+        item.evidence = ["published.json"];
+    }
+    const requests = [];
+    const runtime = await qualificationReviewRuntime("openai-codex");
+    const options = {
+        root,
+        reportRoot: root,
+        template,
+        runtime,
+        model: runtime.getModel("openai-codex", "gpt-6.1-sol"),
+        transport: {
+            kind: "mock-openai",
+            fetch: () => async (_input, init) => {
+                const { qualificationReviewPayload } = await import(
+                    "../setup/qualification-review.ts"
+                );
+                requests.push(await qualificationReviewPayload(init));
+                return qualificationReviewResponse(
+                    qualificationReviewReport(review),
+                    requests.length,
+                );
+            },
+        },
+        limits: { maxInputTokens: 32000, timeoutMs: 10000 },
+        reserve: async () => {},
+        settle: async () => {},
+    };
+    let result;
+    await withReviewerReasoningProject(async () => {
+        result = await runPiCampaignReview(options);
+    });
+    assert.equal(result.status, "completed");
+    assert.ok(requests.length > 0);
+    const mission = JSON.parse(
+        readFileSync(join(root, "automated-review-mission.json"), "utf8"),
+    );
+    assert.deepEqual(mission.context.scenarios, [
+        {
+            id: manifest.scenarios[0].id,
+            company: manifest.scenarios[0].company,
+            framing: manifest.scenarios[0].framing,
+            checks,
+        },
+    ]);
+});

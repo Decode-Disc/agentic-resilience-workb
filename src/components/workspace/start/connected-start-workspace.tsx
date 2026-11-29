@@ -2,6 +2,7 @@ import type { ExternalThreadQueueAdapter } from "@assistant-ui/react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { approvalActionCopy } from "@convex/domain/approvalCopy";
+import { displayedQuestionCondition } from "@convex/domain/framingCondition";
 import { isResumableResearchPause } from "@convex/domain/transitions";
 import { HISTORY_PAGE_SIZE } from "@convex/resourcePolicy";
 import {
@@ -666,10 +667,18 @@ function StartWorkspaceContent({
     const sourcePresentation = sourcesPhasePresentation(snapshot.sourcesPhase);
     // Once Sources hands off, its result replaces the collection lanes.
     const programQuestions =
-        framing?.content.questions.map((q, index) => ({
-            ...q,
-            label: `Q${index + 1}`,
-        })) ?? [];
+        framing?.content.questions.map((q, index) => {
+            const condition = displayedQuestionCondition(
+                framing?.eventBasis,
+                q.id,
+                q.text,
+            )?.hypothesis;
+            return {
+                ...q,
+                label: `Q${index + 1}`,
+                ...(condition ? { condition } : {}),
+            };
+        }) ?? [];
     const stageResult = sourcesHandedOff(snapshot.sourcesPhase)
         ? sourcesResult
         : undefined;

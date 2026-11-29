@@ -474,6 +474,10 @@
 .framingQuestionLabel {
     @apply font-mono text-[12px] leading-[21px] text-muted-foreground;
 }
+.framingQuestions > li > span:last-child > .framingQuestionCondition {
+    font-size: var(--condition-font-size);
+    line-height: var(--condition-line-height);
+}
 .sourceDescription {
     @apply m-[0] max-w-[64ch] text-[14.5px] leading-[22px] text-muted-foreground;
 }
