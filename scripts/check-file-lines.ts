@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { lstatSync, readFileSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { GIT_INVENTORY_MAX_BUFFER_BYTES } from "../convex/resourcePolicy.ts";
 
 /** The inclusive ceiling: 2,500 lines pass, 2,501 fail. */
 export const MAX_LINES = 2500;
@@ -71,37 +70,95 @@ function isMaintained(path: string): boolean {
     return true;
 }
 
-/** List candidate paths from the checkout used by the linter, NUL separated. */
-export function gitPaths(root: string): string[] {
-    const output = execFileSync(
+/**
+ * Read the NUL-separated `git ls-files` inventory incrementally so a large
+ * repository of excluded data files cannot exhaust a fixed command buffer.
+ */
+async function* streamGitPaths(root: string): AsyncGenerator<string> {
+    const child = spawn(
         "git",
         ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-        {
-            cwd: root,
-            encoding: "utf8",
-            maxBuffer: GIT_INVENTORY_MAX_BUFFER_BYTES,
-        },
+        { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
     );
-    return [...new Set(output.split("\0").filter(Boolean))].sort();
+    const exit = new Promise<number>((resolvePromise, reject) => {
+        child.once("error", reject);
+        child.once("close", (code) => resolvePromise(code ?? 1));
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+    });
+    child.stdout.setEncoding("utf8");
+    let buffer = "";
+    for await (const chunk of child.stdout) {
+        buffer += chunk;
+        let index = buffer.indexOf("\0");
+        while (index !== -1) {
+            const path = buffer.slice(0, index);
+            buffer = buffer.slice(index + 1);
+            if (path) yield path;
+            index = buffer.indexOf("\0");
+        }
+    }
+    if (buffer) yield buffer;
+    const code = await exit;
+    if (code !== 0)
+        throw new Error(`git ls-files failed (${code}): ${stderr.trim()}`);
+}
+
+/**
+ * Reject a path when any segment, not only the final file, is a symbolic link.
+ * Otherwise a tracked file whose directory was replaced by a link would be
+ * read through the link and attributed to the repository path.
+ */
+function hasSymlinkSegment(
+    root: string,
+    path: string,
+    cache: Map<string, boolean>,
+): boolean {
+    let prefix = root;
+    for (const segment of path.split("/")) {
+        prefix = join(prefix, segment);
+        const known = cache.get(prefix);
+        if (known !== undefined) {
+            if (known) return true;
+            continue;
+        }
+        let stat: Stats;
+        try {
+            stat = lstatSync(prefix);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT")
+                return false;
+            throw error;
+        }
+        if (stat.isSymbolicLink()) {
+            cache.set(prefix, true);
+            return true;
+        }
+        cache.set(prefix, false);
+    }
+    return false;
 }
 
 /** Report every maintained JS/TS file over the inclusive ceiling. */
-export function findOversizedFiles(root: string): LineFinding[] {
+export async function findOversizedFiles(root: string): Promise<LineFinding[]> {
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    for await (const path of streamGitPaths(root)) {
+        if (seen.has(path) || !isMaintained(path)) continue;
+        seen.add(path);
+        paths.push(path);
+    }
+    paths.sort();
+    const symlinks = new Map<string, boolean>();
     const findings: LineFinding[] = [];
-    for (const path of gitPaths(root)) {
-        if (!isMaintained(path)) continue;
-        const absolute = join(root, path);
-        let stat: Stats;
-        try {
-            stat = lstatSync(absolute);
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-            throw error;
-        }
-        if (stat.isSymbolicLink() || !stat.isFile()) continue;
+    for (const path of paths) {
+        if (hasSymlinkSegment(root, path, symlinks)) continue;
         let contents: Buffer;
         try {
-            contents = readFileSync(absolute);
+            contents = readFileSync(join(root, path));
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
             throw error;
@@ -109,14 +166,11 @@ export function findOversizedFiles(root: string): LineFinding[] {
         const lines = countPhysicalLines(contents);
         if (lines > MAX_LINES) findings.push({ path, lines, limit: MAX_LINES });
     }
-    return findings.sort((a, b) => a.path.localeCompare(b.path));
+    return findings;
 }
 
-if (
-    process.argv[1] &&
-    resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-    const findings = findOversizedFiles(process.cwd());
+async function main() {
+    const findings = await findOversizedFiles(process.cwd());
     for (const finding of findings)
         console.error(
             `${finding.path}: ${finding.lines} lines (limit ${finding.limit})`,
@@ -127,4 +181,14 @@ if (
         );
         process.exitCode = 1;
     } else console.log("File line limit passed.");
+}
+
+if (
+    process.argv[1] &&
+    resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+    main().catch((error) => {
+        console.error(error);
+        process.exitCode = 1;
+    });
 }

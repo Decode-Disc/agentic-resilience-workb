@@ -12,16 +12,7 @@ import {
     writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { ConvexHttpClient } from "convex/browser";
-import {
-    type FunctionArgs,
-    type FunctionReference,
-    type FunctionReturnType,
-    getFunctionName,
-    makeFunctionReference,
-} from "convex/server";
 import { z } from "zod";
-import { internal } from "../../../convex/_generated/api.js";
 import {
     type CampaignManifest,
     campaignManifestSchema,
@@ -30,30 +21,11 @@ import {
     REVIEW_EVIDENCE_POLICY,
     REVIEW_REPORT_MAX_BYTES,
 } from "../../../convex/resourcePolicy.ts";
+import {
+    readCampaignJson as read,
+    saveCampaignJson as save,
+} from "./campaign-artifacts.ts";
 import { candidateHash, sha256 } from "./protocol.ts";
-
-function ref<R extends FunctionReference<"query" | "mutation", "internal">>(
-    r: R,
-) {
-    return makeFunctionReference<
-        R["_type"],
-        FunctionArgs<R>,
-        FunctionReturnType<R>
-    >(getFunctionName(r));
-}
-function read(path: string) {
-    try {
-        return JSON.parse(readFileSync(path, "utf8"));
-    } catch (error) {
-        throw new Error("Retained campaign data is invalid", { cause: error });
-    }
-}
-const save = (root: string, name: string, value: unknown) =>
-    writeFileSync(
-        join(root, `${name}.json`),
-        `${JSON.stringify(value, null, 2)}\n`,
-        { mode: 0o600 },
-    );
 
 /** Binds each semantic judgment to preserved bytes, including Sources requests and captures. */
 export function campaignReviewTemplate(
@@ -1155,23 +1127,3 @@ export async function runCampaignReviewStage(options: {
 }
 
 /** Closes the fenced context completely; inspection page size cannot limit campaign cleanup. */
-export async function closeCampaignContext(
-    client: Pick<ConvexHttpClient, "mutation">,
-    contextKey: string,
-) {
-    let cursor: string | undefined;
-    for (;;) {
-        const result: FunctionReturnType<
-            typeof internal.runWorkspace.closeBrowserTestContext
-        > = await client.mutation(
-            ref(internal.runWorkspace.closeBrowserTestContext),
-            { slotKey: "analyst-4", contextKey, cursor },
-        );
-        if (result.done) return;
-        assert(
-            result.cursor && result.cursor !== cursor,
-            "Context cleanup cursor did not advance",
-        );
-        cursor = result.cursor;
-    }
-}

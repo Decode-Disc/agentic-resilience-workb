@@ -280,6 +280,7 @@ const campaignSuitePaths = [
     "src/__tests__/config/qualification-campaign.test.mjs",
     "src/__tests__/config/qualification-campaign-evidence.test.mjs",
     "src/__tests__/config/qualification-campaign-reviewer.test.mjs",
+    "src/__tests__/config/qualification-campaign-environment.test.mjs",
     "src/__tests__/config/qualification-v2.test.mjs",
 ];
 const extractedCampaignSupportPaths = [

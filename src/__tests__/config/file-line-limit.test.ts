@@ -51,9 +51,15 @@ test("counts LF, CRLF and lone CR terminators plus an unterminated final line", 
     ).toBe(2500);
 });
 
-test("reports only maintained JS/TS files over the inclusive ceiling", () => {
+test("reports only maintained JS/TS files over the inclusive ceiling", async () => {
     const directory = fixture();
+    const external = mkdtempSync(join(tmpdir(), "file-line-external-"));
     try {
+        write(join(external, "file.ts"), lines(3000));
+        write(join(directory, "linked/file.ts"), lines(10));
+        spawnSync("git", ["add", "linked/file.ts"], { cwd: directory });
+        rmSync(join(directory, "linked"), { recursive: true, force: true });
+        symlinkSync(external, join(directory, "linked"));
         write(join(directory, "at-limit.ts"), lines(MAX_LINES));
         write(join(directory, "over.mjs"), lines(MAX_LINES + 1));
         write(join(directory, "crlf.ts"), lines(MAX_LINES + 1, "\r\n"));
@@ -105,7 +111,7 @@ test("reports only maintained JS/TS files over the inclusive ceiling", () => {
 
         const byPath = (a: { path: string }, b: { path: string }) =>
             a.path.localeCompare(b.path);
-        expect([...findOversizedFiles(directory)].sort(byPath)).toEqual(
+        expect([...(await findOversizedFiles(directory))].sort(byPath)).toEqual(
             [
                 { path: "over.mjs", lines: 2501, limit: MAX_LINES },
                 { path: "crlf.ts", lines: 2501, limit: MAX_LINES },
@@ -129,6 +135,21 @@ test("reports only maintained JS/TS files over the inclusive ceiling", () => {
                 },
             ].sort(byPath),
         );
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+        rmSync(external, { recursive: true, force: true });
+    }
+});
+
+test("a large excluded inventory does not overflow the path stream", async () => {
+    const directory = fixture();
+    try {
+        for (let index = 0; index < 1400; index += 1)
+            write(
+                join(directory, "data", `${"d".repeat(180)}-${index}.json`),
+                "{}\n",
+            );
+        await expect(findOversizedFiles(directory)).resolves.toEqual([]);
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }

@@ -10,7 +10,6 @@ import {
     mkdirSync,
     readdirSync,
     readFileSync,
-    writeFileSync,
 } from "node:fs";
 import type { Server } from "node:http";
 import {
@@ -91,19 +90,6 @@ function ref<R extends FunctionReference<"query" | "mutation", "internal">>(
         FunctionReturnType<R>
     >(getFunctionName(r));
 }
-function read(path: string) {
-    try {
-        return JSON.parse(readFileSync(path, "utf8"));
-    } catch (error) {
-        throw new Error("Retained campaign data is invalid", { cause: error });
-    }
-}
-const save = (root: string, name: string, value: unknown) =>
-    writeFileSync(
-        join(root, `${name}.json`),
-        `${JSON.stringify(value, null, 2)}\n`,
-        { mode: 0o600 },
-    );
 const batteryPath = (m: CampaignManifest) =>
     m.capability === "sources"
         ? "scripts/evaluations/workbench-browser/sources-cases.json"
@@ -111,11 +97,36 @@ const batteryPath = (m: CampaignManifest) =>
 
 const fingerprints = qualificationFingerprints;
 
+/** Closes every owned browser-test context page, following the backend cursor to completion. */
+export async function closeCampaignContext(
+    client: Pick<ConvexHttpClient, "mutation">,
+    contextKey: string,
+) {
+    let cursor: string | undefined;
+    for (;;) {
+        const result: FunctionReturnType<
+            typeof internal.runWorkspace.closeBrowserTestContext
+        > = await client.mutation(
+            ref(internal.runWorkspace.closeBrowserTestContext),
+            { slotKey: "analyst-4", contextKey, cursor },
+        );
+        if (result.done) return;
+        assert(
+            result.cursor && result.cursor !== cursor,
+            "Context cleanup cursor did not advance",
+        );
+        cursor = result.cursor;
+    }
+}
+
+import {
+    readCampaignJson as read,
+    saveCampaignJson as save,
+} from "./campaign-artifacts.ts";
 import {
     assessCampaignLot,
     campaignReviewReport,
     campaignReviewTemplate,
-    closeCampaignContext,
     runCampaignReviewStage,
 } from "./campaign-assessment.ts";
 
@@ -127,7 +138,6 @@ export {
     campaignReviewReport,
     campaignReviewTemplate,
     campaignReviewVerdicts,
-    closeCampaignContext,
     listCampaignReviewEvidence,
     readCampaignReviewEvidence,
     readCampaignReviewEvidenceWindow,
