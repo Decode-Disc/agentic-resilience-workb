@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { lstatSync, readFileSync, type Stats } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -107,39 +107,20 @@ async function* streamGitPaths(root: string): AsyncGenerator<string> {
         throw new Error(`git ls-files failed (${code}): ${stderr.trim()}`);
 }
 
-/**
- * Reject a path when any segment, not only the final file, is a symbolic link.
- * Otherwise a tracked file whose directory was replaced by a link would be
- * read through the link and attributed to the repository path.
- */
-function hasSymlinkSegment(
+/** Git can still list an indexed path after its entry type changes in the working tree. */
+function isRegularCheckoutFile(
     root: string,
     path: string,
-    cache: Map<string, boolean>,
+    checkedDirectories: Set<string>,
 ): boolean {
-    let prefix = root;
-    for (const segment of path.split("/")) {
-        prefix = join(prefix, segment);
-        const known = cache.get(prefix);
-        if (known !== undefined) {
-            if (known) return true;
-            continue;
-        }
-        let stat: Stats;
-        try {
-            stat = lstatSync(prefix);
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT")
-                return false;
-            throw error;
-        }
-        if (stat.isSymbolicLink()) {
-            cache.set(prefix, true);
-            return true;
-        }
-        cache.set(prefix, false);
+    let directory = root;
+    for (const segment of path.split("/").slice(0, -1)) {
+        directory = join(directory, segment);
+        if (checkedDirectories.has(directory)) continue;
+        if (!lstatSync(directory).isDirectory()) return false;
+        checkedDirectories.add(directory);
     }
-    return false;
+    return lstatSync(join(root, path)).isFile();
 }
 
 /** Report every maintained JS/TS file over the inclusive ceiling. */
@@ -152,15 +133,17 @@ export async function findOversizedFiles(root: string): Promise<LineFinding[]> {
         paths.push(path);
     }
     paths.sort();
-    const symlinks = new Map<string, boolean>();
+    const checkedDirectories = new Set<string>();
     const findings: LineFinding[] = [];
     for (const path of paths) {
-        if (hasSymlinkSegment(root, path, symlinks)) continue;
         let contents: Buffer;
         try {
+            if (!isRegularCheckoutFile(root, path, checkedDirectories))
+                continue;
             contents = readFileSync(join(root, path));
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === "ENOENT" || code === "ENOTDIR") continue;
             throw error;
         }
         const lines = countPhysicalLines(contents);

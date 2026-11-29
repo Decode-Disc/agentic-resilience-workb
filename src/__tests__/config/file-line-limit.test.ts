@@ -141,6 +141,29 @@ test("reports only maintained JS/TS files over the inclusive ceiling", async () 
     }
 });
 
+test.each([
+    ["file replaced by a directory", "moved.ts", "moved.ts/index.ts"],
+    ["directory replaced by a file", "moved.ts/index.ts", "moved.ts"],
+])("checks the actual source when a tracked %s", async (_case, previous, current) => {
+    const directory = fixture();
+    try {
+        write(join(directory, previous), "export {};\n");
+        const staged = spawnSync("git", ["add", "--", previous], {
+            cwd: directory,
+            encoding: "utf8",
+        });
+        expect(staged.status, staged.stderr).toBe(0);
+        rmSync(join(directory, "moved.ts"), { recursive: true });
+        write(join(directory, current), lines(2501));
+
+        await expect(findOversizedFiles(directory)).resolves.toEqual([
+            { path: current, lines: 2501, limit: 2500 },
+        ]);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
 test("a large excluded inventory does not overflow the path stream", async () => {
     const directory = fixture();
     try {
