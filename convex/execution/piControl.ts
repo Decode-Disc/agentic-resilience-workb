@@ -30,6 +30,7 @@ import {
 } from "./authority";
 import { successfulAuxiliaryResponse } from "./auxiliaryResponse";
 import { analystTurnDeliveries } from "./conversationBodies";
+import { cancelPendingWake } from "./executionProtocol";
 import {
     contextObservationSequence,
     hasReceivedResponse,
@@ -224,15 +225,6 @@ export async function requireNativeSession(
     return mission;
 }
 
-/** A generation fence retires an already running wake; only pending jobs need cancellation. */
-export async function cancelPiWake(
-    ctx: MutationCtx,
-    id: Id<"_scheduled_functions">,
-) {
-    const job = await ctx.db.system.get(id);
-    if (job?.state.kind === "pending") await ctx.scheduler.cancel(id);
-}
-
 /** An early wake is harmless; always commit its recovery successor before starting a worker. */
 export async function schedulePiMission(
     ctx: MutationCtx,
@@ -261,7 +253,7 @@ export async function schedulePiMission(
         mission.piWakeAt <= at
     )
         return;
-    if (mission.piWakeId) await cancelPiWake(ctx, mission.piWakeId);
+    if (mission.piWakeId) await cancelPendingWake(ctx, mission.piWakeId);
     const token = `${generation}:${at}:${Math.random()}`;
     const id = await ctx.scheduler.runAt(at, internal.execution.piWorker.run, {
         missionId,
@@ -884,7 +876,7 @@ export const closeWorker = internalMutation({
                 queuePaused: true,
                 admissionFailure: { code },
             });
-        if (mission.piWakeId) await cancelPiWake(ctx, mission.piWakeId);
+        if (mission.piWakeId) await cancelPendingWake(ctx, mission.piWakeId);
         await ctx.db.patch(mission._id, {
             piWakeId: undefined,
             piWakeAt: undefined,

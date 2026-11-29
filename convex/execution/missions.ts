@@ -30,6 +30,7 @@ import {
 import {
     agentBackendValidator,
     agentDefinitionIdValidator,
+    cancelPendingWake,
     DEFAULT_AGENT_BACKEND,
     requireSupportedMissionBackend,
 } from "./executionProtocol";
@@ -39,7 +40,7 @@ import {
     missionObjectiveKey,
     missionScope,
 } from "./missionData";
-import { cancelPiWake, schedulePiMission } from "./piControl";
+import { schedulePiMission } from "./piControl";
 
 export const start = internalMutation({
     args: {
@@ -325,7 +326,8 @@ export const resume = internalMutation({
             });
             if (retained.workflowId)
                 await workflow.cancel(ctx, retained.workflowId as WorkflowId);
-            if (retained.piWakeId) await cancelPiWake(ctx, retained.piWakeId);
+            if (retained.piWakeId)
+                await cancelPendingWake(ctx, retained.piWakeId);
             await ctx.db.patch(retained._id, {
                 piRebinding: true,
                 piWakeId: undefined,

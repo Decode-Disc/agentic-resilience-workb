@@ -29,7 +29,82 @@ import {
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
+    startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
+test("a scheduled Sources recovery completes its wake and schedules a successor", async () => {
+    const f = await fixture();
+    const args = { requestId: f.requestId, expectedGeneration: 4 };
+    expect(await startSourcesOperation(f.t, args)).toMatchObject({
+        kind: "outcome",
+        outcome: { kind: "waiting" },
+    });
+    const wakeId = await f.t.run(async (ctx) => {
+        const request = await ctx.db.get(f.requestId);
+        const execution = request?.scheduledExecution;
+        assert(execution?.phase === "running");
+        assert(execution.wakeId);
+        await ctx.scheduler.cancel(execution.jobId);
+        await ctx.scheduler.cancel(execution.wakeId);
+        const now = Date.now();
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        const invocationId = await ctx.db.insert("agentInvocations", {
+            runId: f.runId,
+            missionId: f.missionId,
+            generation: args.expectedGeneration,
+            definitionVersion: mission.definitionVersion,
+            taskKey: "interrupted-documentary-check",
+            provenance: "simulation",
+            status: "returned",
+            inputJson: "{}",
+            createdAt: now,
+        });
+        await ctx.db.insert("providerCalls", {
+            runId: f.runId,
+            missionId: f.missionId,
+            invocationId,
+            sourceId: f.sourceId,
+            preparationId: f.preparationId,
+            inputHash: "interrupted-documentary-check",
+            operationRequestId: f.requestId,
+            operationEpoch: execution.epoch,
+            executionGeneration: execution.dispatchGeneration,
+            service: "model",
+            operation: "source_documentary_control",
+            operationKey: "interrupted-documentary-check",
+            status: "failed",
+            attempt: 1,
+            createdAt: now,
+        });
+        await ctx.db.patch(f.runId, { executionStatus: "paused" });
+        const wakeId = await ctx.scheduler.runAfter(
+            1,
+            internal.execution.operations.wakeStructuredExecution,
+            { ...args, epoch: execution.epoch },
+        );
+        await ctx.db.patch(f.requestId, {
+            scheduledExecution: {
+                ...execution,
+                platformDeadlineAt: now,
+                wakeId,
+            },
+        });
+        return wakeId;
+    });
+
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    await f.t.run(async (ctx) => {
+        const execution = (await ctx.db.get(f.requestId))?.scheduledExecution;
+        assert(execution?.phase === "waiting_provider");
+        assert(execution.wakeId);
+        expect(execution.wakeId).not.toBe(wakeId);
+        expect((await ctx.db.system.get(wakeId))?.state.kind).toBe("success");
+        expect((await ctx.db.system.get(execution.wakeId))?.state.kind).toBe(
+            "success",
+        );
+    });
+});
+
 test.each([
     { hasIdentity: true, cancelled: true },
     { hasIdentity: true, cancelled: false },
