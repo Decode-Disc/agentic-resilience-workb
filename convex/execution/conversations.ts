@@ -83,9 +83,9 @@ import {
 } from "./agentSchemas";
 import { requireDossierAuthority, requireMissionAuthority } from "./authority";
 import { executionError, executionFailureCode } from "./errors";
-import { missionStatusValidator } from "./executionProtocol";
+import { cancelPendingWake, missionStatusValidator } from "./executionProtocol";
 import { nextNativeInputSequence } from "./journal";
-import { cancelPiWake, schedulePiMission } from "./piControl";
+import { schedulePiMission } from "./piControl";
 import { sessionForMission } from "./piSession";
 
 async function conversationForRun(ctx: QueryCtx, runId: Id<"researchRuns">) {
@@ -1037,7 +1037,8 @@ async function stopActiveResponse(
     if (turn.missionId) {
         const mission = await ctx.db.get(turn.missionId);
         if (mission) {
-            if (mission.piWakeId) await cancelPiWake(ctx, mission.piWakeId);
+            if (mission.piWakeId)
+                await cancelPendingWake(ctx, mission.piWakeId);
             await ctx.db.patch(mission._id, {
                 status: "cancelled",
                 updatedAt: Date.now(),
