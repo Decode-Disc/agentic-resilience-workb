@@ -1,7 +1,10 @@
 import { internal } from "@convex/_generated/api";
 import { sha256Hex } from "@convex/domain/sourcePassages";
-import { getAgentDefinition } from "@convex/execution/agentCatalog";
-import { skillResource } from "@convex/execution/agentSkills";
+import {
+    getAgentDefinition,
+    registeredAgentDefinitions,
+} from "@convex/execution/agentCatalog";
+import { skillPackage, skillResource } from "@convex/execution/agentSkills";
 import packages from "@convex/integrations/agentSkillPackages.json";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
@@ -48,6 +51,15 @@ test("current bindings expose only their native mission catalogue and preserve r
         expect(retained.operations.read).toBeUndefined();
         expect(retained.instructions).not.toContain("<available_skills>");
     }
+});
+
+test("every resumable definition binds a package carried by the committed catalogue", () => {
+    const bound = registeredAgentDefinitions().flatMap((definition) =>
+        definition.skills ? [skillPackage(definition.skills).pkg.id] : [],
+    );
+    // Resolving through the production consumer proves the catalogue still
+    // carries each package that a stored or new binding can name.
+    expect(bound.length).toBeGreaterThan(0);
 });
 
 test("native read runs through scheduled settlement and retains its exact package identity", async () => {

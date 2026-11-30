@@ -26,7 +26,6 @@ const output = resolve(
     argument("--output", "convex/integrations/agentSkillPackages.json"),
 );
 const id = argument("--package-id", "research-methods-v5");
-const drop = argument("--drop-package", "");
 if (!/^[a-z0-9-]+$/.test(id)) throw new Error("Invalid package identity");
 const virtualRoot = `/agent-skills/${id}/`;
 const digest = (text: string) =>
@@ -124,20 +123,7 @@ const existing = existsSync(output)
     ? JSON.parse(readFileSync(output, "utf8"))
     : { formatVersion: 1, packages: [] };
 if (existing.formatVersion !== 1) throw new Error("Unsupported package format");
-if (drop === id) throw new Error("Cannot drop the generated package");
-// Admitted packages are read by retained definitions or historical manifests.
-// Only an unreferenced intermediate may be removed.
-const ADMITTED_PACKAGE_IDS = new Set([
-    "research-methods-v1",
-    "research-methods-v2",
-    "research-methods-v3",
-    "research-methods-v5",
-]);
-if (ADMITTED_PACKAGE_IDS.has(drop))
-    throw new Error(`Cannot drop admitted package ${drop}`);
-const packages = existing.packages.filter(
-    (item: { id: string }) => item.id !== drop,
-);
+const packages = existing.packages;
 const retained = packages.find((item: { id: string }) => item.id === id);
 if (retained && JSON.stringify(retained) !== JSON.stringify(pkg))
     throw new Error("Immutable package changed; select a new package ID");
