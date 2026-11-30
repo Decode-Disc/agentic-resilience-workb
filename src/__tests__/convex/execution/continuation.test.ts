@@ -805,4 +805,8 @@ test("saved-material inspection receives the fixed framing condition", async () 
     expect(input.domain.humanInstructions.researchAngle).toContain(
         "Who controls coordination?",
     );
+    expect(
+        input.domain.humanInstructions.researchAngle.split(`If ${hypothesis},`)
+            .length - 1,
+    ).toBe(1);
 });

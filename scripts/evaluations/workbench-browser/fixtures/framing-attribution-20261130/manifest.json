@@ -1,5 +1,5 @@
 {
-    "version": 2,
+    "version": 3,
     "key": "framing-attribution-20261130",
     "objective": "Confront the saved CCC Balanced framing, every question and rationale, and the published response with the declared semantic containment checks.",
     "capability": "workbench",
@@ -122,5 +122,22 @@
         "search": 0,
         "acquisition": 0,
         "costUsd": 0
+    },
+    "analysis": {
+        "scope": "evidence_review",
+        "accounting": "native_subscription",
+        "routes": [
+            {
+                "provider": "openai-codex",
+                "model": "gpt-6.1-sol"
+            }
+        ],
+        "perLot": {
+            "requests": 2
+        },
+        "total": {
+            "requests": 2
+        },
+        "timeoutMs": 10000
     }
 }

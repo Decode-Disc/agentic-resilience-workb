@@ -821,7 +821,10 @@ test("the reviewer request carries each scenario's declared checks", async () =>
     const root = mkdtempSync(join(tmpdir(), "campaign-checks-"));
     const manifestPath =
         "scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json";
-    await runCampaign("prepare", root, { manifest: manifestPath });
+    const runtime = await qualificationReviewRuntime("openai-codex");
+    await runCampaign("prepare", root, { manifest: manifestPath }, undefined, {
+        modelRuntime: runtime,
+    });
     const prepared = JSON.parse(
         readFileSync(join(root, "campaign.json"), "utf8"),
     );
@@ -829,6 +832,15 @@ test("the reviewer request carries each scenario's declared checks", async () =>
     const checks = manifest.expectations.find(
         (expectation) => expectation.id === "ccc-balanced",
     ).checks;
+    for (const required of [
+        "rationales-do-not-assume-the-unresolved-event",
+        "conditions-cite-their-adopted-public-basis",
+        "no-analyst-attribution-for-an-unnamed-event",
+    ])
+        assert.ok(
+            checks.includes(required),
+            `CCC Balanced mandate must declare ${required}`,
+        );
     writeFileSync(
         join(root, "campaign-lot.json"),
         JSON.stringify({
@@ -845,7 +857,6 @@ test("the reviewer request carries each scenario's declared checks", async () =>
         item.evidence = ["published.json"];
     }
     const requests = [];
-    const runtime = await qualificationReviewRuntime("openai-codex");
     const options = {
         root,
         reportRoot: root,

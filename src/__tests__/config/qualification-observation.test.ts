@@ -154,6 +154,21 @@ async function observe(options: {
                 isDone: true,
                 continueCursor: "",
             };
+        else if (request.path === "execution/piControl:publicationStatus")
+            value = { held: false, hasActiveWorkers: false };
+        else if (
+            request.path === "execution/fixtures:qualificationContinuation"
+        )
+            value = {
+                scenarioQuiet: true,
+                accountingSettled: true,
+                authorized: true,
+                hasEngagedEffects: false,
+                executionStatus: "idle",
+                sourcesStatus: "blocked",
+                conversation: {},
+                accounting: {},
+            };
         else throw new Error(`Unexpected external request: ${request.path}`);
         return Response.json({ status: "success", value });
     };
@@ -353,6 +368,8 @@ test("a conditional Start handoff is recorded and the scenario continues", async
     ).toBe(`If ${hypothesis}, Could insurers bypass review?`);
 });
 
+// This guards the legacy no-double-prefix rule. The parent runner already
+// matched prefixed text, so it is not evidence for the conditional fix.
 test("a historical prefixed condition is recorded without a second prefix", async () => {
     vi.useFakeTimers({
         toFake: ["Date", "setTimeout", "clearTimeout", "hrtime", "performance"],
@@ -375,4 +392,25 @@ test("a historical prefixed condition is recorded without a second prefix", asyn
     )?.information;
     expect(information).toBe(prefixed);
     expect(information.split(`If ${hypothesis},`).length - 1).toBe(1);
+});
+
+test("the runner rejects a Start handoff need that does not match the fixed condition", async () => {
+    vi.useFakeTimers({
+        toFake: ["Date", "setTimeout", "clearTimeout", "hrtime", "performance"],
+    });
+    const { framing, needs } = conditionalHandoff(
+        "Could insurers bypass review?",
+        "Who controls review?",
+    );
+    const f = await observe({
+        completeAt: 1_000,
+        expiresAt: 60_000,
+        handoff: { framing, needs },
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const failure = JSON.parse(
+        readFileSync(join(f.root, "claims/failure.json"), "utf8"),
+    );
+    expect(failure.step).toBe("handoff");
+    expect(failure.reason).toContain("Start handoff need for q2");
 });

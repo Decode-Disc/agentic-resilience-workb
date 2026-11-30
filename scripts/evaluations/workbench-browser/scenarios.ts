@@ -14,6 +14,10 @@ import {
 import { api, internal } from "../../../convex/_generated/api.js";
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import {
+    formatConditionalQuestion,
+    framingQuestionCondition,
+} from "../../../convex/domain/framingCondition.ts";
+import {
     type ConfigurableCampaignManifest,
     campaignConfiguration,
     type QualificationScenario,
@@ -23,10 +27,6 @@ import {
     PERSISTENCE_PAGE_SIZE,
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
-import {
-    formatConditionalQuestion,
-    framingQuestionCondition,
-} from "../../../convex/domain/framingCondition.ts";
 import { openQualificationJournal } from "./journal.ts";
 import { sha256 } from "./protocol.ts";
 import { readRelayContinuation } from "./relay.mjs";
@@ -1116,6 +1116,7 @@ export async function runCampaignScenarios(
                                             question.text,
                                             condition,
                                         ),
+                                        `Start handoff need for ${question.id} does not match the fixed framing condition`,
                                     );
                                 }
                                 assert(

@@ -125,8 +125,16 @@ const existing = existsSync(output)
     : { formatVersion: 1, packages: [] };
 if (existing.formatVersion !== 1) throw new Error("Unsupported package format");
 if (drop === id) throw new Error("Cannot drop the generated package");
-// Admitted packages are immutable. `--drop-package` only removes an
-// explicitly named package that no definition or retained manifest pins.
+// Admitted packages are read by retained definitions or historical manifests.
+// Only an unreferenced intermediate may be removed.
+const ADMITTED_PACKAGE_IDS = new Set([
+    "research-methods-v1",
+    "research-methods-v2",
+    "research-methods-v3",
+    "research-methods-v5",
+]);
+if (ADMITTED_PACKAGE_IDS.has(drop))
+    throw new Error(`Cannot drop admitted package ${drop}`);
 const packages = existing.packages.filter(
     (item: { id: string }) => item.id !== drop,
 );

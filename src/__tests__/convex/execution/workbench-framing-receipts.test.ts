@@ -1559,3 +1559,55 @@ test("a grouped condition on a historical version is refused before the legacy c
         revision: 1,
     });
 });
+
+test("commonQuestionIds on a historical version is refused with version guidance", async () => {
+    const excerpt = "Investigate the workflow after the announcement.";
+    const { t, client, runId, missionId, messageId } = await activeWorkbench(
+        excerpt,
+        11,
+    );
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId,
+        expectedGeneration: 1,
+        cause: "common-ids-v11",
+        input: {
+            kind: "adjust_framing",
+            messageId,
+            expectedRevision: 1,
+            content: {
+                scope: excerpt,
+                questions: [
+                    {
+                        id: "q1",
+                        shortLabel: "Review",
+                        text: "Who controls review?",
+                        rationale: "Identify authority.",
+                    },
+                ],
+            },
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: excerpt,
+                commonQuestionIds: ["q1"],
+                conditions: [],
+            },
+        },
+    });
+    const refused = await dispatchFixtureOperation(t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    expect(refused).toMatchObject({
+        kind: "refused",
+        code: "framing_event_basis_invalid",
+        validation: {
+            path: "eventBasis.commonQuestionIds",
+            expected: expect.stringContaining(
+                "Classified common questions require Workbench version 14",
+            ),
+        },
+    });
+    expect(await client.query(api.framing.get, { runId })).toMatchObject({
+        revision: 1,
+    });
+});
