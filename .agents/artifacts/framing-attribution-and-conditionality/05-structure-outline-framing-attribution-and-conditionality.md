@@ -212,6 +212,14 @@ Review `git diff context/TECH.md` to verify every prose paragraph is on a single
 - Added an end-to-end later-message inheritance case (verified failing with the freshness gate disabled) and a consumer-level reviewer-check delivery test asserting the retained mission context (verified failing when the call site drops `checks`).
 - The worked-case partition example was corrected and published as `research-methods-v5`; Workbench v14 now binds v5 while v4 remains immutable. The unconsumed `sourcesWorkspace.overview.questions[].condition` projection was removed; the Sources model projection, initial needs and Start carry the condition. The dated `native-task-methods-20261119/cases.json` fixture was restored to its original bytes; reviewer checks are manifest-driven. `convex/_generated/api.d.ts` was regenerated with `convex dev --once` against the configured local deployment; the generated diff contains exactly the four expected import and `fullApi` lines.
 
+### Review corrections (2026-11-30)
+
+- Qualification runner: the Start handoff expectation now derives the rendered condition from the fixed revision through `framingQuestionCondition` and `formatConditionalQuestion`. Runner regressions cover the conditional handoff and a historical prefixed question without a second prefix; the equality assertion and `actual-start-handoff.json` recording remain.
+- Documentary context: `readResearchContext` renders the structured condition into `researchAngle`; regressions cover the v14 condition, a common question, a historical prefixed question, and the saved-material inspection invocation.
+- CCC Balanced expectations: the next mandate's non-frozen manifest `scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json` declares `rationales-do-not-assume-the-unresolved-event`, `conditions-cite-their-adopted-public-basis` and `no-analyst-attribution-for-an-unnamed-event`. The reviewer regression prepares that manifest and asserts the retained mission context. `context/TECH.md` and `docs/ROADMAP.md` name that source; live semantic containment remains unqualified.
+- Historical versions: a grouped `conditions[].questionIds` write without `commonQuestionIds` is refused for non-v14 at `eventBasis.conditions` before the legacy cast. Historical valid writes, revisions and replay are unchanged.
+- Skill catalog: `research-methods-v4` was an unreferenced intermediate. The generator's explicit `--drop-package` removed it; v1/v2/v3/v5 remain and both `pnpm agent-skills:check` and the catalog regression pass.
+
 ## Open Questions
 
 None.

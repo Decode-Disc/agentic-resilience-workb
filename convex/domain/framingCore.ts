@@ -333,6 +333,20 @@ export async function prepareWorkbenchFraming(
                     "Classified common questions require Workbench version 14 or later. Classify each conditional question with its own condition.",
             },
         ]);
+    if (
+        !attributed &&
+        proposedBasis?.kind === "open" &&
+        proposedBasis.conditions?.some(
+            (condition) => "questionIds" in condition,
+        )
+    )
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis.conditions",
+                expected:
+                    "Grouped conditions require Workbench version 14 or later. Classify each conditional question with its own questionId.",
+            },
+        ]);
     if (!inheritedOpenBasis && attributed && proposedBasis?.kind === "open") {
         const prepared = await prepareAttributedFraming(ctx, {
             basis: requireAttributedOpenInput(proposedBasis),

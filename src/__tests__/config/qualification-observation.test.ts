@@ -23,6 +23,17 @@ async function observe(options: {
     sourcesDeadlineAt?: number;
     blockedWriter?: boolean;
     admissionFailure?: string;
+    handoff?: {
+        framing: {
+            _id: string;
+            content: {
+                scope: string;
+                questions: { id: string; text: string }[];
+            };
+            eventBasis: unknown;
+        };
+        needs: unknown[];
+    };
 }) {
     const start = Date.now();
     const base = configurableCampaign();
@@ -33,6 +44,15 @@ async function observe(options: {
         scenarios: [
             {
                 ...base.scenarios[0],
+                ...(options.handoff
+                    ? {
+                          framingRequest: {
+                              text: "Investigate the workflow.",
+                              receivedAt: new Date(start).toISOString(),
+                          },
+                          coveragePreset: "balanced" as const,
+                      }
+                    : {}),
                 steps: [
                     {
                         id: "handoff",
@@ -82,6 +102,9 @@ async function observe(options: {
                           }
                         : {}),
                 },
+                ...(options.handoff
+                    ? { framing: options.handoff.framing }
+                    : {}),
                 run: {
                     executionStatus: complete
                         ? "idle"
@@ -91,6 +114,13 @@ async function observe(options: {
                     lifecycleState: complete
                         ? "sources_prepared"
                         : "discovering_sources",
+                    ...(options.handoff && complete
+                        ? {
+                              fixedFramingRevisionId:
+                                  options.handoff.framing._id,
+                              coveragePreset: "balanced",
+                          }
+                        : {}),
                 },
                 sourcesMission: {
                     status: complete || blocked ? "blocked" : "running",
@@ -106,6 +136,14 @@ async function observe(options: {
                 preparation: {
                     status: complete ? "partial" : "started",
                     deadlineAt: start + options.completeAt,
+                    ...(options.handoff && complete
+                        ? {
+                              sourcesMission: {
+                                  needs: options.handoff.needs,
+                                  coveragePolicy: { preset: "balanced" },
+                              },
+                          }
+                        : {}),
                 },
             };
         } else if (request.path.startsWith("execution/fixtures:inspect"))
@@ -237,4 +275,104 @@ test("live observation records a pre-turn admission refusal instead of waiting f
     expect(readFileSync(join(f.root, "progress.jsonl"), "utf8")).toContain(
         '"executionIntegrity":"failed"',
     );
+});
+
+function conditionalHandoff(secondText: string, needInformation?: string) {
+    const scope = "Claims coordination";
+    const hypothesis = "The analyst means the October 15, 2026 announcement.";
+    const questions = [
+        { id: "q1", text: "Who controls review?" },
+        { id: "q2", text: secondText },
+    ];
+    return {
+        hypothesis,
+        framing: {
+            _id: "framing-1",
+            origin: "workbench",
+            content: { scope, questions },
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: scope,
+                conditions: [
+                    {
+                        questionId: "q2",
+                        hypothesis,
+                        basis: { kind: "public", references: ["passage-a"] },
+                    },
+                ],
+            },
+        },
+        needs: [
+            {
+                id: "common-context",
+                version: 1,
+                information: `Document the company and studied activity within this scope: ${scope}`,
+                questionIds: [],
+                commonContext: true,
+            },
+            {
+                id: "question:q1",
+                version: 1,
+                information: "Who controls review?",
+                questionIds: ["q1"],
+                commonContext: false,
+            },
+            {
+                id: "question:q2",
+                version: 1,
+                information:
+                    needInformation ?? `If ${hypothesis}, ${secondText}`,
+                questionIds: ["q2"],
+                commonContext: false,
+            },
+        ],
+    };
+}
+
+test("a conditional Start handoff is recorded and the scenario continues", async () => {
+    vi.useFakeTimers({
+        toFake: ["Date", "setTimeout", "clearTimeout", "hrtime", "performance"],
+    });
+    const { framing, needs, hypothesis } = conditionalHandoff(
+        "Could insurers bypass review?",
+    );
+    const f = await observe({
+        completeAt: 1_000,
+        expiresAt: 60_000,
+        handoff: { framing, needs },
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await f.outcome).toBeNull();
+    const saved = JSON.parse(
+        readFileSync(join(f.root, "claims/actual-start-handoff.json"), "utf8"),
+    );
+    expect(
+        saved.needs.find((need: { questionIds: string[] }) =>
+            need.questionIds.includes("q2"),
+        )?.information,
+    ).toBe(`If ${hypothesis}, Could insurers bypass review?`);
+});
+
+test("a historical prefixed condition is recorded without a second prefix", async () => {
+    vi.useFakeTimers({
+        toFake: ["Date", "setTimeout", "clearTimeout", "hrtime", "performance"],
+    });
+    const hypothesis = "The analyst means the October 15, 2026 announcement.";
+    const prefixed = `If ${hypothesis}, Could insurers bypass review?`;
+    const { framing, needs } = conditionalHandoff(prefixed, prefixed);
+    const f = await observe({
+        completeAt: 1_000,
+        expiresAt: 60_000,
+        handoff: { framing, needs },
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await f.outcome).toBeNull();
+    const saved = JSON.parse(
+        readFileSync(join(f.root, "claims/actual-start-handoff.json"), "utf8"),
+    );
+    const information = saved.needs.find((need: { questionIds: string[] }) =>
+        need.questionIds.includes("q2"),
+    )?.information;
+    expect(information).toBe(prefixed);
+    expect(information.split(`If ${hypothesis},`).length - 1).toBe(1);
 });

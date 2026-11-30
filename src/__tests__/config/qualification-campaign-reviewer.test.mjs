@@ -815,27 +815,20 @@ test("automated reviewer context carries each scenario's declared checks", async
 });
 
 test("the reviewer request carries each scenario's declared checks", async () => {
-    const { configurableCampaign } = await import(
-        "../setup/qualification-v2.ts"
-    );
     const { runPiCampaignReview } = await import(
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-checks-"));
-    const checks = [
-        "rationales-do-not-assume-the-unresolved-event",
-        "conditions-cite-their-adopted-public-basis",
-        "no-analyst-attribution-for-an-unnamed-event",
-    ];
-    const base = configurableCampaign();
-    const manifest = {
-        ...base,
-        version: 3,
-        batteryHash: "a".repeat(64),
-        analysis: qualificationReviewApiAnalysis("gpt-6.1-sol"),
-        scenarios: base.scenarios.slice(0, 1),
-        expectations: [{ id: base.scenarios[0].id, checks }],
-    };
+    const manifestPath =
+        "scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json";
+    await runCampaign("prepare", root, { manifest: manifestPath });
+    const prepared = JSON.parse(
+        readFileSync(join(root, "campaign.json"), "utf8"),
+    );
+    const manifest = prepared.manifest;
+    const checks = manifest.expectations.find(
+        (expectation) => expectation.id === "ccc-balanced",
+    ).checks;
     writeFileSync(
         join(root, "campaign-lot.json"),
         JSON.stringify({

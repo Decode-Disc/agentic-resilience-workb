@@ -1,6 +1,10 @@
 import type { Doc } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import { executionError } from "@convex/execution/errors";
+import {
+    formatConditionalQuestion,
+    framingQuestionCondition,
+} from "./framingCondition";
 
 /** Resolves the committed documentary brief; the original request remains historical input. */
 export async function readResearchContext(
@@ -19,8 +23,12 @@ export async function readResearchContext(
     if (!framing || framing.runId !== run._id)
         throw executionError("fixed_framing_unavailable");
     const scope = framing.content.scope;
-    const questions = framing.content.questions.map(
-        (question) => question.text,
+    const questions = framing.content.questions.map((question) =>
+        formatConditionalQuestion(
+            question.text,
+            framingQuestionCondition(framing.eventBasis, question.id)
+                ?.hypothesis,
+        ),
     );
     return {
         framing,

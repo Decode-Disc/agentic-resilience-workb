@@ -23,6 +23,10 @@ import {
     PERSISTENCE_PAGE_SIZE,
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
+import {
+    formatConditionalQuestion,
+    framingQuestionCondition,
+} from "../../../convex/domain/framingCondition.ts";
 import { openQualificationJournal } from "./journal.ts";
 import { sha256 } from "./protocol.ts";
 import { readRelayContinuation } from "./relay.mjs";
@@ -1093,15 +1097,27 @@ export async function runCampaignScenarios(
                                     scenario.coveragePreset ??
                                         handoff.run.coveragePreset,
                                 );
-                                for (const question of fixed.content.questions)
+                                for (const question of fixed.content
+                                    .questions) {
+                                    // Sources renders the fixed revision's
+                                    // condition; compare against that same rule.
+                                    const condition: string | undefined =
+                                        framingQuestionCondition(
+                                            fixed.eventBasis,
+                                            question.id,
+                                        )?.hypothesis;
                                     assert.equal(
                                         sources.needs.find((need) =>
                                             need.questionIds.includes(
                                                 question.id,
                                             ),
                                         )?.information,
-                                        question.text,
+                                        formatConditionalQuestion(
+                                            question.text,
+                                            condition,
+                                        ),
                                     );
+                                }
                                 assert(
                                     sources.needs.some(
                                         (need) =>

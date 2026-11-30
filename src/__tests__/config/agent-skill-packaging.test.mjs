@@ -129,3 +129,15 @@ test("packaging rejects metadata, resource escapes and immutable package replace
         }
     }
 });
+
+test("the committed catalog retains admitted packages and drops the unreferenced intermediate", () => {
+    const data = JSON.parse(
+        readFileSync("convex/integrations/agentSkillPackages.json", "utf8"),
+    );
+    const ids = data.packages.map((pkg) => pkg.id);
+    assert.ok(ids.includes("research-methods-v1"));
+    assert.ok(ids.includes("research-methods-v2"));
+    assert.ok(ids.includes("research-methods-v3"));
+    assert.ok(ids.includes("research-methods-v5"));
+    assert.ok(!ids.includes("research-methods-v4"));
+});
