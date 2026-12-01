@@ -281,13 +281,14 @@ test.each([
         .spyOn(PiConvexStorage.prototype, "commit")
         .mockImplementation(async function (
             this: PiConvexStorage,
-            writes,
+            batches,
+            receive,
             context,
         ) {
             const mission = await t.run((ctx) => ctx.db.get(active.missionId));
             if (mission?.status === "completed")
                 throw executionError("simulated_native_tail_crash");
-            return commit.call(this, writes, context);
+            return commit.call(this, batches, receive, context);
         });
     try {
         await expect(

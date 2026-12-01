@@ -392,23 +392,26 @@ test("public Resume reuses a confirmed reply after Pi checkpoint storage fails",
     vi.spyOn(PiConvexStorage.prototype, "commit").mockImplementation(
         async function (
             this: typeof PiConvexStorage.prototype,
-            writes,
+            batches,
+            receive,
             context,
         ) {
             if (
                 !failed &&
-                writes.some(
-                    (write) =>
-                        write.type === "entry" &&
-                        write.value.model?.some(
-                            (message) => message.role === "assistant",
-                        ),
-                )
+                batches
+                    .flat()
+                    .some(
+                        (write) =>
+                            write.type === "entry" &&
+                            write.value.model?.some(
+                                (message) => message.role === "assistant",
+                            ),
+                    )
             ) {
                 failed = true;
                 throw executionError("execution_interrupted");
             }
-            return commit.call(this, writes, context);
+            return commit.call(this, batches, receive, context);
         },
     );
     const { seedPiMission } = await import("@/__tests__/setup/pi-mission");
@@ -473,7 +476,8 @@ test("public Resume reuses a confirmed compaction after its Pi checkpoint fails"
     vi.spyOn(PiConvexStorage.prototype, "commit").mockImplementation(
         async function (
             this: typeof PiConvexStorage.prototype,
-            writes,
+            batches,
+            receive,
             context,
         ) {
             if (
@@ -496,7 +500,7 @@ test("public Resume reuses a confirmed compaction after its Pi checkpoint fails"
                 failed = true;
                 throw executionError("execution_interrupted");
             }
-            return commit.call(this, writes, context);
+            return commit.call(this, batches, receive, context);
         },
     );
     await f.t.mutation(internal.execution.missions.resume, {

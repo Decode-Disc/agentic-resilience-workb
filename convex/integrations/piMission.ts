@@ -64,17 +64,17 @@ import {
 } from "@earendil-works/pi-ai/utils/transcript";
 import {
     AgentDoc,
-    type AgentState,
     AssistantEntry,
+    type CommitObservation,
     type Conversation,
     createRegistry,
-    type DocumentState,
     defineExtension,
     defineTask,
     defineTool,
     GenerationTask,
     Harness,
     hook,
+    SessionFailed,
     type Wake,
 } from "@earendil-works/pi-durable";
 import {
@@ -249,19 +249,18 @@ export async function runPiMission(
         retryAfterAt?: number;
     } = { responseTooLarge: false };
     const registry = createRegistry();
+    const sessionScopedInvocations =
+        definition.nativeConversation ||
+        definition.completionTransport === "native_tool";
     let harness: Harness;
     let root: Conversation;
     let publicInvocation:
         | { invocationId: Id<"agentInvocations">; afterSequence: number }
         | undefined;
-    let progressView:
-        | Awaited<ReturnType<Conversation["viewState"]>>
-        | undefined;
-    let unsubscribeProgress: (() => void) | undefined;
+    let progressObservation: CommitObservation | undefined;
     let progressWrite: Promise<unknown> = Promise.resolve();
     let nativeSettled = false;
     let preparationChanges = 0;
-    let agentDocument: DocumentState<AgentState> | undefined;
     let pendingTurnContext:
         | Awaited<ReturnType<typeof buildTurnContext>>
         | undefined;
@@ -689,6 +688,25 @@ export async function runPiMission(
                 tasks: [waitOperation],
                 hooks: [
                     hook(GenerationTask, {
+                        async hasRetainedResponse({ attempt, cutoff }, api) {
+                            if (!storage.sessionId) return false;
+                            const invocation = await ctx.runQuery(
+                                internal.execution.piControlReads
+                                    .nativeInvocation,
+                                {
+                                    ...args,
+                                    sessionId: storage.sessionId,
+                                    taskKey: `pi:${api.taskId}:${attempt}:${cutoff}`,
+                                    ...(!sessionScopedInvocations
+                                        ? { missionScoped: true as const }
+                                        : {}),
+                                },
+                            );
+                            return Boolean(
+                                invocation?.receivedOutputJson ||
+                                    invocation?.receivedOutputTextId,
+                            );
+                        },
                         async afterTools() {
                             for (const id of pendingToolWakes)
                                 adoptedWakes.add(id);
@@ -736,6 +754,7 @@ export async function runPiMission(
                                 await syncInputs();
                                 await refreshTools();
                                 return {
+                                    kind: "continue",
                                     continue:
                                         "Required mission context changed. Continue with the current state and active instructions before completing.",
                                 };
@@ -765,7 +784,8 @@ export async function runPiMission(
             Object.keys(agentToolSchemas(definition, snapshot)),
         );
         const modelTools = tools.filter((tool) => offered.has(tool.name));
-        const previous = agentDocument?.value?.modelTools;
+        const previous = (await harness.snapshot(AgentDoc, root.id, context))
+            ?.modelTools;
         if (
             !Array.isArray(previous) ||
             previous.length !== modelTools.length ||
@@ -873,10 +893,7 @@ export async function runPiMission(
                 : 1;
         const taskKey = `pi:${task.record.id}:${attempt}:${checkpoint && typeof checkpoint === "object" && "cutoff" in checkpoint ? checkpoint.cutoff : "summary"}`;
         const original =
-            terminal &&
-            (definition.nativeConversation ||
-                definition.completionTransport === "native_tool") &&
-            storage.sessionId
+            terminal && sessionScopedInvocations && storage.sessionId
                 ? await ctx.runQuery(
                       internal.execution.piControlReads.nativeInvocation,
                       { ...args, sessionId: storage.sessionId, taskKey },
@@ -992,7 +1009,7 @@ export async function runPiMission(
                                 }
                               : {}),
                       }
-                    : definition.completionTransport === "native_tool"
+                    : sessionScopedInvocations
                       ? {
                             piSessionId: storage.sessionId,
                         }
@@ -1024,6 +1041,12 @@ export async function runPiMission(
             args,
             context.abortSignal,
         );
+        if (
+            !auxiliary &&
+            task.record.restarts !== undefined &&
+            !retainedResponseJson
+        )
+            throw executionError("attempt_outcome_unknown");
         if (
             !auxiliary &&
             !retainedResponseJson &&
@@ -1860,7 +1883,7 @@ export async function runPiMission(
                     yieldSleep();
                 }
             },
-            onReport(error) {
+            onReport({ error }) {
                 stop(error);
             },
         },
@@ -1887,63 +1910,68 @@ export async function runPiMission(
         });
         if (definition.nativeConversation && storage.lease) {
             const lease = storage.lease;
-            progressView = await root.viewState(context);
             let lastProgress = "";
-            unsubscribeProgress = progressView.subscribe((value) => {
-                const current = publicInvocation;
-                const sequence = storage.committedSequence;
-                if (!current || sequence <= current.afterSequence) return;
-                const generation = value.docs["pi.live"]?.generation;
-                if (
-                    !generation ||
-                    typeof generation !== "object" ||
-                    Array.isArray(generation)
-                )
-                    return;
-                const message = generation.message;
-                if (
-                    !message ||
-                    typeof message !== "object" ||
-                    Array.isArray(message) ||
-                    !Array.isArray(message.content)
-                )
-                    return;
-                const text = message.content
-                    .flatMap((part) =>
-                        part &&
-                        typeof part === "object" &&
-                        !Array.isArray(part) &&
-                        part.type === "text" &&
-                        typeof part.text === "string"
-                            ? [part.text]
-                            : [],
+            progressObservation = harness.observeCommits({
+                advance({ seq: sequence, changes }) {
+                    const current = publicInvocation;
+                    if (!current || sequence <= current.afterSequence) return;
+                    const live = changes.find(
+                        (change) =>
+                            change.type === "document" &&
+                            change.kind === "change" &&
+                            change.conversationId === root.id &&
+                            change.record.kind === "pi.live",
+                    );
+                    if (live?.type !== "document" || live.kind !== "change")
+                        return;
+                    const generation = live.value.generation;
+                    if (
+                        !generation ||
+                        typeof generation !== "object" ||
+                        Array.isArray(generation)
                     )
-                    .join("");
-                const key = `${current.invocationId}:${text}`;
-                if (!text || key === lastProgress) return;
-                lastProgress = key;
-                progressWrite = progressWrite
-                    .then(() =>
-                        ctx.runMutation(
-                            internal.execution.piStore.publishPreview,
-                            {
-                                ...lease,
-                                invocationId: current.invocationId,
-                                sequence,
-                                text,
-                            },
-                        ),
+                        return;
+                    const message = generation.message;
+                    if (
+                        !message ||
+                        typeof message !== "object" ||
+                        Array.isArray(message) ||
+                        !Array.isArray(message.content)
                     )
-                    .catch(stop);
+                        return;
+                    const text = message.content
+                        .flatMap((part) =>
+                            part &&
+                            typeof part === "object" &&
+                            !Array.isArray(part) &&
+                            part.type === "text" &&
+                            typeof part.text === "string"
+                                ? [part.text]
+                                : [],
+                        )
+                        .join("");
+                    const key = `${current.invocationId}:${text}`;
+                    if (!text || key === lastProgress) return;
+                    lastProgress = key;
+                    progressWrite = progressWrite
+                        .then(() =>
+                            ctx.runMutation(
+                                internal.execution.piStore.publishPreview,
+                                {
+                                    ...lease,
+                                    invocationId: current.invocationId,
+                                    sequence,
+                                    text,
+                                },
+                            ),
+                        )
+                        .catch(stop);
+                },
+                end() {},
             });
         }
         if (!terminal) {
-            agentDocument = await harness.documentState(
-                AgentDoc,
-                root.id,
-                context,
-            );
-            const active = agentDocument?.value;
+            const active = await harness.snapshot(AgentDoc, root.id, context);
             if (
                 active?.model?.provider !== base.id ||
                 active.model.modelId !== model.id ||
@@ -2103,14 +2131,16 @@ export async function runPiMission(
     } catch (error) {
         if (failure && executionFailureCode(failure) === "pi_slice_complete")
             return;
-        throw failure ?? error;
+        failure ??=
+            error instanceof SessionFailed && "cause" in error
+                ? (error.cause ?? error)
+                : error;
+        throw failure;
     } finally {
         clearInterval(heartbeat);
-        unsubscribeProgress?.();
+        progressObservation?.detach();
         await progressWrite;
         if (failure) nativeSettled = false;
-        progressView?.dispose();
-        agentDocument?.dispose();
         const nextWake = wake;
         await harness.close(BACKGROUND_CONTEXT);
         await ctx.runMutation(internal.execution.piControl.closeWorker, {

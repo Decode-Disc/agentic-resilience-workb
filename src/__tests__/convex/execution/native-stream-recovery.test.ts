@@ -225,7 +225,11 @@ test("a new analyst message preserves saved effects after an incomplete native S
 
 test.each([
     ["incomplete stream", "Stream ended without finish_reason", 200],
-    ["connection failure", "Connection error.", undefined],
+    [
+        "connection failure",
+        "Connection error.: Injected offline connection failure",
+        undefined,
+    ],
 ] as const)("a native %s retains its cause without inventing a generation identity or replay", async (kind, message, status) => {
     const { t, client, runId } = await seedWorkbench(
         false,

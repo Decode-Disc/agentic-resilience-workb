@@ -593,9 +593,15 @@ for (const fault of [
                             body.model,
                             codex ? "gpt-6.1-sol" : "gpt-4o-mini",
                         );
+                        const pin = JSON.parse(
+                            readFileSync(
+                                join(lotRoot, "automated-review-mission.json"),
+                                "utf8",
+                            ),
+                        );
                         assert.equal(
                             body.max_output_tokens,
-                            codex ? undefined : 1000,
+                            subscription ? pin.model.maxTokens : 1000,
                         );
                         if (codex)
                             assert.equal(

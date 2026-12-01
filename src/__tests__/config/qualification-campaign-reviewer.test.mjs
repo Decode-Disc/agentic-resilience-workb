@@ -424,6 +424,36 @@ test("reviewer reasoning uses process configuration before the shared file", asy
     );
 });
 
+test("the native Codex reviewer sends GPT-6.2 Sol with the authorized medium effort", async () => {
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const fixture = await reviewerReasoningFixture(
+        "openai-codex",
+        "gpt-6.2-sol",
+    );
+    await withReviewerReasoningProject(
+        async () => {
+            assert.equal(
+                (await runPiCampaignReview(fixture.options)).status,
+                "completed",
+            );
+            assert.deepEqual(
+                fixture.requests.map(({ model, reasoning }) => [
+                    model,
+                    reasoning.effort,
+                ]),
+                [
+                    ["gpt-6.2-sol", "medium"],
+                    ["gpt-6.2-sol", "medium"],
+                ],
+            );
+            assert.deepEqual(fixture.settlements, [1, 2]);
+        },
+        { environment: "medium" },
+    );
+});
+
 test("reviewer reasoning reads the shared main-worktree file from a linked checkout", async () => {
     const { runPiCampaignReview } = await import(
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"

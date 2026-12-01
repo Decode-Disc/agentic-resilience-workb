@@ -1,0 +1,12 @@
+[
+    {
+        "sequence": 1,
+        "key": "8bd7505e-1276-496b-af32-42a9892ea97c",
+        "payload": "[{\"type\":\"conversation\",\"value\":{\"id\":1}},{\"type\":\"document.create\",\"record\":{\"id\":2,\"kind\":\"pi.live\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":1},\"history\":\"latest\",\"fork\":\"initial\"},\"content\":{\"version\":1,\"kind\":\"base\",\"value\":{}}},{\"type\":\"document.create\",\"record\":{\"id\":3,\"kind\":\"pi.inbox\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":1},\"history\":\"latest\",\"fork\":\"initial\"},\"content\":{\"version\":1,\"kind\":\"base\",\"value\":{\"items\":[]}}},{\"type\":\"document.create\",\"record\":{\"id\":4,\"kind\":\"pi.usage\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":1},\"history\":\"latest\",\"fork\":\"initial\"},\"content\":{\"version\":1,\"kind\":\"base\",\"value\":{\"models\":{},\"tools\":{}}}},{\"type\":\"document.create\",\"record\":{\"id\":5,\"kind\":\"pi.provider\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":1},\"history\":\"latest\",\"fork\":\"initial\"},\"content\":{\"version\":1,\"kind\":\"base\",\"value\":{\"sessionId\":\"01a232df-3bc7-7574-a5d8-11651fc2f8d3\"}}},{\"type\":\"document.create\",\"record\":{\"id\":6,\"kind\":\"pi.agent\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":1},\"history\":\"rewindable\",\"fork\":\"asOf\"},\"content\":{\"version\":1,\"kind\":\"base\",\"value\":{}}}]"
+    },
+    {
+        "sequence": 2,
+        "key": "5521adaa-b485-450b-9b9a-3a814b61df6f",
+        "payload": "[{\"type\":\"entry\",\"value\":{\"kind\":\"workbench.note\",\"data\":{\"text\":\"Legacy journal retained this analyst note.\"},\"id\":7,\"conversationId\":1}},{\"type\":\"submission\",\"value\":{\"conversationId\":1,\"requestId\":\"note\",\"type\":\"write\",\"status\":\"done\",\"entry\":7,\"id\":8}}]"
+    }
+]

@@ -421,8 +421,14 @@ for (const { subscription, compaction, fault } of [
                 } else if (subscription)
                     expect(body.reasoning).toMatchObject({ effort: "high" });
                 emittedOutputs.push(body.max_output_tokens);
+                const pin = JSON.parse(
+                    readFileSync(
+                        join(lotRoot, "automated-review-mission.json"),
+                        "utf8",
+                    ),
+                );
                 expect(body.max_output_tokens).toBe(
-                    subscription ? undefined : high ? 128000 : 1000,
+                    subscription ? pin.model.maxTokens : high ? 128000 : 1000,
                 );
                 largestInputBytes = Math.max(
                     largestInputBytes,

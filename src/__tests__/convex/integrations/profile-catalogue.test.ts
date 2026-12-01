@@ -31,3 +31,12 @@ test("adding an agent's profiles preserves the catalogue revision of unchanged p
         ),
     ).not.toBe("prepared-catalogue");
 });
+
+test("a fresh profile catalogue fingerprints its measured bytes", () => {
+    const baseline = { profiles: {} };
+    expect(
+        routing.nativeProfileCatalogueRevision(baseline, { measured: 120 }),
+    ).not.toBe(
+        routing.nativeProfileCatalogueRevision(baseline, { measured: 121 }),
+    );
+});
