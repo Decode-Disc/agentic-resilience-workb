@@ -236,6 +236,9 @@ function checkoutFingerprints(
 /** Canonical archive scope shared by both browser runners and campaigns. */
 export function qualificationFingerprints() {
     return checkoutFingerprints([
+        // Reviewers judge declared checks against the product contract and the runtime methods the agents receive.
+        "PRODUCT.md",
+        "agent-skills",
         "convex",
         "src",
         "e2e",

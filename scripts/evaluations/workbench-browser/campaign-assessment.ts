@@ -403,7 +403,25 @@ export function campaignReviewNavigation(
             }
         }
     }
-    return { observationPrefixes, scenarioStatuses };
+    // Each relayed model call: the dispatched request, the model's raw response and what the application received.
+    const modelExchanges = Object.keys(evidence)
+        .flatMap((path) => {
+            const match = /^upstream-(\d+)\.sse$/.exec(path);
+            if (!match) return [];
+            const call = Number(match[1]);
+            const indexed = (candidate: string) =>
+                Object.hasOwn(evidence, candidate) ? candidate : null;
+            return [
+                {
+                    call,
+                    request: indexed(`request-${call}.json`),
+                    response: path,
+                    delivered: indexed(`delivered-${call}.sse`),
+                },
+            ];
+        })
+        .sort((a, b) => a.call - b.call);
+    return { observationPrefixes, scenarioStatuses, modelExchanges };
 }
 
 /** Lists a bounded page of paths in a frozen evidence index. */
