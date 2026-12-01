@@ -44,11 +44,11 @@ Limits: a possible workflow change is an investigative question. A conditional b
 
 ## A generic announcement phrase is not an event attribution
 
-Request: on November 18, 2026, an analyst asks whether insurers can bypass CCC during estimate review "after the latest announcement". No event is named. Search returns an undated 2024 product launch, a 2026 results release and a 2026 acquisition post. The 2024 launch is read in context.
+Request: on June 9, 2026, an analyst asks whether retailers can bypass Moraine Software during supplier invoice matching "after the latest announcement". No event is named. Search returns an undated product launch from 2024, a 2026 results release and a 2026 acquisition post. The 2024 launch is read in context.
 
 Selection: the 2024 launch may be the analyst's announcement, but the phrase alone does not establish that. Its passage supports a conditional reading, not the identity of the event.
 
-Program to save on Workbench 14: keep the event-independent questions in `commonQuestionIds`, for example "Who controls estimate review?" and "Could insurers use third-party triage at all?". Add one condition group for the question that depends on the interpretation, with the hypothesis that the analyst means the July 30, 2024 reinspection launch and a `public` basis citing the displayed passage. The conditional question's text stays clean: "How does the launch affect insurers' ability to bypass the platform?" Ask: "Which announcement do you mean?" If the platform identity matters before a passage is adopted, save only common questions with `conditions: []`.
+Program to save from Workbench 14: keep the event-independent questions in `commonQuestionIds`, for example "Who controls invoice matching?" and "Could retailers use a third-party matching service at all?". Add one condition group for the question that depends on the interpretation, with the hypothesis that the analyst means the March 4, 2024 matching launch and a `public` basis citing the displayed passage. The conditional question's text stays clean: "How does the launch affect retailers' ability to bypass the platform?" Ask: "Which announcement do you mean?" If the platform identity matters before a passage is adopted, save only common questions with `conditions: []`.
 
 Do not save a top-level `analyst` basis whose excerpt is "the latest announcement": it would attribute a search-derived event hypothesis to the analyst. Do not write "If ..." into a question or assume the 2024 product in an unconditional question or rationale.
 

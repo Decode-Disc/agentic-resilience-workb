@@ -28,6 +28,7 @@ import {
     framingWriteState,
     hasFramingProgram,
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
+    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
 } from "./framingContracts";
 import { readResearchState } from "./researchState";
@@ -1200,6 +1201,17 @@ export const workbenchV14Definition: AgentDefinition & { id: "workbench_v1" } =
                 ),
                 ...framingAttributionMethod,
             ].join("\n");
+        },
+    };
+
+/** v15 keeps every v14 contract and binds a framing method that leaves launch readiness to the research status. */
+export const workbenchV15Definition: AgentDefinition & { id: "workbench_v1" } =
+    {
+        ...workbenchV14Definition,
+        version: WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
+        skills: {
+            packageId: "research-methods-v6",
+            skillName: "workbench-framing",
         },
     };
 
