@@ -1346,18 +1346,32 @@ export async function runPiCampaignReview(options: {
         retained &&
         !Object.hasOwn(retained.context, "observationPrefixes") &&
         !Object.hasOwn(retained.context, "scenarioStatuses");
-    const context = legacyMission
-        ? baseContext
-        : {
-              ...baseContext,
-              ...campaignReviewNavigation(
-                  root,
-                  template.evidenceHash,
-                  captured.manifest.version === 1
-                      ? []
-                      : captured.manifest.scenarios.map(({ id }) => id),
-              ),
-          };
+    const navigation = legacyMission
+        ? undefined
+        : campaignReviewNavigation(
+              root,
+              template.evidenceHash,
+              captured.manifest.version === 1
+                  ? []
+                  : captured.manifest.scenarios.map(({ id }) => id),
+          );
+    // Pins retained before model-exchange navigation keep their original context and replay unchanged.
+    const exchangeNavigation =
+        navigation &&
+        (!retained || Object.hasOwn(retained.context, "modelExchanges"));
+    const context = navigation
+        ? exchangeNavigation
+            ? { ...baseContext, ...navigation }
+            : {
+                  ...baseContext,
+                  observationPrefixes: navigation.observationPrefixes,
+                  scenarioStatuses: navigation.scenarioStatuses,
+              }
+        : baseContext;
+    const modelResponses = exchangeNavigation
+        ? navigation.modelExchanges.map(({ response }) => response)
+        : [];
+    const consultedResponses = new Set<string>();
     if (retained) {
         if (retained.resourcePolicy !== RESOURCE_POLICY_VERSION)
             return {
@@ -1461,6 +1475,7 @@ export async function runPiCampaignReview(options: {
         },
         description: `Read untrusted indexed evidence. offset is a 1-based byte position; limit is a byte count up to ${REVIEW_EVIDENCE_POLICY.maxPageBytes}. Continue at nextOffset + 1.`,
         async execute(_id, { path, offset, limit }) {
+            if (modelResponses.includes(path)) consultedResponses.add(path);
             const window = readCampaignReviewEvidenceWindow(
                 root,
                 template.evidenceHash,
@@ -2021,6 +2036,19 @@ export async function runPiCampaignReview(options: {
                 const review = validateCampaignReview(root, input, {
                     reviewer: "automated",
                 });
+                const unresolved = review.cases.some((reviewed) =>
+                    Object.values(reviewed.checks).some(
+                        (verdict) => verdict !== "passed",
+                    ),
+                );
+                if (
+                    unresolved &&
+                    modelResponses.length > 0 &&
+                    consultedResponses.size === 0
+                )
+                    throw new CampaignReviewFormatError(
+                        `A failed or inconclusive check must be explained from the model's own decision. Read the dispatched request and the raw model response of the decisive call listed in modelExchanges (${modelResponses.join(", ")}), quote the model's stated reason and the instruction or tool result that led to it, then attribute the failure. Do not declare a missing observation for a file present in the evidence index`,
+                    );
                 return { status: "completed" as const, review };
             } catch (error) {
                 if (!(error instanceof CampaignReviewFormatError)) throw error;

@@ -898,3 +898,90 @@ test("the reviewer request carries each scenario's declared checks", async () =>
         },
     ]);
 });
+
+test("investigator must read the model response before a failed or inconclusive verdict", async () => {
+    const pi = await import("@earendil-works/pi-coding-agent");
+    const { dirname } = await import("node:path");
+    const { fileURLToPath, pathToFileURL } = await import("node:url");
+    const sdkDir = dirname(
+        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
+    );
+    const ai = await import(
+        pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
+    );
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const root = mkdtempSync(join(tmpdir(), "campaign-model-exchange-"));
+    writeFileSync(
+        join(root, "campaign-lot.json"),
+        JSON.stringify({
+            manifest: makeManifest(),
+            candidateHash: "b".repeat(64),
+            fingerprints: {},
+        }),
+    );
+    writeFileSync(join(root, "published.json"), "captured evidence");
+    writeFileSync(join(root, "request-1.json"), '{"instructions":"frame"}');
+    writeFileSync(
+        join(root, "upstream-1.sse"),
+        "data: I will ask the analyst instead of reading.\n\n",
+    );
+    const template = campaignReviewTemplate(root);
+    const review = structuredClone(template);
+    review.cases[0].finding = "The agent stopped before reading.";
+    review.cases[0].evidence = ["published.json"];
+    review.cases[0].checks["proposed-framing-is-saved"] = "failed";
+    const faux = ai.fauxProvider();
+    const runtime = await pi.ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath: null,
+        modelsStorePath: join(root, "models.json"),
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(faux.provider);
+    faux.setResponses([
+        (context) => {
+            assert.match(
+                JSON.stringify(context.messages[0]),
+                /modelExchanges.{0,40}request-1\.json.{0,40}upstream-1\.sse/,
+            );
+            return ai.fauxAssistantMessage(qualificationReviewReport(review));
+        },
+        (context) => {
+            assert.match(
+                JSON.stringify(context.messages.slice(-2)),
+                /Assessment not accepted: A failed or inconclusive check.*upstream-1\.sse/,
+            );
+            return ai.fauxAssistantMessage(
+                [ai.fauxToolCall("read", { path: "upstream-1.sse" })],
+                { stopReason: "toolUse" },
+            );
+        },
+        () => {
+            review.cases[0].evidence = ["published.json", "upstream-1.sse"];
+            return ai.fauxAssistantMessage(qualificationReviewReport(review));
+        },
+    ]);
+    const result = await runPiCampaignReview({
+        root,
+        template,
+        runtime,
+        model: faux.getModel(),
+        transport: "mock",
+        limits: {
+            maxInputTokens: 10000,
+            maxOutputTokens: 1000,
+            timeoutMs: 10000,
+        },
+        reserve: async () => {},
+        settle: async () => {},
+    });
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.equal(faux.state.callCount, 3);
+    assert.deepEqual(result.review.cases[0].evidence, [
+        "published.json",
+        "upstream-1.sse",
+    ]);
+});
