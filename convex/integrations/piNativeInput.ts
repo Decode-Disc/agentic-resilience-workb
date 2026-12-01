@@ -312,10 +312,10 @@ export function createNativeInputDelivery(
             internal.execution.piStore.inputSnapshot,
             lease(),
         );
-        let hadQueued = false;
         for await (const observation of observations(root, context, snapshot))
-            if ((await observation.deliver()) === "queued") hadQueued = true;
-        return { hadQueued };
+            if ((await observation.deliver()) === "queued")
+                return { hadQueued: true };
+        return { hadQueued: false };
     }
     async function synchronize(root: Conversation, context: Context) {
         if (syncingInputs) return syncingInputs;
@@ -383,7 +383,7 @@ export function createNativeInputDelivery(
                     next = deliveries[++index];
                 }
                 if ((await observation.deliver()) === "queued")
-                    hadQueued = true;
+                    return { hadQueued: true };
             }
             for (const delivery of deliveries.slice(index)) {
                 context.abortSignal?.throwIfAborted();

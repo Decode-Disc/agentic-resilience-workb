@@ -20,6 +20,7 @@ import {
 import { registerStorageConformance } from "@earendil-works/pi-durable/testing";
 import { getFunctionName } from "convex/server";
 import { describe, expect, it, test, vi } from "vitest";
+import legacyJournal from "@/__tests__/fixtures/pi-durable-1.4-journal.json";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 
 function database() {
@@ -220,13 +221,23 @@ test("a rejected append never becomes visible in the Pi read projection", async 
         },
         BACKGROUND_CONTEXT,
     );
+    const receive = vi.fn();
     try {
         await expect(
             storage.commit(
-                [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }],
+                [
+                    [
+                        {
+                            type: "conversation",
+                            value: { id: ROOT_CONVERSATION_ID },
+                        },
+                    ],
+                ],
+                receive,
                 BACKGROUND_CONTEXT,
             ),
         ).rejects.toThrow("persistence_unavailable");
+        expect(receive).not.toHaveBeenCalled();
         expect(
             await storage.conversation(
                 ROOT_CONVERSATION_ID,
@@ -236,6 +247,60 @@ test("a rejected append never becomes visible in the Pi read projection", async 
         expect(db.commits).toHaveLength(0);
     } finally {
         await storage.close(BACKGROUND_CONTEXT);
+    }
+});
+
+// Captured from Pi Durable 1.4.0 using PiConvexStorage and a synthetic write on 42a9b3a8.
+test("reopens and appends to a journal written by Pi Durable 1.4", async () => {
+    const db = database();
+    for (const commit of legacyJournal) await db.store.append(commit);
+    const options = { models: createModels(), registry: createRegistry() };
+    const harness = await Harness.open(
+        await PiConvexStorage.open(db.store, BACKGROUND_CONTEXT),
+        options,
+        BACKGROUND_CONTEXT,
+    );
+    try {
+        const root = await harness.root(BACKGROUND_CONTEXT);
+        expect(root.id).toBe(ROOT_CONVERSATION_ID);
+        await root.submit(
+            {
+                type: "write",
+                requestId: "continuation",
+                entry: { kind: "workbench.note", data: { text: "Continued." } },
+            },
+            BACKGROUND_CONTEXT,
+        );
+    } finally {
+        await harness.close(BACKGROUND_CONTEXT);
+    }
+
+    const reopened = await Harness.open(
+        await PiConvexStorage.open(db.store, BACKGROUND_CONTEXT),
+        options,
+        BACKGROUND_CONTEXT,
+    );
+    try {
+        const root = await reopened.root(BACKGROUND_CONTEXT);
+        const entries = await root.entries(
+            { order: "ascending" },
+            20,
+            undefined,
+            BACKGROUND_CONTEXT,
+        );
+        expect(
+            entries.items
+                .filter(({ kind }) => kind === "workbench.note")
+                .map(({ data }) => data),
+        ).toEqual([
+            { text: "Legacy journal retained this analyst note." },
+            { text: "Continued." },
+        ]);
+        expect(db.commits.slice(0, legacyJournal.length)).toEqual(
+            legacyJournal,
+        );
+    } finally {
+        await reopened.close(BACKGROUND_CONTEXT);
     }
 });
 
@@ -410,10 +475,22 @@ test("a transient append failure retries the same commit once without losing a c
         BACKGROUND_CONTEXT,
     );
     try {
-        await storage.commit(
-            [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }],
-            BACKGROUND_CONTEXT,
-        );
+        const receive = vi.fn();
+        await expect(
+            storage.commit(
+                [
+                    [
+                        {
+                            type: "conversation",
+                            value: { id: ROOT_CONVERSATION_ID },
+                        },
+                    ],
+                ],
+                receive,
+                BACKGROUND_CONTEXT,
+            ),
+        ).resolves.toEqual({ kind: "stored", stored: 1 });
+        expect(receive.mock.calls).toEqual([[0, 1]]);
         expect(keys).toHaveLength(2);
         expect(keys[0]).toBe(keys[1]);
         expect(db.commits).toHaveLength(1);

@@ -37,7 +37,10 @@ export function nativeProfileCatalogueRevision(
     const additive = Object.entries(previous.profiles).every(
         ([key, bytes]) => profiles[key] === bytes,
     );
-    if (additive)
+    if (
+        additive &&
+        (previous.profileCatalog || Object.keys(previous.profiles).length > 0)
+    )
         return (
             previous.profileCatalog ??
             sha256Hex(stableStringify(Object.keys(previous.profiles).sort()))

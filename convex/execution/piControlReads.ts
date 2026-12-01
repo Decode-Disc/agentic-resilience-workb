@@ -35,6 +35,7 @@ export const nativeInvocation = internalQuery({
         expectedGeneration: v.number(),
         sessionId: v.id("piSessions"),
         taskKey: v.string(),
+        missionScoped: v.optional(v.literal(true)),
     },
     returns: v.union(invocationDocument, v.null()),
     handler: async (ctx, args) => {
@@ -49,7 +50,10 @@ export const nativeInvocation = internalQuery({
             .withIndex("by_run_and_task_key", (q) =>
                 q
                     .eq("runId", mission.runId)
-                    .eq("taskKey", `${args.sessionId}:${args.taskKey}`),
+                    .eq(
+                        "taskKey",
+                        `${args.missionScoped ? mission._id : args.sessionId}:${args.taskKey}`,
+                    ),
             )
             .unique();
         if (invocation && invocation.missionId !== mission._id)

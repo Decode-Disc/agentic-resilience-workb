@@ -1,6 +1,6 @@
 import { MAX_MODEL_OPERATION_OUTPUT_BYTES } from "@convex/execution/agentDefinition";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
-import { type TranscriptContext, Type } from "@earendil-works/pi-ai";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { asSchema } from "ai";
 import { agentOperationInputSchema, piInstructionSection } from "./modelInput";
@@ -18,9 +18,8 @@ export async function piToolMetadata(
         outputLimits: {
             maxBytes: MAX_MODEL_OPERATION_OUTPUT_BYTES,
         },
-        parameters: Type.Unsafe<Record<string, unknown>>(
-            await asSchema(agentOperationInputSchema(operation)).jsonSchema,
-        ),
+        parameters: await asSchema(agentOperationInputSchema(operation))
+            .jsonSchema,
     };
 }
 

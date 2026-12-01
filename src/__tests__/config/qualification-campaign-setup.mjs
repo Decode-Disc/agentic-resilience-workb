@@ -72,7 +72,10 @@ import {
     validateCampaignReview,
 } from "../../../scripts/evaluations/workbench-browser/campaign.ts";
 
-async function reviewerReasoningFixture(provider = "openai-codex") {
+async function reviewerReasoningFixture(
+    provider = "openai-codex",
+    modelId = provider === "openai" ? "gpt-4o-mini" : "gpt-6.1-sol",
+) {
     const root = mkdtempSync(join(tmpdir(), "campaign-reasoning-"));
     writeFileSync(
         join(root, "campaign-lot.json"),
@@ -101,10 +104,7 @@ async function reviewerReasoningFixture(provider = "openai-codex") {
             reportRoot: root,
             template,
             runtime,
-            model: runtime.getModel(
-                provider,
-                provider === "openai" ? "gpt-4o-mini" : "gpt-6.1-sol",
-            ),
+            model: runtime.getModel(provider, modelId),
             transport: {
                 kind: "mock-openai",
                 fetch: () => async (_input, init) => {

@@ -5,6 +5,17 @@ minimumReleaseAge: 10080
 # Existing locked release approved for the 2026-11-03 toolchain migration.
 minimumReleaseAgeExclude:
   - '@convex-dev/agent@0.7.9'
+  # Exact Pi release approved for the 1.6.1 migration.
+  - '@earendil-works/chord@1.6.1'
+  - '@earendil-works/pi-agent-core@1.6.1'
+  - '@earendil-works/pi-ai@1.6.1'
+  - '@earendil-works/pi-codemode@1.6.1'
+  - '@earendil-works/pi-coding-agent@1.6.1'
+  - '@earendil-works/pi-durable@1.6.1'
+  - '@earendil-works/pi-mcp@1.6.1'
+  - '@earendil-works/pi-schema@1.6.1'
+  - '@earendil-works/pi-telemetry@1.6.1'
+  - '@earendil-works/pi-tui@1.6.1'
 blockExoticSubdeps: true
 trustPolicy: no-downgrade
 # Exact historical lockfile releases; newer versions still require verification.
@@ -26,6 +37,7 @@ peerDependencyRules:
   allowedVersions:
     convex-helpers>typescript: '>=5.5'
 patchedDependencies:
+  '@earendil-works/pi-durable@1.6.1': patches/@earendil-works__pi-durable@1.6.1.patch
   convex-helpers@0.1.128: patches/convex-helpers@0.1.128.patch
   convex-test@0.0.62: patches/convex-test@0.0.62.patch
   convex@1.51.0: patches/convex@1.51.0.patch
