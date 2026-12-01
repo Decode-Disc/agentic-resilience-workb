@@ -224,6 +224,28 @@ export function sourcesCurrentStop(state: ResearchState): string | null {
                 : `${actor} stopped before it could finish. Retained work remains available for inspection.`;
 }
 
+/** Readable consequence of an unmet Start prerequisite, so status guidance never implies a refused launch. */
+function startBlockSummary(reason: string | null) {
+    switch (reason) {
+        case null:
+        case "research_already_started":
+        case "framing_fixed":
+        // Saving a program is the framing turn's own work, not a launch obstacle to announce.
+        case "framing_invalid":
+            return null;
+        case "sources_configuration_unavailable":
+            return "Documentary preparation is not available in this workspace, so research cannot start yet.";
+        case "sources_need_capacity":
+            return "The program has more questions than documentary preparation can take on in this workspace; research can start after questions are removed.";
+        case "analysis_limit_reached":
+            return "Every analysis available to this workspace has been used, so research cannot start.";
+        case "execution_slot_unavailable":
+            return "Another analysis is still running; research can start when it finishes.";
+        default:
+            return "Research cannot start right now.";
+    }
+}
+
 /** Renders observed outcomes and permitted next actions; it never grants execution authority. */
 export function formatResearchSummary(state: ResearchState): string {
     const status = researchStatus({
@@ -303,6 +325,10 @@ export function formatResearchSummary(state: ResearchState): string {
         if (state.actions.start.applicable)
             summary +=
                 " Review the research program and choose Start research when ready.";
+        else if (status === "not_started") {
+            const block = startBlockSummary(state.actions.start.reason);
+            if (block) summary += ` ${block}`;
+        }
         if (state.actions.resume.applicable && status !== "running")
             summary += " Resume research to continue.";
         if (state.actions.continuePreparation.applicable)

@@ -41,6 +41,21 @@ test("candidate identity includes authored policy enforcement and generated prev
     }
 });
 
+test("candidate identity retains the product contract and runtime methods the reviewer judges against", () => {
+    const fingerprints = qualificationFingerprints();
+    for (const path of [
+        "PRODUCT.md",
+        "agent-skills/workbench-framing/SKILL.md",
+        "agent-skills/source-preparation/SKILL.md",
+    ]) {
+        assert.equal(
+            fingerprints[path],
+            createHash("sha256").update(readFileSync(path)).digest("hex"),
+            path,
+        );
+    }
+});
+
 function fixture() {
     const root = mkdtempSync(join(tmpdir(), "workbench-protocol-"));
     const file = join(root, "candidate.ts");
