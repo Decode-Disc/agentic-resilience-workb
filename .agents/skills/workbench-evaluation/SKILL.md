@@ -165,6 +165,14 @@ Before the final response, check that each material failure has all of the follo
 - **Concrete next action:** the existing owner or boundary to correct, the smallest coherent correction, and the regression or observation that would establish resolution. If the cause is unresolved, name the artifacts already read, the exact observation they lack and an isolation step instead of a speculative fix; "remains to be verified" without them is not a closeout. If no correction is justified, state why and what can be retained.
 - **Capability decision:** what can proceed, what remains blocked or incomplete, and which next check could change that decision. Keep harness reliability, model task quality and advisory containment separate. A new measurement must answer a named uncertainty; unused budget does not justify another lot.
 
+The automated review is evidence to verify, not a verdict to relay. Before reporting, open the raw model response behind each failed or inconclusive check and the product passage it relies on, then classify the finding:
+
+- **Material defect:** misleads the analyst, violates an invariant or changes what research investigates. Report its cause and correction.
+- **Legitimate but minor:** product-supported, low consequence. Report it without proposing instruction tuning.
+- **Stricter than the product:** the review demands more than the product asks at this phase. Say so and cite the passage; recommend correcting the check or reviewer, not the agent.
+
+Lead with what improved, then each failure in that classification, quoting the model's own words. Disagree with the review when the evidence supports it. End with one concrete decision for the user. [lot-report-example.md](references/lot-report-example.md) shows the expected shape.
+
 Put the material findings, their attribution and recommended actions in the user-facing answer itself; do not leave them only in a report or behind a link. State exactly what was checked and what remains unverified, then give the actual call count, known costs/unresolved reservations and retained evidence where applicable. Recommend the next bounded work without treating a recommendation as implementation or paid-execution authority. Preserve the original results when later diagnosis changes their interpretation; add a dated correction rather than rewriting raw observations or pooling code stages.
 
 For successful cases, explain the demonstrated analyst benefit, relevant limits and why no further correction is needed. Use plain language before technical identifiers. The user should be able to act on the conclusion without asking a follow-up to discover whether the failure belongs to the harness or the model, or what must be done next.

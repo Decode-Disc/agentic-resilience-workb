@@ -58,6 +58,7 @@ Read `PRODUCT.md` before product planning or implementation, relevant sections o
 - Use `ai-sdk` for AI SDK integrations and relevant Convex skills for backend logic and schemas.
 - For frontend planning, implementation, and review, apply [workbench-frontend](.agents/skills/workbench-frontend/SKILL.md). It selects the relevant UI/UX specialist procedures. Preserve any specialist workflow explicitly requested by the user.
 - When creating or revising skills, keep loaded instructions focused on task-specific decisions, methods and checks of the result. Omit repeated repository reading lists, authority rules and generic permission reminders. Keep skill-maintenance and skill-evaluation instructions in supporting resources unless maintaining or evaluating skills is the workflow itself. Before saving, remove passages that add no operational guidance beyond instructions already in force; preserve specific prerequisites, exceptions and approval boundaries.
+- Skill examples teach a reusable pattern, not a recorded case. Abstract any real case into neutral placeholders before saving it, keep examples shorter than the instructions they illustrate, and never reuse a qualification, regression or evaluation case as an example; a test drawn from a teaching example no longer measures generalization.
 
 ## Candidature Priority and Proportionality
 
