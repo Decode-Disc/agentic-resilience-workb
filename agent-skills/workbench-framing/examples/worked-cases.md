@@ -41,3 +41,23 @@ Selection: read the partnership terms if available because they might distinguis
 Resulting program: retain the requested review activity and ask who controls approval, context and distribution. Investigate whether the partnership changes these roles. If unavailable terms would change source preparation, ask which announcement the analyst means and offer this provisional program.
 
 Limits: a possible workflow change is an investigative question. A conditional branch may examine it without asserting that it occurred.
+
+## A generic announcement phrase is not an event attribution
+
+Request: on November 18, 2026, an analyst asks whether insurers can bypass CCC during estimate review "after the latest announcement". No event is named. Search returns an undated 2024 product launch, a 2026 results release and a 2026 acquisition post. The 2024 launch is read in context.
+
+Selection: the 2024 launch may be the analyst's announcement, but the phrase alone does not establish that. Its passage supports a conditional reading, not the identity of the event.
+
+Program to save on Workbench 14: keep the event-independent questions in `commonQuestionIds`, for example "Who controls estimate review?" and "Could insurers use third-party triage at all?". Add one condition group for the question that depends on the interpretation, with the hypothesis that the analyst means the July 30, 2024 reinspection launch and a `public` basis citing the displayed passage. The conditional question's text stays clean: "How does the launch affect insurers' ability to bypass the platform?" Ask: "Which announcement do you mean?" If the platform identity matters before a passage is adopted, save only common questions with `conditions: []`.
+
+Do not save a top-level `analyst` basis whose excerpt is "the latest announcement": it would attribute a search-derived event hypothesis to the analyst. Do not write "If ..." into a question or assume the 2024 product in an unconditional question or rationale.
+
+## An analyst-named rumor stays an explicit, unconfirmed event
+
+Request: on December 3, 2026, an analyst writes: "There is a report that Acme may spin off its payments unit. Can banks switch billing providers without losing settlement history?" The analyst names the report and the possible event but supplies no public support.
+
+Selection: use a top-level `analyst` basis with the analyst's exact words and keep the uncertainty: the report is the analyst's stated basis, not a confirmed separation. The economic consequences remain open questions, so no question needs a condition.
+
+Program to save: a top-level `analyst` basis citing "a report that Acme may spin off its payments unit"; scope and questions about switching and settlement history; no conditional questions. Explain that the separation is unconfirmed and that the program investigates the consequences either way.
+
+Limit: an analyst-named event is identified for framing, not evidenced. Do not describe the separation as announced or confirmed, and do not turn the analyst's phrase into a public citation.

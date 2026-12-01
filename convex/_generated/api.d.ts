@@ -43,6 +43,8 @@ import type * as domain_executionClaim from "../domain/executionClaim.js";
 import type * as domain_executionValidationAgent from "../domain/executionValidationAgent.js";
 import type * as domain_executionValidationContracts from "../domain/executionValidationContracts.js";
 import type * as domain_executionValidationOperations from "../domain/executionValidationOperations.js";
+import type * as domain_framingBasisContracts from "../domain/framingBasisContracts.js";
+import type * as domain_framingCondition from "../domain/framingCondition.js";
 import type * as domain_framingContracts from "../domain/framingContracts.js";
 import type * as domain_framingCore from "../domain/framingCore.js";
 import type * as domain_framingEditAuthority from "../domain/framingEditAuthority.js";
@@ -322,6 +324,8 @@ declare const fullApi: ApiFromModules<{
   "domain/executionValidationAgent": typeof domain_executionValidationAgent;
   "domain/executionValidationContracts": typeof domain_executionValidationContracts;
   "domain/executionValidationOperations": typeof domain_executionValidationOperations;
+  "domain/framingBasisContracts": typeof domain_framingBasisContracts;
+  "domain/framingCondition": typeof domain_framingCondition;
   "domain/framingContracts": typeof domain_framingContracts;
   "domain/framingCore": typeof domain_framingCore;
   "domain/framingEditAuthority": typeof domain_framingEditAuthority;

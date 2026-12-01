@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 async function documentaryTurn(
-    definitionVersion: 7 | 10 | 11 | 13 | null = 7,
+    definitionVersion: 7 | 10 | 11 | 14 | null = 7,
     excerpt = "Investigate insurer estimate review after the latest announcement.",
     requireContextRead = false,
 ) {
@@ -174,8 +174,8 @@ test.each([
     { basis: "event", requireContextRead: false, definitionVersion: 10 },
     { basis: "condition", requireContextRead: true, definitionVersion: 11 },
     { basis: "condition", requireContextRead: false, definitionVersion: 10 },
-    { basis: "event", requireContextRead: true, definitionVersion: 13 },
-    { basis: "condition", requireContextRead: false, definitionVersion: 13 },
+    { basis: "event", requireContextRead: true, definitionVersion: 14 },
+    { basis: "condition", requireContextRead: false, definitionVersion: 14 },
 ] as const)("Workbench $definitionVersion $basis citation follows the frozen context requirement $requireContextRead", async ({
     basis,
     requireContextRead,
@@ -217,7 +217,40 @@ test.each([
             },
         ],
     };
-    const basisFor = (reference: string) =>
+    const conditionFor = (reference: string) => ({
+        hypothesis: "validation authority remains with the insurer",
+        basis: {
+            kind: "public" as const,
+            references: [reference],
+        },
+    });
+    const inputBasisFor = (reference: string) =>
+        basis === "event"
+            ? {
+                  kind: "public" as const,
+                  label: "Insurer estimate validation",
+                  references: [reference],
+              }
+            : definitionVersion === 14
+              ? {
+                    kind: "open" as const,
+                    activityExcerpt: excerpt,
+                    commonQuestionIds: [],
+                    conditions: [
+                        {
+                            questionIds: ["review"],
+                            ...conditionFor(reference),
+                        },
+                    ],
+                }
+              : {
+                    kind: "open" as const,
+                    activityExcerpt: excerpt,
+                    conditions: [
+                        { questionId: "review", ...conditionFor(reference) },
+                    ],
+                };
+    const storedBasisFor = (reference: string) =>
         basis === "event"
             ? {
                   kind: "public" as const,
@@ -228,15 +261,7 @@ test.each([
                   kind: "open" as const,
                   activityExcerpt: excerpt,
                   conditions: [
-                      {
-                          questionId: "review",
-                          hypothesis:
-                              "validation authority remains with the insurer",
-                          basis: {
-                              kind: "public" as const,
-                              references: [reference],
-                          },
-                      },
+                      { questionId: "review", ...conditionFor(reference) },
                   ],
               };
     const propose = (
@@ -249,7 +274,7 @@ test.each([
             messageId: message._id,
             expectedRevision,
             content,
-            eventBasis: basisFor(reference),
+            eventBasis: inputBasisFor(reference),
         });
     await admin.mutation(api.framingCitationPolicy.set, {
         expectedRevision: requireContextRead ? 1 : 0,
@@ -270,7 +295,7 @@ test.each([
         revision,
         ...(requireContextRead
             ? {}
-            : { eventBasis: basisFor(match.reference) }),
+            : { eventBasis: storedBasisFor(match.reference) }),
     });
     if (requireContextRead && basis === "event")
         expect(
@@ -340,7 +365,7 @@ test.each([
               };
     expect(JSON.parse(receipt.valueJson)).toEqual({
         revision: revision + 1,
-        ...(definitionVersion === 11 || definitionVersion === 13
+        ...(definitionVersion === 11 || definitionVersion === 14
             ? {
                   eventBasis: basis === "event" ? "public" : "open",
                   publicCitations,
@@ -350,7 +375,7 @@ test.each([
     const saved = await client.query(api.framing.get, { runId });
     expect(saved).toMatchObject({
         revision: revision + 1,
-        eventBasis: basisFor(page.reference),
+        eventBasis: storedBasisFor(page.reference),
     });
     const context = await t.run((ctx) =>
         buildMissionContext(ctx, active.missionId, 1),
@@ -389,7 +414,7 @@ test.each([
         });
         expect(await client.query(api.framing.get, { runId })).toMatchObject({
             revision: saved.revision + 1,
-            eventBasis: basisFor(page.reference),
+            eventBasis: storedBasisFor(page.reference),
         });
     }
 });
@@ -999,7 +1024,15 @@ test.each([
         kind: "adjust_framing",
         messageId: message._id,
         expectedRevision: 1,
-        eventBasis: { kind: "open", activityExcerpt: excerpt },
+        eventBasis:
+            version === null
+                ? {
+                      kind: "open",
+                      activityExcerpt: excerpt,
+                      commonQuestionIds: ["control"],
+                      conditions: [],
+                  }
+                : { kind: "open", activityExcerpt: excerpt },
         content: {
             scope: excerpt,
             questions: [

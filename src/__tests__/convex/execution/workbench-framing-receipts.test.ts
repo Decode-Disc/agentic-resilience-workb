@@ -1,5 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
-import type { provisionalOpenEvent } from "@convex/domain/framingContracts";
+import type { provisionalOpenEvent } from "@convex/domain/framingBasisContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import {
     agentToolSchemas,
@@ -1496,5 +1496,118 @@ test("discriminated union operation inputs report the failing nested field rathe
             path: "target.needId",
             expected: "string",
         },
+    });
+});
+
+test("a grouped condition on a historical version is refused before the legacy cast", async () => {
+    const excerpt = "Investigate the workflow after the announcement.";
+    const { t, client, runId, missionId, messageId } = await activeWorkbench(
+        excerpt,
+        11,
+    );
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId,
+        expectedGeneration: 1,
+        cause: "grouped-condition-v11",
+        input: {
+            kind: "adjust_framing",
+            messageId,
+            expectedRevision: 1,
+            content: {
+                scope: excerpt,
+                questions: [
+                    {
+                        id: "q1",
+                        shortLabel: "Review",
+                        text: "Who controls review?",
+                        rationale: "Identify authority.",
+                    },
+                ],
+            },
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: excerpt,
+                conditions: [
+                    {
+                        questionIds: ["q1"],
+                        hypothesis:
+                            "The analyst means the October announcement.",
+                        basis: {
+                            kind: "public",
+                            references: ["passage-a"],
+                        },
+                    },
+                ],
+            },
+        },
+    });
+    const refused = await dispatchFixtureOperation(t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    expect(refused).toMatchObject({
+        kind: "refused",
+        code: "framing_event_basis_invalid",
+        validation: {
+            path: "eventBasis.conditions",
+            expected: expect.stringContaining(
+                "Grouped conditions require Workbench version 14",
+            ),
+        },
+    });
+    expect(await client.query(api.framing.get, { runId })).toMatchObject({
+        revision: 1,
+    });
+});
+
+test("commonQuestionIds on a historical version is refused with version guidance", async () => {
+    const excerpt = "Investigate the workflow after the announcement.";
+    const { t, client, runId, missionId, messageId } = await activeWorkbench(
+        excerpt,
+        11,
+    );
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId,
+        expectedGeneration: 1,
+        cause: "common-ids-v11",
+        input: {
+            kind: "adjust_framing",
+            messageId,
+            expectedRevision: 1,
+            content: {
+                scope: excerpt,
+                questions: [
+                    {
+                        id: "q1",
+                        shortLabel: "Review",
+                        text: "Who controls review?",
+                        rationale: "Identify authority.",
+                    },
+                ],
+            },
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: excerpt,
+                commonQuestionIds: ["q1"],
+                conditions: [],
+            },
+        },
+    });
+    const refused = await dispatchFixtureOperation(t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    expect(refused).toMatchObject({
+        kind: "refused",
+        code: "framing_event_basis_invalid",
+        validation: {
+            path: "eventBasis.commonQuestionIds",
+            expected: expect.stringContaining(
+                "Classified common questions require Workbench version 14",
+            ),
+        },
+    });
+    expect(await client.query(api.framing.get, { runId })).toMatchObject({
+        revision: 1,
     });
 });

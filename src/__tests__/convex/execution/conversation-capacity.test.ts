@@ -66,7 +66,7 @@ test("native admission freezes the accepted delivery IDs within the context read
         undefined,
         undefined,
         undefined,
-        13,
+        14,
         "balanced",
         { bytesRead: 137 * 1024 },
     );
@@ -107,7 +107,7 @@ test("native invocation admission reuses the instruction identity from the check
         undefined,
         undefined,
         undefined,
-        13,
+        14,
         "balanced",
         { bytesRead: 137 * 1024 },
     );
@@ -152,7 +152,7 @@ test("native invocation admission reuses the instruction identity from the check
     assert(context.kind === "ready");
     const toolSetKey = await agentToolSetKey(
         agentToolSchemas(
-            getAgentDefinition("workbench_v1", 13),
+            getAgentDefinition("workbench_v1", 14),
             JSON.parse(context.inputJson),
         ),
     );
@@ -186,7 +186,7 @@ test.each([
         undefined,
         undefined,
         undefined,
-        13,
+        14,
     );
     const messageId = await client.mutation(
         api.execution.conversations.submit,
@@ -305,7 +305,7 @@ test.each([
             runId,
             missionId: active.missionId,
             generation: 1,
-            definitionVersion: 13,
+            definitionVersion: 14,
             taskKey: "reply-with-retained-wording",
             provenance: "simulation",
             status: "started",
@@ -396,7 +396,7 @@ test.each([
             { invocationId, expectedGeneration: 1 },
             response,
             responseJson,
-            getAgentDefinition("workbench_v1", 13),
+            getAgentDefinition("workbench_v1", 14),
         ),
     );
     if (framingCorrection) {

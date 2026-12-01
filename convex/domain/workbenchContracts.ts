@@ -5,12 +5,17 @@ import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import {
     directedFramingEventBasisInput,
+    initialDirectedFramingEventBasisInput,
+    legacyFramingEventBasisInput,
+} from "./framingBasisContracts";
+import {
+    attributedFramingEventBasisInput,
     documentaryFramingEventBasisInput,
     framingContentValidator,
     framingEventBasisInput,
-    initialDirectedFramingEventBasisInput,
+    initialAttributedFramingEventBasisInput,
     initialDocumentaryFramingEventBasisInput,
-    legacyFramingEventBasisInput,
+    WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
     WORKBENCH_FRAMING_METHOD_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
     WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
@@ -157,6 +162,14 @@ export const documentaryNativeAdjustFramingInput =
 export const initialDocumentaryNativeAdjustFramingInput =
     nativeAdjustFramingInput.extend({
         eventBasis: initialDocumentaryFramingEventBasisInput,
+    });
+export const attributedNativeAdjustFramingInput =
+    nativeAdjustFramingInput.extend({
+        eventBasis: v.optional(attributedFramingEventBasisInput),
+    });
+export const initialAttributedNativeAdjustFramingInput =
+    nativeAdjustFramingInput.extend({
+        eventBasis: initialAttributedFramingEventBasisInput,
     });
 
 export const controlResearchInput = v.object({
@@ -517,6 +530,11 @@ export function supportsDirectedFraming(version: number): boolean {
     );
 }
 
+/** v14 classifies every open-event question as common or public-conditioned on input. */
+export function supportsFramingAttribution(version: number): boolean {
+    return version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION;
+}
+
 /** Versions explicitly preserving the corrected framing completion and discovery contract. */
 export function supportsFramingContractCorrections(version: number): boolean {
     return (
@@ -542,6 +560,7 @@ export function supportsFramingWriteReceipt(
     return (
         version === WORKBENCH_FRAMING_RECEIPT_VERSION ||
         version === WORKBENCH_FRAMING_METHOD_VERSION ||
-        version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION
+        version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
+        version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION
     );
 }

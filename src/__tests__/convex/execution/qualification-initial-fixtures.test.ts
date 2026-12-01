@@ -10,6 +10,7 @@ import {
     emptyCampaignLimits,
     framingReplaySchema,
     type QualificationScenario,
+    qualificationScenarioSchema,
 } from "@convex/qualificationCampaignPolicy";
 import {
     initialDocumentaryMaterial,
@@ -23,7 +24,11 @@ import {
 } from "@evaluations/workbench-browser/protocol";
 import { prepareCampaignScenarios } from "@evaluations/workbench-browser/scenarios";
 import { ConvexHttpClient } from "convex/browser";
-import { getFunctionName, makeFunctionReference } from "convex/server";
+import {
+    type FunctionArgs,
+    getFunctionName,
+    makeFunctionReference,
+} from "convex/server";
 import {
     CommitTsPlaceholder,
     convexToJson,
@@ -343,6 +348,207 @@ test("campaign coverage presets reach genuine Start pins on fresh dossiers", asy
         ),
     ).toEqual([]);
     expect(records).toEqual(presets);
+    expect(network).not.toHaveBeenCalled();
+}, 30_000);
+
+test("CCC Balanced campaign Start builds the plan from the saved conditional framing", async () => {
+    const { scenarios } = JSON.parse(
+        readFileSync(
+            "scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json",
+            "utf8",
+        ),
+    );
+    const scenario = qualificationScenarioSchema.parse(scenarios[0]);
+    expect(scenario.id).toBe("ccc-balanced");
+    assert(scenario?.framingReplay && scenario.framingRequest);
+    const f = await fixture(
+        "sources_correction",
+        [scenario.coveragePreset],
+        scenario.framingRequest,
+        scenario.framingReplay,
+        undefined,
+        scenario.company,
+    );
+    const network = vi.fn<typeof fetch>(async () => {
+        throw new Error("Campaign replay must not access the network");
+    });
+    vi.stubGlobal("fetch", network);
+    await f.t.mutation(internal.execution.fixtures.activateWorkbench, {
+        runId: f.runId,
+        fixtureKey: f.args.fixtureKey,
+    });
+    const active = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: true,
+        },
+    );
+    assert(active);
+    const message = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_turn", (q) => q.eq("turnId", active.turnId))
+            .first(),
+    );
+    assert(message);
+    const dispatch = async (
+        cause: string,
+        input: FunctionArgs<
+            typeof internal.execution.operations.enqueue
+        >["input"],
+    ) => {
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: active.missionId,
+                expectedGeneration: 1,
+                cause,
+                input,
+            },
+        );
+        const result = await dispatchFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 1,
+        });
+        assert(result.kind === "success", JSON.stringify(result));
+        return JSON.parse(result.valueJson);
+    };
+
+    const search = await dispatch("find-reinspection", {
+        kind: "search_public_context",
+        messageId: message._id,
+        query: "latest announcement",
+    });
+    const candidate = search.candidates.find(({ url }: { url: string }) =>
+        url.includes(
+            "ir.cccis.com/news-releases/news-release-details/ccc-launches-",
+        ),
+    );
+    assert(candidate?.reference);
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: active.missionId,
+            expectedGeneration: 1,
+            cause: "acquire-reinspection",
+            input: { kind: "acquire_document", reference: candidate.reference },
+        },
+    );
+    await dispatchFixtureOperation(f.t, { requestId, expectedGeneration: 1 });
+    const acquired = await f.t.action(
+        internal.sourceCaptureActions.acquireDocument,
+        {
+            requestId,
+            expectedGeneration: 1,
+            epoch: 1,
+        },
+    );
+    assert(acquired?.kind === "success", JSON.stringify(acquired));
+    const page = await dispatch("read-reinspection", {
+        kind: "read_in_context",
+        reference: JSON.parse(acquired.valueJson).readingReference,
+    });
+    expect(page.text).toContain("CCC® Intelligent Reinspection");
+    const hypothesis =
+        "the announcement refers to the Intelligent Reinspection launch";
+    const commonQuestion = "Who controls estimate review?";
+    const scopedQuestion =
+        "Could automated reinspection change which estimates reach human review?";
+    const saved = await dispatch("save-conditional-framing", {
+        kind: "adjust_framing",
+        messageId: message._id,
+        expectedRevision: 1,
+        content: {
+            scope: scenario.framingRequest.text,
+            questions: [
+                {
+                    id: "control",
+                    text: commonQuestion,
+                    shortLabel: "Review control",
+                    rationale: "Identify the decision maker.",
+                },
+                {
+                    id: "routing",
+                    text: scopedQuestion,
+                    shortLabel: "Estimate routing",
+                    rationale: "Examine the announced routing mechanism.",
+                },
+            ],
+        },
+        eventBasis: {
+            kind: "open",
+            activityExcerpt: scenario.framingRequest.text,
+            commonQuestionIds: ["control"],
+            conditions: [
+                {
+                    questionIds: ["routing"],
+                    hypothesis,
+                    basis: { kind: "public", references: [page.reference] },
+                },
+            ],
+        },
+    });
+    expect(saved.publicCitations.conditions).toEqual([
+        { questionId: "routing", references: [page.reference] },
+    ]);
+    const framing = await f.client.query(api.framing.get, { runId: f.runId });
+    assert(framing);
+    expect(framing.content.questions.map(({ text }) => text)).toEqual([
+        commonQuestion,
+        scopedQuestion,
+    ]);
+    const planBeforeStart = await f.t.run((ctx) =>
+        ctx.db
+            .query("researchPlans")
+            .withIndex("by_run_and_version", (q) => q.eq("runId", f.runId))
+            .first(),
+    );
+
+    await f.client.mutation(api.framing.startResearch, {
+        runId: f.runId,
+        expectedRevision: framing.revision,
+        requestKey: "ccc-conditional-start",
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(100),
+        200,
+    );
+    const started = await f.t.run((ctx) => ctx.db.get(f.runId));
+    expect(started?.fixedFramingRevisionId).toBe(framing._id);
+    const plan = await f.t.run((ctx) =>
+        ctx.db
+            .query("researchPlans")
+            .withIndex("by_run_and_version", (q) => q.eq("runId", f.runId))
+            .unique(),
+    );
+    assert(plan);
+    const questions = await f.t.query(
+        internal.researchPlanning.listQuestionsForPlan,
+        { planId: plan._id },
+    );
+    const conditionalQuestion = `If ${hypothesis}, ${scopedQuestion}`;
+    expect(
+        questions.map(({ questionKey, prompt }) => ({ questionKey, prompt })),
+    ).toEqual([
+        { questionKey: "framing:control", prompt: commonQuestion },
+        { questionKey: "framing:routing", prompt: conditionalQuestion },
+    ]);
+    expect(planBeforeStart).toBeNull();
+    const preparationId = started?.sourcePreparationId;
+    assert(preparationId);
+    const preparation = await f.t.run((ctx) => ctx.db.get(preparationId));
+    const needs = preparation?.sourcesMission?.needs ?? [];
+    expect(
+        needs.find(({ questionIds }) => questionIds.includes("control"))
+            ?.information,
+    ).toBe(commonQuestion);
+    expect(
+        needs.find(({ questionIds }) => questionIds.includes("routing"))
+            ?.information,
+    ).toBe(conditionalQuestion);
     expect(network).not.toHaveBeenCalled();
 }, 30_000);
 

@@ -15,6 +15,8 @@ test("native skill packaging is deterministic and excludes developer resources",
                 [
                     "--experimental-strip-types",
                     "scripts/sync-agent-skills.ts",
+                    "--package-id",
+                    "research-methods-fixture",
                     "--output",
                     output,
                 ],
@@ -34,6 +36,8 @@ test("native skill packaging is deterministic and excludes developer resources",
             [
                 "--experimental-strip-types",
                 "scripts/sync-agent-skills.ts",
+                "--package-id",
+                "research-methods-fixture",
                 "--root",
                 otherRoot,
                 "--output",
@@ -51,8 +55,8 @@ test("native skill packaging is deterministic and excludes developer resources",
             "workbench-framing",
         ]);
         assert.ok(!bytes.includes(".agents/skills"));
-        assert.equal(data.packages[0].id, "research-methods-v3");
-        assert.ok(bytes.includes("/agent-skills/research-methods-v3/"));
+        assert.equal(data.packages[0].id, "research-methods-fixture");
+        assert.ok(bytes.includes("/agent-skills/research-methods-fixture/"));
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

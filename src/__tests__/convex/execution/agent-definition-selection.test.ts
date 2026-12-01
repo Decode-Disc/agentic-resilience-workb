@@ -27,7 +27,7 @@ test("confirmation and the first turn use the named current Workbench binding", 
     );
     expect(conversation).toMatchObject({
         definitionId: "workbench_v1",
-        definitionVersion: 13,
+        definitionVersion: 14,
     });
     await client.mutation(api.execution.conversations.submit, {
         runId,
@@ -50,7 +50,7 @@ test("confirmation and the first turn use the named current Workbench binding", 
     });
     expect(await t.run((ctx) => ctx.db.get(missionId))).toMatchObject({
         definitionId: "workbench_v1",
-        definitionVersion: 13,
+        definitionVersion: 14,
         objectiveKey: `workbench:${turnId}`,
     });
 });
@@ -202,4 +202,37 @@ test.each([
         missions: [],
         receipts: [],
     });
+});
+
+test("a Workbench conversation pinned to retired version 13 refuses to resume", async () => {
+    const { t, runId } = await seedWorkbench(
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        14,
+    );
+    await t.run(async (ctx) => {
+        const conversation = await ctx.db
+            .query("agentConversations")
+            .withIndex("by_run", (q) => q.eq("runId", runId))
+            .unique();
+        assert(conversation);
+        await ctx.db.patch(conversation._id, { definitionVersion: 13 });
+        for (const mission of await ctx.db
+            .query("agentMissions")
+            .filter((q) => q.eq(q.field("runId"), runId))
+            .collect())
+            if (mission.definitionId === "workbench_v1")
+                await ctx.db.patch(mission._id, { definitionVersion: 13 });
+    });
+    await expect(
+        t.mutation(internal.execution.conversations.startTurn, {
+            runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: false,
+        }),
+    ).rejects.toThrow("definition_version_conflict");
 });

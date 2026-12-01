@@ -27,8 +27,8 @@ import {
 import {
     framingWriteState,
     hasFramingProgram,
+    WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
-    WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
 } from "./framingContracts";
 import { readResearchState } from "./researchState";
 import {
@@ -49,11 +49,13 @@ import {
 } from "./workbenchAgentOperations";
 import { readWorkbenchFacts } from "./workbenchContext";
 import {
+    attributedNativeAdjustFramingInput,
     directedNativeAdjustFramingInput,
     documentaryNativeAdjustFramingInput,
     explicitFramingPreservation,
     explicitResearchCommand,
     INITIAL_FRAMING_MESSAGE_KEY,
+    initialAttributedNativeAdjustFramingInput,
     initialDocumentaryNativeAdjustFramingInput,
     initialNativeAdjustFramingInput,
     legacyNativeAdjustFramingInput,
@@ -62,6 +64,7 @@ import {
     requestApprovalResult,
     workbenchSchemas as schemas,
     supportsDirectedFraming,
+    supportsFramingAttribution,
     supportsFramingContractCorrections,
     supportsStatefulFramingSchema,
     type WorkbenchOperationAdmission,
@@ -182,17 +185,19 @@ function nativeWorkbenchOperation(
     );
     if (materialWire)
         return { description: operation.description, ...materialWire };
-    const framingInput =
-        binding === "referenced"
-            ? framingState === "initial"
-                ? initialDocumentaryNativeAdjustFramingInput
-                : documentaryNativeAdjustFramingInput
-            : supportsStatefulFramingSchema(version) &&
-                framingState === "initial"
-              ? initialNativeAdjustFramingInput
-              : supportsDirectedFraming(version)
-                ? directedNativeAdjustFramingInput
-                : legacyNativeAdjustFramingInput;
+    const framingInput = supportsFramingAttribution(version)
+        ? framingState === "initial"
+            ? initialAttributedNativeAdjustFramingInput
+            : attributedNativeAdjustFramingInput
+        : binding === "referenced"
+          ? framingState === "initial"
+              ? initialDocumentaryNativeAdjustFramingInput
+              : documentaryNativeAdjustFramingInput
+          : supportsStatefulFramingSchema(version) && framingState === "initial"
+            ? initialNativeAdjustFramingInput
+            : supportsDirectedFraming(version)
+              ? directedNativeAdjustFramingInput
+              : legacyNativeAdjustFramingInput;
     if (name === "transmit_source_request" && modernSources)
         return {
             description:
@@ -708,7 +713,9 @@ export const workbenchDefinition: AgentDefinition & {
                 code === "framing_event_basis_required" ||
                 code === "framing_event_basis_invalid"
             )
-                return "Choose none for ordinary framing, open for an unresolved event, an exact analyst excerpt, or a public label with displayed passage references.";
+                return supportsFramingAttribution(this.version)
+                    ? "Classify every question exactly once across commonQuestionIds and one conditions group per hypothesis, citing displayed public passage references for each condition. Keep question text free of an If clause. Never attribute a generic phrase to the analyst when they did not name the event; leave it open and ask one focused clarification."
+                    : "Choose none for ordinary framing, open for an unresolved event, an exact analyst excerpt, or a public label with displayed passage references.";
         }
         if (code === "source_reference_not_observed")
             return "Use a reference from an adopted observation in this mission. No document was read by this refused operation.";
@@ -737,9 +744,11 @@ export const workbenchDefinition: AgentDefinition & {
             code === "framing_event_basis_required" ||
             code === "framing_event_basis_invalid"
         )
-            return supportsDirectedFraming(this.version)
-                ? "Supply a valid eventBasis: none for ordinary framing, open for an unresolved event, an exact analyst excerpt, or a public label with readIds from adopted passages."
-                : "Supply a valid eventBasis for the scope. Use none for ordinary framing, open for an unresolved event, a verbatim analyst excerpt, or dated references from this turn's adopted lookup.";
+            return supportsFramingAttribution(this.version)
+                ? "Classify every question exactly once across commonQuestionIds and one conditions group per hypothesis, citing displayed public passage references for each condition. Keep question text free of an If clause. Never attribute a generic phrase to the analyst when they did not name the event; leave it open and ask one focused clarification."
+                : supportsDirectedFraming(this.version)
+                  ? "Supply a valid eventBasis: none for ordinary framing, open for an unresolved event, an exact analyst excerpt, or a public label with readIds from adopted passages."
+                  : "Supply a valid eventBasis for the scope. Use none for ordinary framing, open for an unresolved event, a verbatim analyst excerpt, or dated references from this turn's adopted lookup.";
         if (code === "framing_read_only")
             return "The active instructions do not authorize this framing change. Answer without editing the saved program, or use a separate active edit request when permitted.";
         if (code === "source_request_target_required")
@@ -1163,13 +1172,34 @@ export const workbenchV11Definition: AgentDefinition & { id: "workbench_v1" } =
         },
     };
 
-export const workbenchV13Definition: AgentDefinition & { id: "workbench_v1" } =
+/** v14 asks for an explicit per-question partition and public-only condition provenance. */
+const framingAttributionMethod = [
+    "On every open write, classify every question in content.questions exactly once: event-independent questions in commonQuestionIds, and event-conditional questions in one conditions group carrying questionIds, a hypothesis and a public basis of displayed passage references. Use conditions: [] only when every question is common.",
+    "Keep content.questions[].text as clean prose. Never write an If clause into a question and never assume the unresolved event in a common question or rationale; the condition stays structured in eventBasis.conditions and is passed to preparation separately.",
+    "Never use a top-level analyst basis for a generic phrase such as 'the latest announcement' when the analyst did not name an event. Use analyst only when the analyst names one event, with their exact words and explicit uncertainty. An unnamed or competing event stays open: declare the common questions, use conditions: [] when no passage is adopted, and ask one focused clarification.",
+    "An adopted undated passage can support a conditional open inquiry; a top-level public event basis still requires dated support. On an unchanged established scope, omitting activityExcerpt carries the saved anchor forward.",
+    "On an established write, declare the basis explicitly: none for ordinary framing, or a full open partition. Omitting it only repeats an unchanged open program and is refused otherwise.",
+];
+
+export const workbenchV14Definition: AgentDefinition & { id: "workbench_v1" } =
     {
         ...workbenchV11Definition,
-        version: WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
+        version: WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
         skills: {
-            packageId: "research-methods-v3",
+            packageId: "research-methods-v5",
             skillName: "workbench-framing",
+        },
+        method(run) {
+            if (run.fixedFramingRevisionId)
+                return directedWorkbenchDefinition.method(run);
+            return [
+                "Consult workbench-framing for the documentary method. Interpret each analyst message as of receivedAt and follow domain.coverageGuidance. The current turn's citation contract is in domain.framingCitationPolicy. Start research requires the analyst's explicit decision.",
+                ...framingContractCorrections(
+                    "",
+                    "displayed passage references",
+                ),
+                ...framingAttributionMethod,
+            ].join("\n");
         },
     };
 

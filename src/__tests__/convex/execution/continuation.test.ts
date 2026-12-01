@@ -735,3 +735,78 @@ test.each([
         await t.run((ctx) => ctx.db.query("agentOperationRequests").collect()),
     ).toEqual([]);
 });
+
+test("saved-material inspection receives the fixed framing condition", async () => {
+    const { t, args } = await seedInspectedEvidence();
+    await installModel(t, nativePiFixtureRoute, "saved_material_inspection");
+    const hypothesis = "The analyst means the October 2026 announcement.";
+    const scope = "Claims coordination after the October 2026 acquisition.";
+    await t.run(async (ctx) => {
+        const framingId = await ctx.db.insert("framingRevisions", {
+            runId: args.runId,
+            revision: 2,
+            content: {
+                scope,
+                questions: [
+                    {
+                        id: "q1",
+                        shortLabel: "Coordination",
+                        text: "Who controls coordination?",
+                        rationale: "Identify workflow authority.",
+                    },
+                    {
+                        id: "q2",
+                        shortLabel: "Bypass",
+                        text: "Could insurers bypass review?",
+                        rationale: "Test substitution.",
+                    },
+                ],
+            },
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: scope,
+                conditions: [
+                    {
+                        questionId: "q2",
+                        hypothesis,
+                        basis: { kind: "public", references: ["passage-a"] },
+                    },
+                ],
+            },
+            contentHash: "framed-condition",
+            requestKey: "framed-condition",
+            origin: "analyst",
+            createdAt: Date.now(),
+        });
+        await ctx.db.patch(args.runId, {
+            startMode: "framed",
+            currentFramingRevisionId: framingId,
+            fixedFramingRevisionId: framingId,
+        });
+    });
+    const missionId = await t.mutation(internal.execution.missions.start, {
+        runId: args.runId,
+        corpusRevisionId: args.corpusRevisionId,
+        definitionId: "saved_material_inspection_v1",
+        requestKey: "framed-context",
+        expectedGeneration: 4,
+    });
+    const invocation = await beginFixtureInvocation(t, {
+        missionId,
+        expectedGeneration: 4,
+        taskKey: "framed-context",
+        provenance: "simulation",
+    });
+    if (invocation.kind !== "ready") throw new Error("Expected invocation");
+    const input = JSON.parse(invocation.inputJson);
+    expect(input.domain.humanInstructions.researchAngle).toContain(
+        `If ${hypothesis}, Could insurers bypass review?`,
+    );
+    expect(input.domain.humanInstructions.researchAngle).toContain(
+        "Who controls coordination?",
+    );
+    expect(
+        input.domain.humanInstructions.researchAngle.split(`If ${hypothesis},`)
+            .length - 1,
+    ).toBe(1);
+});

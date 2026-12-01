@@ -14,6 +14,10 @@ import {
 import { api, internal } from "../../../convex/_generated/api.js";
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import {
+    formatConditionalQuestion,
+    framingQuestionCondition,
+} from "../../../convex/domain/framingCondition.ts";
+import {
     type ConfigurableCampaignManifest,
     campaignConfiguration,
     type QualificationScenario,
@@ -1093,15 +1097,28 @@ export async function runCampaignScenarios(
                                     scenario.coveragePreset ??
                                         handoff.run.coveragePreset,
                                 );
-                                for (const question of fixed.content.questions)
+                                for (const question of fixed.content
+                                    .questions) {
+                                    // Sources renders the fixed revision's
+                                    // condition; compare against that same rule.
+                                    const condition: string | undefined =
+                                        framingQuestionCondition(
+                                            fixed.eventBasis,
+                                            question.id,
+                                        )?.hypothesis;
                                     assert.equal(
                                         sources.needs.find((need) =>
                                             need.questionIds.includes(
                                                 question.id,
                                             ),
                                         )?.information,
-                                        question.text,
+                                        formatConditionalQuestion(
+                                            question.text,
+                                            condition,
+                                        ),
+                                        `Start handoff need for ${question.id} does not match the fixed framing condition`,
                                     );
+                                }
                                 assert(
                                     sources.needs.some(
                                         (need) =>

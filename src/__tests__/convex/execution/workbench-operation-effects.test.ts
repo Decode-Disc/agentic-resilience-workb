@@ -154,6 +154,7 @@ test("a Workbench proposal beyond documentary capacity is refused with guidance 
                 scope: "Accepted claims",
                 questions: [question("payments"), question("pricing")],
             },
+            eventBasis: { kind: "none" },
         },
     });
     const before = await client.query(api.framing.get, { runId });
@@ -454,6 +455,7 @@ test("an applied framing receipt is adopted after dispatch is interrupted withou
             messageId: await activeMessage(t, active.turnId),
             expectedRevision: 1,
             content: { scope: "Claims", questions: [] },
+            eventBasis: { kind: "none" },
         },
     });
     await claimFixtureOperation(t, {
@@ -472,7 +474,7 @@ test("an applied framing receipt is adopted after dispatch is interrupted withou
     ).toMatchObject({
         kind: "success",
         valueJson:
-            '{"revision":2,"eventBasis":"unspecified","publicCitations":{"event":[],"conditions":[]}}',
+            '{"revision":2,"eventBasis":"none","publicCitations":{"event":[],"conditions":[]}}',
     });
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
         revision: 2,
@@ -732,6 +734,7 @@ test("a superseded framing receipt settles the request without applying the old 
             messageId: await activeMessage(t, active.turnId),
             expectedRevision: 1,
             content: { scope: "Agent scope", questions: [] },
+            eventBasis: { kind: "none" },
         },
     });
     await claimFixtureOperation(t, {
@@ -793,6 +796,7 @@ test("the current framing operation preserves analyst authority", async () => {
             messageId,
             expectedRevision: 1,
             content: { scope: "Model overwrite", questions: [] },
+            eventBasis: { kind: "none" },
         },
     });
     await claimFixtureOperation(t, {
@@ -819,6 +823,7 @@ test("the current framing operation preserves analyst authority", async () => {
                 messageId,
                 expectedRevision: 2,
                 content: { scope: "Model overwrite", questions: [] },
+                eventBasis: { kind: "none" },
             },
         });
         return turn.instructionVersion;

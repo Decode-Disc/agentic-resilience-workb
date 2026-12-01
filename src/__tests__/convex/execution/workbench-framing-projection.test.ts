@@ -1,6 +1,9 @@
 import { api } from "@convex/_generated/api";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
-import { agentToolSchemas } from "@convex/execution/agentDefinition";
+import {
+    agentToolSchemas,
+    modelOperationOutcome,
+} from "@convex/execution/agentDefinition";
 import { piToolMetadata } from "@convex/integrations/piModelAdapter";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { fromJSONSchema } from "zod";
@@ -80,19 +83,32 @@ test("new conversations expose initial requirements and refresh the schema after
                     .filter((m: { role: string }) => m.role === "tool")
                     .at(-1).content;
                 if (step === 1) {
+                    // The projected initial schema requires the activity anchor.
                     expect(rawReceipt).toContain("eventBasis.activityExcerpt");
-                    expect(rawReceipt).not.toContain(
-                        "none for ordinary framing",
-                    );
                     return nativeToolReply("adjust_framing", {
                         content,
                         eventBasis: { kind: "open", activityExcerpt: scope },
                     });
                 }
+                if (step === 2) {
+                    // The write boundary still requires the v14 question partition.
+                    expect(rawReceipt).toContain(
+                        "eventBasis.commonQuestionIds",
+                    );
+                    return nativeToolReply("adjust_framing", {
+                        content,
+                        eventBasis: {
+                            kind: "open",
+                            activityExcerpt: scope,
+                            commonQuestionIds: ["rights"],
+                            conditions: [],
+                        },
+                    });
+                }
                 const receipt = JSON.parse(rawReceipt);
                 expect(receipt.kind).toBe("success");
                 expect(schema.safeParse({ content }).success).toBe(true);
-                if (step === 2)
+                if (step === 3)
                     return nativeToolReply("adjust_framing", {
                         content: {
                             ...content,
@@ -106,6 +122,11 @@ test("new conversations expose initial requirements and refresh the schema after
                                 },
                             ],
                         },
+                        eventBasis: {
+                            kind: "open",
+                            commonQuestionIds: ["rights", "switching"],
+                            conditions: [],
+                        },
                     });
                 return nativeTextReply(
                     "The provisional program is saved; the announcement remains unresolved.",
@@ -118,7 +139,7 @@ test("new conversations expose initial requirements and refresh the schema after
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 250);
     if (errors.length) throw errors[0];
-    expect(generation).toBe(4);
+    expect(generation).toBe(5);
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
         revision: 3,
         content: {
@@ -136,7 +157,7 @@ test("new conversations expose initial requirements and refresh the schema after
             .withIndex("by_run", (q) => q.eq("runId", runId))
             .unique(),
     );
-    expect(conversation?.definitionVersion).toBe(13);
+    expect(conversation?.definitionVersion).toBe(14);
 }, 30000);
 
 test.each([
@@ -166,4 +187,18 @@ test.each([
             eventBasis: { kind: "open" },
         }).success,
     ).toBe(true);
+});
+
+test("v14 refusal guidance names the partition when no validation is attached", () => {
+    const rendered = modelOperationOutcome(
+        getAgentDefinition("workbench_v1", 14),
+        { kind: "refused", code: "framing_event_basis_invalid" },
+    );
+    expect(JSON.parse(rendered)).toMatchObject({
+        kind: "refused",
+        code: "framing_event_basis_invalid",
+        diagnostic: expect.stringContaining(
+            "Classify every question exactly once",
+        ),
+    });
 });

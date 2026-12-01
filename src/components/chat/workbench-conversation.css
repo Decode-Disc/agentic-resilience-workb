@@ -662,6 +662,21 @@
     font-size: 13px;
     line-height: 1.5;
 }
+.chat-question-condition {
+    margin: 8px 0 0;
+    max-width: 68ch;
+    color: var(--muted-foreground);
+    font-size: var(--condition-font-size);
+    font-weight: 400;
+    line-height: var(--condition-line-height);
+}
+.chat-question-condition > summary {
+    width: fit-content;
+    cursor: pointer;
+}
+.chat-question-condition > p {
+    margin: 4px 0 0;
+}
 .chat-question-detail-actions {
     display: flex;
     flex-wrap: wrap;

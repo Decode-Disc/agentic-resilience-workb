@@ -25,7 +25,7 @@ const root = resolve(argument("--root", "agent-skills"));
 const output = resolve(
     argument("--output", "convex/integrations/agentSkillPackages.json"),
 );
-const id = argument("--package-id", "research-methods-v3");
+const id = argument("--package-id", "research-methods-v5");
 if (!/^[a-z0-9-]+$/.test(id)) throw new Error("Invalid package identity");
 const virtualRoot = `/agent-skills/${id}/`;
 const digest = (text: string) =>
@@ -123,15 +123,14 @@ const existing = existsSync(output)
     ? JSON.parse(readFileSync(output, "utf8"))
     : { formatVersion: 1, packages: [] };
 if (existing.formatVersion !== 1) throw new Error("Unsupported package format");
-const retained = existing.packages.find(
-    (item: { id: string }) => item.id === id,
-);
+const packages = existing.packages;
+const retained = packages.find((item: { id: string }) => item.id === id);
 if (retained && JSON.stringify(retained) !== JSON.stringify(pkg))
     throw new Error("Immutable package changed; select a new package ID");
 const result = `${JSON.stringify(
     {
         formatVersion: 1,
-        packages: retained ? existing.packages : [...existing.packages, pkg],
+        packages: retained ? packages : [...packages, pkg],
     },
     null,
     4,

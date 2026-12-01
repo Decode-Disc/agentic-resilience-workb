@@ -31,6 +31,7 @@ import {
 } from "@convex/resourcePolicy";
 import { ConvexError, getDocumentSize, type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
+import { displayedQuestionCondition } from "./framingCondition";
 import { readResearchContext } from "./researchContext";
 import { documentaryInventory } from "./savedMaterial";
 import {
@@ -564,6 +565,21 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                     ? {
                           revision: research.framing.revision,
                           ...research.framing.content,
+                          questions: research.framing.content.questions.map(
+                              (question) => {
+                                  const condition = displayedQuestionCondition(
+                                      research.framing?.eventBasis,
+                                      question.id,
+                                      question.text,
+                                  );
+                                  return condition
+                                      ? {
+                                            ...question,
+                                            condition: condition.hypothesis,
+                                        }
+                                      : question;
+                              },
+                          ),
                           fixed: true,
                       }
                     : null,

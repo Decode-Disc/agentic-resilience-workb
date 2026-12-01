@@ -15,12 +15,12 @@ New Workbench conversations run on `v14` (`WORKBENCH_FRAMING_ATTRIBUTION_VERSION
 
 ## Implementation Overview
 
-- [ ] Phase 1: Isolate legacy framing contracts and implement the `v14` request/write boundary
-- [ ] Phase 2: Propagate structured question conditions through Start, `Sources`, and read UI surfaces
-- [ ] Phase 3: Replace Workbench `v13` with `v14`, publish `research-methods-v4`, sync Pi profiles, and run native `v14` regressions
-- [ ] Phase 4: Wire per-question semantic criteria into automated `v3` review, sync `context/TECH.md`, and run aggregate verification
+- [x] Phase 1: Isolate legacy framing contracts and implement the `v14` request/write boundary
+- [x] Phase 2: Propagate structured question conditions through Start, `Sources`, and read UI surfaces
+- [x] Phase 3: Replace Workbench `v13` with `v14`, publish `research-methods-v4`, sync Pi profiles, and run native `v14` regressions
+- [x] Phase 4: Wire per-question semantic criteria into automated `v3` review, sync `context/TECH.md`, and run aggregate verification
 
-## Phase 1: Isolate legacy framing contracts and implement the `v14` request/write boundary
+## Phase 1: Isolate legacy framing contracts and implement the `v14` request/write boundary ✅
 
 This phase establishes the acyclic contract split, widens the persisted request union (`framingEventBasisInput`) without changing the stored revision union (`framingEventBasis`), and implements `v14` open-basis validation, unfolding, and round-trip handling before activating `v14` in the agent registry.
 
@@ -84,15 +84,15 @@ prepareWorkbenchFraming (v14):
 
 #### Automated Verification
 
-- [ ] `pnpm convex:check` — confirms backend TypeScript types compile with `framingLegacyContracts.ts` and widened `framingEventBasisInput`.
-- [ ] `node --experimental-strip-types scripts/check-execution-boundaries.ts` — confirms the extracted module preserves execution-ownership and plain-Convex-module rules with no type cycles.
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/workbench-framing-receipts.test.ts src/__tests__/convex/research-runs/framing.test.ts` — verifies historical framing contracts, direct-edit preservation, and Phase 1 validator behavior.
+- [x] `pnpm convex:check` — confirms backend TypeScript types compile with `framingLegacyContracts.ts` and widened `framingEventBasisInput`.
+- [x] `node --experimental-strip-types scripts/check-execution-boundaries.ts` — confirms the extracted module preserves execution-ownership and plain-Convex-module rules with no type cycles.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/workbench-framing-receipts.test.ts src/__tests__/convex/research-runs/framing.test.ts` — verifies historical framing contracts, direct-edit preservation, and Phase 1 validator behavior.
 
 #### Manual Verification
 
 Inspect `convex/domain/framingContracts.ts` and `convex/domain/framingLegacyContracts.ts` to confirm one-way acyclic imports and that `convex/schema.ts` needs no new stored union branch.
 
-## Phase 2: Propagate structured question conditions through Start, `Sources`, and read UI surfaces
+## Phase 2: Propagate structured question conditions through Start, `Sources`, and read UI surfaces ✅
 
 Because `v14` keeps `question.text` as clean unmutated prose, every downstream Start, `Sources`, and read-UI consumer that previously relied on the baked-in `"If <hypothesis>, "` prefix must receive the structured condition from `framing.eventBasis.conditions` without changing the framing editor's binding to `question.text` or breaking historical prefixed revisions.
 
@@ -120,14 +120,14 @@ Frontend read-only display (editor stays bound to clean question.text):
 
 #### Automated Verification
 
-- [ ] `pnpm typecheck` — confirms both frontend (`start-screens.tsx`, `connected-start-workspace.tsx`) and Convex (`sources.ts`, `researchPlanning.ts`, `sourcesAgent.ts`, `sourcesWorkspace.ts`) compile cleanly.
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/sources/sources-mission.test.ts src/__tests__/convex/research-runs/framing.test.ts src/__tests__/convex/execution/workbench-framing-receipts.test.ts` — verifies Start handoff, `researchPlanQuestions.prompt`, Sources projections, and preserved historical prefixed handoff.
+- [x] `pnpm typecheck` — confirms both frontend (`start-screens.tsx`, `connected-start-workspace.tsx`) and Convex (`sources.ts`, `researchPlanning.ts`, `sourcesAgent.ts`, `sourcesWorkspace.ts`) compile cleanly.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/sources/sources-mission.test.ts src/__tests__/convex/research-runs/framing.test.ts src/__tests__/convex/execution/workbench-framing-receipts.test.ts` — verifies Start handoff, `researchPlanQuestions.prompt`, Sources projections, and preserved historical prefixed handoff.
 
 #### Manual Verification
 
 Verify in `src/components/workspace/start/start-screens.tsx` that editing a conditional question binds the text input to the clean `question.text` while displaying the condition hypothesis beside it as read-only provenance metadata.
 
-## Phase 3: Replace Workbench `v13` with `v14`, publish `research-methods-v4`, sync Pi profiles, and run native `v14` regressions
+## Phase 3: Replace Workbench `v13` with `v14`, publish `research-methods-v4`, sync Pi profiles, and run native `v14` regressions ✅
 
 This phase activates `v14` as the default Workbench definition (replacing `v13` directly, matching commit `45cb67d8`), delivers `research-methods-v4` and aligned refusal feedback on both refusal paths, updates all version-pinned callers and fixtures, regenerates checked-in skill and Pi profile artifacts, and runs the full native `v14` regression suite (`ccc-balanced` recovery, exact replay, direct edits, and Start handoff).
 
@@ -162,16 +162,16 @@ Workbench v14 activation & skill package:
 
 #### Automated Verification
 
-- [ ] `pnpm agent-skills:sync && pnpm agent-skills:check` — generates and verifies `research-methods-v4` while preserving `research-methods-v3` bytes.
-- [ ] `UPDATE_PI_INPUT_PROFILES=1 TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` — regenerates and verifies `piInputProfiles.json` and `piInputProfileCatalog.json`.
-- [ ] `pnpm test:protocol` — verifies `agent-skill-packaging.test.mjs` and protocol tests pass with `research-methods-v4`.
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/workbench-framing-attribution.test.ts src/__tests__/convex/execution/workbench-framing-receipts.test.ts src/__tests__/convex/execution/workbench-framing-projection.test.ts src/__tests__/convex/execution/workbench-framing-completion.test.ts src/__tests__/convex/execution/workbench-documentary-continuity.test.ts src/__tests__/convex/execution/agent-skills.test.ts src/__tests__/convex/execution/agent-definition-selection.test.ts src/__tests__/convex/execution/backend-default.test.ts src/__tests__/convex/execution/conversation-capacity.test.ts src/__tests__/convex/execution/framing-citation-policy.test.ts src/__tests__/convex/execution/response-control-retained-framing.test.ts` — verifies complete `v14` activation, refusals, replay, continuity, and retired-`v13` behavior.
+- [x] `pnpm agent-skills:sync && pnpm agent-skills:check` — generates and verifies `research-methods-v4` while preserving `research-methods-v3` bytes.
+- [x] `UPDATE_PI_INPUT_PROFILES=1 TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` — regenerates and verifies `piInputProfiles.json` and `piInputProfileCatalog.json`.
+- [x] `pnpm test:protocol` — verifies `agent-skill-packaging.test.mjs` and protocol tests pass with `research-methods-v4`.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/workbench-framing-attribution.test.ts src/__tests__/convex/execution/workbench-framing-receipts.test.ts src/__tests__/convex/execution/workbench-framing-projection.test.ts src/__tests__/convex/execution/workbench-framing-completion.test.ts src/__tests__/convex/execution/workbench-documentary-continuity.test.ts src/__tests__/convex/execution/agent-skills.test.ts src/__tests__/convex/execution/agent-definition-selection.test.ts src/__tests__/convex/execution/backend-default.test.ts src/__tests__/convex/execution/conversation-capacity.test.ts src/__tests__/convex/execution/framing-citation-policy.test.ts src/__tests__/convex/execution/response-control-retained-framing.test.ts` — verifies complete `v14` activation, refusals, replay, continuity, and retired-`v13` behavior.
 
 #### Manual Verification
 
 Review `agent-skills/workbench-framing/SKILL.md` and `examples/worked-cases.md` to confirm guidance is concise, matches the `v14` tool schema verbatim, and keeps deterministic nested-condition guarantees distinct from live semantic containment.
 
-## Phase 4: Wire per-question semantic criteria into automated `v3` review, sync `context/TECH.md`, and run aggregate verification
+## Phase 4: Wire per-question semantic criteria into automated `v3` review, sync `context/TECH.md`, and run aggregate verification ✅
 
 This phase ensures the qualification criteria for per-question and per-rationale semantic containment (including guarding against top-level `analyst` fallback on unnamed events) actually reach the automated `v3` reviewer, brings all affected sections of `context/TECH.md` in sync with `v14`, and runs the repository's non-paid aggregate checks.
 
@@ -188,12 +188,37 @@ This phase ensures the qualification criteria for per-question and per-rationale
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/scripts/` (or the targeted `campaign-review` test file) — verifies deterministic delivery of scenario expectations to the automated `v3` reviewer context.
-- [ ] `pnpm agent-skills:check && pnpm docs:check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test:protocol` — verifies skill packaging, documentation links/anchors, full TypeScript, line/import/boundary/resource-policy lint, formatting, and protocol tests.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/scripts/` (or the targeted `campaign-review` test file) — verifies deterministic delivery of scenario expectations to the automated `v3` reviewer context.
+- [x] `pnpm agent-skills:check && pnpm docs:check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test:protocol` — verifies skill packaging, documentation links/anchors, full TypeScript, line/import/boundary/resource-policy lint, formatting, and protocol tests.
 
 #### Manual Verification
 
 Review `git diff context/TECH.md` to verify every prose paragraph is on a single physical line, all `v14` / `research-methods-v4` references agree across lines 64, 110, and 173–177, no frozen archives were modified, and no paid qualification lot was executed.
+
+## Implementation notes (2026-11-29)
+
+- The shared condition helpers live in the leaf module `convex/domain/framingCondition.ts` rather than in `framingProvenance.ts`: `sources.ts` already participates in a module cycle through `documentaryAccess`, and the leaf keeps `sources.ts`, `researchPlanning.ts`, `sourcesAgent.ts`, `sourcesWorkspace.ts` and the Start screens off that heavier import chain. `framingProvenance.ts` remains the write-boundary owner.
+- `pnpm test:protocol` covers the reviewer-delivery unit test because the repository has no `src/__tests__/scripts/` directory; the test imports `reviewerScenarioContext` from `campaign-review.ts` directly.
+- On v14 an established full write must declare its event basis explicitly: an omitted basis or a bare `{ kind: "open" }` is accepted only for an identical open-program round-trip, matching the settled design. Deterministic fixtures that previously omitted `eventBasis` now send `{ kind: "none" }` or the full partition.
+- Browser gates: a jsdom render regression covers the conditional-question metadata beside the clean editor value. A live Chromium check of the development Start preview (`?layout=start&screen=framing` and `screen=launched`) passed at 1440×1000, 390×844 and 320×520, light and dark: the expanded question shows a collapsed `Condition` disclosure under the rationale that opens the hypothesis on demand, the question text stays clean, the inline editor value excludes the condition, the `Read framing` inspection dialog keeps the full `Condition: …` line, and the page logged no console or page errors. At 320×520 the `Start research` action sits below the visible area with identical geometry with and without the condition, an existing gallery limitation at that height rather than a regression. A conditional question was added to the development preview fixture so this state is reproducible.
+
+### Review corrections (2026-11-29)
+
+- Extracted the activity-anchor validation shared by provisional and attributed framing into `requireActivityAnchor`; the two copies had already diverged on the initial blank-scope diagnostic.
+- Moved the minimal-open round-trip test beside the validator as `isMinimalAttributedOpenInput`.
+- On v14, an omitted basis with no saved open program now refuses with `framing_event_basis_invalid` and explicit repair guidance instead of the legacy "program remains saved / ask which event" copy; the method states that established writes declare the basis explicitly.
+- Added `displayedQuestionCondition`, which suppresses the structured condition when historical v5-v13 text already carries `If <hypothesis>, `; Start, the Sources model projection and the Sources overview use it.
+- Regressions added: a multi-member condition group, a refusal in a later group (`conditions[1]`), the initial/missing/non-verbatim/out-of-scope anchor refusals, duplicate question ids, changed-scope and no-saved-anchor refusals, the omitted-basis refusal (verified failing against the old code), the Sources model projection, and Start/Sources condition deduplication in jsdom.
+- Added an end-to-end later-message inheritance case (verified failing with the freshness gate disabled) and a consumer-level reviewer-check delivery test asserting the retained mission context (verified failing when the call site drops `checks`).
+- The worked-case partition example was corrected and published as `research-methods-v5`; Workbench v14 now binds v5 while v4 remains immutable. The unconsumed `sourcesWorkspace.overview.questions[].condition` projection was removed; the Sources model projection, initial needs and Start carry the condition. The dated `native-task-methods-20261119/cases.json` fixture was restored to its original bytes; reviewer checks are manifest-driven. `convex/_generated/api.d.ts` was regenerated with `convex dev --once` against the configured local deployment; the generated diff contains exactly the four expected import and `fullApi` lines.
+
+### Review corrections (2026-11-30)
+
+- Qualification runner: the Start handoff expectation now derives the rendered condition from the fixed revision through `framingQuestionCondition` and `formatConditionalQuestion`. Runner regressions cover the conditional handoff and a historical prefixed question without a second prefix; the equality assertion and `actual-start-handoff.json` recording remain.
+- Documentary context: `readResearchContext` renders the structured condition into `researchAngle`; regressions cover the v14 condition, a common question, a historical prefixed question, and the saved-material inspection invocation.
+- CCC Balanced expectations: the next mandate's non-frozen manifest `scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json` declares `rationales-do-not-assume-the-unresolved-event`, `conditions-cite-their-adopted-public-basis` and `no-analyst-attribution-for-an-unnamed-event`. The reviewer regression prepares that manifest and asserts the retained mission context. `context/TECH.md` and `docs/ROADMAP.md` name that source; live semantic containment remains unqualified.
+- Historical versions: a grouped `conditions[].questionIds` write without `commonQuestionIds` is refused for non-v14 at `eventBasis.conditions` before the legacy cast. Historical valid writes, revisions and replay are unchanged.
+- Skill catalog: `research-methods-v4` was an unreferenced intermediate. The generator's explicit `--drop-package` removed it; v1/v2/v3/v5 remain and both `pnpm agent-skills:check` and the catalog regression pass.
 
 ## Open Questions
 
