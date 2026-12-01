@@ -331,10 +331,12 @@ export async function seedSourceReview(
         createdAt: now,
     });
     await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
-    await ctx.runMutation(internal.researchPlanning.createForRun, {
-        runId,
-        expectedExecutionGeneration: 1,
-    });
+    // Fresh qualification dossiers get their plan after Start fixes the framing.
+    if (!args.emptyDocumentaryMaterial)
+        await ctx.runMutation(internal.researchPlanning.createForRun, {
+            runId,
+            expectedExecutionGeneration: 1,
+        });
     const sourceInputs = args.recordedScenario?.sources ?? [
         {
             canonicalUrl: "https://example.com/e2e/annual-report",
