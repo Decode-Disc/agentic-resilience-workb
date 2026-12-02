@@ -2089,6 +2089,9 @@ test.each([
             }
         }),
     );
+    // Pin the start: seeding otherwise begins at the wall clock, so after the fixed date below the later jump moved
+    // backwards and the first turn's Pi writer lease was still live (`pi_writer_busy`).
+    vi.setSystemTime(new Date("2026-11-18T09:00:00.000Z"));
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
