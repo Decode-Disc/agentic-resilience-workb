@@ -28,6 +28,16 @@ test("date reconciliation retains incompatible origins and separates date roles"
     ).toEqual(dates);
 });
 test.each([
+    ["CHICAGO - October 15, 2026 (GLOBE NEWSWIRE) — The company", "2026-10-15"],
+    ["CHICAGO — Oct. 15, 2026 (GLOBE NEWSWIRE) -- The company", "2026-10-15"],
+    ["CHICAGO, Oct. 29, 2026 (GLOBE NEWSWIRE) -- The company", "2026-10-29"],
+])("a wire dateline after a city separator dates publication: %s", (text, value) => {
+    expect(documentDates({ metadata: [], text }).publication).toMatchObject({
+        status: "known",
+        evidence: [{ value, origin: { kind: "dateline" } }],
+    });
+});
+test.each([
     "CHICAGO, Feb. 30, 2026 (GLOBE NEWSWIRE) --",
     "On October 29, 2026, we released a product.",
     "October 2026",

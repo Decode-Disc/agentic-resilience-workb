@@ -88,6 +88,50 @@ test("the current framing method leaves launch readiness to the research status 
     expect(retained.skill).toContain("launchable provisional program");
 });
 
+test.each([
+    { selected: null, retained: false },
+    { selected: 14 as const, retained: true },
+])("the dispatched Workbench prompt ties launch statements to Start availability (retained wording: $retained)", async ({
+    selected,
+    retained,
+}) => {
+    const f = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        undefined,
+        "Investigate authorization in industrial ordering.",
+        undefined,
+        selected,
+    );
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
+    const requests: string[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url, init) => {
+            requests.push(String(init?.body));
+            throw new Error("Prompt captured");
+        }),
+    );
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        120,
+    );
+    const request = requests[0];
+    assert(request);
+    const prompt = String(JSON.parse(request).messages[0].content);
+    // An unconditional authority sentence was paraphrased as "only you can launch it" while Start was unavailable.
+    for (const sentence of [
+        "Only the analyst can click Start research.",
+        "Start research requires the analyst's explicit decision.",
+    ])
+        expect(prompt.includes(sentence)).toBe(retained);
+    expect(
+        prompt.includes(
+            "When Start is unavailable, say that research cannot start yet and why, from domain.research.summary; never tell the analyst they can launch it.",
+        ),
+    ).toBe(!retained);
+});
+
 test("every resumable definition binds a package carried by the committed catalogue", () => {
     const bound = registeredAgentDefinitions().flatMap((definition) =>
         definition.skills ? [skillPackage(definition.skills).pkg.id] : [],

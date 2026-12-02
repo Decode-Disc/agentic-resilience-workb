@@ -26,7 +26,7 @@ Selection: the May 2 release speaks directly to routing authority. The May 10 ar
 
 Use `acquire_document` with the observed reference to the May 2 release. Search its returned reading reference for dispatch approval with `search_available_material`, then open the match reference with `read_in_context`. Use the displayed passage reference to support the event. If the surrounding discussion continues after a provisional save, use the issued continuation to read the next extent of the same capture.
 
-Resulting program: examine who receives routing intent, owns operational context and authorizes execution; investigate substitution and value capture. Add a conditional question about cross-platform routing if the analyst means the integration. Ask: “Do you mean the dispatcher assistant or the January integration?” Explain that the proposed common program remains useful under either interpretation.
+Resulting program: examine who receives routing intent, owns operational context and authorizes execution; investigate substitution and value capture. Add a question about cross-platform routing, conditional on the January integration being the relevant event. Ask: “Do you mean the dispatcher assistant or the January integration?” Explain that the proposed common program remains useful under either interpretation.
 
 Limits: the assistant's commercial adoption and cross-platform execution rights remain research questions. The event remains open until supported or clarified.
 
@@ -44,13 +44,13 @@ Limits: a possible workflow change is an investigative question. A conditional b
 
 ## A generic announcement phrase is not an event attribution
 
-Request: on June 9, 2026, an analyst asks whether retailers can bypass Moraine Software during supplier invoice matching "after the latest announcement". No event is named. Search returns an undated product launch from 2024, a 2026 results release and a 2026 acquisition post. The 2024 launch is read in context.
+Request: on August 20, 2026, an analyst asks whether clinics can book appointments outside Fernhill Health "after the recent news". No event is named. Search returns a pricing release dated July 28, an undated page about a scheduling API and a letter titled for the second quarter of 2026.
 
-Selection: the 2024 launch may be the analyst's announcement, but the phrase alone does not establish that. Its passage supports a conditional reading, not the identity of the event.
+Selection: read each lead that could be the recent news before ranking them or asking. The letter states that the scheduling API opened to partners on August 6, later than the pricing release. Both events remain plausible meanings of "recent"; the phrase alone identifies neither.
 
-Program to save from Workbench 14: keep the event-independent questions in `commonQuestionIds`, for example "Who controls invoice matching?" and "Could retailers use a third-party matching service at all?". Add one condition group for the question that depends on the interpretation, with the hypothesis that the analyst means the March 4, 2024 matching launch and a `public` basis citing the displayed passage. The conditional question's text stays clean: "How does the launch affect retailers' ability to bypass the platform?" Ask: "Which announcement do you mean?" If the platform identity matters before a passage is adopted, save only common questions with `conditions: []`.
+Program to save from Workbench 14: keep event-independent questions in `commonQuestionIds`, for example "Who controls appointment booking?" and "What would a clinic rebuild to book elsewhere?". Add one condition group for the question that depends on the API, with the hypothesis "Partner access to the scheduling API opened on August 6, 2026" and a `public` basis citing the letter's displayed passage. The conditional question stays clean: "Does partner access to the scheduling API let clinics book outside the platform?" Ask: "Do you mean the pricing change or the scheduling API?"
 
-Do not save a top-level `analyst` basis whose excerpt is "the latest announcement": it would attribute a search-derived event hypothesis to the analyst. Do not write "If ..." into a question or assume the 2024 product in an unconditional question or rationale.
+Explain that the passage shows when the API opened and what it allows, not which news the analyst meant. The API opening is the most recent of the leads read only because their dates were compared. Do not save a top-level `analyst` basis citing "the recent news", write "If ..." into a question, or phrase a hypothesis as the analyst's intent.
 
 ## An analyst-named rumor stays an explicit, unconfirmed event
 

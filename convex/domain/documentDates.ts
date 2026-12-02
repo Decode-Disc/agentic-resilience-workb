@@ -79,7 +79,7 @@ export function documentDates({
             kind: "publication" as const,
             label: "GLOBE NEWSWIRE",
             pattern:
-                /^[^\n]*?,\s*([a-z]+)\.?\s+(\d{1,2}),\s*(\d{4})\s*\(GLOBE NEWSWIRE\)\s*[-–—]+/gimu,
+                /^[^\n]*?(?:,|\s[-–—])\s*([a-z]+)\.?\s+(\d{1,2}),\s*(\d{4})\s*\(GLOBE NEWSWIRE\)\s*[-–—]+/gimu,
         },
         {
             kind: "publication" as const,
