@@ -39,7 +39,7 @@ afterEach(() => {
 
 test("current bindings expose only their native mission catalogue and preserve retained bindings", () => {
     for (const [id, version, retainedVersion, name] of [
-        ["workbench_v1", 14, 6, "workbench-framing"],
+        ["workbench_v1", 15, 6, "workbench-framing"],
         ["sources_v1", 9, 4, "source-preparation"],
     ] as const) {
         const current = getAgentDefinition(id);
@@ -51,6 +51,85 @@ test("current bindings expose only their native mission catalogue and preserve r
         expect(retained.operations.read).toBeUndefined();
         expect(retained.instructions).not.toContain("<available_skills>");
     }
+});
+
+test("the current framing method leaves launch readiness to the research status and retains v14 unchanged", () => {
+    const method = (version?: number) => {
+        const definition = getAgentDefinition("workbench_v1", version);
+        const binding = definition.skills;
+        assert(binding);
+        const { pkg } = skillPackage(binding);
+        const read = (name: string) =>
+            skillResource(
+                binding,
+                `/agent-skills/${pkg.id}/workbench-framing/${name}`,
+            ).resource.content;
+        return {
+            version: definition.version,
+            packageId: pkg.id,
+            skill: read("SKILL.md"),
+            examples: read("examples/worked-cases.md"),
+        };
+    };
+    const current = method();
+    expect(current).toMatchObject({
+        version: 15,
+        packageId: "research-methods-v6",
+    });
+    // Start availability is owned by the research status; the method must not promise a launch.
+    expect(current.skill).not.toMatch(/launchable/i);
+    expect(current.skill).toContain(
+        "An open event does not prevent saving a useful provisional program.",
+    );
+    // Teaching examples must not reproduce a qualification case.
+    expect(current.examples).not.toMatch(/\bCCC\b|estimate review/);
+    const retained = method(14);
+    expect(retained.packageId).toBe("research-methods-v5");
+    expect(retained.skill).toContain("launchable provisional program");
+});
+
+test.each([
+    { selected: null, retained: false },
+    { selected: 14 as const, retained: true },
+])("the dispatched Workbench prompt ties launch statements to Start availability (retained wording: $retained)", async ({
+    selected,
+    retained,
+}) => {
+    const f = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        undefined,
+        "Investigate authorization in industrial ordering.",
+        undefined,
+        selected,
+    );
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
+    const requests: string[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url, init) => {
+            requests.push(String(init?.body));
+            throw new Error("Prompt captured");
+        }),
+    );
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(10),
+        120,
+    );
+    const request = requests[0];
+    assert(request);
+    const prompt = String(JSON.parse(request).messages[0].content);
+    // An unconditional authority sentence was paraphrased as "only you can launch it" while Start was unavailable.
+    for (const sentence of [
+        "Only the analyst can click Start research.",
+        "Start research requires the analyst's explicit decision.",
+    ])
+        expect(prompt.includes(sentence)).toBe(retained);
+    expect(
+        prompt.includes(
+            "When Start is unavailable, say that research cannot start yet and why, from domain.research.summary; never tell the analyst they can launch it.",
+        ),
+    ).toBe(!retained);
 });
 
 test("every resumable definition binds a package carried by the committed catalogue", () => {
@@ -89,7 +168,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "consult-method",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v5/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v6/workbench-framing/SKILL.md",
             },
         },
     );
@@ -107,8 +186,8 @@ test("native read runs through scheduled settlement and retains its exact packag
     assert(request?.outcome?.kind === "success", JSON.stringify(request));
     const value = JSON.parse(request.outcome.valueJson);
     expect(value).toMatchObject({
-        packageId: "research-methods-v5",
-        path: "/agent-skills/research-methods-v5/workbench-framing/SKILL.md",
+        packageId: "research-methods-v6",
+        path: "/agent-skills/research-methods-v6/workbench-framing/SKILL.md",
         text: expect.stringContaining("# Framing an economic inquiry"),
     });
     expect(value.resourceHash).toMatch(/^[a-f0-9]{64}$/);
@@ -149,7 +228,7 @@ test("native read runs through scheduled settlement and retains its exact packag
     const binding = getAgentDefinition("workbench_v1").skills;
     assert(binding);
     const native = createReadTool(
-        "/agent-skills/research-methods-v5/workbench-framing/",
+        "/agent-skills/research-methods-v6/workbench-framing/",
         {
             operations: {
                 access: async (path) => {
@@ -178,7 +257,7 @@ test("native read runs through scheduled settlement and retains its exact packag
         "/etc/passwd",
         "../source-preparation/SKILL.md",
         "../../../../etc/passwd",
-        "/agent-skills/research-methods-v5/source-preparation/SKILL.md",
+        "/agent-skills/research-methods-v6/source-preparation/SKILL.md",
     ]) {
         const deniedId = await f.t.mutation(
             internal.execution.operations.enqueue,
@@ -207,7 +286,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "invalid-native-offset",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v5/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v6/workbench-framing/SKILL.md",
                 offset: 0,
             },
         },
@@ -335,6 +414,12 @@ test("native provider requests retain consulted method and annex text", async ()
 test.each([
     {
         selected: null,
+        version: 15,
+        packageId: "research-methods-v6",
+        candidate: true,
+    },
+    {
+        selected: 14 as const,
         version: 14,
         packageId: "research-methods-v5",
         candidate: true,
@@ -382,7 +467,7 @@ test.each([
             if (requests.length === 3)
                 return nativeToolReply("adjust_framing", {
                     eventBasis:
-                        version === 14
+                        version >= 14
                             ? {
                                   kind: "open",
                                   activityExcerpt: activity,

@@ -10,6 +10,7 @@ import { validationSchemas } from "@convex/domain/executionValidationContracts";
 import {
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
+    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
 } from "@convex/domain/framingContracts";
 import { requireSavedMaterialScope } from "@convex/domain/savedMaterialAuthority";
 import {
@@ -135,7 +136,7 @@ function retainedMethod(base: Authority): Authority {
 }
 
 export const currentVersions = {
-    workbench_v1: WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
+    workbench_v1: WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
     sources_v1: SCOPED_DOCUMENTARY_SOURCES_VERSION,
     saved_material_inspection_v1: SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     conversation_validation_v1: 3,
@@ -156,6 +157,7 @@ const bindings: Record<
         [WORKBENCH_DOCUMENTARY_DEFINITION_VERSION]: workbench,
         [WORKBENCH_FRAMING_RECEIPT_VERSION]: workbench,
         [WORKBENCH_FRAMING_ATTRIBUTION_VERSION]: workbench,
+        [WORKBENCH_LAUNCH_STATUS_METHOD_VERSION]: workbench,
     },
     sources_v1: {
         4: sources,

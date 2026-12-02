@@ -157,7 +157,7 @@ test("new conversations expose initial requirements and refresh the schema after
             .withIndex("by_run", (q) => q.eq("runId", runId))
             .unique(),
     );
-    expect(conversation?.definitionVersion).toBe(14);
+    expect(conversation?.definitionVersion).toBe(15);
 }, 30000);
 
 test.each([

@@ -28,6 +28,7 @@ import {
     framingWriteState,
     hasFramingProgram,
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
+    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
 } from "./framingContracts";
 import { readResearchState } from "./researchState";
@@ -1200,6 +1201,43 @@ export const workbenchV14Definition: AgentDefinition & { id: "workbench_v1" } =
                 ),
                 ...framingAttributionMethod,
             ].join("\n");
+        },
+    };
+
+const unconditionalStartAuthority =
+    "Only the analyst can click Start research.";
+const unconditionalStartDecision =
+    " Start research requires the analyst's explicit decision.";
+
+/** Fails loudly if a retained sentence moves, so a derived definition never silently keeps it. */
+function replaceRetained(text: string, retained: string, next: string) {
+    if (!text.includes(retained))
+        throw new Error(`Retained instruction missing: ${retained}`);
+    return text.replace(retained, next);
+}
+
+/** v15 keeps every v14 contract, binds a framing method that leaves launch readiness to the research status, and states Start authority only together with its availability. */
+export const workbenchV15Definition: AgentDefinition & { id: "workbench_v1" } =
+    {
+        ...workbenchV14Definition,
+        version: WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
+        instructions: replaceRetained(
+            workbenchV14Definition.instructions,
+            unconditionalStartAuthority,
+            "Only the analyst can start research, and only while Start is available. When Start is unavailable, say that research cannot start yet and why, from domain.research.summary; never tell the analyst they can launch it.",
+        ),
+        skills: {
+            packageId: "research-methods-v6",
+            skillName: "workbench-framing",
+        },
+        method(run) {
+            if (run.fixedFramingRevisionId)
+                return directedWorkbenchDefinition.method(run);
+            return replaceRetained(
+                workbenchV14Definition.method?.(run) ?? "",
+                unconditionalStartDecision,
+                "",
+            );
         },
     };
 

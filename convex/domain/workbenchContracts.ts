@@ -16,6 +16,7 @@ import {
     initialAttributedFramingEventBasisInput,
     initialDocumentaryFramingEventBasisInput,
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
+    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
     WORKBENCH_FRAMING_METHOD_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
     WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
@@ -530,9 +531,12 @@ export function supportsDirectedFraming(version: number): boolean {
     );
 }
 
-/** v14 classifies every open-event question as common or public-conditioned on input. */
+/** v14 and later classify every open-event question as common or public-conditioned on input. */
 export function supportsFramingAttribution(version: number): boolean {
-    return version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION;
+    return (
+        version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
+        version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION
+    );
 }
 
 /** Versions explicitly preserving the corrected framing completion and discovery contract. */
@@ -561,6 +565,7 @@ export function supportsFramingWriteReceipt(
         version === WORKBENCH_FRAMING_RECEIPT_VERSION ||
         version === WORKBENCH_FRAMING_METHOD_VERSION ||
         version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
-        version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION
+        version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
+        version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION
     );
 }
