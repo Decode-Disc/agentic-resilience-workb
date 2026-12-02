@@ -849,12 +849,16 @@ test("the reviewer request carries each scenario's declared checks", async () =>
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-checks-"));
-    const manifestPath =
-        "scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json";
+    const manifestPath = join(
+        process.cwd(),
+        "scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json",
+    );
     const runtime = await qualificationReviewRuntime("openai-codex");
-    await runCampaign("prepare", root, { manifest: manifestPath }, undefined, {
-        modelRuntime: runtime,
-    });
+    await withReviewerReasoningProject(() =>
+        runCampaign("prepare", root, { manifest: manifestPath }, undefined, {
+            modelRuntime: runtime,
+        }),
+    );
     const prepared = JSON.parse(
         readFileSync(join(root, "campaign.json"), "utf8"),
     );
