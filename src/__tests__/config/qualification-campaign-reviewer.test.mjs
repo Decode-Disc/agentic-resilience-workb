@@ -1015,3 +1015,64 @@ test("investigator must read the model response before a failed or inconclusive 
         "upstream-1.sse",
     ]);
 });
+
+test("the runner owns review identity so a mistyped hash cannot abort the campaign", async () => {
+    const pi = await import("@earendil-works/pi-coding-agent");
+    const { dirname } = await import("node:path");
+    const { fileURLToPath, pathToFileURL } = await import("node:url");
+    const sdkDir = dirname(
+        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
+    );
+    const ai = await import(
+        pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
+    );
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const root = mkdtempSync(join(tmpdir(), "campaign-review-identity-"));
+    writeFileSync(
+        join(root, "campaign-lot.json"),
+        JSON.stringify({
+            manifest: makeManifest(),
+            candidateHash: "b".repeat(64),
+            fingerprints: {},
+        }),
+    );
+    writeFileSync(join(root, "published.json"), "captured evidence");
+    const template = campaignReviewTemplate(root);
+    const review = structuredClone(template);
+    review.cases[0].finding = "The saved program is useful.";
+    review.cases[0].evidence = ["published.json"];
+    // A reviewer transcribed one character of a 64-digit identity wrongly.
+    review.batteryHash = `${template.batteryHash.slice(0, 20)}${template.batteryHash[20] === "3" ? "5" : "3"}${template.batteryHash.slice(21)}`;
+    const faux = ai.fauxProvider();
+    const runtime = await pi.ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath: null,
+        modelsStorePath: join(root, "models.json"),
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(faux.provider);
+    faux.setResponses([
+        () => ai.fauxAssistantMessage(qualificationReviewReport(review)),
+    ]);
+    const result = await runPiCampaignReview({
+        root,
+        template,
+        runtime,
+        model: faux.getModel(),
+        transport: "mock",
+        limits: {
+            maxInputTokens: 10000,
+            maxOutputTokens: 1000,
+            timeoutMs: 10000,
+        },
+        reserve: async () => {},
+        settle: async () => {},
+    });
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.equal(faux.state.callCount, 1);
+    for (const key of ["candidateHash", "batteryHash", "evidenceHash"])
+        assert.equal(result.review[key], template[key]);
+});
