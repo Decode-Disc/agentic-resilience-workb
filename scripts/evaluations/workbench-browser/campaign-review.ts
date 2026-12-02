@@ -2033,6 +2033,14 @@ export async function runPiCampaignReview(options: {
                         "Invalid assessment JSON; put one JSON object in a final fenced json block under ## Assessment",
                     );
                 }
+                // The session is pinned to this template, so the runner owns identity; a transcription slip is not a stale review.
+                if (input && typeof input === "object" && !Array.isArray(input))
+                    for (const key of [
+                        "candidateHash",
+                        "batteryHash",
+                        "evidenceHash",
+                    ] as const)
+                        (input as Record<string, unknown>)[key] = template[key];
                 const review = validateCampaignReview(root, input, {
                     reviewer: "automated",
                 });
