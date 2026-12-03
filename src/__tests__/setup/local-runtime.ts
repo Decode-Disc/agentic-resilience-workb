@@ -320,13 +320,23 @@ export async function createWorktreePair() {
     return { first, second };
 }
 
-export function spawnLocalDev(
+function fixtureEnvironment(
     root: string,
     mode: string,
-    overrides: NodeJS.ProcessEnv = {},
-    args: string[] = [],
-    stdio: "ignore" | "pipe" = "ignore",
+    overrides: NodeJS.ProcessEnv,
 ) {
+    if (
+        ["dev", "dev:web", "dev:restart", "dev:all", "test:e2e"].includes(
+            mode,
+        ) &&
+        overrides.LOCAL_RUNTIME_WEB_ENTRY !==
+            join(root, "fixture-bin", "fake-web.mjs")
+    ) {
+        throw new Error(
+            "Prepare the web fixture with fakeWebPnpm(root) before launching " +
+                mode,
+        );
+    }
     const env = { ...process.env, ...overrides };
     if (Object.hasOwn(overrides, "PORT") && overrides.PORT === undefined)
         delete env.PORT;
@@ -334,6 +344,16 @@ export function spawnLocalDev(
     delete env.CONVEX_DEPLOY_KEY;
     delete env.CONVEX_SELF_HOSTED_URL;
     delete env.CONVEX_SELF_HOSTED_ADMIN_KEY;
+    return env;
+}
+
+export function spawnLocalDev(
+    root: string,
+    mode: string,
+    overrides: NodeJS.ProcessEnv = {},
+    args: string[] = [],
+    stdio: "ignore" | "pipe" = "ignore",
+) {
     const child = spawn(
         process.execPath,
         [
@@ -342,7 +362,7 @@ export function spawnLocalDev(
             mode,
             ...args,
         ],
-        { cwd: root, env, stdio },
+        { cwd: root, env: fixtureEnvironment(root, mode, overrides), stdio },
     );
     testProcesses.push(child);
     return child;
@@ -428,11 +448,9 @@ export function terminalLocalDev(
     ]
         .map(quote)
         .join(" ");
-    const env = { ...process.env, ...overrides };
-    delete env.CONVEX_DEPLOYMENT;
     const child = spawn("script", ["-qefc", command, "/dev/null"], {
         cwd: root,
-        env,
+        env: fixtureEnvironment(root, mode, overrides),
         stdio: "pipe",
     });
     testProcesses.push(child);
@@ -511,6 +529,10 @@ if (process.argv[2] === "exec" && process.argv[3] === "vite" && process.argv[4] 
     writeFileSync(process.env.LOCAL_RUNTIME_VITE_ARGS_FILE, JSON.stringify(process.argv.slice(5)));
 }
 import { getLocalRuntimeIdentity, getLocalRuntimePorts, publishRuntimeOrigin } from ${JSON.stringify(runtimeUrl)};
+if (process.env.LOCAL_RUNTIME_WEB_STAYS_UNREADY === "yes") {
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+}
 const root = process.env.LOCAL_RUNTIME_ROOT;
 const runId = process.env.LOCAL_RUNTIME_RUN_ID;
 const identity = getLocalRuntimeIdentity(root);

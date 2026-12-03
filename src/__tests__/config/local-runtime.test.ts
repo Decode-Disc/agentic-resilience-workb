@@ -264,6 +264,13 @@ it("rejects a deployment identity mismatch before probing the configured port", 
     expect(server.state.requests).toBe(0);
 });
 
+it("refuses to launch a web fixture against host defaults", async () => {
+    const { first } = await createWorktreePair();
+    expect(() => spawnLocalDev(first, "test:e2e")).toThrow(
+        /prepare the web fixture/i,
+    );
+});
+
 it("forwards e2e arguments through the startup lock to Playwright", async () => {
     const { first } = await createWorktreePair();
     const argsPath = join(first, "playwright-args.json");
@@ -322,7 +329,11 @@ it("fails e2e startup at the dedicated web budget when the watcher never starts 
     const child = spawnLocalDev(
         first,
         "test:e2e",
-        { LOCAL_RUNTIME_FIXTURE_KEEP_CONFIG: "yes" },
+        {
+            ...(await fakeWebPnpm(first)),
+            LOCAL_RUNTIME_FIXTURE_KEEP_CONFIG: "yes",
+            LOCAL_RUNTIME_WEB_STAYS_UNREADY: "yes",
+        },
         [],
         "pipe",
     );
@@ -349,7 +360,16 @@ it("bounds web readiness at the e2e budget when Convex is already running", asyn
     const convex = spawnLocalDev(first, "convex:dev");
     await waitForRuntimeManifest(first);
 
-    const child = spawnLocalDev(first, "test:e2e", {}, [], "pipe");
+    const child = spawnLocalDev(
+        first,
+        "test:e2e",
+        {
+            ...(await fakeWebPnpm(first)),
+            LOCAL_RUNTIME_WEB_STAYS_UNREADY: "yes",
+        },
+        [],
+        "pipe",
+    );
     let output = "";
     child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString()));
     child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString()));
