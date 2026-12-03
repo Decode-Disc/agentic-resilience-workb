@@ -617,6 +617,7 @@ function FramingExample({
                 </PreviewTools>
             </PreviewControls>
             <StartFramingScreen
+                dockWidth={!state.launched && needsContext ? "wide" : undefined}
                 context={
                     <PreviewResearchContext
                         missions={state.missions}

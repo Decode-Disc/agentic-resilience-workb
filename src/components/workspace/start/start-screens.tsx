@@ -128,6 +128,7 @@ export function StartFramingScreen({
     conversation,
     action,
     actionLabel = "Pending action",
+    dockWidth,
     refinement,
     suggestions,
 }: {
@@ -137,6 +138,8 @@ export function StartFramingScreen({
     conversation: ReactNode;
     action?: ReactNode;
     actionLabel?: string;
+    /** A wide dock gives the pending action more horizontal room on desktop. */
+    dockWidth?: "wide";
     refinement?: ReactNode;
     suggestions?: ReactNode;
 }) {
@@ -179,7 +182,9 @@ export function StartFramingScreen({
                 }
                 aria-label="Framing conversation">
                 <ConversationThreadLog>{conversation}</ConversationThreadLog>
-                <ConversationThreadDock className={styles.framingDock}>
+                <ConversationThreadDock
+                    className={styles.framingDock}
+                    data-width={dockWidth}>
                     {action && (
                         <section
                             aria-label={actionLabel}

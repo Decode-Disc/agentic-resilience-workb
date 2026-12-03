@@ -1,0 +1,46 @@
+@reference "../../styles.css";
+
+[data-slot="conversation-pending-panel"] .question {
+    @apply max-w-none;
+    border: 0;
+    @apply rounded-none bg-transparent bg-none;
+    box-shadow: none;
+    @apply text-[12.5px];
+
+    [data-slot="agent-question-body"] {
+        @apply pt-[2px] px-[14px] pb-0;
+    }
+    [data-slot="agent-question-title"] {
+        @apply text-[16px] leading-[1.45] font-medium;
+    }
+    [data-slot="agent-question-option"] {
+        border: 1px solid var(--border);
+        @apply min-h-[52px] my-[2px];
+
+        &:has([data-checked]) {
+            @apply border-brand-purple;
+        }
+        > label {
+            @apply py-[8px] items-start;
+        }
+    }
+    [data-slot="agent-question-footer"] {
+        @apply pt-[10px] px-0 pb-[4px];
+    }
+
+    @media (max-width: 640px) {
+        [data-slot="agent-question-body"] {
+            @apply p-[0];
+        }
+        [data-slot="agent-question-title"] {
+            @apply text-[14.5px] leading-[21px];
+        }
+        [data-slot="agent-question-option"] {
+            @apply min-h-[44px];
+
+            > label {
+                @apply px-[8px];
+            }
+        }
+    }
+}

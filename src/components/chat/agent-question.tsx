@@ -40,6 +40,8 @@ import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { cn } from "@/lib/utils";
 
+import styles from "./agent-question.module.css";
+
 export const AGENT_QUESTION_VARIANTS = ["card", "inline", "compact"] as const;
 export const AGENT_QUESTION_STATUSES = [
     "asking",
@@ -455,6 +457,7 @@ export function AgentQuestion({
                     data-status={status}
                     aria-busy={busy || undefined}
                     className={cn(
+                        styles.question,
                         rootVariants({ variant }),
                         collapsed && "border-0 bg-transparent",
                         className,
