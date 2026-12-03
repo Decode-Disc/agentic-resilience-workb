@@ -2,11 +2,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { parseSync } from "vite";
 
-const git = (...args) =>
-    execFileSync("git", args, {
-        encoding: "utf8",
-        maxBuffer: 64 * 1024 * 1024,
-    });
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
 const paths = (...args) =>
     git(...args)
         .split("\0")
