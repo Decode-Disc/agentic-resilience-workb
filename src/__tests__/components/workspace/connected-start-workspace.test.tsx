@@ -637,7 +637,7 @@ test("an inline question edit saves against the visible framing revision and lea
         ).toBeNull(),
     );
 });
-test("adding a question preserves the existing program and draft without starting research", async () => {
+test("adding a question happens in the program list and preserves the ordinary draft", async () => {
     render(<ConnectedStartWorkspace runId={runId} />);
     fireEvent.change(
         screen.getByRole("textbox", {
@@ -648,12 +648,26 @@ test("adding a question preserves the existing program and draft without startin
     fireEvent.click(
         screen.getByRole("button", { name: "Add research question" }),
     );
-    expect(screen.getAllByRole("textbox")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Start research" })).toBeNull();
-    fireEvent.change(
-        screen.getByRole("textbox", { name: "Add research question" }),
-        { target: { value: "Can agents change pricing power?" } },
-    );
+    const program = screen.getByRole("list", {
+        name: "New research question",
+    });
+    const field = within(program).getByRole("textbox", {
+        name: "New research question",
+    });
+    expect(document.activeElement).toBe(field);
+    expect(
+        screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Refine the framing in your own words",
+        }).value,
+    ).toBe("Keep my ordinary draft.");
+    expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+            name: "Start research",
+        }).disabled,
+    ).toBe(true);
+    fireEvent.change(field, {
+        target: { value: "Can agents change pricing power?" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Add question" }));
     await waitFor(() =>
         expect(save).toHaveBeenCalledWith({
@@ -1026,7 +1040,7 @@ test("a native slash selection restores its original draft after an unconfirmed 
     expect(submitMessage).not.toHaveBeenCalled();
 });
 
-test("cancelling the first question restores the ordinary draft and keyboard focus", async () => {
+test("cancelling the first question returns focus to Add and keeps the ordinary draft", async () => {
     convexReactHarness.query(api.workbench.snapshot).returns({
         ...readySnapshot,
         framing: {
@@ -1044,22 +1058,24 @@ test("cancelling the first question restores the ordinary draft and keyboard foc
     fireEvent.click(
         screen.getByRole("button", { name: "Add research question" }),
     );
-    fireEvent.change(
-        screen.getByRole("textbox", { name: "Add research question" }),
-        { target: { value: "Who sets the rules?" } },
-    );
-    const cancel = screen.getByRole("button", { name: "Cancel" });
-    cancel.focus();
-    fireEvent.click(cancel);
-    await waitFor(() => {
-        const restored = screen.getByRole("textbox", {
-            name: "Refine the framing in your own words",
-        });
-        expect((restored as HTMLTextAreaElement).value).toBe(
-            "Keep my conversation draft",
-        );
-        expect(document.activeElement).toBe(restored);
+    const field = screen.getByRole("textbox", {
+        name: "New research question",
     });
+    fireEvent.change(field, { target: { value: "Who sets the rules?" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    await waitFor(() => {
+        expect(
+            screen.queryByRole("textbox", { name: "New research question" }),
+        ).toBeNull();
+        expect(document.activeElement).toBe(
+            screen.getByRole("button", { name: "Add research question" }),
+        );
+    });
+    expect(
+        screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Refine the framing in your own words",
+        }).value,
+    ).toBe("Keep my conversation draft");
 });
 
 test("keeps an ordinary message available after a rejected submission", async () => {

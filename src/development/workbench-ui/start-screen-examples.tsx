@@ -1,12 +1,6 @@
 import { ArrowRight01Icon, Attachment01Icon } from "@hugeicons/core-free-icons";
 import type { ComponentProps } from "react";
-import {
-    type ReactNode,
-    useEffect,
-    useLayoutEffect,
-    useRef,
-    useState,
-} from "react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AgentByline } from "@/components/chat/agent-identity";
 import { SOURCES_AGENT } from "@/components/chat/conversation-agent";
@@ -494,9 +488,8 @@ function FramingExample({
     } = controller;
     const { isMobile } = useResponsive();
     const questionAction = state.questionAction ?? null;
-    // Existing questions are edited in their row; only a new question takes over the composer.
-    const inlineQuestion = questionAction?.id ? questionAction : null;
-    const composerQuestion = inlineQuestion ? null : questionAction;
+    // Questions are edited and added in the program list; the composer stays a conversation.
+    const inlineQuestion = questionAction;
     const selectedQuestionId = state.selectedQuestionId;
     const {
         scenario,
@@ -524,19 +517,8 @@ function FramingExample({
                   ),
           ]
         : savedQuestions;
-    const actionTrigger = useRef<HTMLElement | null>(null);
-    const previousAction = useRef(false);
-    useEffect(() => {
-        if (previousAction.current && !composerQuestion)
-            actionTrigger.current?.focus();
-        previousAction.current = !!composerQuestion;
-    }, [composerQuestion]);
     const { inputRef: refinementRef, fill } =
         useQuickTextFill<HTMLTextAreaElement>(setRefinement);
-    const actionOpen = composerQuestion !== null;
-    useEffect(() => {
-        if (actionOpen) refinementRef.current?.focus();
-    }, [actionOpen, refinementRef]);
     function submitScope() {
         if (scopeAnswer) void conversation.submit(scopeAnswer);
     }
@@ -546,33 +528,20 @@ function FramingExample({
             inputRef={refinementRef}
             onResumeQueue={controller.resumeQueue}
             placeholder={
-                composerQuestion
-                    ? "What would you like to investigate?"
-                    : !state.launched && isMobile && !composerQuestion
-                      ? needsContext
-                          ? "Describe another scope…"
-                          : "Refine the framing…"
-                      : undefined
+                !state.launched && isMobile
+                    ? needsContext
+                        ? "Describe another scope…"
+                        : "Refine the framing…"
+                    : undefined
             }
             label={
                 state.launched
                     ? "Ask about the sources"
                     : needsContext
                       ? "Or describe a different scope…"
-                      : composerQuestion
-                        ? "Add research question"
-                        : "Refine the framing in your own words"
+                      : "Refine the framing in your own words"
             }
-            actionLabel={
-                needsContext
-                    ? "Continue"
-                    : composerQuestion
-                      ? "Add question"
-                      : undefined
-            }
-            onCancel={
-                composerQuestion ? () => setQuestionAction(null) : undefined
-            }
+            actionLabel={needsContext ? "Continue" : undefined}
             pending={conversation.sending}
             failed={conversation.failed}
             submission={
@@ -757,36 +726,35 @@ function FramingExample({
                                 ) : undefined
                             }
                             questions={questions}
-                            actionActive={composerQuestion !== null}
                             selectedQuestionId={selectedQuestionId}
-                            onEditRequest={
-                                composerQuestion
-                                    ? undefined
-                                    : (q) =>
-                                          setQuestionAction({
-                                              id: q.id,
-                                              text: q.text,
-                                          })
+                            onEditRequest={(q) =>
+                                setQuestionAction({
+                                    id: q.id,
+                                    text: q.text,
+                                })
                             }
                             editing={
-                                inlineQuestion?.id
+                                inlineQuestion
                                     ? {
-                                          questionId: inlineQuestion.id,
+                                          questionId:
+                                              inlineQuestion.id ??
+                                              "preview-new-question",
                                           text: inlineQuestion.text,
+                                          error: inlineQuestion.error,
                                       }
                                     : undefined
                             }
                             onEditChange={(text) =>
                                 inlineQuestion &&
-                                setQuestionAction({ ...inlineQuestion, text })
+                                setQuestionAction({
+                                    ...inlineQuestion,
+                                    text,
+                                    error: undefined,
+                                })
                             }
                             onEditCancel={() => setQuestionAction(null)}
                             onEditSave={controller.saveQuestion}
-                            onAddRequest={() => {
-                                actionTrigger.current =
-                                    document.activeElement as HTMLElement;
-                                setQuestionAction({ text: "" });
-                            }}
+                            onAddRequest={() => setQuestionAction({ text: "" })}
                             onStart={state.launched ? undefined : onLaunch}
                         />
                     )

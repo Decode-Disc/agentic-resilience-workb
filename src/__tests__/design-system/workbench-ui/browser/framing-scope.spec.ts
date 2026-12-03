@@ -95,7 +95,9 @@ test("changing scope keeps an analyst-added question and the ordinary draft", as
     await page
         .getByRole("button", { name: "Add research question", exact: true })
         .click();
-    await page.getByRole("textbox").fill("Who can redirect the work?");
+    await page
+        .getByRole("textbox", { name: "New research question", exact: true })
+        .fill("Who can redirect the work?");
     await page
         .getByRole("button", { name: "Add question", exact: true })
         .click();
@@ -143,7 +145,7 @@ test("the open context card stays beside the program while entering a question",
         .click();
     await expect(
         page.getByRole("textbox", {
-            name: "Add research question",
+            name: "New research question",
             exact: true,
         }),
     ).toBeFocused();

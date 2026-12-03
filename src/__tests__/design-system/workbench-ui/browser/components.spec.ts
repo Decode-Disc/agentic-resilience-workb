@@ -232,7 +232,7 @@ test("START optional corrections update the proposed research program", async ({
         .getByRole("button", { name: "Add research question", exact: true })
         .click();
     await page
-        .getByRole("textbox", { name: "Add research question", exact: true })
+        .getByRole("textbox", { name: "New research question", exact: true })
         .fill("Who owns the repairer relationship?");
     await page
         .getByRole("button", { name: "Add question", exact: true })

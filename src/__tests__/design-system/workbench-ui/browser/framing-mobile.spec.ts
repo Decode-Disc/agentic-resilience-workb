@@ -199,30 +199,41 @@ test("mobile question rows reveal only the requested question without a horizont
         .toBe(true);
 });
 
-test("wheel scrolling reaches both ends of the expanded event comparison inside the conversation", async ({
+test("event choices open over the program card and stay reachable on a short phone", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 390, height: 667 });
     await page.goto("/?layout=start&screen=framing-citations&theme=light");
-    await page.getByRole("button", { name: /\+1 question on/ }).click();
-    const body = page.locator('[data-slot="conversation-pending-body"]');
-    const header = page.locator('[data-slot="conversation-header"]');
-    const bounds = await body.boundingBox();
-    const head = await header.boundingBox();
-    if (!bounds || !head) throw new Error("Missing framing surface");
-    expect(bounds.y).toBeGreaterThanOrEqual(head.y + head.height);
-    await body.hover();
-    await page.mouse.wheel(0, -1000);
-    const first = page.getByRole("button", { name: /^Q1 / });
-    await expect(first).toBeInViewport({ ratio: 1 });
-    await page.mouse.wheel(0, 1000);
+    const row = page.getByRole("button", { name: /\+1 question on/ });
+    await row.click();
+    const choices = page.getByRole("dialog", {
+        name: /Which one did you mean/,
+    });
+    await expect(choices).toBeVisible();
+    await expect(choices.getByRole("radio").first()).toBeFocused();
+    const card = await page
+        .locator('[data-slot="conversation-pending-panel"]')
+        .boundingBox();
+    const layer = await choices.boundingBox();
+    if (!card || !layer) throw new Error("Missing framing surface");
+    // The readings stay within the program card instead of covering the page.
+    expect(layer.x).toBeGreaterThanOrEqual(card.x - 1);
+    expect(layer.x + layer.width).toBeLessThanOrEqual(card.x + card.width + 1);
     await expect(
-        page.getByRole("button", { name: /Tell Workbench/ }),
+        choices.getByRole("button", { name: /Tell Workbench/ }),
     ).toBeInViewport({ ratio: 1 });
-    await expect(page.getByRole("textbox")).toBeInViewport({ ratio: 1 });
+    await expect(
+        page.getByRole("textbox", {
+            name: "Refine the framing in your own words",
+        }),
+    ).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(choices).toHaveCount(0);
+    await expect(row).toBeFocused();
+    await expect(row).toBeInViewport({ ratio: 1 });
 });
 
-test("a touch swipe can return from the event choices to Q1", async ({
+test("tapping outside the event choices closes them", async ({
     browser,
     baseURL,
 }) => {
@@ -235,37 +246,20 @@ test("a touch swipe can return from the event choices to Q1", async ({
     try {
         await page.goto("/?layout=start&screen=framing-citations&theme=light");
         await page.getByRole("button", { name: /\+1 question on/ }).tap();
-        const list = page.locator('[data-slot="conversation-pending-body"]');
-        const bounds = await list.boundingBox();
-        if (!bounds) throw new Error("Missing question list");
-        const session = await page.context().newCDPSession(page);
-        const x = bounds.x + bounds.width / 2;
-        const swipe = async (from: number, to: number) => {
-            const y = (fraction: number) => bounds.y + bounds.height * fraction;
-            await session.send("Input.dispatchTouchEvent", {
-                type: "touchStart",
-                touchPoints: [{ x, y: y(from) }],
-            });
-            for (let step = 1; step <= 8; step++) {
-                await session.send("Input.dispatchTouchEvent", {
-                    type: "touchMove",
-                    touchPoints: [{ x, y: y(from + ((to - from) * step) / 8) }],
-                });
-            }
-            await session.send("Input.dispatchTouchEvent", {
-                type: "touchEnd",
-                touchPoints: [],
-            });
-        };
-        await swipe(0.9, 0.1);
+        const choices = page.getByRole("dialog", {
+            name: /Which one did you mean/,
+        });
+        await expect(choices).toBeVisible();
+        const card = await page
+            .locator('[data-slot="conversation-pending-panel"]')
+            .boundingBox();
+        if (!card) throw new Error("Missing program card");
+        // The conversation above the card dismisses the readings without choosing.
+        await page.touchscreen.tap(card.x + card.width / 2, card.y - 24);
+        await expect(choices).toHaveCount(0);
         await expect(
-            page.getByRole("button", { name: /Tell Workbench/ }),
+            page.getByRole("button", { name: /\+1 question on/ }),
         ).toBeInViewport({ ratio: 1 });
-        await swipe(0.1, 0.9);
-        await swipe(0.1, 0.9);
-        await expect(page.getByRole("button", { name: /^Q1 / })).toBeInViewport(
-            { ratio: 1 },
-        );
     } finally {
         await page.close();
     }

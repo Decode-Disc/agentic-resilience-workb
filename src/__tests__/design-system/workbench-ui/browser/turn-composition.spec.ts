@@ -113,21 +113,29 @@ for (const width of [1440, 390])
             expect(errors).toEqual([]);
         });
     }
-test("question actions share the composer and keep its ordinary draft", async ({
+test("question actions stay in the program and keep the ordinary draft", async ({
     page,
 }) => {
     await page.goto("/?layout=start&screen=framing&theme=dark");
-    const input = page.getByRole("textbox");
+    const input = page.getByRole("textbox", {
+        name: "Refine the framing in your own words",
+        exact: true,
+    });
     await input.fill("Keep my unsent message.");
     await reviewResearchProgram(page);
     await page
         .getByRole("button", { name: "Add research question", exact: true })
         .click();
-    await expect(page.getByRole("textbox")).toHaveCount(1);
+    const question = page.getByRole("textbox", {
+        name: "New research question",
+        exact: true,
+    });
+    await expect(question).toBeFocused();
+    await expect(input).toHaveValue("Keep my unsent message.");
     await expect(
         page.getByRole("button", { name: "Start research", exact: true }),
-    ).toHaveCount(0);
-    await input.fill("Can agents alter pricing power?");
+    ).toBeDisabled();
+    await question.fill("Can agents alter pricing power?");
     await page
         .getByRole("button", { name: "Add question", exact: true })
         .click();
@@ -262,13 +270,20 @@ test("failed question submission preserves both drafts and retries once", async 
     page,
 }) => {
     await page.goto("/?layout=start&screen=framing&theme=dark");
-    const input = page.getByRole("textbox");
+    const input = page.getByRole("textbox", {
+        name: "Refine the framing in your own words",
+        exact: true,
+    });
     await input.fill("My unsent conversation draft.");
     await reviewResearchProgram(page);
     await page
         .getByRole("button", { name: "Add research question", exact: true })
         .click();
-    await input.fill("Who can redirect this workflow?");
+    const question = page.getByRole("textbox", {
+        name: "New research question",
+        exact: true,
+    });
+    await question.fill("Who can redirect this workflow?");
     await page
         .getByRole("button", { name: "Preview tools", exact: true })
         .click();
@@ -280,12 +295,15 @@ test("failed question submission preserves both drafts and retries once", async 
         .getByRole("button", { name: "Add question", exact: true })
         .click();
     const error = page.getByRole("alert");
-    await expect(error).toContainText("Your changes could not be saved");
-    await expect(input).toHaveValue("Who can redirect this workflow?");
+    await expect(error).toContainText("could not be saved");
+    await expect(question).toHaveValue("Who can redirect this workflow?");
+    await expect(input).toHaveValue("My unsent conversation draft.");
     await expect(
         page.getByRole("button", { name: "Start research", exact: true }),
-    ).toHaveCount(0);
-    await error.getByRole("button", { name: "Try again", exact: true }).click();
+    ).toBeDisabled();
+    await page
+        .getByRole("button", { name: "Add question", exact: true })
+        .click();
     await expect(
         page.getByRole("heading", {
             name: "Who can redirect this workflow?",
@@ -310,7 +328,7 @@ test("question actions open on the first click from a resting composer", async (
         .click();
     await expect(
         page.getByRole("textbox", {
-            name: "Add research question",
+            name: "New research question",
             exact: true,
         }),
     ).toBeFocused();

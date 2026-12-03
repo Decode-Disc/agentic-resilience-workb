@@ -18,6 +18,7 @@ function PopoverContent({
     alignOffset = 0,
     side = "bottom",
     sideOffset = 4,
+    anchor,
     layer = "popup",
     positionerStyle,
     ...props
@@ -26,7 +27,7 @@ function PopoverContent({
     positionerStyle?: React.CSSProperties;
 } & Pick<
         PopoverPrimitive.Positioner.Props,
-        "align" | "alignOffset" | "side" | "sideOffset"
+        "align" | "alignOffset" | "side" | "sideOffset" | "anchor"
     >) {
     return (
         <PopoverPrimitive.Portal>
@@ -35,6 +36,7 @@ function PopoverContent({
                 alignOffset={alignOffset}
                 side={side}
                 sideOffset={sideOffset}
+                anchor={anchor}
                 style={positionerStyle}
                 className={cn(
                     "isolate",

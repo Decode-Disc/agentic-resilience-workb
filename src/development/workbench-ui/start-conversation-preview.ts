@@ -128,7 +128,7 @@ export type PreviewConversation = {
     missions: ConversationMissionSnapshot[];
     pendingReports: { missionId: string; text: string }[];
     sourcePreparationMissionId?: string;
-    questionAction?: { id?: string; text: string } | null;
+    questionAction?: { id?: string; text: string; error?: string } | null;
     selectedQuestionId?: string;
     contextDraft?: string;
     contextChoice?: string;
@@ -412,7 +412,9 @@ function validFraming(data: Record<string, unknown>): boolean {
             (record(data.questionAction) &&
                 typeof data.questionAction.text === "string" &&
                 (data.questionAction.id === undefined ||
-                    typeof data.questionAction.id === "string"))) &&
+                    typeof data.questionAction.id === "string") &&
+                (data.questionAction.error === undefined ||
+                    typeof data.questionAction.error === "string"))) &&
         (data.analystQuestionIds === undefined ||
             (Array.isArray(data.analystQuestionIds) &&
                 data.analystQuestionIds.every(
@@ -1211,9 +1213,6 @@ export function useStartConversationPreview(
     const questionAction = state.questionAction ?? null;
     const setQuestionAction = (value: PreviewConversation["questionAction"]) =>
         update({ questionAction: value });
-    // An existing question is edited in its row; only a new question uses the composer.
-    const composerQuestion =
-        questionAction && !questionAction.id ? questionAction : null;
     const setSelectedQuestionId = (value: string) =>
         update({ selectedQuestionId: value });
     const activeTurn = state.turns.find((turn) => turn.state === "running");
@@ -1456,15 +1455,12 @@ export function useStartConversationPreview(
         draft:
             !state.launched && needsContext
                 ? (state.contextDraft ?? "")
-                : ((!state.launched ? composerQuestion?.text : undefined) ??
-                  state.draft),
+                : state.draft,
         isRunning: responseRunning(state),
         onDraftChange: (text) =>
             !state.launched && needsContext
                 ? update({ contextDraft: text })
-                : !state.launched && composerQuestion
-                  ? setQuestionAction({ ...composerQuestion, text })
-                  : setRefinement(text),
+                : setRefinement(text),
         onSend: send,
     });
     /** Records an analyst's added or reworded question in the illustrative program. */
@@ -1501,7 +1497,6 @@ export function useStartConversationPreview(
         }
         if (
             !needsContext &&
-            !composerQuestion &&
             (responseRunning(state) ||
                 getMessages(state).some(
                     (message) => message.delivery === "queued",
@@ -1533,10 +1528,6 @@ export function useStartConversationPreview(
         }
         if (needsContext) {
             applyContext(text);
-            return;
-        }
-        if (composerQuestion) {
-            commitQuestion(composerQuestion, text);
             return;
         }
 
@@ -1733,7 +1724,17 @@ export function useStartConversationPreview(
         setFailNext,
         setQuestionAction,
         saveQuestion: () => {
-            if (questionAction?.id && questionAction.text.trim())
+            // Questions are edited and added in the program list.
+            if (questionAction && failNext) {
+                // The wording stays in the row; saving again retries once.
+                setFailNext(false);
+                setQuestionAction({
+                    ...questionAction,
+                    error: "The research program could not be saved. If it changed, cancel this edit and review the latest version before trying again.",
+                });
+                return;
+            }
+            if (questionAction?.text.trim())
                 commitQuestion(questionAction, questionAction.text.trim());
         },
         setRefinement,

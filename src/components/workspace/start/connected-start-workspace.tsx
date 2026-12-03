@@ -340,8 +340,8 @@ function StartWorkspaceContent({
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const trigger = useRef<HTMLElement | null>(null);
     const activeTurnId = state?.activeTurn?._id;
-    // An existing question is edited in its row; scope edits and new questions use the composer.
-    const inlineEdit = edit?.kind === "question" && edit.id ? edit : null;
+    // Questions are edited and added in the program list; only scope edits use the composer.
+    const inlineEdit = edit?.kind === "question" ? edit : null;
     const composerEdit = inlineEdit ? null : edit;
     const editKey = composerEdit
         ? `${composerEdit.kind}:${composerEdit.id ?? ""}`
@@ -1021,25 +1021,12 @@ function StartWorkspaceContent({
                 }
                 label={
                     composerEdit
-                        ? composerEdit.kind === "scope"
-                            ? "Edit research scope"
-                            : "Add research question"
+                        ? "Edit research scope"
                         : launched
                           ? "Ask about the sources"
                           : "Refine the framing in your own words"
                 }
-                placeholder={
-                    composerEdit?.kind === "question"
-                        ? "What would you like to investigate?"
-                        : undefined
-                }
-                actionLabel={
-                    composerEdit
-                        ? composerEdit.kind === "scope"
-                            ? "Save changes"
-                            : "Add question"
-                        : undefined
-                }
+                actionLabel={composerEdit ? "Save changes" : undefined}
                 onCancel={
                     composerEdit
                         ? () => {
@@ -1202,9 +1189,10 @@ function StartWorkspaceContent({
                     : undefined
             }
             editing={
-                inlineEdit?.id
+                inlineEdit
                     ? {
-                          questionId: inlineEdit.id,
+                          questionId:
+                              inlineEdit.id ?? inlineEdit.newQuestionId ?? "",
                           text: inlineEdit.text,
                           pending: saving,
                           error: error ?? undefined,

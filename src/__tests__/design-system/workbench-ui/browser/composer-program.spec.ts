@@ -52,7 +52,7 @@ for (const width of [1440, 390])
                 .click();
             await page
                 .getByRole("textbox", {
-                    name: "Add research question",
+                    name: "New research question",
                     exact: true,
                 })
                 .fill(

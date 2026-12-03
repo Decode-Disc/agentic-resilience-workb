@@ -128,7 +128,7 @@ test("composer specimen saves and edits the analyst's question instead of insert
         .getByRole("button", { name: "Add research question", exact: true })
         .click();
     const question = page.getByRole("textbox", {
-        name: "Add research question",
+        name: "New research question",
         exact: true,
     });
     await expect(question).toBeFocused();

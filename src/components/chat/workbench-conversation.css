@@ -727,7 +727,7 @@
 .chat-question-editor {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 4px;
 }
 .chat-question-editor textarea {
     min-height: 0;
@@ -744,7 +744,7 @@
 .chat-question-editor-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
+    gap: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
     .chat-question-row,

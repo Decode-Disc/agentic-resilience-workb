@@ -6,11 +6,13 @@ import {
     Cancel01Icon,
     PencilEdit01Icon,
     PlusSignIcon,
+    Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { AnimatePresence, motion } from "motion/react";
 import {
     createContext,
     type ReactNode,
+    type Ref,
     type RefObject,
     use,
     useCallback,
@@ -813,13 +815,16 @@ export function FramingProposal({
     const editingQuestion = editing
         ? questions.find((q) => q.id === editing.questionId)
         : undefined;
+    // An editing id outside the program is a question being added at the end of the list.
+    const adding = editing && !editingQuestion ? editing : undefined;
     const needsInput =
-        Boolean(clarification) || actionActive || Boolean(editingQuestion);
+        Boolean(clarification) || actionActive || Boolean(editing);
     useEffect(() => {
         if (needsInput) setReviewing(true);
     }, [needsInput]);
     const limitNoteId = useId();
     const addNoteId = useId();
+    const addButtonId = useId();
     const questionListId = useId();
     const previousClarification = useRef(Boolean(clarification));
     useEffect(() => {
@@ -891,7 +896,7 @@ export function FramingProposal({
     const editorRef = useRef<HTMLTextAreaElement>(null);
     const editButtonRef = useRef<HTMLButtonElement>(null);
     const editorErrorId = useId();
-    const editingId = editingQuestion?.id;
+    const editingId = editing?.questionId;
     const previousEditingId = useRef(editingId);
     // Entering an edit moves focus into the field; leaving it returns focus to the Edit command.
     useEffect(() => {
@@ -899,15 +904,21 @@ export function FramingProposal({
         if (editingId && editor) {
             editor.focus();
             editor.setSelectionRange(editor.value.length, editor.value.length);
-        } else if (previousEditingId.current) editButtonRef.current?.focus();
+        } else if (previousEditingId.current) {
+            // An empty program remounts its Add command when the draft closes.
+            const trigger = editButtonRef.current;
+            if (trigger?.isConnected) trigger.focus();
+            else document.getElementById(addButtonId)?.focus();
+        }
         previousEditingId.current = editingId;
-    }, [editingId]);
+    }, [editingId, addButtonId]);
     const emptyProgram =
         collapsible &&
         Boolean(composer) &&
         !hasQuestions &&
         !clarification &&
         !actionActive &&
+        !editing &&
         !error;
     const body = (
         <div className={styles.framingProposal}>
@@ -929,7 +940,7 @@ export function FramingProposal({
                             )}
                         </section>
                     )}
-                    {hasQuestions && !actionActive ? (
+                    {(hasQuestions || adding) && !actionActive ? (
                         <ol
                             className="chat-question-list"
                             aria-label="Research questions">
@@ -957,9 +968,7 @@ export function FramingProposal({
                                             aria-controls={
                                                 open ? detailId : undefined
                                             }
-                                            disabled={
-                                                busy || Boolean(editingQuestion)
-                                            }
+                                            disabled={busy || Boolean(editing)}
                                             onClick={() =>
                                                 modern
                                                     ? setDisclosures(
@@ -1006,89 +1015,15 @@ export function FramingProposal({
                                                 aria-label="Framing summary">
                                                 {editing &&
                                                 editingQuestion?.id === q.id ? (
-                                                    <form
-                                                        className="chat-question-editor"
-                                                        onSubmit={(event) => {
-                                                            event.preventDefault();
-                                                            onEditSave?.();
-                                                        }}>
-                                                        <Textarea
-                                                            ref={editorRef}
-                                                            aria-label="Edit research question"
-                                                            value={editing.text}
-                                                            disabled={
-                                                                editing.pending
-                                                            }
-                                                            aria-invalid={
-                                                                editing.error
-                                                                    ? true
-                                                                    : undefined
-                                                            }
-                                                            aria-describedby={
-                                                                editing.error
-                                                                    ? editorErrorId
-                                                                    : undefined
-                                                            }
-                                                            onChange={(event) =>
-                                                                onEditChange?.(
-                                                                    event.target
-                                                                        .value,
-                                                                )
-                                                            }
-                                                            onKeyDown={(
-                                                                event,
-                                                            ) => {
-                                                                if (
-                                                                    event.key ===
-                                                                    "Escape"
-                                                                ) {
-                                                                    event.preventDefault();
-                                                                    onEditCancel?.();
-                                                                } else if (
-                                                                    event.key ===
-                                                                        "Enter" &&
-                                                                    !event.shiftKey &&
-                                                                    !event
-                                                                        .nativeEvent
-                                                                        .isComposing
-                                                                ) {
-                                                                    event.preventDefault();
-                                                                    event.currentTarget.form?.requestSubmit();
-                                                                }
-                                                            }}
-                                                        />
-                                                        {editing.error && (
-                                                            <p
-                                                                id={
-                                                                    editorErrorId
-                                                                }
-                                                                role="alert">
-                                                                {editing.error}
-                                                            </p>
-                                                        )}
-                                                        <div className="chat-question-editor-actions">
-                                                            <Button
-                                                                type="button"
-                                                                variant="ghost"
-                                                                size="sm"
-                                                                onClick={
-                                                                    onEditCancel
-                                                                }>
-                                                                Cancel
-                                                            </Button>
-                                                            <Button
-                                                                type="submit"
-                                                                size="sm"
-                                                                disabled={
-                                                                    editing.pending ||
-                                                                    !editing.text.trim() ||
-                                                                    editing.text.trim() ===
-                                                                        q.text
-                                                                }>
-                                                                Save question
-                                                            </Button>
-                                                        </div>
-                                                    </form>
+                                                    <QuestionEditor
+                                                        ref={editorRef}
+                                                        editing={editing}
+                                                        original={q.text}
+                                                        errorId={editorErrorId}
+                                                        onChange={onEditChange}
+                                                        onCancel={onEditCancel}
+                                                        onSave={onEditSave}
+                                                    />
                                                 ) : (
                                                     <>
                                                         {!modern && (
@@ -1183,7 +1118,7 @@ export function FramingProposal({
                                 );
                             })}
                         </ol>
-                    ) : !hasQuestions && !actionActive ? (
+                    ) : !hasQuestions && !actionActive && !adding ? (
                         <Empty className="flex-none items-start gap-0 rounded-none px-3.5 py-3 text-left">
                             <EmptyHeader className="max-w-none items-start gap-1">
                                 <EmptyTitle className="text-[13px]/[18px]">
@@ -1222,6 +1157,30 @@ export function FramingProposal({
                             />
                         </div>
                     )}
+                    {adding && !actionActive && (
+                        <ol
+                            className="chat-question-list"
+                            aria-label="New research question"
+                            start={logicalCount + 1}>
+                            <li className={styles.newQuestion}>
+                                <span
+                                    className="chat-question-number"
+                                    aria-hidden>
+                                    {modern
+                                        ? `Q${logicalCount + 1}`
+                                        : logicalCount + 1}
+                                </span>
+                                <QuestionEditor
+                                    ref={editorRef}
+                                    editing={adding}
+                                    errorId={editorErrorId}
+                                    onChange={onEditChange}
+                                    onCancel={onEditCancel}
+                                    onSave={onEditSave}
+                                />
+                            </li>
+                        </ol>
+                    )}
                     {error && <p role="alert">{error}</p>}
                 </>
             )}
@@ -1244,6 +1203,7 @@ export function FramingProposal({
                         <Button
                             variant="ghost"
                             size="sm"
+                            id={addButtonId}
                             aria-label="Add research question"
                             title={
                                 addUnavailableReason ?? "Add research question"
@@ -1253,10 +1213,13 @@ export function FramingProposal({
                             }
                             disabled={
                                 busy ||
-                                Boolean(editingQuestion) ||
+                                Boolean(editing) ||
                                 Boolean(addUnavailableReason)
                             }
-                            onClick={onAddRequest}>
+                            onClick={(event) => {
+                                editButtonRef.current = event.currentTarget;
+                                onAddRequest();
+                            }}>
                             <Icon iconNode={PlusSignIcon} size={16} />
                             <span
                                 className={
@@ -1292,7 +1255,7 @@ export function FramingProposal({
                         disabled={
                             busy ||
                             startDisabled ||
-                            Boolean(editingQuestion) ||
+                            Boolean(editing) ||
                             Boolean(startUnavailableReason)
                         }
                         onClick={onStart}>
@@ -1344,10 +1307,14 @@ export function FramingProposal({
                             <Button
                                 variant="ghost"
                                 size="sm"
+                                id={addButtonId}
                                 aria-label="Add research question"
                                 title="Add research question"
                                 disabled={busy}
-                                onClick={onAddRequest}>
+                                onClick={(event) => {
+                                    editButtonRef.current = event.currentTarget;
+                                    onAddRequest();
+                                }}>
                                 <Icon iconNode={PlusSignIcon} size={16} />
                                 <span className="hidden sm:inline">
                                     Add question
@@ -1368,6 +1335,97 @@ export function FramingProposal({
                 </>
             )}
         </section>
+    );
+}
+/**
+ * Edits one research question in its row. Without `original`, the row is a new
+ * question added to the program; the caller owns the draft and its save.
+ */
+function QuestionEditor({
+    ref,
+    editing,
+    original,
+    errorId,
+    onChange,
+    onCancel,
+    onSave,
+}: {
+    ref: Ref<HTMLTextAreaElement>;
+    editing: { text: string; pending?: boolean; error?: string };
+    original?: string;
+    errorId: string;
+    onChange?: (text: string) => void;
+    onCancel?: () => void;
+    onSave?: () => void;
+}) {
+    const text = editing.text.trim();
+    const submitLabel =
+        original === undefined ? "Add question" : "Save question";
+    return (
+        <form
+            className="chat-question-editor"
+            onSubmit={(event) => {
+                event.preventDefault();
+                onSave?.();
+            }}>
+            <Textarea
+                ref={ref}
+                rows={1}
+                aria-label={
+                    original === undefined
+                        ? "New research question"
+                        : "Edit research question"
+                }
+                placeholder={
+                    original === undefined
+                        ? "What would you like to investigate?"
+                        : undefined
+                }
+                value={editing.text}
+                disabled={editing.pending}
+                aria-invalid={editing.error ? true : undefined}
+                aria-describedby={editing.error ? errorId : undefined}
+                onChange={(event) => onChange?.(event.target.value)}
+                onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                        event.preventDefault();
+                        onCancel?.();
+                    } else if (
+                        event.key === "Enter" &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                    ) {
+                        event.preventDefault();
+                        event.currentTarget.form?.requestSubmit();
+                    }
+                }}
+            />
+            {editing.error && (
+                <p id={errorId} role="alert">
+                    {editing.error}
+                </p>
+            )}
+            <div className="chat-question-editor-actions">
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Cancel"
+                    title="Cancel (Esc)"
+                    onClick={onCancel}>
+                    <Icon iconNode={Cancel01Icon} size={16} />
+                </Button>
+                <Button
+                    type="submit"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={submitLabel}
+                    title={`${submitLabel} (Enter)`}
+                    disabled={editing.pending || !text || text === original}>
+                    <Icon iconNode={Tick02Icon} size={16} />
+                </Button>
+            </div>
+        </form>
     );
 }
 /** Source progress labels and numbers are supplied by the execution owner. */

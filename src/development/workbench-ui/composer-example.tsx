@@ -1,5 +1,5 @@
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
     ConversationComposer,
     useWorkbenchConversation,
@@ -28,18 +28,11 @@ export function ComposerExample() {
               ]
             : [],
     );
-    // Adding a question uses the composer; an existing question is edited in its row.
-    const [adding, setAdding] = useState(false);
+    // Questions are edited and added in the program list; a new one has no id yet.
     const [inlineEdit, setInlineEdit] = useState<{
-        id: string;
+        id?: string;
         text: string;
     } | null>(null);
-    const inputRef = useRef<HTMLTextAreaElement>(null);
-    const actionTrigger = useRef<HTMLElement | null>(null);
-    useEffect(() => {
-        if (adding) inputRef.current?.focus();
-        else actionTrigger.current?.focus();
-    }, [adding]);
     const [draft, setDraft] = useState("");
     const modelControls = usePreviewModelSelector();
     const [receipt, setReceipt] = useState("");
@@ -47,39 +40,11 @@ export function ComposerExample() {
         messages: [],
         draft,
         onDraftChange: setDraft,
-        onSend: async (text) => {
-            if (adding) {
-                setQuestions((current) => [
-                    ...current,
-                    {
-                        id: crypto.randomUUID(),
-                        label: `Q${current.length + 1}`,
-                        shortLabel: "Custom question",
-                        text,
-                        rationale:
-                            "Added by the analyst for this illustrative program.",
-                    },
-                ]);
-                setAdding(false);
-            } else setReceipt(text);
-        },
+        onSend: async (text) => setReceipt(text),
     });
     const composer = (
         <ConversationComposer
-            inputRef={inputRef}
-            label={adding ? "Add research question" : "Message"}
-            placeholder={
-                adding ? "What would you like to investigate?" : undefined
-            }
-            actionLabel={adding ? "Add question" : undefined}
-            onCancel={
-                adding
-                    ? () => {
-                          setAdding(false);
-                          setDraft("");
-                      }
-                    : undefined
-            }
+            label="Message"
             availableCommands={["/pause", "/model"]}
             onCommand={async () => {
                 throw new Error("Illustrative refusal");
@@ -104,11 +69,12 @@ export function ComposerExample() {
                                 collapsible
                                 questions={questions}
                                 composer={composer}
-                                actionActive={adding}
                                 editing={
                                     inlineEdit
                                         ? {
-                                              questionId: inlineEdit.id,
+                                              questionId:
+                                                  inlineEdit.id ??
+                                                  "example-new-question",
                                               text: inlineEdit.text,
                                           }
                                         : undefined
@@ -120,24 +86,30 @@ export function ComposerExample() {
                                 onEditCancel={() => setInlineEdit(null)}
                                 onEditSave={() => {
                                     if (!inlineEdit) return;
+                                    const text = inlineEdit.text.trim();
                                     setQuestions((current) =>
-                                        current.map((question) =>
-                                            question.id === inlineEdit.id
-                                                ? {
-                                                      ...question,
-                                                      text: inlineEdit.text.trim(),
-                                                  }
-                                                : question,
-                                        ),
+                                        inlineEdit.id
+                                            ? current.map((question) =>
+                                                  question.id === inlineEdit.id
+                                                      ? { ...question, text }
+                                                      : question,
+                                              )
+                                            : [
+                                                  ...current,
+                                                  {
+                                                      id: crypto.randomUUID(),
+                                                      label: `Q${current.length + 1}`,
+                                                      shortLabel:
+                                                          "Custom question",
+                                                      text,
+                                                      rationale:
+                                                          "Added by the analyst for this illustrative program.",
+                                                  },
+                                              ],
                                     );
                                     setInlineEdit(null);
                                 }}
-                                onAddRequest={() => {
-                                    actionTrigger.current =
-                                        document.activeElement as HTMLElement;
-                                    setDraft("");
-                                    setAdding(true);
-                                }}
+                                onAddRequest={() => setInlineEdit({ text: "" })}
                                 onEditRequest={(question) =>
                                     setInlineEdit({
                                         id: question.id,

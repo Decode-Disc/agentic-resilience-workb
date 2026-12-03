@@ -1,20 +1,28 @@
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
+    type CSSProperties,
     createContext,
     type ReactNode,
     use,
-    useEffect,
     useId,
+    useRef,
     useState,
 } from "react";
 import Icon from "@/components/icon";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
 import { Button } from "@/components/ui/button";
+import {
+    Popover,
+    PopoverContent,
+    PopoverDescription,
+    PopoverTitle,
+    PopoverTrigger,
+} from "@/components/ui/popover";
 import {
     Sheet,
     SheetClose,
@@ -280,6 +288,43 @@ export function UnresolvedEvent({
     );
 }
 
+/**
+ * The visible program card: the panel's question area and its footer, without the composer.
+ * The readings layer is positioned over this region only.
+ */
+function programCard(row: HTMLElement | null) {
+    const panel = row?.closest<HTMLElement>(
+        '[data-slot="conversation-pending-panel"]',
+    );
+    const parts = panel
+        ? [
+              panel.querySelector<HTMLElement>(
+                  ':scope > [data-slot="conversation-pending-details"]',
+              ),
+              panel.querySelector<HTMLElement>(
+                  ':scope > [data-slot="conversation-pending-footer"]',
+              ),
+          ].filter((part): part is HTMLElement => Boolean(part))
+        : [];
+    if (!row || !parts.length) return row;
+    return {
+        contextElement: parts[0],
+        getBoundingClientRect: () => {
+            const rects = parts.map((part) => part.getBoundingClientRect());
+            const top = Math.min(...rects.map((r) => r.top));
+            const bottom = Math.max(...rects.map((r) => r.bottom));
+            const left = Math.min(...rects.map((r) => r.left));
+            const right = Math.max(...rects.map((r) => r.right));
+            return DOMRect.fromRect({
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            });
+        },
+    };
+}
+
 export function EventQuestions({
     uncertainty,
     chosen,
@@ -296,12 +341,23 @@ export function EventQuestions({
     const [expanded, setExpanded] = useState(false);
     const [focused, setFocused] = useState<string>();
     const groupId = useId();
-    useEffect(() => {
-        if (expanded)
-            document
-                .getElementById(groupId)
-                ?.scrollIntoView?.({ block: "nearest" });
-    }, [expanded, groupId]);
+    const rowRef = useRef<HTMLElement>(null);
+    // A choice or a reply moves focus elsewhere; only a plain dismissal returns it to the row.
+    const leaving = useRef(false);
+    // The panel heading stays visible behind the readings; they fill the card below it.
+    const [headingHeight, setHeadingHeight] = useState(0);
+    // The reader replaces the readings while open; closing it brings them back at the source used.
+    const [reading, setReading] = useState<{
+        passage: FramingUncertainty["candidates"][number]["passages"][number];
+        label: string;
+        returnId: string;
+    }>();
+    const returnId = useRef<string>(undefined);
+    const choose = (id: string) => {
+        leaving.current = true;
+        setExpanded(false);
+        onChoose?.(id);
+    };
     const renderReader = use(FramingCitationReader);
     const candidates = uncertainty.candidates;
     const selected = candidates.find((c) => c.id === chosen);
@@ -314,192 +370,274 @@ export function EventQuestions({
     const number = candidates.length === 2 ? "two" : String(candidates.length);
     return (
         <section
+            ref={rowRef}
             className={styles.eventQuestions}
             data-chosen={selected ? true : undefined}>
-            {selected && !expanded && (
-                <span>You chose {selected.label} · </span>
-            )}
-            <button
-                type="button"
-                aria-expanded={expanded}
-                aria-controls={groupId}
-                onClick={() => setExpanded(!expanded)}>
-                <span>
-                    {expanded ? (
-                        candidates.length ? (
-                            prompt
+            {selected && <span>You chose {selected.label} · </span>}
+            <Popover
+                modal
+                open={expanded && !reading}
+                onOpenChange={(open) => {
+                    if (open) {
+                        leaving.current = false;
+                        setHeadingHeight(
+                            rowRef.current
+                                ?.closest(
+                                    '[data-slot="conversation-pending-panel"]',
+                                )
+                                ?.querySelector("summary")?.offsetHeight ?? 0,
+                        );
+                    }
+                    setExpanded(open);
+                }}>
+                <PopoverTrigger render={<button type="button" />}>
+                    <span>
+                        {selected ? (
+                            "Change"
+                        ) : !candidates.length ? (
+                            `Event unidentified: ${phrase}`
                         ) : (
-                            `Workbench could not identify ${phrase}.`
-                        )
-                    ) : selected ? (
-                        "Change"
-                    ) : !candidates.length ? (
-                        `Event unidentified: ${phrase}`
-                    ) : (
-                        <>
-                            {count > 0 &&
-                                `+${count} question${count === 1 ? "" : "s"} on `}
-                            <span className={styles.eventPhrase}>{phrase}</span>
-                            {candidates.length === 1
-                                ? " · one possible event"
-                                : `, which can mean ${number} events`}
-                        </>
+                            <>
+                                {count > 0 &&
+                                    `+${count} question${count === 1 ? "" : "s"} on `}
+                                <span className={styles.eventPhrase}>
+                                    {phrase}
+                                </span>
+                                {candidates.length === 1
+                                    ? " · one possible event"
+                                    : `, which can mean ${number} events`}
+                            </>
+                        )}
+                    </span>
+                    {!selected && (
+                        <Icon
+                            iconNode={ArrowRight01Icon}
+                            size={15}
+                            aria-hidden="true"
+                        />
                     )}
-                </span>
-                {(!selected || expanded) && (
-                    <Icon
-                        iconNode={ArrowRight01Icon}
-                        size={15}
-                        aria-hidden="true"
-                    />
-                )}
-            </button>
-            {expanded && (
-                <div id={groupId}>
-                    {!selected && candidates.length > 0 && (
-                        <small>
-                            {candidates.length === 2
-                                ? "Both versions stay in the program until you choose."
-                                : "The program keeps every reading until you choose."}
-                        </small>
-                    )}
-                    <div role="radiogroup" aria-label={prompt}>
-                        {candidates.map((c, i) => (
-                            <div
-                                className={styles.eventReading}
-                                key={c.id ?? c.label}>
-                                <label className={styles.eventOption}>
-                                    <input
-                                        type="radio"
-                                        name={groupId}
-                                        className={styles.choiceDot}
-                                        id={`${groupId}-option-${i}`}
-                                        aria-label={c.label}
-                                        disabled={disabled || !onChoose}
-                                        checked={c === selected}
-                                        readOnly
-                                        tabIndex={
-                                            (focused ??
-                                                chosen ??
-                                                candidates[0]?.id) === c.id
-                                                ? 0
-                                                : -1
-                                        }
-                                        onFocus={() => setFocused(c.id)}
-                                        onClick={() => {
-                                            if (c.id) onChoose?.(c.id);
-                                        }}
-                                        onKeyDown={(e) => {
-                                            const direction = [
-                                                "ArrowDown",
-                                                "ArrowRight",
-                                            ].includes(e.key)
-                                                ? 1
-                                                : [
-                                                        "ArrowUp",
-                                                        "ArrowLeft",
-                                                    ].includes(e.key)
-                                                  ? -1
-                                                  : 0;
-                                            if (direction) {
-                                                e.preventDefault();
-                                                e.currentTarget
-                                                    .closest(
-                                                        "[role=radiogroup]",
-                                                    )
-                                                    ?.querySelectorAll<HTMLInputElement>(
-                                                        "input[type=radio]",
-                                                    )
-                                                    [
-                                                        (i +
-                                                            direction +
-                                                            candidates.length) %
-                                                            candidates.length
-                                                    ]?.focus();
+                </PopoverTrigger>
+                <PopoverContent
+                    side="top"
+                    align="start"
+                    // The layer covers the program card exactly; the readings rest on its lower edge.
+                    sideOffset={({ anchor }) => -anchor.height}
+                    anchor={() => programCard(rowRef.current)}
+                    initialFocus={() => {
+                        const target =
+                            returnId.current &&
+                            document.getElementById(returnId.current);
+                        returnId.current = undefined;
+                        // Otherwise focus starts on the current or first reading.
+                        const index = Math.max(
+                            0,
+                            candidates.findIndex((c) => c.id === chosen),
+                        );
+                        return (
+                            target ||
+                            document.getElementById(
+                                `${groupId}-option-${index}`,
+                            ) ||
+                            true
+                        );
+                    }}
+                    finalFocus={() => !leaving.current && !reading}
+                    className={styles.eventLayer}
+                    style={
+                        {
+                            "--event-heading": `${headingHeight}px`,
+                        } as CSSProperties
+                    }
+                    onClick={(event) => {
+                        // The dimmed program behind the readings dismisses them, like a backdrop.
+                        if (event.target === event.currentTarget)
+                            setExpanded(false);
+                    }}>
+                    <div className={styles.eventChoice}>
+                        <header>
+                            <PopoverTitle>
+                                {candidates.length
+                                    ? prompt
+                                    : `Workbench could not identify ${phrase}.`}
+                            </PopoverTitle>
+                            <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label="Close"
+                                onClick={() => setExpanded(false)}>
+                                <Icon iconNode={Cancel01Icon} size={15} />
+                            </Button>
+                        </header>
+                        {!selected && candidates.length > 0 && (
+                            <PopoverDescription>
+                                {candidates.length === 2
+                                    ? "Both versions stay in the program until you choose."
+                                    : "The program keeps every reading until you choose."}
+                            </PopoverDescription>
+                        )}
+                        <div role="radiogroup" aria-label={prompt}>
+                            {candidates.map((c, i) => (
+                                <div
+                                    className={styles.eventReading}
+                                    key={c.id ?? c.label}>
+                                    <label className={styles.eventOption}>
+                                        <input
+                                            type="radio"
+                                            name={groupId}
+                                            className={styles.choiceDot}
+                                            id={`${groupId}-option-${i}`}
+                                            aria-label={c.label}
+                                            disabled={disabled || !onChoose}
+                                            checked={c === selected}
+                                            readOnly
+                                            tabIndex={
+                                                (focused ??
+                                                    chosen ??
+                                                    candidates[0]?.id) === c.id
+                                                    ? 0
+                                                    : -1
                                             }
-                                            if (
-                                                e.key === " " ||
-                                                e.key === "Enter"
-                                            ) {
-                                                e.preventDefault();
-                                                if (c.id) onChoose?.(c.id);
-                                            }
-                                        }}
-                                    />
-                                    {c.label}
-                                </label>
-                                <span>
-                                    {!c.passages.length && (
-                                        <small>No passage found</small>
-                                    )}
-                                    {c.passages.map((p) => (
-                                        <span
-                                            key={
-                                                p.readerReference ?? p.excerpt
-                                            }>
-                                            {p.readerReference &&
-                                            renderReader ? (
-                                                <Sheet>
-                                                    <SheetTrigger
-                                                        render={
-                                                            <Button
-                                                                variant="link"
-                                                                size="sm"
-                                                            />
+                                            onFocus={() => setFocused(c.id)}
+                                            onClick={() => {
+                                                if (c.id) choose(c.id);
+                                            }}
+                                            onKeyDown={(e) => {
+                                                const direction = [
+                                                    "ArrowDown",
+                                                    "ArrowRight",
+                                                ].includes(e.key)
+                                                    ? 1
+                                                    : [
+                                                            "ArrowUp",
+                                                            "ArrowLeft",
+                                                        ].includes(e.key)
+                                                      ? -1
+                                                      : 0;
+                                                if (direction) {
+                                                    e.preventDefault();
+                                                    e.currentTarget
+                                                        .closest(
+                                                            "[role=radiogroup]",
+                                                        )
+                                                        ?.querySelectorAll<HTMLInputElement>(
+                                                            "input[type=radio]",
+                                                        )
+                                                        [
+                                                            (i +
+                                                                direction +
+                                                                candidates.length) %
+                                                                candidates.length
+                                                        ]?.focus();
+                                                }
+                                                if (
+                                                    e.key === " " ||
+                                                    e.key === "Enter"
+                                                ) {
+                                                    e.preventDefault();
+                                                    if (c.id) choose(c.id);
+                                                }
+                                            }}
+                                        />
+                                        {c.label}
+                                    </label>
+                                    <span>
+                                        {!c.passages.length && (
+                                            <small>No passage found</small>
+                                        )}
+                                        {c.passages.map((p) => (
+                                            <span
+                                                key={
+                                                    p.readerReference ??
+                                                    p.excerpt
+                                                }>
+                                                {p.readerReference &&
+                                                renderReader ? (
+                                                    <Button
+                                                        variant="link"
+                                                        size="sm"
+                                                        id={`${groupId}-source-${i}-${c.passages.indexOf(p)}`}
+                                                        onClick={(event) =>
+                                                            setReading({
+                                                                passage: p,
+                                                                label: c.label,
+                                                                returnId:
+                                                                    event
+                                                                        .currentTarget
+                                                                        .id,
+                                                            })
                                                         }>
                                                         Source
-                                                    </SheetTrigger>
-                                                    <SheetContent
-                                                        className={
-                                                            styles.citationSheet
-                                                        }>
-                                                        <SheetTitle className="sr-only">
-                                                            Cited source
-                                                        </SheetTitle>
-                                                        <LoadErrorBoundary
-                                                            title="Source unavailable"
-                                                            description="Try opening the passage again.">
-                                                            {renderReader(
-                                                                p.readerReference,
-                                                                p,
-                                                                c.label,
-                                                            )}
-                                                        </LoadErrorBoundary>
-                                                    </SheetContent>
-                                                </Sheet>
-                                            ) : p.originalUrl ? (
-                                                <a
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    href={p.originalUrl}>
-                                                    Open original
-                                                </a>
-                                            ) : (
-                                                <details>
-                                                    <summary>Passage</summary>
-                                                    <blockquote>
-                                                        {p.excerpt}
-                                                    </blockquote>
-                                                </details>
-                                            )}
-                                        </span>
+                                                    </Button>
+                                                ) : p.originalUrl ? (
+                                                    <a
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        href={p.originalUrl}>
+                                                        Open original
+                                                    </a>
+                                                ) : (
+                                                    <details>
+                                                        <summary>
+                                                            Passage
+                                                        </summary>
+                                                        <blockquote>
+                                                            {p.excerpt}
+                                                        </blockquote>
+                                                    </details>
+                                                )}
+                                            </span>
+                                        ))}
+                                    </span>
+                                    {c.questions?.map((q) => (
+                                        <p key={q.id}>
+                                            <label
+                                                htmlFor={`${groupId}-option-${i}`}>
+                                                {q.text}
+                                            </label>
+                                        </p>
                                     ))}
-                                </span>
-                                {c.questions?.map((q) => (
-                                    <p key={q.id}>
-                                        <label
-                                            htmlFor={`${groupId}-option-${i}`}>
-                                            {q.text}
-                                        </label>
-                                    </p>
-                                ))}
-                            </div>
-                        ))}
+                                </div>
+                            ))}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                leaving.current = true;
+                                setExpanded(false);
+                                onTell?.();
+                            }}>
+                            Something else? <u>Tell Workbench</u>
+                        </button>
                     </div>
-                    <button type="button" onClick={onTell}>
-                        Something else? <u>Tell Workbench</u>
-                    </button>
-                </div>
+                </PopoverContent>
+            </Popover>
+            {renderReader && (
+                <Sheet
+                    open={Boolean(reading)}
+                    onOpenChange={(open) => {
+                        if (open || !reading) return;
+                        returnId.current = reading.returnId;
+                        setReading(undefined);
+                    }}>
+                    <SheetContent
+                        className={styles.citationSheet}
+                        finalFocus={false}>
+                        <SheetTitle className="sr-only">
+                            Cited source
+                        </SheetTitle>
+                        {reading?.passage.readerReference && (
+                            <LoadErrorBoundary
+                                title="Source unavailable"
+                                description="Try opening the passage again.">
+                                {renderReader(
+                                    reading.passage.readerReference,
+                                    reading.passage,
+                                    reading.label,
+                                )}
+                            </LoadErrorBoundary>
+                        )}
+                    </SheetContent>
+                </Sheet>
             )}
         </section>
     );
