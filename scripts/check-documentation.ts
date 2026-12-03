@@ -8,16 +8,24 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
-type Role =
-    | "reference"
-    | "context"
-    | "history"
-    | "evidence"
-    | "excluded"
-    | "retired";
+import { z } from "zod";
+
+const policyRule = z.strictObject({
+    path: z.string().min(1),
+    role: z.enum([
+        "reference",
+        "context",
+        "history",
+        "evidence",
+        "excluded",
+        "retired",
+    ]),
+    wordWarning: z.number().int().positive().nullable(),
+    responsibility: z.string().trim().min(1),
+});
 type Rule = {
     path: string;
-    role: Role;
+    role: z.infer<typeof policyRule>["role"];
     warning: number | null;
     pattern: RegExp;
 };
@@ -46,52 +54,45 @@ function patternFor(path: string) {
 }
 
 function readPolicy(): Rule[] {
-    const content = readFileSync(resolve(root, "AGENTS.md"), "utf8");
-    const tables = [
-        ...content.matchAll(
-            /<!-- documentation-policy:start -->([\s\S]*?)<!-- documentation-policy:end -->/g,
-        ),
-    ];
-    if (tables.length !== 1)
-        throw new Error("AGENTS.md: expected one documentation policy table");
-    const rows = tables[0]?.[1]?.trim().split("\n").slice(2) ?? [];
+    const file = "documentation-policy.json";
+    const content = readFileSync(resolve(root, file), "utf8");
+    let registry: unknown;
+    try {
+        registry = JSON.parse(content);
+    } catch {
+        throw new Error(`${file}: invalid JSON`);
+    }
+    const header = z
+        .strictObject({
+            formatVersion: z.literal(2),
+            rules: z.array(z.unknown()),
+        })
+        .safeParse(registry);
+    if (!header.success)
+        throw new Error(`${file}: expected formatVersion 2 and a rules array`);
     const rules: Rule[] = [];
-    const roles = new Set([
-        "reference",
-        "context",
-        "history",
-        "evidence",
-        "excluded",
-        "retired",
-    ]);
-    for (const row of rows) {
-        const cells = row
-            .split("|")
-            .slice(1, -1)
-            .map((cell) => cell.trim());
-        const path = cells[0]?.match(/^`([^`]+)`$/)?.[1];
-        const role = cells[1];
-        const warning = cells[2];
+    for (const [index, row] of header.data.rules.entries()) {
+        const parsed = policyRule.safeParse(row);
+        if (!parsed.success)
+            throw new Error(
+                `${file}: invalid rule at index ${index}: ${parsed.error.message}`,
+            );
+        const { path, role, wordWarning } = parsed.data;
         if (
-            cells.length !== 4 ||
-            !path ||
-            !role ||
-            !roles.has(role) ||
-            !warning ||
-            !/^(?:-|[1-9]\d*)$/.test(warning) ||
             isAbsolute(path) ||
             path.includes("\\") ||
             path
                 .split("/")
                 .some((part) => part === ".." || part === "." || !part) ||
-            rules.some((rule) => rule.path === path) ||
             ((role === "reference" || role === "context") && path.includes("*"))
         )
-            throw new Error(`AGENTS.md: invalid policy row: ${row}`);
+            throw new Error(`${file}: invalid rule path: ${path}`);
+        if (rules.some((rule) => rule.path === path))
+            throw new Error(`${file}: duplicate rule path: ${path}`);
         rules.push({
             path,
-            role: role as Role,
-            warning: warning === "-" ? null : Number(warning),
+            role,
+            warning: wordWarning,
             pattern: patternFor(path),
         });
     }
@@ -100,7 +101,7 @@ function readPolicy(): Rule[] {
             (rule) => rule.path === "AGENTS.md" && rule.role === "reference",
         )
     ) {
-        throw new Error("AGENTS.md: policy must identify its own reference");
+        throw new Error(`${file}: AGENTS.md must be registered as a reference`);
     }
     return rules;
 }

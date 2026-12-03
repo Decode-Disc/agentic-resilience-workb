@@ -12,42 +12,11 @@ Make the economic question, useful interpretation and inspectable evidence immed
 
 Read `PRODUCT.md` before product planning or implementation, relevant sections of `context/TECH.md` before technical work, and `DESIGN.md` for interface changes. Use `docs/ROADMAP.md` for delivery state and next work; consult `context/PROJECT.md` only for deeper context about the candidature purpose.
 
-`pnpm docs:check` reads this table in order: the first matching path applies (`*`: one path segment; `**`: descendants). Word warnings are advisory; never discard requirements to meet them. `excluded` paths are ignored by the checker; `retired` paths cause `pnpm docs:check` to fail if recreated, and links targeting gitignored paths are rejected.
-
-<!-- documentation-policy:start -->
-| Path | Role | Word warning | Responsibility |
-| --- | --- | --- | --- |
-| `AGENTS.md` | reference | - | Agent conduct, authorization, development and verification rules. |
-| `PRODUCT.md` | reference | - | Stable product requirements, analyst workflow, invariants and acceptance; not edited for routine changes. |
-| `agent-skills/workbench-framing/SKILL.md` | reference | - | Runtime Workbench framing method. |
-| `agent-skills/source-preparation/SKILL.md` | reference | - | Runtime Sources preparation method. |
-| `agent-skills/references/documentary-method.md` | reference | - | Shared runtime documentary distinctions. |
-| `agent-skills/*/examples/**` | history | - | Worked teaching cases, separate from qualification. |
-| `context/TECH.md` | reference | 6000 | Architecture and detailed technical contracts. |
-| `docs/ROADMAP.md` | reference | - | Verified delivery state, gaps and implementation sequence. |
-| `DESIGN.md` | reference | - | Visual guidance and shared component design; executed tokens remain in their runtime owners. |
-| `context/PROJECT.md` | context | - | Stable candidature purpose and research framing. |
-| `docs/decisions/**` | history | - | Dated decisions and trade-offs, frozen for routine or UI changes; add a new ADR only on explicit user decision for a hard-to-reverse architectural choice. |
-| `docs/brainstorming/**` | history | - | Explorations and earlier designs, not execution instructions. |
-| `docs/notes/**` | history | - | Deferred ideas and open alternatives, not accepted decisions or execution instructions. |
-| `docs/research/**` | history | - | Dated research and benchmark interpretation. |
-| `docs/showcases/**` | history | - | Showcase selection rationale and research material. |
-| `docs/examples/**` | history | - | Illustrative references. |
-| `archive/**` | history | - | Retired code kept verbatim outside the build; not current obligations or reusable owners. |
-| `docs/verification/**` | evidence | - | Dated verification reports; raw artifacts are immutable. |
-| `scripts/evaluations/source-selection/*.md` | evidence | - | Evaluation usage and dated judgments, not product acceptance. |
-| `scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/README.md` | evidence | - | Dated framing replay provenance and qualification scope. |
-| `scripts/evaluations/source-selection/fixtures/*/README.md` | evidence | - | Fixture provenance and evaluation boundaries. |
-| `scripts/evaluations/source-selection/fixtures/**` | excluded | - | Raw captures, frozen results and external copies. |
-| `scripts/evaluations/source-selection/runs/**` | excluded | - | Immutable experiment records and source snapshots. |
-| `.implementation-plans/**` | excluded | - | Local gitignored working scratch plans; never linked from tracked documentation. |
-| `docs/designs/**` | retired | - | Former design location (prohibited by `pnpm docs:check`). |
-| `docs/plans/**` | retired | - | Former plan location (prohibited by `pnpm docs:check`). |
-<!-- documentation-policy:end -->
+`pnpm docs:check` reads [the documentation registry](documentation-policy.json) in order: the first matching path applies (`*`: one path segment; `**`: descendants). Word warnings are advisory; never discard requirements to meet them. `excluded` paths are ignored by the checker; `retired` paths cause `pnpm docs:check` to fail if recreated, and links targeting gitignored paths are rejected.
 
 - Keep each rule in its listed owner; link to it rather than duplicating its contract. Consult history for rationale or evidence, never to override current references or renew execution permissions. If current references conflict, stop and identify the conflict.
 - Update a reference only for an approved durable change or to correct inaccurate or incomplete information; leave `PRODUCT.md` untouched for routine implementation or UI work. Identify the affected statement and owner, then revise the passage in place. Keep `docs/ROADMAP.md`, `context/TECH.md`, and `DESIGN.md` at current capability, contract, and component level; never add chronological session, run, or campaign logs to them.
-- Material product or architecture changes require an explicit user decision and an update to the owning reference. ADRs in `docs/decisions/**` are frozen for routine or UI changes; create one only on explicit user request for a hard-to-reverse architectural decision, with current obligations in their reference owner. New normative documents require an explicit user decision on ownership and an update to this table.
+- Material product or architecture changes require an explicit user decision and an update to the owning reference. ADRs in `docs/decisions/**` are frozen for routine or UI changes; create one only on explicit user request for a hard-to-reverse architectural decision, with current obligations in their reference owner. New normative documents require an explicit user decision on ownership and an update to the documentation registry.
 - When an approved change replaces a mechanism or contract, search references and historical designs for descriptions of the old behavior. Date affected status summaries and distinguish delivered mechanisms, pending business integration and unverified quality. Preserve original decisions and evidence; add dated supersession notes linking to the current owner. Complete this consistency check before reporting delivery.
 - Keep status concise and include each document-specific limitation only where it affects interpretation or the next decision. Apply authority and authorization rules while working; do not reproduce them as boilerplate, lists of unchanged references or generic prohibited actions.
 - Review documentation changes for necessity, ownership, duplication and stale or contradictory text; keep this review in the handoff. Never link tracked documentation to gitignored paths (such as `.implementation-plans/**`). For removed documents, cite `docs-checkpoint-2026-11-18:<original-path>` (or `git show c4f0d24:<original-path>` for pre-checkpoint history) and distinguish local-only evidence from preserved content.

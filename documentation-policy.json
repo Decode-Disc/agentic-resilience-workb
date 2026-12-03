@@ -1,0 +1,161 @@
+{
+    "formatVersion": 2,
+    "rules": [
+        {
+            "path": "AGENTS.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Agent conduct, authorization, development and verification rules."
+        },
+        {
+            "path": "PRODUCT.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Stable product requirements, analyst workflow, invariants and acceptance; not edited for routine changes."
+        },
+        {
+            "path": "agent-skills/workbench-framing/SKILL.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Runtime Workbench framing method."
+        },
+        {
+            "path": "agent-skills/source-preparation/SKILL.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Runtime Sources preparation method."
+        },
+        {
+            "path": "agent-skills/references/documentary-method.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Shared runtime documentary distinctions."
+        },
+        {
+            "path": "agent-skills/*/examples/**",
+            "role": "history",
+            "wordWarning": null,
+            "responsibility": "Worked teaching cases, separate from qualification."
+        },
+        {
+            "path": "context/TECH.md",
+            "role": "reference",
+            "wordWarning": 6000,
+            "responsibility": "Architecture and detailed technical contracts."
+        },
+        {
+            "path": "docs/ROADMAP.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Verified delivery state, gaps and implementation sequence."
+        },
+        {
+            "path": "DESIGN.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Visual guidance and shared component design; executed tokens remain in their runtime owners."
+        },
+        {
+            "path": "context/PROJECT.md",
+            "role": "context",
+            "wordWarning": null,
+            "responsibility": "Stable candidature purpose and research framing."
+        },
+        {
+            "path": "docs/decisions/**",
+            "role": "history",
+            "wordWarning": null,
+            "responsibility": "Dated decisions and trade-offs, frozen for routine or UI changes; add a new ADR only on explicit user decision for a hard-to-reverse architectural choice."
+        },
+        {
+            "path": "docs/brainstorming/**",
+            "role": "history",
+            "wordWarning": null,
+            "responsibility": "Explorations and earlier designs, not execution instructions."
+        },
+        {
+            "path": "docs/notes/**",
+            "role": "history",
+            "wordWarning": null,
+            "responsibility": "Deferred ideas and open alternatives, not accepted decisions or execution instructions."
+        },
+        {
+            "path": "docs/research/**",
+            "role": "history",
+            "wordWarning": null,
+            "responsibility": "Dated research and benchmark interpretation."
+        },
+        {
+            "path": "docs/showcases/**",
+            "role": "history",
+            "wordWarning": null,
+            "responsibility": "Showcase selection rationale and research material."
+        },
+        {
+            "path": "docs/examples/**",
+            "role": "history",
+            "wordWarning": null,
+            "responsibility": "Illustrative references."
+        },
+        {
+            "path": "archive/**",
+            "role": "history",
+            "wordWarning": null,
+            "responsibility": "Retired code kept verbatim outside the build; not current obligations or reusable owners."
+        },
+        {
+            "path": "docs/verification/**",
+            "role": "evidence",
+            "wordWarning": null,
+            "responsibility": "Dated verification reports; raw artifacts are immutable."
+        },
+        {
+            "path": "scripts/evaluations/source-selection/*.md",
+            "role": "evidence",
+            "wordWarning": null,
+            "responsibility": "Evaluation usage and dated judgments, not product acceptance."
+        },
+        {
+            "path": "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/README.md",
+            "role": "evidence",
+            "wordWarning": null,
+            "responsibility": "Dated framing replay provenance and qualification scope."
+        },
+        {
+            "path": "scripts/evaluations/source-selection/fixtures/*/README.md",
+            "role": "evidence",
+            "wordWarning": null,
+            "responsibility": "Fixture provenance and evaluation boundaries."
+        },
+        {
+            "path": "scripts/evaluations/source-selection/fixtures/**",
+            "role": "excluded",
+            "wordWarning": null,
+            "responsibility": "Raw captures, frozen results and external copies."
+        },
+        {
+            "path": "scripts/evaluations/source-selection/runs/**",
+            "role": "excluded",
+            "wordWarning": null,
+            "responsibility": "Immutable experiment records and source snapshots."
+        },
+        {
+            "path": ".implementation-plans/**",
+            "role": "excluded",
+            "wordWarning": null,
+            "responsibility": "Local gitignored working scratch plans; never linked from tracked documentation."
+        },
+        {
+            "path": "docs/designs/**",
+            "role": "retired",
+            "wordWarning": null,
+            "responsibility": "Former design location (prohibited by `pnpm docs:check`)."
+        },
+        {
+            "path": "docs/plans/**",
+            "role": "retired",
+            "wordWarning": null,
+            "responsibility": "Former plan location (prohibited by `pnpm docs:check`)."
+        }
+    ]
+}

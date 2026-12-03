@@ -17,19 +17,44 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const checker = resolve("scripts/check-documentation.ts");
 const roots: string[] = [];
-const policy = `# Agent instructions
-
-<!-- documentation-policy:start -->
-| Path | Role | Word warning | Responsibility |
-| --- | --- | --- | --- |
-| \`AGENTS.md\` | reference | - | Working rules. |
-| \`context/TECH.md\` | reference | 20 | Technical contract. |
-| \`docs/brainstorming/**\` | history | - | Exploration. |
-| \`scripts/evaluations/source-selection/fixtures/*/README.md\` | evidence | - | Provenance. |
-| \`scripts/evaluations/source-selection/fixtures/**\` | excluded | - | Raw material. |
-| \`docs/designs/**\` | retired | - | Former location. |
-<!-- documentation-policy:end -->
-`;
+const rules = [
+    {
+        path: "AGENTS.md",
+        role: "reference",
+        wordWarning: null,
+        responsibility: "Working rules.",
+    },
+    {
+        path: "context/TECH.md",
+        role: "reference",
+        wordWarning: 20,
+        responsibility: "Technical contract.",
+    },
+    {
+        path: "docs/brainstorming/**",
+        role: "history",
+        wordWarning: null,
+        responsibility: "Exploration.",
+    },
+    {
+        path: "scripts/evaluations/source-selection/fixtures/*/README.md",
+        role: "evidence",
+        wordWarning: null,
+        responsibility: "Provenance.",
+    },
+    {
+        path: "scripts/evaluations/source-selection/fixtures/**",
+        role: "excluded",
+        wordWarning: null,
+        responsibility: "Raw material.",
+    },
+    {
+        path: "docs/designs/**",
+        role: "retired",
+        wordWarning: null,
+        responsibility: "Former location.",
+    },
+];
 
 function put(root: string, path: string, contents: string) {
     const target = join(root, path);
@@ -40,7 +65,12 @@ function put(root: string, path: string, contents: string) {
 function fixture() {
     const root = mkdtempSync(join(tmpdir(), "documentation-test-"));
     roots.push(root);
-    put(root, "AGENTS.md", policy);
+    put(root, "AGENTS.md", "# Agent instructions");
+    put(
+        root,
+        "documentation-policy.json",
+        JSON.stringify({ formatVersion: 2, rules }),
+    );
     put(root, "context/TECH.md", "# Technical contract\n");
     return root;
 }
@@ -216,16 +246,66 @@ Setext heading
         expect(result.output).toContain("advisory limit 20");
     });
 
-    it("requires reference files and rejects malformed policy", () => {
+    it("requires reference files", () => {
         const root = fixture();
         rmSync(join(root, "context/TECH.md"));
         const missing = check(root);
         expect(missing.status).toBe(1);
         expect(missing.output).toContain("required reference is missing");
-        put(root, "AGENTS.md", policy.replace("| history |", "| invented |"));
+    });
+
+    it.each([
+        ["invalid JSON", "{"],
+        ["formatVersion", JSON.stringify({ formatVersion: 1, rules })],
+        [
+            "invalid rule",
+            JSON.stringify({
+                formatVersion: 2,
+                rules: [
+                    ...rules,
+                    { ...rules[0], path: "new", role: "invented" },
+                ],
+            }),
+        ],
+        [
+            "duplicate",
+            JSON.stringify({ formatVersion: 2, rules: [...rules, rules[0]] }),
+        ],
+        [
+            "invalid rule",
+            JSON.stringify({
+                formatVersion: 2,
+                rules: [...rules, { ...rules[0], path: "docs/*" }],
+            }),
+        ],
+        [
+            "AGENTS.md",
+            JSON.stringify({ formatVersion: 2, rules: rules.slice(1) }),
+        ],
+        [
+            "invalid rule",
+            JSON.stringify({
+                formatVersion: 2,
+                rules: [...rules, { ...rules[0], path: "../outside" }],
+            }),
+        ],
+        [
+            "invalid rule",
+            JSON.stringify({
+                formatVersion: 2,
+                rules: [
+                    ...rules,
+                    { ...rules[0], path: "new", wordWarning: 0.5 },
+                ],
+            }),
+        ],
+    ])("rejects malformed registry (%s)", (reason, input) => {
+        const root = fixture();
+        put(root, "documentation-policy.json", input);
         const result = check(root);
         expect(result.status).toBe(1);
-        expect(result.output).toContain("invalid policy row");
+        expect(result.output).toContain("documentation-policy.json:");
+        expect(result.output).toContain(reason);
     });
 
     it("rejects links targeting gitignored paths inside a git repository", () => {
