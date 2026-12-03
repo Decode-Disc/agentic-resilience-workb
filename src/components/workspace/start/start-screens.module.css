@@ -838,9 +838,6 @@
     @apply z-[2];
 }
 
-.pendingAction [data-slot="conversation-composer"] {
-    @apply -mx-[16px];
-}
 .pendingAction .framingLaunch {
     @apply gap-[14px];
     min-height: var(--pending-folded-footer-min-height, 52px);
@@ -849,16 +846,6 @@
 .pendingAction .framingLaunch > button {
     @apply ml-auto h-[36px] px-[18px] text-[13px] shrink-0;
 }
-.pendingAction [data-composer-action] {
-    --composer-field-min-height: 48px;
-    --composer-field-max-height: 84px;
-    --composer-field-padding: 10px 12px;
-    @apply mt-[10px] mx-[14px] mb-0;
-}
-.pendingAction [data-composer-action] [class~="chat-composer-mode"] {
-    @apply pt-0 px-0 pb-[6px];
-}
-
 .pendingAction [data-slot="agent-question-body"] {
     @apply pt-[2px] px-[14px] pb-0;
 }
@@ -875,29 +862,9 @@
 .pendingAction [data-slot="agent-question-footer"] {
     @apply pt-[10px] px-0 pb-[4px];
 }
-.pendingAction:has([data-slot="agent-question"]) [data-composer-action] {
-    @apply mb-[12px];
-}
 @media (max-width: 640px) {
     .framing {
         --conversation-dock-bottom: 8px;
-    }
-    .framing
-        .framingDock
-        [data-composer-expanded="false"]
-        [data-slot="prompt-composer-input"] {
-        @apply min-h-[46px] max-h-[46px] py-[12px] text-[13px] leading-[20px];
-    }
-    .framingDock
-        [data-slot="conversation-composer"]:not([data-composer-action])
-        [data-slot="prompt-composer-submit"] {
-        @apply relative w-[34px] h-[34px];
-    }
-    .framingDock
-        [data-slot="conversation-composer"]:not([data-composer-action])
-        [data-slot="prompt-composer-submit"]::after {
-        content: "";
-        @apply absolute -inset-[5px];
     }
     .pendingAction .framingLaunch {
         @apply flex-nowrap gap-[8px];
@@ -906,12 +873,6 @@
     }
     .pendingAction .framingLaunch[data-empty-program] {
         @apply flex-wrap;
-    }
-    .pendingAction [data-composer-action] {
-        --composer-field-min-height: 44px;
-        --composer-field-max-height: 72px;
-        --composer-field-padding: 8px 10px;
-        @apply mt-[6px] mx-[12px] mb-0;
     }
     .pendingAction [data-slot="agent-question-body"] {
         @apply p-[0];
@@ -942,50 +903,22 @@
         --framing-dock-limit: calc(100cqh - min(180px, 50cqh));
         @apply max-h-(--framing-dock-limit) overflow-x-hidden overflow-y-auto overscroll-contain;
     }
-    .pendingAction [data-slot="conversation-composer"] {
-        @apply shrink-0;
-    }
 }
 
-.framingDock
-    .pendingAction
-    [data-composer-action]
-    [data-slot="prompt-composer-submit"] {
-    @apply h-[34px] px-[14px] text-[13px];
-}
 @media (min-width: 761px) {
     .framingDock:has([data-slot="agent-question"]) {
         width: min(880px, calc(100% - 64px));
     }
 }
 @media (max-width: 640px) {
-    .pendingAction .framingLaunch > button,
-    .framingDock
-        .pendingAction
-        [data-composer-action]
-        [data-slot="prompt-composer-submit"] {
+    .pendingAction .framingLaunch > button {
         @apply relative h-[34px] min-h-[34px] px-[14px] text-[12.5px];
     }
-    .pendingAction .framingLaunch > button::after,
-    .framingDock
-        .pendingAction
-        [data-composer-action]
-        [data-slot="prompt-composer-submit"]::after {
+    .pendingAction .framingLaunch > button::after {
         content: "";
         @apply absolute;
         inset: -5px 0;
     }
-    .pendingAction [class~="chat-composer-mode"] button {
-        @apply relative h-[32px] min-h-[32px];
-    }
-    .pendingAction [class~="chat-composer-mode"] button::after {
-        content: "";
-        @apply absolute -inset-[6px];
-    }
-}
-
-.pendingAction [data-slot="conversation-composer"] {
-    @apply relative z-[1] mt-[-2px];
 }
 
 .viewOrigin {

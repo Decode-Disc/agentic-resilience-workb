@@ -959,6 +959,87 @@
     padding-inline: 16px;
 }
 
+[data-slot="conversation-composer"][data-composer-placement] {
+    margin-inline: -16px;
+    margin-top: -2px;
+    z-index: 1;
+
+    &[data-composer-action] {
+        --composer-field-min-height: 48px;
+        --composer-field-max-height: 84px;
+        --composer-field-padding: 10px 12px;
+        margin-inline: 14px;
+
+        .chat-composer-mode {
+            padding: 0 0 6px;
+        }
+
+        @media (max-width: 640px) {
+            --composer-field-min-height: 44px;
+            --composer-field-max-height: 72px;
+            --composer-field-padding: 8px 10px;
+            margin-inline: 12px;
+        }
+    }
+
+    @media (max-width: 640px) {
+        .chat-composer-mode button {
+            position: relative;
+            height: 32px;
+            min-height: 32px;
+
+            &::after {
+                content: "";
+                position: absolute;
+                inset: -6px;
+            }
+        }
+    }
+}
+[data-slot="conversation-pending-panel"]:has([data-slot="agent-question"])
+    > [data-composer-placement][data-composer-action] {
+    margin-bottom: 12px;
+}
+[data-slot="conversation-composer"][data-composer-placement="docked-program"] {
+    &[data-composer-action] [data-slot="prompt-composer-submit"] {
+        height: 34px;
+        padding-inline: 14px;
+        font-size: 13px;
+
+        @media (max-width: 640px) {
+            position: relative;
+            min-height: 34px;
+            font-size: 12.5px;
+
+            &::after {
+                content: "";
+                position: absolute;
+                inset: -5px 0;
+            }
+        }
+    }
+
+    @media (max-width: 640px) {
+        [data-slot="composer-surface"][data-expanded="false"]
+            [data-slot="prompt-composer-input"] {
+            font-size: 13px;
+            line-height: 20px;
+        }
+
+        &:not([data-composer-action]) [data-slot="prompt-composer-submit"] {
+            position: relative;
+            width: 34px;
+            height: 34px;
+
+            &::after {
+                content: "";
+                position: absolute;
+                inset: -5px;
+            }
+        }
+    }
+}
+
 .chat-mission-interruption {
     margin: 6px 0;
     font-size: 12px;

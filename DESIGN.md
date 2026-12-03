@@ -402,7 +402,7 @@ Evidence classes use `evidence-fact`, `evidence-inference`, `evidence-hypothesis
 
 ## Typography
 
-Geist Variable is the shared heading and body family; Geist Mono 400/500 is hosted locally with its OFL license. Consumer-specific landing headlines and composer sizing remain local.
+Geist Variable is the shared heading and body family; Geist Mono 400/500 is hosted locally with its OFL license. Landing headline sizing stays with the screen. Shared composer sizing and touch targets stay with the composer. Conversation screens select the placement and own the surrounding layout.
 
 - **Display:** responsive page titles, semibold and tightly tracked.
 - **Title:** compact section titles.

@@ -45,6 +45,7 @@ export function ComposerExample() {
     const composer = (
         <ConversationComposer
             label="Message"
+            placement={program ? "program" : undefined}
             availableCommands={["/pause", "/model"]}
             onCommand={async () => {
                 throw new Error("Illustrative refusal");

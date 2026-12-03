@@ -532,6 +532,7 @@ function FramingExample({
     const composer = (
         <ConversationComposer
             {...composerControls}
+            placement="docked-program"
             inputRef={refinementRef}
             onResumeQueue={controller.resumeQueue}
             placeholder={

@@ -1006,6 +1006,7 @@ function StartWorkspaceContent({
                 <ConversationWorkReturn missions={missions} agents={agents} />
             )}
             <ConversationComposer
+                placement={inspecting ? "docked-program" : undefined}
                 inputRef={inputRef}
                 onCommand={!composerEdit ? onCommand : undefined}
                 availableCommands={[...snapshot.availableCommands, "/model"]}

@@ -262,6 +262,7 @@ function ConversationComposerContent({
     inputRef,
     label,
     placeholder = label,
+    placement,
     compact = false,
     failed = false,
     actionLabel,
@@ -286,6 +287,8 @@ function ConversationComposerContent({
     grants?: readonly ComposerApprovalGrant[];
     label: string;
     placeholder?: string;
+    /** Joins the program panel. A docked program also adjusts action sizing and mobile touch targets. */
+    placement?: "program" | "docked-program";
     compact?: boolean;
     failed?: boolean;
     pending?: boolean;
@@ -388,7 +391,7 @@ function ConversationComposerContent({
             onFocusCapture={() => setExpanded(true)}
             data-slot="conversation-composer"
             data-composer-action={actionLabel ? true : undefined}
-            data-composer-expanded={isExpanded}
+            data-composer-placement={placement}
             aria-busy={pending || commandPending}
             className="relative min-w-0 shrink-0">
             {commandsOpen && (
