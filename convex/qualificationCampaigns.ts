@@ -564,7 +564,7 @@ export const reserveAnalysis = internalMutation({
                 "OpenCode Go subscription-only guarantee unverified",
             );
         if (
-            manifest.version !== 3 ||
+            !("analysis" in manifest) ||
             campaign.status !== "active" ||
             manifest.expiresAt <= Date.now() ||
             campaign.activeLotId !== lot._id ||
@@ -680,7 +680,7 @@ export const settleAnalysis = internalMutation({
             .unique();
         if (!attempt) throw new Error("Invalid analysis settlement");
         const analysis =
-            campaign.manifest.version === 3
+            "analysis" in campaign.manifest
                 ? campaign.manifest.analysis
                 : undefined;
         if (analysis?.accounting !== undefined) {

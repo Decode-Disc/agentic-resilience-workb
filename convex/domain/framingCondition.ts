@@ -2,6 +2,12 @@ import type { Doc } from "@convex/_generated/dataModel";
 
 type FramingRevisionBasis = NonNullable<Doc<"framingRevisions">["eventBasis"]>;
 
+export function isCandidateOpenEvent(
+    basis: FramingRevisionBasis | null | undefined,
+): basis is Extract<FramingRevisionBasis, { eventPhrase: string }> {
+    return basis?.kind === "open" && "eventPhrase" in basis;
+}
+
 /**
  * Question conditions are stored per question. These helpers keep that stored
  * shape readable by downstream consumers without mutating question text.
@@ -12,7 +18,8 @@ export function framingQuestionCondition(
     eventBasis: FramingRevisionBasis | null | undefined,
     questionId: string,
 ): { hypothesis: string } | undefined {
-    if (eventBasis?.kind !== "open") return undefined;
+    if (eventBasis?.kind !== "open" || isCandidateOpenEvent(eventBasis))
+        return undefined;
     const condition = (eventBasis.conditions ?? []).find(
         (item) => item.questionId === questionId,
     );
@@ -43,4 +50,30 @@ export function displayedQuestionCondition(
     if (!condition) return undefined;
     if (text.startsWith(`If ${condition.hypothesis}, `)) return undefined;
     return { hypothesis: condition.hypothesis };
+}
+
+export function uncertaintySentence(
+    basis: FramingRevisionBasis | null | undefined,
+    audience: "analyst" | "agents",
+) {
+    if (!isCandidateOpenEvent(basis)) return undefined;
+    const labels = basis.candidates.map((candidate) => candidate.label);
+    const introduction = `${audience === "analyst" ? "Your request" : "The request"} mentions "${basis.eventPhrase}".`;
+    if (!labels.length)
+        return (
+            introduction +
+            " Workbench has not identified which event it refers to."
+        );
+    const list = new Intl.ListFormat("en", { type: "disjunction" }).format(
+        labels,
+    );
+    const outcome =
+        audience === "agents"
+            ? "The analyst has not chosen."
+            : labels.length === 1
+              ? "Until you confirm, the program keeps the event open."
+              : labels.length === 2
+                ? "Until you choose, the program covers both."
+                : "Until you choose, the program covers all of them.";
+    return `${introduction} It could refer to ${list}. ${outcome}`;
 }

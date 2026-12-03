@@ -8,6 +8,7 @@ export const SCOPED_DOCUMENTARY_INSPECTION_VERSION = 5;
 export const REFERENCED_SOURCES_VERSION = 7;
 export const NATIVE_COMPLETION_SOURCES_VERSION = 8;
 export const SCOPED_DOCUMENTARY_SOURCES_VERSION = 9;
+export const FRAMING_PROJECTION_SOURCES_VERSION = 10;
 export const savedMaterialScopeValidator = v.object({
     kind: v.literal("saved_material_inspection_v1"),
     corpusRevisionId: v.id("corpusRevisions"),

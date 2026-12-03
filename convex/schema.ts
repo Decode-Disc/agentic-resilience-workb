@@ -350,6 +350,16 @@ export default defineSchema({
         revision: v.number(),
         content: framingContentValidator,
         eventBasis: v.optional(framingEventBasis),
+        eventChoice: v.optional(
+            v.object({
+                baseRevisionId: v.id("framingRevisions"),
+                alternativesRevisionId: v.id("framingRevisions"),
+                candidateId: v.string(),
+                label: v.string(),
+                visitorId: v.id("visitors"),
+                chosenAt: v.number(),
+            }),
+        ),
         requestKey: v.string(),
         contentHash: v.string(),
         origin: v.union(
@@ -540,6 +550,11 @@ export default defineSchema({
         embeddingScopeKey: v.optional(v.string()),
     })
         .index("by_scope_capture_order", ["scopeKey", "captureId", "order"])
+        .index("by_scope_capture_offset", [
+            "scopeKey",
+            "captureId",
+            "startOffset",
+        ])
         .searchIndex("search_text", {
             searchField: "searchText",
             filterFields: ["scopeKey", "captureId"],

@@ -1,4 +1,6 @@
 import { internal } from "@convex/_generated/api";
+import { visiblePiProgress } from "@convex/integrations/piModelAdapter";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
 import { runPiMission } from "@convex/integrations/piMission";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
@@ -227,7 +229,7 @@ test.each([
         reasoning: {
             enabled: reasoningEffort !== "none",
             effort: reasoningEffort,
-            exclude: true,
+            exclude: false,
         },
         max_completion_tokens: 8192,
     });
@@ -562,11 +564,29 @@ test.each([
     let original = "";
     let current: Awaited<ReturnType<typeof fixture>>;
     const network = vi.fn(
-        async (): Promise<Response> =>
+        async (
+            _url: RequestInfo | URL,
+            _init?: RequestInit,
+        ): Promise<Response> =>
             network.mock.calls.length === 1
                 ? new Response(
                       [
                           `data: ${JSON.stringify({ id: "repaired-tool", choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "NON_OBSERVABLE_REASONING", tool_calls: [{ index: 0, id: "repair-call", type: "function", function: { name: "search_available_material", arguments: original } }] }, finish_reason: null }] })}`,
+                          ...[
+                              { reasoning: " alias" },
+                              { reasoning_text: " text" },
+                              {
+                                  reasoning_details: [
+                                      {
+                                          type: "reasoning.text",
+                                          text: " details",
+                                      },
+                                  ],
+                              },
+                          ].map(
+                              (delta) =>
+                                  `data: ${JSON.stringify({ id: "repaired-tool", choices: [{ index: 0, delta, finish_reason: null }] })}`,
+                          ),
                           `data: ${JSON.stringify({ id: "repaired-tool", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}`,
                           "data: [DONE]",
                           "",
@@ -617,6 +637,27 @@ test.each([
             argumentsError: expect.any(String),
         }),
     ]);
+    const reasoning = await current.t.run(async (ctx) => {
+        const text = await ctx.db
+            .query("retainedTexts")
+            .withIndex("by_key", (q) =>
+                q.eq("key", `${payload.invocationId}:reasoning`),
+            )
+            .unique();
+        assert(text);
+        return ctx.db
+            .query("retainedTextFragments")
+            .withIndex("by_text_and_index", (q) => q.eq("textId", text._id))
+            .collect();
+    });
+    expect(reasoning.map((part) => part.content).join("")).toBe(
+        "NON_OBSERVABLE_REASONING alias text details",
+    );
+    const continuation = String(network.mock.calls[1]?.[1]?.body);
+    expect(continuation).toContain("repair-call");
+    expect(continuation).not.toMatch(
+        /reasoning_details|NON_OBSERVABLE_REASONING/,
+    );
     expect(payload.json).not.toContain("NON_OBSERVABLE_REASONING");
     expect(observed.requests.filter((r) => r.input.kind === "invalid")).toEqual(
         [
@@ -1104,21 +1145,83 @@ for (const stop of ["cancel", "revoke"] as const) {
         const response = new Promise<void>((resolve) => {
             release = resolve;
         });
-        let completion: object = {};
+        // A distinctive JSON spelling lets us wait for this partial in durable storage.
+        const jsonPrefix = '{"\\u006bind":';
+        let completionTail = "";
         const network = vi.fn(async () => {
-            entered();
-            await response;
-            return reply(completion);
+            let started = false;
+            const encoder = new TextEncoder();
+            return new Response(
+                new ReadableStream<Uint8Array>({
+                    async pull(controller) {
+                        if (!started) {
+                            started = true;
+                            const frame = {
+                                id: "fixture-native",
+                                choices: [
+                                    {
+                                        index: 0,
+                                        delta: {
+                                            reasoning_content:
+                                                "Before cancellation",
+                                        },
+                                        finish_reason: null,
+                                    },
+                                ],
+                            };
+                            controller.enqueue(
+                                encoder.encode(
+                                    `data: ${JSON.stringify(frame)}\n\n`,
+                                ),
+                            );
+                            controller.enqueue(
+                                encoder.encode(
+                                    `data: ${JSON.stringify({ ...frame, choices: [{ index: 0, delta: { content: jsonPrefix }, finish_reason: null }] })}\n\n`,
+                                ),
+                            );
+                            return;
+                        }
+                        entered();
+                        await response;
+                        controller.enqueue(
+                            new Uint8Array(
+                                await reply(completionTail).arrayBuffer(),
+                            ),
+                        );
+                        controller.close();
+                    },
+                }),
+                { headers: { "content-type": "text/event-stream" } },
+            );
         });
         vi.stubGlobal("fetch", network);
         const f = await fixture();
-        completion = { kind: "complete", captureIds: [f.captureId] };
+        completionTail = `"complete","captureIds":${JSON.stringify([f.captureId])}}`;
         const running = f.t.finishAllScheduledFunctions(
             () => vi.advanceTimersByTime(10),
             500,
         );
         try {
             await dispatched;
+            await vi.waitFor(async () => {
+                await vi.advanceTimersByTimeAsync(150);
+                const partials = await f.t.run((ctx) =>
+                    ctx.db.query("piCommits").collect(),
+                );
+                expect(
+                    partials.some((commit) =>
+                        commit.payload?.includes("u006bind"),
+                    ),
+                ).toBe(true);
+            });
+            const commits = await f.t.run((ctx) =>
+                ctx.db.query("piCommits").collect(),
+            );
+            expect(
+                commits.some((commit) =>
+                    commit.payload?.includes("Before cancellation"),
+                ),
+            ).toBe(false);
             if (stop === "cancel") {
                 const { api } = await import("@convex/_generated/api");
                 await f.t
@@ -1132,8 +1235,8 @@ for (const stop of ["cancel", "revoke"] as const) {
                 );
         } finally {
             release();
+            await running;
         }
-        await running;
         const observed = await f.t.run(async (ctx) => ({
             mission: await ctx.db.get(f.missionId),
             invocations: await ctx.db.query("agentInvocations").collect(),
@@ -1147,7 +1250,10 @@ for (const stop of ["cancel", "revoke"] as const) {
             }),
         ]);
         expect(observed.invocations).toEqual([
-            expect.objectContaining({ receivedWhileAuthorized: false }),
+            expect.objectContaining({
+                receivedWhileAuthorized: false,
+                reasoningTextId: expect.any(String),
+            }),
         ]);
         expect(network).toHaveBeenCalledOnce();
     }, 30000);
@@ -1629,4 +1735,101 @@ test("a fresh native turn preserves the real stop over a historical time-limit e
     expect(
         after.messages.filter((message) => message.role === "assistant"),
     ).toHaveLength(1);
+});
+
+test("Pi durable progress strips thinking from every partial and remaps subsequent visible block indices", () => {
+    const partial = fauxAssistantMessage("Visible");
+    partial.content.unshift({ type: "thinking", thinking: "Private" });
+    expect(
+        visiblePiProgress({
+            type: "thinking_delta",
+            contentIndex: 0,
+            delta: "Private",
+            partial,
+        }),
+    ).toBeUndefined();
+    const event = visiblePiProgress({
+        type: "text_delta",
+        contentIndex: 1,
+        delta: "Visible",
+        partial,
+    });
+    expect(event).toMatchObject({
+        type: "text_delta",
+        contentIndex: 0,
+        delta: "Visible",
+        partial: { content: [{ type: "text", text: "Visible" }] },
+    });
+    expect(
+        JSON.stringify(visiblePiProgress({ type: "start", partial })),
+    ).not.toContain("Private");
+});
+
+test.each([
+    "stop",
+    "length",
+])("a failed reasoning write preserves the native %s receipt", async (finish) => {
+    const f = await fixture();
+    vi.stubGlobal("fetch", async () => {
+        const response = reply(
+            { kind: "complete", captureIds: [f.captureId] },
+            finish,
+        );
+        const frame = {
+            id: "fixture-native",
+            choices: [
+                {
+                    index: 0,
+                    delta: { reasoning_content: "partial reasoning" },
+                    finish_reason: null,
+                },
+            ],
+        };
+        return new Response(
+            `data: ${JSON.stringify(frame)}\n\n${await response.text()}`,
+            { headers: response.headers },
+        );
+    });
+    let attempted = false;
+    const run = f.t.action((ctx) =>
+        runPiMission(
+            {
+                ...ctx,
+                async runMutation(ref, ...args) {
+                    if (
+                        getFunctionName(ref) ===
+                            "execution/invocationLifecycle:stageObservedReply" &&
+                        (
+                            args[0] as FunctionArgs<
+                                typeof internal.execution.invocationLifecycle.stageObservedReply
+                            >
+                        ).part === "reasoning"
+                    ) {
+                        attempted = true;
+                        throw new Error("Journal unavailable");
+                    }
+                    return ctx.runMutation(ref, ...args);
+                },
+            },
+            { missionId: f.missionId, expectedGeneration: 4 },
+            "journal-failure",
+            nodeActionGenerationDeadline(Date.now()),
+        ),
+    );
+    if (finish === "length")
+        await expect(run).rejects.toMatchObject({
+            data: { code: "invalid_output" },
+        });
+    else await run;
+    expect(attempted).toBe(true);
+    const call = await f.t.run((ctx) => ctx.db.query("providerCalls").unique());
+    expect(call).toMatchObject(
+        finish === "stop"
+            ? { status: "succeeded" }
+            : {
+                  status: "failed",
+                  errorCode: "invalid_output",
+                  retryable: true,
+              },
+    );
 });

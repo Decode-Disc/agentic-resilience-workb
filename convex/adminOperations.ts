@@ -802,6 +802,7 @@ const journalInvocationValidator = schema.tables.agentInvocations.validator
     .extend({
         output: v.optional(journalResponseReference),
         receivedOutput: v.optional(journalResponseReference),
+        hasReasoning: v.optional(v.boolean()),
     });
 
 export const inspectJournalEvent = query({
@@ -915,6 +916,13 @@ export const inspectJournalEvent = query({
                       blockCode: invocation.blockCode,
                       output,
                       receivedOutput,
+                      hasReasoning:
+                          invocation.reasoningTextId &&
+                          isCompleteRetainedText(
+                              await ctx.db.get(invocation.reasoningTextId),
+                          )
+                              ? true
+                              : undefined,
                       outputJson: output ? undefined : invocation.outputJson,
                       receivedOutputJson: receivedOutput
                           ? undefined
@@ -929,6 +937,7 @@ export const inspectJournalEvent = query({
 
 import {
     completeRetainedText,
+    isCompleteRetainedText,
     retainedDiagnosticText,
     retainedTextPage,
 } from "@convex/execution/retainedText";
@@ -1030,6 +1039,7 @@ export const listInvocationPayloadFragmentsPage = query({
             v.literal("reply"),
             v.literal("received"),
             v.literal("adopted"),
+            v.literal("reasoning"),
         ),
         contentHash: v.optional(v.string()),
         paginationOpts: paginationOptsValidator,
@@ -1038,6 +1048,19 @@ export const listInvocationPayloadFragmentsPage = query({
         v.object({ index: v.number(), content: v.string() }),
     ),
     handler: async (ctx, args) => {
+        if (args.part === "reasoning") {
+            await requireAdmin(ctx);
+            const invocation = await ctx.db.get(args.invocationId);
+            if (!invocation?.reasoningTextId || invocation.runId !== args.runId)
+                throw new Error("Journal entry not found");
+            const text = await completeRetainedText(
+                ctx,
+                invocation.reasoningTextId,
+            );
+            if (text.key !== `${invocation._id}:reasoning`)
+                throw new Error("Journal correlation mismatch");
+            return retainedTextPage(ctx, text, args.paginationOpts);
+        }
         if (args.part === "received" || args.part === "adopted") {
             await requireAdmin(ctx);
             const invocation = await ctx.db.get(args.invocationId);

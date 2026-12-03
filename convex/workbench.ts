@@ -7,13 +7,19 @@ import {
     query,
 } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
+import { isCandidateOpenEvent } from "@convex/domain/framingCondition";
 import { researchQuestionCapacity } from "@convex/domain/framingEditAuthority";
+import {
+    analystFramingUncertainty,
+    readFramingCitation,
+} from "@convex/domain/framingProvenance";
 import {
     formatResearchSummary,
     readResearchControlState,
     readResearchState,
 } from "@convex/domain/researchState";
 import { researchStateValidator } from "@convex/domain/researchStateContracts";
+import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
@@ -29,6 +35,7 @@ import { companySnapshotValidator } from "@convex/domain/validators";
 import {
     approvalRequestIdFromOperation,
     explicitResearchControl,
+    supportsFramingUncertainty,
     workbenchCommand,
     workbenchCommandOutcome,
 } from "@convex/domain/workbenchContracts";
@@ -571,6 +578,29 @@ export const turnWork = query({
     },
 });
 
+export const framingSource = query({
+    args: {
+        runId: v.id("researchRuns"),
+        revisionId: v.id("framingRevisions"),
+        reference: v.string(),
+    },
+    returns: v.union(
+        v.null(),
+        v.object({
+            title: v.string(),
+            completeness: captureRepresentationCompleteness,
+            excerpt: v.string(),
+            before: v.string(),
+            after: v.string(),
+            documentsAvailable: v.boolean(),
+        }),
+    ),
+    handler: async (ctx, args) => {
+        const { run } = await requireWorkspaceRun(ctx, args.runId);
+        return readFramingCitation(ctx, run, args.revisionId, args.reference);
+    },
+});
+
 export const snapshot = query({
     args: { runId: v.id("researchRuns") },
     returns: v.object({
@@ -584,6 +614,33 @@ export const snapshot = query({
         availableCommands: v.array(workbenchCommand),
         company: v.union(companySnapshotValidator, v.null()),
         framing: v.union(schema.doc("framingRevisions"), v.null()),
+        questionTitles: v.optional(v.boolean()),
+        framingClarification: v.optional(v.string()),
+        clarifiedQuestionId: v.optional(v.string()),
+        framingUncertainty: v.optional(
+            v.object({
+                eventPhrase: v.string(),
+                sentence: v.string(),
+                candidates: v.array(
+                    v.object({
+                        id: v.string(),
+                        questions: v.array(
+                            v.object({ id: v.string(), text: v.string() }),
+                        ),
+                        label: v.string(),
+                        passages: v.array(
+                            v.object({
+                                originalUrl: v.optional(v.string()),
+                                readerReference: v.optional(v.string()),
+                                publisher: v.string(),
+                                publishedAt: v.union(v.number(), v.null()),
+                                excerpt: v.string(),
+                            }),
+                        ),
+                    }),
+                ),
+            }),
+        ),
         /** The Start admission's current verdict, so Start is never offered only to be refused. */
         researchStart: v.object({
             block: v.union(v.string(), v.null()),
@@ -635,6 +692,30 @@ export const snapshot = query({
         const framing = run.currentFramingRevisionId
             ? await ctx.db.get(run.currentFramingRevisionId)
             : null;
+        const beforeIdentification =
+            framing?.eventBasis?.kind === "analyst" &&
+            framing.eventBasis.clarifiedRevisionId
+                ? await ctx.db.get(framing.eventBasis.clarifiedRevisionId)
+                : null;
+        const priorBasis =
+            beforeIdentification?.runId === runId
+                ? beforeIdentification.eventBasis
+                : undefined;
+        const priorDependent = new Set(
+            isCandidateOpenEvent(priorBasis)
+                ? priorBasis.candidates.flatMap((c) => c.questionIds)
+                : [],
+        );
+        const clarifiedQuestionId =
+            beforeIdentification?.runId === runId
+                ? framing?.content.questions.find(
+                      (q) =>
+                          priorDependent.has(q.id) ||
+                          !beforeIdentification.content.questions.some(
+                              (old) => old.id === q.id && old.text === q.text,
+                          ),
+                  )?.id
+                : undefined;
         const company = mergeRunCompanyMetadata(
             run.companySnapshot,
             run.companyId ? await ctx.db.get(run.companyId) : null,
@@ -755,6 +836,20 @@ export const snapshot = query({
                     : [],
             company: company ?? null,
             framing,
+            questionTitles: supportsFramingUncertainty(
+                conversation?.definitionVersion ?? 0,
+            ),
+            clarifiedQuestionId,
+            framingClarification:
+                framing?.eventBasis?.kind === "analyst" &&
+                framing.eventBasis.clarifiedRevisionId
+                    ? framing.eventBasis.excerpt
+                    : undefined,
+            framingUncertainty: await analystFramingUncertainty(
+                ctx,
+                framing,
+                runId,
+            ),
             researchStart: {
                 block: research.actions.start.reason,
                 questionCapacity: await researchQuestionCapacity(ctx, run),

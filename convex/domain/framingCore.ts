@@ -1,3 +1,4 @@
+import { isCandidateOpenEvent } from "./framingCondition";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
 import {
@@ -17,6 +18,7 @@ import {
     companyProvisionalProgram,
     framingBasisAfterEdit,
     prepareAttributedFraming,
+    prepareUncertainFraming,
     prepareProvisionalFraming,
     requireFramingDocumentaryFields,
     savedFramingReceipt,
@@ -27,6 +29,7 @@ import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
     supportsDirectedFraming,
     supportsFramingAttribution,
+    supportsFramingUncertainty,
     supportsFramingContractCorrections,
 } from "@convex/domain/workbenchContracts";
 import {
@@ -70,6 +73,7 @@ type FramingSave = {
     expectedRevision: number;
     requestKey: string;
     content: Infer<typeof framingContentValidator>;
+    eventChoice?: Doc<"framingRevisions">["eventChoice"];
     eventBasis?: Doc<"framingRevisions">["eventBasis"];
 };
 
@@ -127,6 +131,24 @@ async function prepareFramingSave(ctx: MutationCtx, args: FramingSave) {
                 },
             ]);
     }
+    const eventChoice =
+        args.eventChoice ??
+        (eventBasis?.kind === "analyst" ? undefined : current.eventChoice);
+    if (eventChoice && !args.eventChoice) {
+        const original = await ctx.db.get(eventChoice.alternativesRevisionId);
+        if (
+            !isCandidateOpenEvent(original?.eventBasis) ||
+            eventBasis?.kind === "open" ||
+            original.eventBasis.candidates.some(
+                (c) =>
+                    c.id !== eventChoice.candidateId &&
+                    c.questionIds.some((id) =>
+                        content.questions.some((q) => q.id === id),
+                    ),
+            )
+        )
+            throw executionError("framing_analyst_conflict");
+    }
     return {
         kind: "ready" as const,
         run,
@@ -136,6 +158,7 @@ async function prepareFramingSave(ctx: MutationCtx, args: FramingSave) {
             revision: current.revision + 1,
             content,
             eventBasis,
+            ...(eventChoice ? { eventChoice } : {}),
             contentHash: hash,
             requestKey: args.requestKey,
         },
@@ -176,6 +199,7 @@ async function persistFramingSave(
             origin,
             content,
             ...(eventBasis ? { eventBasis } : {}),
+            ...(draft.eventChoice ? { eventChoice: draft.eventChoice } : {}),
             fixed: false,
         },
     });
@@ -252,15 +276,44 @@ export async function prepareWorkbenchFraming(
     const { messageId: causingMessageId } = request.input;
     const attributed = supportsFramingAttribution(mission.definitionVersion);
     let { content } = request.input;
-    let proposedBasis = request.input.eventBasis;
+    const uncertainty = supportsFramingUncertainty(mission.definitionVersion);
+    const inputBasis = request.input.eventBasis;
+    const candidateInput =
+        inputBasis?.kind === "open" && "candidates" in inputBasis
+            ? inputBasis
+            : undefined;
+    let proposedBasis =
+        inputBasis?.kind === "open" && "candidates" in inputBasis
+            ? undefined
+            : inputBasis;
+    if (candidateInput && !uncertainty)
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis.candidates",
+                expected: "Candidate events require Workbench version 16.",
+            },
+        ]);
+    if (
+        uncertainty &&
+        proposedBasis?.kind === "open" &&
+        !isMinimalAttributedOpenInput(requireAttributedOpenInput(proposedBasis))
+    )
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis",
+                expected:
+                    "Supply eventPhrase, commonQuestionIds and candidates for an open program.",
+            },
+        ]);
     const inheritSavedOpenBasis = () => {
         const saved = currentRevision.eventBasis;
         if (!currentRevision.content.scope.trim() || saved?.kind !== "open")
             throw executionError("framing_event_basis_invalid", [
                 {
                     path: "eventBasis",
-                    expected:
-                        "Declare the event basis explicitly on an established write: none for ordinary framing, or a full open partition (commonQuestionIds plus conditions). Omitting it only repeats an unchanged open program.",
+                    expected: uncertainty
+                        ? "Declare none for ordinary framing, or supply eventPhrase, commonQuestionIds and candidates for an open program."
+                        : "Declare the event basis explicitly on an established write: none for ordinary framing, or a full open partition (commonQuestionIds plus conditions). Omitting it only repeats an unchanged open program.",
                 },
             ]);
         if (
@@ -270,30 +323,33 @@ export async function prepareWorkbenchFraming(
             throw executionError("framing_event_basis_invalid", [
                 {
                     path: "eventBasis",
-                    expected:
-                        "A changed program requires a full open write: classify every question once in commonQuestionIds or a condition group, and supply the public references for each condition.",
+                    expected: uncertainty
+                        ? "Supply eventPhrase, commonQuestionIds and candidates for a changed open program."
+                        : "A changed program requires a full open write: classify every question once in commonQuestionIds or a condition group, and supply the public references for each condition.",
                 },
             ]);
         return saved;
     };
-    let inheritedOpenBasis = false;
-    if (attributed) {
+    let inheritedOpenBasis:
+        | ReturnType<typeof inheritSavedOpenBasis>
+        | undefined;
+    if (attributed || uncertainty) {
         // A minimal open round-trip is resolved against the raw request before any stored basis is considered.
         const basis =
             proposedBasis?.kind === "open"
                 ? requireAttributedOpenInput(proposedBasis)
                 : undefined;
         if (
-            proposedBasis === undefined ||
+            (!candidateInput && proposedBasis === undefined) ||
             (basis !== undefined && isMinimalAttributedOpenInput(basis))
         ) {
-            proposedBasis = inheritSavedOpenBasis();
-            inheritedOpenBasis = true;
+            inheritedOpenBasis = inheritSavedOpenBasis();
         }
     } else {
         if (
             !proposedBasis &&
             currentRevision.eventBasis?.kind === "open" &&
+            !isCandidateOpenEvent(currentRevision.eventBasis) &&
             currentRevision.content.scope === content.scope
         )
             proposedBasis = currentRevision.eventBasis;
@@ -306,6 +362,7 @@ export async function prepareWorkbenchFraming(
         ) {
             if (
                 currentRevision.eventBasis?.kind !== "open" ||
+                isCandidateOpenEvent(currentRevision.eventBasis) ||
                 stableStringify(currentRevision.content) !==
                     stableStringify(content)
             )
@@ -397,13 +454,26 @@ export async function prepareWorkbenchFraming(
             proposed: content,
         });
     if (
+        !candidateInput &&
         !proposedBasis &&
         request.input.eventBasisRequired &&
         currentRevision.content.scope !== content.scope
     )
         throw executionError("framing_event_basis_required");
     let eventBasis: Doc<"framingRevisions">["eventBasis"];
-    if (proposedBasis?.kind === "analyst") {
+    if (candidateInput) {
+        eventBasis = await prepareUncertainFraming(ctx, {
+            basis: candidateInput,
+            content,
+            current: currentRevision,
+            mission,
+            request,
+            messageId: causingMessageId,
+            citationPolicy,
+        });
+    } else if (inheritedOpenBasis) {
+        eventBasis = inheritedOpenBasis;
+    } else if (proposedBasis?.kind === "analyst") {
         const instructions = await conversationInstructions(ctx, mission);
         const message = instructions?.messages.find(
             ({ messageId }) => messageId === causingMessageId,
@@ -420,7 +490,24 @@ export async function prepareWorkbenchFraming(
                         "Copy a nonblank exact excerpt identifying the event from the active analyst message; otherwise keep the event open or use adopted public readings.",
                 },
             ]);
-        eventBasis = { ...proposedBasis, messageId: message.messageId };
+        const previous = currentRevision.eventBasis;
+        const clarifiedRevisionId =
+            uncertainty &&
+            isCandidateOpenEvent(previous) &&
+            Date.parse(message.receivedAt) > currentRevision.createdAt &&
+            proposedBasis.excerpt.trim().toLowerCase() !==
+                previous.eventPhrase.trim().toLowerCase()
+                ? currentRevision._id
+                : previous?.kind === "analyst" &&
+                    previous.messageId === message.messageId &&
+                    previous.excerpt === proposedBasis.excerpt
+                  ? previous.clarifiedRevisionId
+                  : undefined;
+        eventBasis = {
+            ...proposedBasis,
+            messageId: message.messageId,
+            ...(clarifiedRevisionId ? { clarifiedRevisionId } : {}),
+        };
     } else if (proposedBasis?.kind === "public") {
         eventBasis = await validateFramingPublicBasis(ctx, {
             basis: proposedBasis,

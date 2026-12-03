@@ -629,6 +629,22 @@
     @apply flex flex-col gap-[12px] min-w-[0] text-foreground;
     font: 400 14.5px / 20px var(--font-sans);
 }
+.eventContext {
+    @apply mx-3 mb-2 min-w-0 rounded-lg bg-muted/50 px-3 py-2 text-sm leading-5;
+    overflow-wrap: anywhere;
+}
+.eventContext summary {
+    @apply mt-1 cursor-pointer text-muted-foreground;
+}
+.eventContext ul {
+    @apply mt-2 grid list-none gap-3 p-0;
+}
+.eventContext li span {
+    @apply block text-muted-foreground;
+}
+.eventContext blockquote {
+    @apply mt-1 border-l-2 border-divider pl-2;
+}
 .framingScope {
     @apply pt-[18px] px-[20px] pb-[14px] flex flex-col gap-[10px];
 }
@@ -1153,4 +1169,170 @@
         > span:first-child {
         @apply sr-only;
     }
+}
+
+.questionTitle {
+    @apply min-w-0 text-sm font-medium leading-5;
+    overflow-wrap: anywhere;
+}
+.eventContext:has(.eventTrigger) {
+    @apply py-0;
+}
+.eventTrigger {
+    @apply flex min-h-11 w-full items-center justify-between gap-2 text-left text-sm;
+}
+.eventTrigger span:last-child {
+    @apply flex items-center gap-1 text-xs text-muted-foreground;
+}
+.citationSheet[data-side="right"] {
+    @apply w-full sm:max-w-xl motion-reduce:transition-none;
+}
+.citationSheet > header {
+    @apply shrink-0 border-b border-divider p-5 pr-14;
+}
+.citationSheet header p {
+    @apply mt-2;
+}
+.candidateList {
+    @apply m-0 min-h-0 list-none overflow-y-auto px-5;
+}
+.candidateList > li {
+    @apply border-b border-divider py-5 last:border-0;
+}
+.candidateList h3 {
+    @apply text-base font-medium;
+}
+.citation {
+    @apply mt-3;
+}
+.citation small {
+    @apply text-xs text-muted-foreground;
+}
+.citation blockquote {
+    @apply my-2 border-l-2 border-divider pl-3 text-sm leading-relaxed;
+    overflow-wrap: anywhere;
+}
+.citation blockquote[data-preview] {
+    @apply line-clamp-4;
+}
+.citation a {
+    @apply inline-flex min-h-11 items-center text-sm text-accent-foreground underline;
+}
+
+.eventQuestions {
+    @apply mx-2 mt-1 mb-2 rounded-lg bg-muted/55 px-3 text-sm;
+}
+.eventQuestions[data-chosen]:has(> button[aria-expanded="false"]) {
+    @apply ml-10 bg-transparent py-0 text-xs text-muted-foreground;
+}
+.eventQuestions > button {
+    @apply flex min-h-11 w-full items-center justify-between gap-3 py-2 text-left text-[13.5px] leading-[1.4];
+}
+.eventQuestions > button > svg {
+    @apply shrink-0 text-muted-foreground;
+}
+.eventQuestions > button[aria-expanded="true"] > svg {
+    transform: rotate(90deg);
+}
+.eventPhrase,
+.eventQuestions small {
+    @apply text-muted-foreground;
+}
+.eventQuestions[data-chosen] > button[aria-expanded="false"] {
+    @apply inline-flex w-auto text-xs;
+}
+.eventQuestions > div > small {
+    @apply mb-2 block text-[13px] leading-snug;
+}
+.eventQuestions > div > button {
+    @apply min-h-11 text-[12.5px] text-muted-foreground;
+}
+.eventReading {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1 border-t border-divider py-2;
+}
+.eventReading p {
+    @apply col-span-full pl-7 text-sm font-medium leading-snug;
+}
+.eventOption {
+    @apply flex items-baseline gap-3 text-xs text-muted-foreground;
+}
+.eventReading > span {
+    @apply text-xs;
+}
+.choiceDot {
+    @apply inline-block size-4 shrink-0 appearance-none rounded-full border border-muted-foreground;
+}
+.choiceDot:checked {
+    @apply border-4 border-primary;
+}
+.eventReading a,
+.eventQuestions[data-chosen] > button[aria-expanded="false"] {
+    @apply underline underline-offset-2;
+}
+.framingProposal li[data-chosen] {
+    box-shadow: inset 2px 0 0 var(--primary);
+}
+
+/* The event program and the general reply field share a gutter. */
+.pendingAction:has(details[open] .eventQuestions):not(
+    :has([data-composer-action])
+) {
+    margin-inline: 0;
+}
+.pendingAction
+    [data-slot="conversation-pending-panel"]:has(
+        details[open] .eventQuestions
+    ):not(:has([data-composer-action])) {
+    background: transparent;
+}
+.pendingAction:has(details[open] .eventQuestions):not(
+        :has([data-composer-action])
+    )
+    [data-slot="conversation-pending-footer"] {
+    border-bottom: 1px solid var(--border);
+    border-radius: 0 0 14px 14px;
+}
+.pendingAction:has(details[open] .eventQuestions)
+    [data-slot="conversation-composer"]:not([data-composer-action]) {
+    margin: 10px 0 0;
+}
+
+/* Size the question list inside the available thread, including its actual
+   footer and composer. Only the list scrolls within this dock. */
+.framingDock:has(.eventQuestions) {
+    max-height: calc(100% - 3.5rem);
+    overflow: visible;
+}
+.framingDock:has(details[open] .eventQuestions)
+    :is(
+        .pendingAction,
+        .pendingAction > section,
+        [data-slot="conversation-pending-panel"],
+        [data-slot="conversation-pending-details"][open]
+    ) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.framingDock:has(.eventQuestions)
+    [data-slot="conversation-pending-details"]::details-content {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+.framingDock:has(.eventQuestions)
+    :is(
+        summary,
+        [data-slot="conversation-composer"],
+        [data-slot="conversation-pending-footer"],
+        .composerSuggestions
+    ) {
+    flex-shrink: 0;
+}
+.pendingAction [data-slot="conversation-pending-body"]:has(.eventQuestions) {
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    mask-image: none;
 }

@@ -31,7 +31,10 @@ import {
 } from "@convex/resourcePolicy";
 import { ConvexError, getDocumentSize, type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import { displayedQuestionCondition } from "./framingCondition";
+import {
+    displayedQuestionCondition,
+    isCandidateOpenEvent,
+} from "./framingCondition";
 import { readResearchContext } from "./researchContext";
 import { documentaryInventory } from "./savedMaterial";
 import {
@@ -42,6 +45,7 @@ import {
     documentaryReference,
     REFERENCED_SOURCES_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
+    FRAMING_PROJECTION_SOURCES_VERSION,
     savedMaterialBinding,
     supportsScopedDocumentaryExamination,
 } from "./savedMaterialOperations";
@@ -509,6 +513,10 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
         }
         const requests = await readWorkbenchInstructions(ctx, run._id);
         const research = await readResearchContext(ctx, run);
+        const basis = research.framing?.eventBasis;
+        const eventCandidates = isCandidateOpenEvent(basis)
+            ? basis.candidates
+            : [];
         const company =
             run.companySnapshot ??
             (run.companyId ? await ctx.db.get(run.companyId) : null);
@@ -564,7 +572,16 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                 framing: research.framing
                     ? {
                           revision: research.framing.revision,
-                          ...research.framing.content,
+                          scope: research.framing.content.scope,
+                          ...(research.framing.eventChoice
+                              ? {
+                                    analystIdentifiedEvent:
+                                        research.framing.eventChoice.label,
+                                }
+                              : {}),
+                          ...(research.uncertainty
+                              ? { uncertainty: research.uncertainty }
+                              : {}),
                           questions: research.framing.content.questions.map(
                               (question) => {
                                   const condition = displayedQuestionCondition(
@@ -572,12 +589,23 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                                       question.id,
                                       question.text,
                                   );
-                                  return condition
-                                      ? {
-                                            ...question,
-                                            condition: condition.hypothesis,
-                                        }
-                                      : question;
+                                  const candidate = eventCandidates.find((c) =>
+                                      c.questionIds.includes(question.id),
+                                  );
+                                  const { rationale, ...fields } = question;
+                                  return {
+                                      ...fields,
+                                      ...(mission.definitionVersion ===
+                                      FRAMING_PROJECTION_SOURCES_VERSION
+                                          ? {}
+                                          : { rationale }),
+                                      ...(condition
+                                          ? { condition: condition.hypothesis }
+                                          : {}),
+                                      ...(candidate
+                                          ? { candidateId: candidate.id }
+                                          : {}),
+                                  };
                               },
                           ),
                           fixed: true,
@@ -842,7 +870,7 @@ export const sourcesV7Definition: AgentDefinition & { id: "sources_v1" } = {
 };
 
 /** Current Sources binding for callers that do not pin a historical definition. */
-export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
+export const sourcesV9Definition: AgentDefinition & { id: "sources_v1" } = {
     ...sourcesV7Definition,
     version: SCOPED_DOCUMENTARY_SOURCES_VERSION,
     completionTransport: "native_tool",
@@ -850,6 +878,11 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
         ...sourcesAuthorityInstructions,
         sourcesNativeCompletionContract,
     ].join("\n"),
+};
+
+export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
+    ...sourcesV9Definition,
+    version: FRAMING_PROJECTION_SOURCES_VERSION,
 };
 
 /** Qualification-only control retains the inline method with current operations and completion. */

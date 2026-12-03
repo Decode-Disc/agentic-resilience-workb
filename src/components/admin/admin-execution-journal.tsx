@@ -66,7 +66,7 @@ function FragmentedPayload({
 }: {
     runId: Id<"researchRuns">;
     invocationId: Id<"agentInvocations">;
-    part: "request" | "reply" | "received" | "adopted";
+    part: "request" | "reply" | "received" | "adopted" | "reasoning";
     contentHash?: string;
 }) {
     const page = usePaginatedQuery(
@@ -267,6 +267,19 @@ function EventDetail({
                             invocationId={event.invocationId}
                         />
                     ) : null}
+                    {invocation.hasReasoning && event.invocationId && (
+                        <AdminDetailDisclosure label="Model reasoning">
+                            <LoadErrorBoundary
+                                title="Reasoning unavailable"
+                                description="Open the entry again to retry.">
+                                <FragmentedPayload
+                                    runId={runId}
+                                    invocationId={event.invocationId}
+                                    part="reasoning"
+                                />
+                            </LoadErrorBoundary>
+                        </AdminDetailDisclosure>
+                    )}
                     {structuredResult ? (
                         <AdminDetailDisclosure label="Structured result">
                             <SnapshotText>{structuredResult}</SnapshotText>
@@ -410,8 +423,8 @@ export function AdminExecutionJournal({
         <section className="min-w-0 space-y-3" aria-label="Execution journal">
             <h3 className="text-section">Execution journal</h3>
             <p className="text-xs text-muted-foreground">
-                Oldest first. Observable requests, replies and operations;
-                internal reasoning is excluded.
+                Requests, replies and operations appear oldest first. Open a
+                model invocation to inspect available provider reasoning.
             </p>
             <LoadErrorBoundary
                 key={runId}

@@ -14,9 +14,12 @@ import {
     framingContentValidator,
     framingEventBasisInput,
     initialAttributedFramingEventBasisInput,
+    uncertaintyBasisInput,
+    initialUncertaintyBasisInput,
     initialDocumentaryFramingEventBasisInput,
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
     WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
+    WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
     WORKBENCH_FRAMING_METHOD_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
     WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
@@ -173,6 +176,15 @@ export const initialAttributedNativeAdjustFramingInput =
         eventBasis: initialAttributedFramingEventBasisInput,
     });
 
+export const uncertainNativeAdjustFramingInput =
+    nativeAdjustFramingInput.extend({
+        eventBasis: v.optional(uncertaintyBasisInput),
+    });
+export const initialUncertainNativeAdjustFramingInput =
+    nativeAdjustFramingInput.extend({
+        eventBasis: initialUncertaintyBasisInput,
+    });
+
 export const controlResearchInput = v.object({
     action: v.union(v.literal("pause"), v.literal("resume")),
     messageId: v.id("agentMessageDeliveries"),
@@ -320,7 +332,17 @@ export const referencedPublicSearchResultValidator =
             publicSearchCandidate.extend({ reference: v.string() }),
         ),
     });
+export const datedPublicSearchResultValidator =
+    publicSearchResultValidator.extend({
+        candidates: v.array(
+            publicSearchCandidate.extend({
+                publishedAt: v.union(v.string(), v.null()),
+                reference: v.string(),
+            }),
+        ),
+    });
 export const publicSearchOutcomeValidator = v.union(
+    datedPublicSearchResultValidator,
     referencedPublicSearchResultValidator,
     publicSearchResultValidator,
 );
@@ -531,7 +553,11 @@ export function supportsDirectedFraming(version: number): boolean {
     );
 }
 
-/** v14 and later classify every open-event question as common or public-conditioned on input. */
+export function supportsFramingUncertainty(version: number): boolean {
+    return version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION;
+}
+
+/** v14 and v15 classify every open-event question as common or public-conditioned on input. */
 export function supportsFramingAttribution(version: number): boolean {
     return (
         version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
@@ -566,6 +592,7 @@ export function supportsFramingWriteReceipt(
         version === WORKBENCH_FRAMING_METHOD_VERSION ||
         version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
         version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
+        version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION ||
         version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION
     );
 }

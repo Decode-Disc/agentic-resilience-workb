@@ -48,9 +48,7 @@ Request: on August 20, 2026, an analyst asks whether clinics can book appointmen
 
 Selection: read each lead that could be the recent news before ranking them or asking. The letter states that the scheduling API opened to partners on August 6, later than the pricing release. Both events remain plausible meanings of "recent"; the phrase alone identifies neither.
 
-Program to save from Workbench 14: keep event-independent questions in `commonQuestionIds`, for example "Who controls appointment booking?" and "What would a clinic rebuild to book elsewhere?". Add one condition group for the question that depends on the API, with the hypothesis "Partner access to the scheduling API opened on August 6, 2026" and a `public` basis citing the letter's displayed passage. The conditional question stays clean: "Does partner access to the scheduling API let clinics book outside the platform?" Ask: "Do you mean the pricing change or the scheduling API?"
-
-Explain that the passage shows when the API opened and what it allows, not which news the analyst meant. The API opening is the most recent of the leads read only because their dates were compared. Do not save a top-level `analyst` basis citing "the recent news", write "If ..." into a question, or phrase a hypothesis as the analyst's intent.
+Keep “the recent news” as the event phrase. Record the pricing release and the opening of the scheduling API as separate candidates with their displayed passages. “Who controls appointment booking?” is common. “Does the August opening of the scheduling API let clinics book outside the platform?” belongs to the API candidate. Its rationale is “Distinguish buyer access from platform control.” Ask which event the analyst meant.
 
 ## An analyst-named rumor stays an explicit, unconfirmed event
 

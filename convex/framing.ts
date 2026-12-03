@@ -6,6 +6,7 @@ import {
     mutation,
     query,
 } from "@convex/_generated/server";
+import { isCandidateOpenEvent } from "@convex/domain/framingCondition";
 import { framingContentValidator } from "@convex/domain/framingContracts";
 import {
     applyFromWorkbenchInTx,
@@ -113,6 +114,85 @@ export const save = mutation({
     handler: async (ctx, args): Promise<number> => {
         await requireWorkspaceRun(ctx, args.runId);
         return saveFraming(ctx, args, "analyst");
+    },
+});
+export const chooseEvent = mutation({
+    args: {
+        runId: v.id("researchRuns"),
+        expectedRevision: v.number(),
+        candidateId: v.string(),
+    },
+    returns: v.number(),
+    handler: async (ctx, args): Promise<number> => {
+        const { run, visitor } = await requireWorkspaceRun(ctx, args.runId);
+        const current = run.currentFramingRevisionId
+            ? await ctx.db.get(run.currentFramingRevisionId)
+            : null;
+        if (
+            !current ||
+            current.runId !== run._id ||
+            current.revision !== args.expectedRevision
+        )
+            throw executionError("framing_version_conflict");
+        const original = current.eventChoice
+            ? await ctx.db.get(current.eventChoice.alternativesRevisionId)
+            : current;
+        if (
+            !original ||
+            original.runId !== run._id ||
+            !isCandidateOpenEvent(original.eventBasis)
+        )
+            throw executionError("framing_invalid");
+        const candidates = original.eventBasis.candidates;
+        const selected = candidates.find((c) => c.id === args.candidateId);
+        if (!selected) throw executionError("framing_invalid");
+        if (
+            run.startMode !== "framed" ||
+            run.lifecycleState !== "framing" ||
+            run.fixedFramingRevisionId ||
+            run.researchStartRequestKey
+        )
+            throw executionError("framing_fixed");
+        if (current.eventChoice?.candidateId === selected.id)
+            return current.revision;
+        const rejected = new Set(
+            candidates
+                .filter((c) => c.id !== selected.id)
+                .flatMap((c) => c.questionIds),
+        );
+        const questions = current.content.questions.filter(
+            (q) => !rejected.has(q.id),
+        );
+        if (
+            current.eventChoice &&
+            current.eventChoice.candidateId !== selected.id
+        )
+            questions.push(
+                ...original.content.questions.filter(
+                    (q) =>
+                        selected.questionIds.includes(q.id) &&
+                        !questions.some((kept) => kept.id === q.id),
+                ),
+            );
+        return saveFraming(
+            ctx,
+            {
+                ...args,
+                requestKey: `choice:${current._id}`,
+                content: { ...current.content, questions },
+                eventBasis: { kind: "none" },
+                eventChoice: {
+                    baseRevisionId: current._id,
+                    alternativesRevisionId: original._id,
+                    candidateId: selected.id,
+                    label: selected.label,
+                    visitorId: visitor._id,
+                    chosenAt: Date.now(),
+                },
+            },
+            "analyst",
+            { type: "visitor", visitorId: visitor._id },
+        );
     },
 });
 export const startResearch = mutation({

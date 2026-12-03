@@ -986,10 +986,53 @@ export const automatedCampaignManifestSchema = v2
                     path: issue.path,
                 });
     });
+const definedCampaignManifestSchema = v2
+    .extend({
+        version: z.literal(4),
+        analysis: analysisMandateSchema,
+        expectations: z
+            .array(
+                z
+                    .object({
+                        id: identity,
+                        checks: z
+                            .array(
+                                z
+                                    .object({
+                                        id: identity,
+                                        definition: z.string().trim().min(1),
+                                    })
+                                    .strict(),
+                            )
+                            .min(1),
+                    })
+                    .strict(),
+            )
+            .min(1),
+    })
+    .strict()
+    .superRefine((manifest, ctx) => {
+        const result = automatedCampaignManifestSchema.safeParse({
+            ...manifest,
+            version: 3,
+            expectations: manifest.expectations.map(({ id, checks }) => ({
+                id,
+                checks: checks.map((check) => check.id),
+            })),
+        });
+        if (!result.success)
+            for (const issue of result.error.issues)
+                ctx.addIssue({
+                    code: "custom",
+                    message: issue.message,
+                    path: issue.path,
+                });
+    });
 export const campaignManifestSchema = z.union([
     legacyCampaignManifestSchema,
     configurableCampaignManifestSchema,
     automatedCampaignManifestSchema,
+    definedCampaignManifestSchema,
 ]);
 /** Fresh Sources authority is explicit; historical manifests remain readable and replayable. */
 export const newCampaignManifestSchema = campaignManifestSchema.superRefine(
@@ -1018,7 +1061,7 @@ export const campaignPreparationSchema = newCampaignManifestSchema.transform(
                     : undefined) ?? QUALIFICATION_ACCOUNTING_POLICY,
         };
         if (
-            manifest.version !== 3 ||
+            !("analysis" in manifest) ||
             manifest.analysis.accounting !== "api_cost"
         )
             return manifest;
@@ -1043,7 +1086,8 @@ export const campaignPreparationSchema = newCampaignManifestSchema.transform(
 export type CampaignManifest = z.infer<typeof campaignManifestSchema>;
 export type ConfigurableCampaignManifest =
     | z.infer<typeof configurableCampaignManifestSchema>
-    | z.infer<typeof automatedCampaignManifestSchema>;
+    | z.infer<typeof automatedCampaignManifestSchema>
+    | z.infer<typeof definedCampaignManifestSchema>;
 export type QualificationScenario = z.infer<typeof qualificationScenarioSchema>;
 
 /** Hydrates one scenario only; stored historical inline material keeps its original contract. */

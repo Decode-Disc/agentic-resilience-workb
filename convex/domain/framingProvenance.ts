@@ -5,21 +5,25 @@ import { executionError } from "@convex/execution/errors";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { unambiguousDocumentTime } from "./documentDates";
+import { provisionalOpenEvent } from "./framingBasisContracts";
+import { isCandidateOpenEvent, uncertaintySentence } from "./framingCondition";
 import type {
     attributedOpenEventInput,
     framingCitationPolicy,
     framingContentValidator,
     framingWriteReceipt,
     supportedProvisionalOpenEvent,
+    uncertainOpenInput,
 } from "./framingContracts";
 import { adoptedDocumentaryBasis, framingWriteState } from "./framingContracts";
-import { provisionalOpenEvent } from "./framingBasisContracts";
 import {
     displayedDocumentaryPassage,
     resolveDocumentaryPinCapture,
 } from "./savedMaterial";
 import { containsDocumentaryReference } from "./savedMaterialOperations";
 import { stableStringify } from "./sourcePassages";
+import { hasSourcesLibrary } from "./sourcePreparationAuthority";
+import { findCaptureIndex } from "./sourceRetrievalPolicy";
 import {
     framingObservationRefusal,
     observedPublicContext,
@@ -82,6 +86,18 @@ export function savedFramingReceipt(
             index,
         }));
     };
+    if (isCandidateOpenEvent(basis))
+        return {
+            revision: revision.revision,
+            eventBasis: "open",
+            publicCitations: {
+                event: [],
+                candidates: basis.candidates.map((candidate) => ({
+                    candidateId: candidate.id,
+                    references: candidate.references,
+                })),
+            },
+        };
     return {
         revision: revision.revision,
         eventBasis: basis?.kind ?? "unspecified",
@@ -585,7 +601,10 @@ export async function prepareProvisionalFraming(
     const { basis, content, current, mission, messageId } = args;
     const original = await requireActiveAnalystMessage(ctx, mission, messageId);
     const previous =
-        current.eventBasis?.kind === "open" ? current.eventBasis : undefined;
+        current.eventBasis?.kind === "open" &&
+        !isCandidateOpenEvent(current.eventBasis)
+            ? current.eventBasis
+            : undefined;
     const scope = content.scope;
     requireActivityAnchor({
         activityExcerpt: basis.activityExcerpt,
@@ -718,7 +737,10 @@ export async function prepareAttributedFraming(
     const { basis, content, current, mission, messageId } = args;
     const original = await requireActiveAnalystMessage(ctx, mission, messageId);
     const previous =
-        current.eventBasis?.kind === "open" ? current.eventBasis : undefined;
+        current.eventBasis?.kind === "open" &&
+        !isCandidateOpenEvent(current.eventBasis)
+            ? current.eventBasis
+            : undefined;
     const scope = content.scope;
     const activityExcerpt = requireActivityAnchor({
         activityExcerpt: basis.activityExcerpt,
@@ -855,15 +877,125 @@ export async function prepareAttributedFraming(
     };
 }
 
+export async function prepareUncertainFraming(
+    ctx: QueryCtx,
+    args: FramingWriteAuthority & {
+        basis: Infer<typeof uncertainOpenInput>;
+        content: Infer<typeof framingContentValidator>;
+    },
+) {
+    const { basis, content, current, mission, messageId } = args;
+    const original = await requireActiveAnalystMessage(ctx, mission, messageId);
+    const previous = isCandidateOpenEvent(current.eventBasis)
+        ? current.eventBasis
+        : undefined;
+    const activityExcerpt = requireActivityAnchor({
+        activityExcerpt: basis.activityExcerpt,
+        content,
+        current,
+        original,
+        previous,
+        carryForward: true,
+    });
+    const phrase = basis.eventPhrase;
+    if (
+        !phrase.trim() ||
+        (phrase !== previous?.eventPhrase && !original.includes(phrase))
+    )
+        throw framingBasisRefusal(
+            "eventBasis.eventPhrase",
+            "Quote the unresolved event phrase verbatim from the active analyst message.",
+        );
+    const unassigned = new Set(content.questions.map((q) => q.id));
+    function assign(id: string, path: string) {
+        if (!unassigned.delete(id))
+            throw framingBasisRefusal(
+                path,
+                "Assign a known question id exactly once.",
+            );
+    }
+    for (const [i, id] of basis.commonQuestionIds.entries())
+        assign(id, `eventBasis.commonQuestionIds[${i}]`);
+    const ids = new Set<string>();
+    const candidates = [];
+    for (const [i, candidate] of basis.candidates.entries()) {
+        const path = `eventBasis.candidates[${i}]`;
+        if (!candidate.id.trim() || ids.has(candidate.id))
+            throw framingBasisRefusal(
+                `${path}.id`,
+                "Use a distinct nonblank candidate id.",
+            );
+        ids.add(candidate.id);
+        if (
+            !candidate.label.trim() ||
+            candidate.label.toLowerCase().includes(phrase.toLowerCase())
+        )
+            throw framingBasisRefusal(
+                `${path}.label`,
+                "Name the specific event without repeating the ambiguous phrase.",
+            );
+        for (const [j, id] of candidate.questionIds.entries())
+            assign(id, `${path}.questionIds[${j}]`);
+        const stored = {
+            id: candidate.id,
+            label: candidate.label,
+            questionIds: candidate.questionIds,
+            references: candidate.basis.references,
+        };
+        const old = previous?.candidates.find((c) => c.id === candidate.id);
+        if (
+            !old ||
+            current.content.scope !== content.scope ||
+            previous?.eventPhrase !== phrase ||
+            stableStringify(old) !== stableStringify(stored) ||
+            candidate.questionIds.some(
+                (id) =>
+                    current.content.questions.find((q) => q.id === id)?.text !==
+                    content.questions.find((q) => q.id === id)?.text,
+            )
+        )
+            await requireFreshDocumentaryReferences(
+                ctx,
+                args,
+                stored.references,
+                `${path}.basis.references`,
+            );
+        candidates.push(stored);
+    }
+    if (unassigned.size)
+        throw framingBasisRefusal(
+            "eventBasis.commonQuestionIds",
+            "Assign every question to the common questions or one candidate.",
+        );
+    const names = [phrase, ...candidates.map((c) => c.label)].map((value) =>
+        value.toLowerCase(),
+    );
+    for (const [i, q] of content.questions.entries())
+        if (names.some((name) => q.rationale.toLowerCase().includes(name)))
+            throw framingBasisRefusal(
+                `content.questions[${i}].rationale`,
+                "Explain the economic stake without restating the event.",
+            );
+    return {
+        kind: "open" as const,
+        activityExcerpt,
+        eventPhrase: phrase,
+        candidates,
+    };
+}
+
 /** Historical question evidence uses the retained association, without current-turn authorization or I/O. */
 export async function framingConditionalReferences(
     ctx: QueryCtx,
     basis: NonNullable<Doc<"framingRevisions">["eventBasis"]>,
 ) {
     if (basis.kind !== "open") return [];
+    const conditions = isCandidateOpenEvent(basis)
+        ? []
+        : (basis.conditions ?? []);
     const readIds = [
         ...new Set(
-            (basis.conditions ?? []).flatMap((condition) =>
+            conditions.flatMap((condition) =>
                 condition.basis.kind === "public" &&
                 "readIds" in condition.basis
                     ? condition.basis.readIds
@@ -878,11 +1010,13 @@ export async function framingConditionalReferences(
     });
     const references = [
         ...new Set(
-            (basis.conditions ?? []).flatMap((condition) =>
-                validate(adoptedDocumentaryBasis, condition.basis)
-                    ? condition.basis.references
-                    : [],
-            ),
+            isCandidateOpenEvent(basis)
+                ? basis.candidates.flatMap((candidate) => candidate.references)
+                : conditions.flatMap((condition) =>
+                      validate(adoptedDocumentaryBasis, condition.basis)
+                          ? condition.basis.references
+                          : [],
+                  ),
         ),
     ];
     const displayed = await Promise.all(
@@ -894,6 +1028,170 @@ export async function framingConditionalReferences(
     return [...retained, ...displayed.filter((passage) => passage !== null)];
 }
 
+async function citedCapture(ctx: QueryCtx, passage: DisplayedPassage) {
+    const { captureId, sourceId, contentHash } = passage.value;
+    const capture = await ctx.db.get(captureId);
+    return capture &&
+        capture.runId === passage.issuer.runId &&
+        capture.sourceId === sourceId &&
+        capture.status === "committed" &&
+        capture.contentHash === contentHash
+        ? capture
+        : null;
+}
+
+export async function readFramingCitation(
+    ctx: QueryCtx,
+    run: Doc<"researchRuns">,
+    revisionId: Id<"framingRevisions">,
+    reference: string,
+) {
+    if (run.currentFramingRevisionId !== revisionId) return null;
+    const revision = await ctx.db.get(revisionId);
+    const original = revision?.eventChoice
+        ? await ctx.db.get(revision.eventChoice.alternativesRevisionId)
+        : revision;
+    const basis = original?.eventBasis;
+    if (
+        original?.runId !== run._id ||
+        revision?.runId !== run._id ||
+        !isCandidateOpenEvent(basis) ||
+        !basis.candidates.some((c) => c.references.includes(reference))
+    )
+        return null;
+    const passage = await displayedDocumentaryPassage(ctx, reference);
+    if (!passage || passage.issuer.runId !== run._id) return null;
+    const capture = await citedCapture(ctx, passage);
+    if (!capture) return null;
+    const index = await findCaptureIndex(ctx.db, capture, capture._id);
+    let before = "",
+        after = "";
+    if (index && index.contentHash === capture.contentHash) {
+        const { startOffset, endOffset } = passage.range;
+        const rows = ctx.db.query("sourceSearchPassages");
+        const at = (offset: number) =>
+            rows
+                .withIndex("by_scope_capture_offset", (q) =>
+                    q
+                        .eq("scopeKey", index.scopeKey)
+                        .eq("captureId", capture._id)
+                        .lt("startOffset", offset),
+                )
+                .order("desc")
+                .first();
+        const [preceding, overlapping, following] = await Promise.all([
+            at(startOffset),
+            at(endOffset),
+            rows
+                .withIndex("by_scope_capture_offset", (q) =>
+                    q
+                        .eq("scopeKey", index.scopeKey)
+                        .eq("captureId", capture._id)
+                        .gte("startOffset", endOffset),
+                )
+                .first(),
+        ]);
+        if (preceding?.contentHash === capture.contentHash)
+            before = preceding.quotation.slice(
+                0,
+                startOffset - preceding.startOffset,
+            );
+        if (
+            overlapping?.contentHash === capture.contentHash &&
+            overlapping.endOffset > endOffset
+        )
+            after = overlapping.quotation.slice(
+                endOffset - overlapping.startOffset,
+            );
+        if (!after && following?.contentHash === capture.contentHash)
+            after = following.quotation;
+    }
+    return {
+        title: passage.value.document.title,
+        completeness: passage.value.representationCompleteness,
+        excerpt: passage.excerpt,
+        before,
+        after,
+        documentsAvailable: hasSourcesLibrary(
+            run,
+            run.sourcePreparationId
+                ? await ctx.db.get(run.sourcePreparationId)
+                : null,
+        ),
+    };
+}
+
+/** Analyst projection of the passages cited by this dossier's current open revision. */
+export async function analystFramingUncertainty(
+    ctx: QueryCtx,
+    revision: Doc<"framingRevisions"> | null,
+    runId: Id<"researchRuns">,
+) {
+    const original = revision?.eventChoice
+        ? await ctx.db.get(revision.eventChoice.alternativesRevisionId)
+        : revision;
+    const basis = original?.eventBasis;
+    if (
+        original?.runId !== runId ||
+        revision?.runId !== runId ||
+        !isCandidateOpenEvent(basis)
+    )
+        return undefined;
+    const passages = new Map(
+        await Promise.all(
+            [...new Set(basis.candidates.flatMap((c) => c.references))].map(
+                async (reference) => {
+                    const passage = await displayedDocumentaryPassage(
+                        ctx,
+                        reference,
+                    );
+                    if (!passage || passage.issuer.runId !== runId)
+                        return [reference, null] as const;
+                    const { publisher, publishedAt, excerpt } =
+                        documentaryAssociation(reference, passage);
+                    return [
+                        reference,
+                        {
+                            ...(passage.value.canonicalUrl.startsWith(
+                                "https://",
+                            )
+                                ? { originalUrl: passage.value.canonicalUrl }
+                                : {}),
+                            ...((await citedCapture(ctx, passage))
+                                ? { readerReference: reference }
+                                : {}),
+                            publisher,
+                            publishedAt: publishedAt ?? null,
+                            excerpt,
+                        },
+                    ] as const;
+                },
+            ),
+        ),
+    );
+    return {
+        eventPhrase: basis.eventPhrase,
+        sentence: uncertaintySentence(basis, "analyst")!,
+        candidates: basis.candidates.map((candidate) => ({
+            id: candidate.id,
+            questions: (original?.content.questions ?? [])
+                .filter((q) => candidate.questionIds.includes(q.id))
+                .map((q) => ({
+                    id: q.id,
+                    text:
+                        revision?.content.questions.find(
+                            (current) => current.id === q.id,
+                        )?.text ?? q.text,
+                })),
+            label: candidate.label,
+            passages: candidate.references.flatMap((reference) => {
+                const passage = passages.get(reference);
+                return passage ? [passage] : [];
+            }),
+        })),
+    };
+}
+
 /** A direct edit retains only evidence associations whose scope and question text are unchanged. */
 export function framingBasisAfterEdit(
     previous: Doc<"framingRevisions">,
@@ -901,7 +1199,7 @@ export function framingBasisAfterEdit(
 ): Doc<"framingRevisions">["eventBasis"] {
     if (previous.content.scope !== content.scope) return undefined;
     const basis = previous.eventBasis;
-    if (basis?.kind !== "open" || !basis.conditions) return basis;
+    if (basis?.kind !== "open") return basis;
     const unchanged = ({ questionId }: { questionId: string }) => {
         const oldQuestion = previous.content.questions.find(
             (question) => question.id === questionId,
@@ -913,6 +1211,17 @@ export function framingBasisAfterEdit(
             oldQuestion && newQuestion && oldQuestion.text === newQuestion.text
         );
     };
+    if (isCandidateOpenEvent(basis))
+        return {
+            ...basis,
+            candidates: basis.candidates.map((candidate) => ({
+                ...candidate,
+                questionIds: candidate.questionIds.filter((questionId) =>
+                    unchanged({ questionId }),
+                ),
+            })),
+        };
+    if (!basis.conditions) return basis;
     if (validate(provisionalOpenEvent, basis))
         return { ...basis, conditions: basis.conditions?.filter(unchanged) };
     return { ...basis, conditions: basis.conditions.filter(unchanged) };

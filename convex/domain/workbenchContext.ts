@@ -184,6 +184,9 @@ export async function readWorkbenchFacts(
                         }
                       : {}),
                   ...(eventBasis ? { eventBasis } : {}),
+                  ...(framing?.eventChoice
+                      ? { identifiedEvent: framing.eventChoice.label }
+                      : {}),
                   ...(eventReferences ? { eventReferences } : {}),
                   ...(conditionReferences ? { conditionReferences } : {}),
                   origin: framing.origin,

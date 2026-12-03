@@ -12,6 +12,7 @@ import {
     sourceCaptureAvailabilityValidator as readingValidator,
     sourceCaptureState,
 } from "@convex/domain/sourceCaptureState";
+import { hasSourcesLibrary } from "@convex/domain/sourcePreparationAuthority";
 import {
     findCaptureIndex,
     sourceCaptureScopeKey,
@@ -256,12 +257,7 @@ async function buildMissionContext(
     const preparation = run.sourcePreparationId
         ? await ctx.db.get(run.sourcePreparationId)
         : null;
-    if (
-        run.sourcesProtocol !== "sources_mission_v1" ||
-        !preparation?.sourcesMission ||
-        preparation.runId !== run._id
-    )
-        return null;
+    if (!hasSourcesLibrary(run, preparation)) return null;
     const reads = new SourceReviewReads(
         ctx.db,
         run._id,

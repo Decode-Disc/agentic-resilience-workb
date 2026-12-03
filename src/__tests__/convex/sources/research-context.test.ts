@@ -1,3 +1,4 @@
+import { uncertaintySentence } from "@convex/domain/framingCondition";
 import { readResearchContext } from "@convex/domain/researchContext";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
@@ -87,4 +88,43 @@ test("the documentary brief keeps a historical prefixed question unchanged", asy
     expect(researchAngle).toContain(prefixed);
     expect(researchAngle.split(`If ${hypothesis},`).length - 1).toBe(1);
     expect(researchAngle).not.toContain(`If ${hypothesis}, If ${hypothesis}`);
+});
+
+test.each([
+    [
+        [],
+        'Your request mentions "the news". Workbench has not identified which event it refers to.',
+    ],
+    [
+        ["A"],
+        'Your request mentions "the news". It could refer to A. Until you confirm, the program keeps the event open.',
+    ],
+    [
+        ["A", "B"],
+        'Your request mentions "the news". It could refer to A or B. Until you choose, the program covers both.',
+    ],
+    [
+        ["A", "B", "C"],
+        'Your request mentions "the news". It could refer to A, B, or C. Until you choose, the program covers all of them.',
+    ],
+] as [
+    string[],
+    string,
+][])("renders the analyst's saved candidate list %j", (labels, expected) => {
+    expect(
+        uncertaintySentence(
+            {
+                kind: "open",
+                activityExcerpt: scope,
+                eventPhrase: "the news",
+                candidates: labels.map((label) => ({
+                    id: label,
+                    label,
+                    references: [],
+                    questionIds: [],
+                })),
+            },
+            "analyst",
+        ),
+    ).toBe(expected);
 });

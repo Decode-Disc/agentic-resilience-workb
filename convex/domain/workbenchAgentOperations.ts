@@ -639,9 +639,13 @@ export async function framingTurnReceipt(
     )
         throw executionError("framing_receipt_unavailable");
     const current = revision._id === run.currentFramingRevisionId;
-    const { event, conditions } = saved.publicCitations;
+    const { event } = saved.publicCitations;
+    const groups =
+        "candidates" in saved.publicCitations
+            ? saved.publicCitations.candidates
+            : saved.publicCitations.conditions;
     const conditionReferences = new Set(
-        conditions.flatMap(({ references }) => references),
+        groups.flatMap(({ references }) => references),
     );
     const hasPublicCitations = event.length > 0 || conditionReferences.size > 0;
     const basis = revision.eventBasis;
@@ -669,7 +673,11 @@ export async function framingTurnReceipt(
                       ? ["Public citation recorded for the event."]
                       : []),
                   ...(conditionReferences.size
-                      ? ["Public citation recorded for conditional questions."]
+                      ? [
+                            "candidates" in saved.publicCitations
+                                ? "Public citation recorded for candidate events."
+                                : "Public citation recorded for conditional questions.",
+                        ]
                       : []),
                   ...(citationsUnavailable
                       ? ["Some recorded passages are currently unavailable."]

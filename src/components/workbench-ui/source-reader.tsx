@@ -127,6 +127,8 @@ export interface SourceReaderProps {
     onNotesShownChange?: (shown: boolean) => void;
     /** Starts on the first citation serving this documentary need. */
     focusNeedId?: string;
+    /** Show neighboring captured paragraphs on entry when opening a passage in context. */
+    initialFullText?: boolean;
     /** Starts on the first conflicting citation, with the Conflicts filter on. */
     focusConflict?: boolean;
     /** Full question text by label (Q1, Q2…), shown wherever a label appears. */
@@ -183,6 +185,7 @@ function ReaderDocument({
     notesShown: shownProp,
     onNotesShownChange,
     focusNeedId,
+    initialFullText = false,
     focusConflict = false,
     questionTexts = {},
     historyNotice,
@@ -262,7 +265,7 @@ function ReaderDocument({
     );
     const [ownShown, setOwnShown] = useState(noteMode === "margin");
     // Uncited paragraphs fold so the citations come first; Full text restores them.
-    const [fullText, setFullText] = useState(false);
+    const [fullText, setFullText] = useState(initialFullText);
     const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
     const shown = shownProp ?? ownShown;
     const setShown = (next: boolean) => {

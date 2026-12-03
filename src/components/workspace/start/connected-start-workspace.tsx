@@ -83,6 +83,7 @@ import {
     clearWorkbenchDraft,
     peekWorkbenchDraft,
 } from "@/lib/workspace/workbench-draft";
+import { CitedSource, FramingCitationReader } from "./framing-citations";
 import {
     FramingProposal,
     StageOverview,
@@ -193,7 +194,11 @@ export function StartWorkspaceSkeleton({
                 </div>
                 <div className="flex flex-1 flex-col gap-4 pt-2">
                     <Skeleton className="h-16 w-4/5 rounded-2xl" />
-                    <Skeleton className="h-24 w-11/12 rounded-2xl" />
+                    <div className="grid w-11/12 gap-2 rounded-2xl bg-muted/50 p-3">
+                        <Skeleton className="h-4 w-full" />
+                        <Skeleton className="h-4 w-4/5" />
+                        <Skeleton className="h-4 w-24" />
+                    </div>
                     <Skeleton className="h-14 w-2/3 self-end rounded-2xl" />
                 </div>
                 <Skeleton className="mt-auto h-24 w-full rounded-2xl" />
@@ -249,15 +254,30 @@ function StartWorkspaceQuery({
 }: StartWorkspaceProps & { drafts: ReturnType<typeof useStartDraft> }) {
     const snapshot = useQuery(api.workbench.snapshot, { runId });
     if (snapshot === undefined) return <StartWorkspaceSkeleton />;
+    const revisionId = snapshot.framing?._id;
     return (
-        <StartWorkspaceContent
-            key={runId}
-            snapshot={snapshot}
-            detail={detail}
-            navigationActions={navigationActions}
-            sourcesResult={sourcesResult}
-            drafts={drafts}
-        />
+        <FramingCitationReader
+            value={
+                revisionId
+                    ? (reference, passage, candidate) => (
+                          <CitedSource
+                              scope={{ runId, revisionId }}
+                              reference={reference}
+                              passage={passage}
+                              candidate={candidate}
+                          />
+                      )
+                    : null
+            }>
+            <StartWorkspaceContent
+                key={runId}
+                snapshot={snapshot}
+                detail={detail}
+                navigationActions={navigationActions}
+                sourcesResult={sourcesResult}
+                drafts={drafts}
+            />
+        </FramingCitationReader>
     );
 }
 function StartWorkspaceContent({
@@ -305,6 +325,7 @@ function StartWorkspaceContent({
         promote = useMutation(api.execution.conversations.promoteQueued),
         stop = useMutation(api.execution.conversations.stopResponse),
         resume = useMutation(api.execution.conversations.resumeQueue);
+    const chooseEvent = useMutation(api.framing.chooseEvent);
     const save = useMutation(api.framing.save),
         start = useMutation(api.framing.startResearch);
     const pauseResearch = useMutation(api.execution.researchControl.pause),
@@ -1120,9 +1141,46 @@ function StartWorkspaceContent({
     };
     const program = (
         <FramingProposal
+            clarifiedQuestionId={snapshot.clarifiedQuestionId}
+            chosenEvent={framing?.eventChoice?.candidateId}
+            onTellWorkbench={() => inputRef.current?.focus()}
+            onChooseEvent={
+                !launched && framing
+                    ? async (candidateId) => {
+                          setSaving(true);
+                          setError(null);
+                          try {
+                              await chooseEvent({
+                                  runId,
+                                  candidateId,
+                                  expectedRevision: framing.revision,
+                              });
+                          } catch (caught) {
+                              setError(
+                                  convexErrorCode(caught) ===
+                                      "framing_version_conflict"
+                                      ? "The program changed. Review the current questions and choose again."
+                                      : "Could not save your choice. Try again.",
+                              );
+                          } finally {
+                              setSaving(false);
+                          }
+                      }
+                    : undefined
+            }
+            questionTitles={snapshot.questionTitles}
             collapsible
             title={launched ? "Accepted research program" : undefined}
             questions={programQuestions}
+            suppliedContext={
+                snapshot.framingClarification
+                    ? { answer: snapshot.framingClarification }
+                    : undefined
+            }
+            uncertainty={snapshot.framingUncertainty}
+            scope={
+                snapshot.framingUncertainty ? framing?.content.scope : undefined
+            }
             composer={composer}
             actionActive={!!composerEdit}
             pending={saving}
@@ -1213,6 +1271,11 @@ function StartWorkspaceContent({
                         <StartResearchScreen
                             overview={
                                 <StageOverview
+                                    uncertainty={
+                                        framing?.eventChoice
+                                            ? undefined
+                                            : snapshot.framingUncertainty
+                                    }
                                     questions={programQuestions}
                                     question={
                                         run.researchAngle?.trim() ||

@@ -198,3 +198,75 @@ test("mobile question rows reveal only the requested question without a horizont
         )
         .toBe(true);
 });
+
+test("wheel scrolling reaches both ends of the expanded event comparison inside the conversation", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 667 });
+    await page.goto("/?layout=start&screen=framing-citations&theme=light");
+    await page.getByRole("button", { name: /\+1 question on/ }).click();
+    const body = page.locator('[data-slot="conversation-pending-body"]');
+    const header = page.locator('[data-slot="conversation-header"]');
+    const bounds = await body.boundingBox();
+    const head = await header.boundingBox();
+    if (!bounds || !head) throw new Error("Missing framing surface");
+    expect(bounds.y).toBeGreaterThanOrEqual(head.y + head.height);
+    await body.hover();
+    await page.mouse.wheel(0, -1000);
+    const first = page.getByRole("button", { name: /^Q1 / });
+    await expect(first).toBeInViewport({ ratio: 1 });
+    await page.mouse.wheel(0, 1000);
+    await expect(
+        page.getByRole("button", { name: /Tell Workbench/ }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("textbox")).toBeInViewport({ ratio: 1 });
+});
+
+test("a touch swipe can return from the event choices to Q1", async ({
+    browser,
+    baseURL,
+}) => {
+    const page = await browser.newPage({
+        baseURL,
+        viewport: { width: 390, height: 667 },
+        hasTouch: true,
+        isMobile: true,
+    });
+    try {
+        await page.goto("/?layout=start&screen=framing-citations&theme=light");
+        await page.getByRole("button", { name: /\+1 question on/ }).tap();
+        const list = page.locator('[data-slot="conversation-pending-body"]');
+        const bounds = await list.boundingBox();
+        if (!bounds) throw new Error("Missing question list");
+        const session = await page.context().newCDPSession(page);
+        const x = bounds.x + bounds.width / 2;
+        const swipe = async (from: number, to: number) => {
+            const y = (fraction: number) => bounds.y + bounds.height * fraction;
+            await session.send("Input.dispatchTouchEvent", {
+                type: "touchStart",
+                touchPoints: [{ x, y: y(from) }],
+            });
+            for (let step = 1; step <= 8; step++) {
+                await session.send("Input.dispatchTouchEvent", {
+                    type: "touchMove",
+                    touchPoints: [{ x, y: y(from + ((to - from) * step) / 8) }],
+                });
+            }
+            await session.send("Input.dispatchTouchEvent", {
+                type: "touchEnd",
+                touchPoints: [],
+            });
+        };
+        await swipe(0.9, 0.1);
+        await expect(
+            page.getByRole("button", { name: /Tell Workbench/ }),
+        ).toBeInViewport({ ratio: 1 });
+        await swipe(0.1, 0.9);
+        await swipe(0.1, 0.9);
+        await expect(page.getByRole("button", { name: /^Q1 / })).toBeInViewport(
+            { ratio: 1 },
+        );
+    } finally {
+        await page.close();
+    }
+});

@@ -220,19 +220,36 @@ test("a fresh API review can reuse settled budget without restoring its call all
     );
 });
 
-for (const basis of ["sdk_estimate", "provider_reported"] as const)
-    test(`native API settlements bind pricing and provenance without releasing authority (${basis})`, async () => {
+for (const [version, basis] of [
+    [3, "sdk_estimate"],
+    [3, "provider_reported"],
+    [4, "provider_reported"],
+] as const)
+    test(`native API settlements bind pricing and provenance without releasing authority (v${version}, ${basis})`, async () => {
         const { t } = await seedWorkbench(true);
         const m = campaignManifestSchema.parse({
             ...configurableCampaign(),
-            version: 3,
+            version,
+            ...(version === 4
+                ? {
+                      expectations: configurableCampaign().expectations.map(
+                          (e) => ({
+                              ...e,
+                              checks: e.checks.map((id) => ({
+                                  id,
+                                  definition: "Verify the documentary handoff.",
+                              })),
+                          }),
+                      ),
+                  }
+                : {}),
             mode: "deterministic",
             batteryHash: "a".repeat(64),
             perLot: emptyCampaignLimits(),
             total: emptyCampaignLimits(),
             analysis: qualificationReviewApiAnalysis(),
         });
-        assert(m.version === 3);
+        assert(m.version === 3 || m.version === 4);
         const campaignId = await t.mutation(authorize, { manifest: m });
         const lotId = await t.mutation(admit, {
             campaignId,

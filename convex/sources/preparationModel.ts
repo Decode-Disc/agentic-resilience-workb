@@ -11,7 +11,10 @@ import {
 } from "@convex/domain/sourcePreparationAuthority";
 import { executionFailureCode } from "@convex/execution/errors";
 import { revisionRoute } from "@convex/execution/modelConfigurationCore";
-import { stageObservedBody } from "@convex/execution/observedReply";
+import {
+    retainProviderReasoning,
+    stageObservedBody,
+} from "@convex/execution/observedReply";
 import type { DocumentaryControlAttempt } from "@convex/integrations/documentaryControl";
 import type { AttemptDependencies } from "@convex/integrations/modelTransport";
 import type {
@@ -58,6 +61,7 @@ export async function executePreparationModel<
                 | "signal"
                 | "beforeDispatch"
                 | "observeProvider"
+                | "onReasoningDelta"
                 | "onVisibleText"
                 | "finishVisibleOutput"
             >,
@@ -183,6 +187,7 @@ export async function executePreparationModel<
             },
         );
         let result: Result | undefined;
+        const reasoning: string[] = [];
         let providerIdentityObserved = false;
         try {
             const deadlineAt = Math.min(
@@ -198,6 +203,9 @@ export async function executePreparationModel<
                 signal: AbortSignal.timeout(
                     Math.max(1, deadlineAt - Date.now()),
                 ),
+                onReasoningDelta: (text) => {
+                    reasoning.push(text);
+                },
                 onVisibleText: async (text, sequence) => {
                     await ctx.runMutation(
                         internal.execution.invocationLifecycle
@@ -245,13 +253,19 @@ export async function executePreparationModel<
                 },
             });
         } finally {
-            if (providerIdentityObserved && result === undefined)
+            if (result === undefined && providerIdentityObserved)
                 await ctx.runMutation(
                     internal.execution.providerCallReceipts.requestBilling,
-                    {
-                        invocationId,
-                    },
+                    { invocationId },
                 );
+            await retainProviderReasoning(
+                ctx,
+                {
+                    invocationId,
+                    expectedGeneration: preparation.executionGeneration,
+                },
+                reasoning,
+            );
         }
         receipt = {
             latencyMs: result.latencyMs,

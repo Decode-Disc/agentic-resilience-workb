@@ -802,8 +802,9 @@ test.each([
                     eventBasis: {
                         kind: "open",
                         activityExcerpt: angle,
+                        eventPhrase: "the latest announcement",
                         commonQuestionIds: ["review"],
-                        conditions: [],
+                        candidates: [],
                     },
                     content: {
                         scope: angle,
@@ -872,7 +873,7 @@ test.each([
         value: {
             revision: 2,
             eventBasis: "open",
-            publicCitations: { event: [], conditions: [] },
+            publicCitations: { event: [], candidates: [] },
         },
     });
     const published = `${controlEnabled ? explanation : falseClaim}\n\n${confirmation}`;
@@ -891,7 +892,7 @@ test.each([
             candidate_reply: falseClaim,
             authoritative_facts: {
                 framingWrite: {
-                    saved: { publicCitations: { event: [], conditions: [] } },
+                    saved: { publicCitations: { event: [], candidates: [] } },
                 },
             },
         });
@@ -919,7 +920,7 @@ test.each([
 }, 30000);
 
 test("a documentary token copied into the framing scope is refused before it is saved", async () => {
-    const angle = "Investigate estimate review.";
+    const angle = "Investigate estimate review after the announcement.";
     const token =
         '{"issuer":"operation","operationId":"k57872050bmfpf5b54cfeqnsa18jkq5b","item":"passage","index":0,"version":2}';
     let generations = 0;
@@ -945,8 +946,9 @@ test("a documentary token copied into the framing scope is refused before it is 
                 eventBasis: {
                     kind: "open",
                     activityExcerpt: angle,
+                    eventPhrase: "the announcement",
                     commonQuestionIds: ["review"],
-                    conditions: [],
+                    candidates: [],
                 },
                 content: {
                     scope:

@@ -126,6 +126,7 @@ beforeEach(() => {
     convexReactHarness
         .paginatedQuery(api.workbench.history)
         .returns({ results: [], status: "Exhausted", loadMore: vi.fn() });
+    convexReactHarness.mutation(api.framing.chooseEvent).uses(vi.fn());
     convexReactHarness.mutation(api.framing.save).uses(save);
     convexReactHarness
         .mutation(api.execution.researchControl.pause)
@@ -1991,4 +1992,106 @@ test("a historical prefixed question does not repeat its condition", () => {
     fireEvent.click(screen.getByRole("button", { name: /Bypass/ }));
     expect(screen.getByText(prefixed)).toBeTruthy();
     expect(screen.queryByText("Condition")).toBeNull();
+});
+
+test("the candidate revision displays the authorized program-level citation without exposing its reference", async () => {
+    const uncertainty = {
+        eventPhrase: "recent news",
+        sentence:
+            'Your request mentions "recent news". It could refer to the withdrawal. Until you confirm, the program keeps the event open.',
+        candidates: [
+            {
+                id: "private-candidate-id",
+                questions: [],
+                label: "the withdrawal",
+                passages: [
+                    {
+                        readerReference: "private-passage-token",
+                        originalUrl: "https://example.org/withdrawal",
+                        publisher: "example.org",
+                        publishedAt: null,
+                        excerpt: "The provider withdrew the service.",
+                    },
+                ],
+            },
+        ],
+    };
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        framing: {
+            ...readySnapshot.framing,
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: "Claims coordination",
+                eventPhrase: "recent news",
+                candidates: [
+                    {
+                        id: "private-candidate-id",
+                        label: "the withdrawal",
+                        references: ["private-passage-token"],
+                        questionIds: [],
+                    },
+                ],
+            },
+        },
+        framingUncertainty: uncertainty,
+    });
+    convexReactHarness.query(api.workbench.framingSource).returns({
+        title: "Service bulletin",
+        completeness: "partial",
+        excerpt: "The provider withdrew the service.",
+        before: "The provider previously offered both services.",
+        after: "The ordering API remains available.",
+        documentsAvailable: false,
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(screen.getByRole("button", { name: /one possible event/ }));
+    expect(
+        screen.getByRole("radiogroup", { name: /recent news/ }),
+    ).toBeTruthy();
+
+    const open = screen.getByRole("button", { name: "Source" });
+    fireEvent.click(open);
+    const reader = within(
+        await screen.findByRole("dialog", { name: "Cited source" }),
+    );
+    expect(reader.getByText("Service bulletin")).toBeTruthy();
+    expect(reader.getByText("Partial capture · example.org")).toBeTruthy();
+    expect(reader.queryByText("Documents")).toBeNull();
+    expect(
+        reader
+            .getByRole("button", { name: "Full text" })
+            .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+        reader.getByText("The ordering API remains available."),
+    ).toBeTruthy();
+    expect(
+        reader.getByText("The provider previously offered both services."),
+    ).toBeTruthy();
+    fireEvent.click(reader.getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+        expect(
+            screen.queryByRole("dialog", { name: "Cited source" }),
+        ).toBeNull(),
+    );
+    expect(
+        screen.getByRole("radiogroup", { name: /recent news/ }),
+    ).toBeTruthy();
+    expect(
+        screen.queryByText(/private-candidate-id|private-passage-token/),
+    ).toBeNull();
+});
+
+test("a confirmed event quote replaces the uncertainty on the connected Start card", () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        framingClarification: "the announced service withdrawal",
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(screen.getByText("You clarified"));
+    expect(screen.getByText("the announced service withdrawal")).toBeTruthy();
+    expect(
+        screen.queryByRole("region", { name: "Unresolved event" }),
+    ).toBeNull();
 });

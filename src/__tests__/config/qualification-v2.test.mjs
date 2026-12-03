@@ -2052,3 +2052,39 @@ for (const { name, requested, resolved, prepared, rejects } of [
             false,
         );
     });
+
+test("version 4 requires one defined criterion per check id and preserves version 3", () => {
+    const historical = JSON.parse(
+        readFileSync(
+            "scripts/evaluations/workbench-browser/fixtures/framing-product-aligned-20261201/manifest.json",
+            "utf8",
+        ),
+    );
+    historical.batteryHash = "a".repeat(64);
+    assert.equal(campaignManifestSchema.parse(historical).version, 3);
+    const check = {
+        id: "date-supported",
+        definition: "Compare the document date to the request date.",
+    };
+    const draft = {
+        ...historical,
+        version: 4,
+        expectations: [{ id: "ccc-balanced", checks: [check] }],
+    };
+    assert.deepEqual(
+        campaignManifestSchema.parse(draft).expectations,
+        draft.expectations,
+    );
+    for (const checks of [
+        [{ id: check.id }],
+        [check, { ...check, definition: "A different criterion." }],
+    ]) {
+        assert.equal(
+            campaignManifestSchema.safeParse({
+                ...draft,
+                expectations: [{ id: "ccc-balanced", checks }],
+            }).success,
+            false,
+        );
+    }
+});

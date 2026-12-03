@@ -17,6 +17,22 @@ import {
     isSourcesSettlementPause,
 } from "./transitions";
 
+/** The document library belongs to the dossier’s own Sources preparation. */
+export function hasSourcesLibrary(
+    run: Doc<"researchRuns">,
+    preparation: Doc<"sourceSelectionProposalRebuilds"> | null,
+): preparation is Doc<"sourceSelectionProposalRebuilds"> & {
+    sourcesMission: NonNullable<
+        Doc<"sourceSelectionProposalRebuilds">["sourcesMission"]
+    >;
+} {
+    return (
+        run.sourcesProtocol === "sources_mission_v1" &&
+        preparation?.runId === run._id &&
+        !!preparation.sourcesMission
+    );
+}
+
 /** Preparation journal protocol identity, not a resource allowance. */
 export const SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION = "source_actions_v4";
 export const SOURCE_PREPARATION_EXECUTION_PLAN_VERSION =

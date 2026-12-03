@@ -147,6 +147,32 @@ test("a retained structured result remains inspectable before business adoption"
     expect(screen.queryByText("Outcome not recorded · unknown")).toBeNull();
 });
 
+test("the administrator can open reasoning separately from the visible reply", () => {
+    convexReactHarness.query(api.adminOperations.inspectJournalEvent).returns({
+        event,
+        invocation: {
+            journalVersion: 1,
+            provenance: "live",
+            status: "returned",
+            generation: 1,
+            hasReasoning: true,
+        },
+        request: null,
+        providerCall: null,
+    });
+    convexReactHarness
+        .paginatedQuery(api.adminOperations.listInvocationPayloadFragmentsPage)
+        .returns({
+            results: [{ index: 0, content: "Recorded provider explanation." }],
+            status: "Exhausted",
+            loadMore,
+        });
+    render(<AdminExecutionJournal runId={runId} />);
+    fireEvent.click(screen.getByRole("button", { name: /Reply recorded/ }));
+    expect(screen.queryByText("Recorded provider explanation.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Model reasoning" }));
+    expect(screen.getByText("Recorded provider explanation.")).toBeTruthy();
+});
 test("a fragmented normalized result uses its receipt only when the disclosure opens", () => {
     convexReactHarness.query(api.adminOperations.inspectJournalEvent).returns({
         event,

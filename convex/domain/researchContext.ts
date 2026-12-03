@@ -4,6 +4,7 @@ import { executionError } from "@convex/execution/errors";
 import {
     formatConditionalQuestion,
     framingQuestionCondition,
+    uncertaintySentence,
 } from "./framingCondition";
 
 /** Resolves the committed documentary brief; the original request remains historical input. */
@@ -30,11 +31,20 @@ export async function readResearchContext(
                 ?.hypothesis,
         ),
     );
+    const uncertainty = uncertaintySentence(framing.eventBasis, "agents");
     return {
         framing,
         scope,
-        researchAngle: questions.length
-            ? [scope, "Research questions:", ...questions].join("\n")
-            : scope,
+        uncertainty,
+        researchAngle: [
+            scope,
+            ...(framing.eventChoice
+                ? [
+                      `The analyst identified the event as ${framing.eventChoice.label}.`,
+                  ]
+                : []),
+            ...(uncertainty ? [uncertainty] : []),
+            ...(questions.length ? ["Research questions:", ...questions] : []),
+        ].join("\n"),
     };
 }

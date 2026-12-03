@@ -4,6 +4,8 @@ Date: November 19, 2026. Status: accepted design; implementation and semantic im
 
 Implementation status, November 19, 2026: the accepted mechanisms and deterministic/local runtime checks are recorded in the [verification report](../../verification/2026-11-19-native-task-skills-and-document-dates.md). This supersedes the planning-time pending-implementation status; semantic improvement remains unqualified.
 
+As of December 2, 2026, Workbench v16 represents unresolved events with cited public candidates and explicit unknown lead dates. The original observations below describe the earlier implementation. The [current framing contract](../../../context/TECH.md#public-context-during-framing) describes the replacement.
+
 ## Destination and boundaries
 
 Enable Workbench to propose a faithful, useful research program and Sources to prepare useful documentary contributions through illustrated task methods, supplied using Pi's existing skill capabilities. Correct the demonstrated weakness in date presentation alongside the methods. Preserve the [product workflow](../../../PRODUCT.md#operating-context), explicit Start research, analyst authority, provenance controls and the existing division between documentary preparation and economic judgment.

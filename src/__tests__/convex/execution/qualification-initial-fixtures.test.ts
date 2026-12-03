@@ -452,11 +452,10 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
         reference: JSON.parse(acquired.valueJson).readingReference,
     });
     expect(page.text).toContain("CCC® Intelligent Reinspection");
-    const hypothesis =
-        "the announcement refers to the Intelligent Reinspection launch";
+    const candidateLabel = "the Intelligent Reinspection launch";
     const commonQuestion = "Who controls estimate review?";
     const scopedQuestion =
-        "Could automated reinspection change which estimates reach human review?";
+        "Could Intelligent Reinspection change which estimates reach human review?";
     const saved = await dispatch("save-conditional-framing", {
         kind: "adjust_framing",
         messageId: message._id,
@@ -482,17 +481,19 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
             kind: "open",
             activityExcerpt: scenario.framingRequest.text,
             commonQuestionIds: ["control"],
-            conditions: [
+            eventPhrase: "the latest announcement",
+            candidates: [
                 {
                     questionIds: ["routing"],
-                    hypothesis,
+                    id: "reinspection",
+                    label: candidateLabel,
                     basis: { kind: "public", references: [page.reference] },
                 },
             ],
         },
     });
-    expect(saved.publicCitations.conditions).toEqual([
-        { questionId: "routing", references: [page.reference] },
+    expect(saved.publicCitations.candidates).toEqual([
+        { candidateId: "reinspection", references: [page.reference] },
     ]);
     const framing = await f.client.query(api.framing.get, { runId: f.runId });
     assert(framing);
@@ -529,12 +530,11 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
         internal.researchPlanning.listQuestionsForPlan,
         { planId: plan._id },
     );
-    const conditionalQuestion = `If ${hypothesis}, ${scopedQuestion}`;
     expect(
         questions.map(({ questionKey, prompt }) => ({ questionKey, prompt })),
     ).toEqual([
         { questionKey: "framing:control", prompt: commonQuestion },
-        { questionKey: "framing:routing", prompt: conditionalQuestion },
+        { questionKey: "framing:routing", prompt: scopedQuestion },
     ]);
     expect(planBeforeStart).toBeNull();
     const preparationId = started?.sourcePreparationId;
@@ -548,7 +548,7 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
     expect(
         needs.find(({ questionIds }) => questionIds.includes("routing"))
             ?.information,
-    ).toBe(conditionalQuestion);
+    ).toBe(scopedQuestion);
     expect(network).not.toHaveBeenCalled();
 }, 30_000);
 
@@ -1012,7 +1012,9 @@ test.each([
     );
     expect(wire.domain.framing).toMatchObject({
         scope: draft.content.scope,
-        questions: draft.content.questions,
+        questions: draft.content.questions.map(
+            ({ rationale: _rationale, ...question }) => question,
+        ),
         fixed: true,
     });
     expect(wire.domain.coveragePolicy?.preset).toBe(preset);
@@ -1255,6 +1257,13 @@ test.each(
         expect(
             result.candidates.map((lead: { url: string }) => lead.url),
         ).toEqual(replay.documents.map((doc) => doc.url));
+        const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
+        if (mission?.definitionVersion === 16)
+            expect(
+                result.candidates.map(
+                    (lead: { publishedAt: string | null }) => lead.publishedAt,
+                ),
+            ).toEqual(replay.documents.map((doc) => doc.publishedAt ?? null));
         expect(result.candidates[0]).not.toHaveProperty("text");
         const readId = await f.t.mutation(
             internal.execution.operations.enqueue,

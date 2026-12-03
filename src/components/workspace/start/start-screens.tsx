@@ -89,6 +89,11 @@ import type {
     SourcesStateTone,
 } from "@/lib/presentation/sources";
 import { cn } from "@/lib/utils";
+import {
+    EventQuestions,
+    type FramingUncertainty,
+    UnresolvedEvent,
+} from "./framing-citations";
 import styles from "./start-screens.module.css";
 
 export function StartRequestMessage({
@@ -731,6 +736,7 @@ function ProgramCount({ count, limit }: { count: number; limit?: number }) {
 
 /** Separates the proposed research program from optional analyst context and corrections. */
 export function FramingProposal({
+    questionTitles = false,
     collapsible = false,
     title,
     introduction,
@@ -738,7 +744,12 @@ export function FramingProposal({
     composer,
     questions,
     clarification,
+    uncertainty,
     suppliedContext,
+    chosenEvent,
+    onChooseEvent,
+    onTellWorkbench,
+    clarifiedQuestionId,
     onAdjustScope,
     onEditRequest,
     editing,
@@ -756,6 +767,7 @@ export function FramingProposal({
     startUnavailableReason,
     error,
 }: {
+    questionTitles?: boolean;
     collapsible?: boolean;
     startDisabled?: boolean;
     /** Most questions the program can hold; shown beside the count. */
@@ -770,7 +782,12 @@ export function FramingProposal({
     composer?: ReactNode;
     questions: readonly StartFramingQuestion[];
     clarification?: ReactNode;
-    suppliedContext?: { question: string; answer: string };
+    chosenEvent?: string;
+    onChooseEvent?: (id: string) => void;
+    onTellWorkbench?: () => void;
+    clarifiedQuestionId?: string;
+    uncertainty?: FramingUncertainty;
+    suppliedContext?: { question?: string; answer: string };
     onAdjustScope?: () => void;
     /** Opens the question's inline editor; the caller then supplies `editing`. */
     onEditRequest?: (question: StartFramingQuestion) => void;
@@ -812,11 +829,62 @@ export function FramingProposal({
     }, [clarification]);
     // Undefined opens the first question; null keeps every question folded.
     const [selected, setSelected] = useState<string | null>();
+    const [disclosures, setDisclosures] = useState<Record<string, boolean>>({});
+    const modern = questionTitles || !!uncertainty;
     const current =
         editingQuestion ??
         (selected === null
             ? undefined
             : (questions.find((q) => q.id === selected) ?? questions[0]));
+    const group = suppliedContext ? undefined : uncertainty;
+    const dependent = new Set(
+        group?.candidates.flatMap((c) => c.questions?.map((q) => q.id) ?? []),
+    );
+    const common = questions.filter((q) => !dependent.has(q.id));
+    const shown = group
+        ? [
+              ...common,
+              ...(chosenEvent
+                  ? questions.filter((q) => dependent.has(q.id))
+                  : []),
+          ]
+        : questions;
+    const clarificationTarget =
+        shown.find((q) => q.id === clarifiedQuestionId)?.id ??
+        (shown.length === 1 ? shown[0]?.id : undefined);
+    const analystQuote = suppliedContext && (
+        <section
+            aria-label="Your clarification"
+            className={styles.eventContext}>
+            <details>
+                <summary>You clarified</summary>
+                <blockquote>{suppliedContext.answer}</blockquote>
+            </details>
+        </section>
+    );
+    const logicalCount =
+        group && !chosenEvent
+            ? common.length +
+              Math.max(
+                  0,
+                  ...group.candidates.map((c) => c.questions?.length ?? 0),
+              )
+            : questions.length;
+    const focusChoice = useRef(false);
+    useEffect(() => {
+        if (chosenEvent && focusChoice.current) {
+            const id = group?.candidates.find((c) => c.id === chosenEvent)
+                ?.questions?.[0]?.id;
+            document
+                .getElementById(
+                    id
+                        ? `${questionListId}-row-${id}`
+                        : `${questionListId}-event`,
+                )
+                ?.focus();
+            focusChoice.current = false;
+        }
+    }, [chosenEvent, group, questionListId]);
     const hasQuestions = questions.length > 0;
     const busy = pending || actionActive;
     const [fullQuestionId, setFullQuestionId] = useState<string>();
@@ -846,7 +914,7 @@ export function FramingProposal({
             {introduction && <p>{introduction}</p>}
             {clarification ?? (
                 <>
-                    {scope && (
+                    {scope && !modern && (
                         <section
                             className={styles.framingScope}
                             aria-label="Proposed research scope">
@@ -861,27 +929,29 @@ export function FramingProposal({
                             )}
                         </section>
                     )}
-                    {suppliedContext && (
-                        <section aria-label="Your clarification">
-                            <details>
-                                <summary>You clarified</summary>
-                                <p>{suppliedContext.answer}</p>
-                            </details>
-                        </section>
-                    )}
                     {hasQuestions && !actionActive ? (
                         <ol
                             className="chat-question-list"
                             aria-label="Research questions">
-                            {questions.map((q, index) => {
-                                const open = q.id === current?.id;
+                            {shown.map((q, index) => {
+                                const open = modern
+                                    ? editingQuestion?.id === q.id ||
+                                      (disclosures[q.id] ??
+                                          (!group && index === 0))
+                                    : q.id === current?.id;
                                 const detailId = `${questionListId}-${q.id}`;
                                 return (
                                     <li
                                         key={q.id}
+                                        data-chosen={
+                                            chosenEvent && dependent.has(q.id)
+                                                ? true
+                                                : undefined
+                                        }
                                         data-open={open || undefined}>
                                         <button
                                             type="button"
+                                            id={`${questionListId}-row-${q.id}`}
                                             className="chat-question-row"
                                             aria-expanded={open}
                                             aria-controls={
@@ -891,13 +961,31 @@ export function FramingProposal({
                                                 busy || Boolean(editingQuestion)
                                             }
                                             onClick={() =>
-                                                setSelected(open ? null : q.id)
+                                                modern
+                                                    ? setDisclosures(
+                                                          (prev) => ({
+                                                              ...prev,
+                                                              [q.id]: !open,
+                                                          }),
+                                                      )
+                                                    : setSelected(
+                                                          open ? null : q.id,
+                                                      )
                                             }>
                                             <span className="chat-question-number">
-                                                {index + 1}
+                                                {modern
+                                                    ? `Q${index + 1}`
+                                                    : index + 1}
                                             </span>{" "}
-                                            <span className="chat-question-label">
-                                                {q.shortLabel ?? q.label}
+                                            <span
+                                                className={
+                                                    modern
+                                                        ? styles.questionTitle
+                                                        : "chat-question-label"
+                                                }>
+                                                {modern
+                                                    ? q.text
+                                                    : (q.shortLabel ?? q.label)}
                                             </span>
                                             <Icon
                                                 iconNode={ArrowRight01Icon}
@@ -911,6 +999,7 @@ export function FramingProposal({
                                                 tabIndex={-1}
                                                 className="chat-focused-question"
                                                 data-full={
+                                                    modern ||
                                                     fullQuestionId === q.id ||
                                                     undefined
                                                 }
@@ -1002,7 +1091,9 @@ export function FramingProposal({
                                                     </form>
                                                 ) : (
                                                     <>
-                                                        <h3>{q.text}</h3>
+                                                        {!modern && (
+                                                            <h3>{q.text}</h3>
+                                                        )}
                                                         {q.rationale && (
                                                             <p className="chat-question-rationale">
                                                                 {q.rationale}
@@ -1010,7 +1101,7 @@ export function FramingProposal({
                                                         )}
                                                     </>
                                                 )}
-                                                {q.condition && (
+                                                {!group && q.condition && (
                                                     <details className="chat-question-condition">
                                                         <summary>
                                                             Condition
@@ -1020,38 +1111,38 @@ export function FramingProposal({
                                                 )}
                                                 <div className="chat-question-detail-actions">
                                                     {/* Narrow screens clamp the wording; this restores it with the rationale. */}
-                                                    {(q.rationale ||
-                                                        q.text.length >
-                                                            CLAMPED_QUESTION_CHARACTERS) && (
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="sm"
-                                                            className="chat-question-more"
-                                                            hidden={
-                                                                editingQuestion?.id ===
-                                                                q.id
-                                                            }
-                                                            aria-expanded={
-                                                                fullQuestionId ===
-                                                                q.id
-                                                            }
-                                                            onClick={() =>
-                                                                setFullQuestionId(
+                                                    {!modern &&
+                                                        (q.rationale ||
+                                                            q.text.length >
+                                                                CLAMPED_QUESTION_CHARACTERS) && (
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="sm"
+                                                                className="chat-question-more"
+                                                                hidden={
+                                                                    editingQuestion?.id ===
+                                                                    q.id
+                                                                }
+                                                                aria-expanded={
                                                                     fullQuestionId ===
-                                                                        q.id
-                                                                        ? undefined
-                                                                        : q.id,
-                                                                )
-                                                            }>
-                                                            {fullQuestionId ===
-                                                            q.id
-                                                                ? "Show less"
-                                                                : "Read more"}
-                                                        </Button>
-                                                    )}
+                                                                    q.id
+                                                                }
+                                                                onClick={() =>
+                                                                    setFullQuestionId(
+                                                                        fullQuestionId ===
+                                                                            q.id
+                                                                            ? undefined
+                                                                            : q.id,
+                                                                    )
+                                                                }>
+                                                                {fullQuestionId ===
+                                                                q.id
+                                                                    ? "Show less"
+                                                                    : "Read more"}
+                                                            </Button>
+                                                        )}
                                                     {onEditRequest && (
                                                         <Button
-                                                            ref={editButtonRef}
                                                             variant="ghost"
                                                             size="sm"
                                                             className="chat-question-edit"
@@ -1060,9 +1151,15 @@ export function FramingProposal({
                                                                 q.id
                                                             }
                                                             disabled={busy}
-                                                            onClick={() =>
-                                                                onEditRequest(q)
-                                                            }>
+                                                            onClick={(
+                                                                event,
+                                                            ) => {
+                                                                editButtonRef.current =
+                                                                    event.currentTarget;
+                                                                onEditRequest(
+                                                                    q,
+                                                                );
+                                                            }}>
                                                             <Icon
                                                                 iconNode={
                                                                     PencilEdit01Icon
@@ -1075,6 +1172,13 @@ export function FramingProposal({
                                                 </div>
                                             </section>
                                         )}
+                                        {chosenEvent && dependent.has(q.id) && (
+                                            <span className="sr-only">
+                                                Changed
+                                            </span>
+                                        )}
+                                        {q.id === clarificationTarget &&
+                                            analystQuote}
                                     </li>
                                 );
                             })}
@@ -1095,6 +1199,29 @@ export function FramingProposal({
                             </EmptyHeader>
                         </Empty>
                     ) : null}
+                    {!clarificationTarget && analystQuote}
+                    {group && !actionActive && (
+                        <div tabIndex={-1} id={`${questionListId}-event`}>
+                            <EventQuestions
+                                key={JSON.stringify([
+                                    chosenEvent,
+                                    group.eventPhrase,
+                                    group.candidates.map((c) => c.id),
+                                ])}
+                                uncertainty={group}
+                                chosen={chosenEvent}
+                                disabled={busy}
+                                onTell={onTellWorkbench}
+                                onChoose={
+                                    onChooseEvent &&
+                                    ((id) => {
+                                        focusChoice.current = true;
+                                        onChooseEvent(id);
+                                    })
+                                }
+                            />
+                        </div>
+                    )}
                     {error && <p role="alert">{error}</p>}
                 </>
             )}
@@ -1176,7 +1303,10 @@ export function FramingProposal({
             </div>
         );
     useEffect(() => {
-        if (selectedQuestionId) setSelected(selectedQuestionId);
+        if (selectedQuestionId) {
+            setSelected(selectedQuestionId);
+            setDisclosures((prev) => ({ ...prev, [selectedQuestionId]: true }));
+        }
     }, [selectedQuestionId]);
     return (
         <section aria-label={title ?? "Proposed framing"}>
@@ -1196,7 +1326,7 @@ export function FramingProposal({
                             "No questions yet"
                         ) : (
                             <ProgramCount
-                                count={questions.length}
+                                count={logicalCount}
                                 limit={questionLimit}
                             />
                         )
@@ -1324,10 +1454,12 @@ function SourcesStateGlyph({ mark }: { mark: SourcesStateMark }) {
 export function StageOverview({
     question,
     questions = [],
+    uncertainty,
     stages,
 }: {
     question: string;
     questions?: readonly StartFramingQuestion[];
+    uncertainty?: FramingUncertainty;
     stages: readonly DossierStage[];
 }) {
     const stepperRef = useRef<HTMLOListElement>(null);
@@ -1349,7 +1481,11 @@ export function StageOverview({
                     {questions.length > 0 && (
                         <span>{`${questions.length} ${questions.length === 1 ? "question" : "questions"}`}</span>
                     )}
-                    <FramingDialog scope={question} questions={questions} />
+                    <FramingDialog
+                        scope={question}
+                        questions={questions}
+                        uncertainty={uncertainty}
+                    />
                 </span>
                 <ol
                     ref={stepperRef}
@@ -1390,10 +1526,12 @@ export function StageOverview({
 
 /** The accepted framing in full, read without leaving the stage panel. */
 function FramingDialog({
+    uncertainty,
     scope,
     questions,
 }: {
     scope: string;
+    uncertainty?: FramingUncertainty;
     questions: readonly StartFramingQuestion[];
 }) {
     return (
@@ -1418,6 +1556,9 @@ function FramingDialog({
                             <h3 className="wb-label">Scope</h3>
                             <p>{scope}</p>
                         </section>
+                        {uncertainty && (
+                            <UnresolvedEvent uncertainty={uncertainty} />
+                        )}
                         {questions.length > 0 && (
                             <section aria-label="Research questions">
                                 <h3 className="wb-label">

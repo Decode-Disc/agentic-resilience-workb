@@ -49,6 +49,8 @@ export function isMinimalAttributedOpenInput(
 ): boolean {
     return (
         basis.activityExcerpt === undefined &&
+        !("candidates" in basis) &&
+        !("eventPhrase" in basis) &&
         basis.conditions === undefined &&
         basis.commonQuestionIds === undefined
     );
@@ -94,8 +96,34 @@ export const initialAttributedFramingEventBasisInput = v.union(
     documentaryPublicEvent,
 );
 
+export const uncertainOpenInput = openFramingActivity.extend({
+    eventPhrase: v.string(),
+    commonQuestionIds: v.array(v.string()),
+    candidates: v.array(
+        v.object({
+            id: v.string(),
+            label: v.string(),
+            basis: adoptedDocumentaryBasis,
+            questionIds: v.array(v.string()),
+        }),
+    ),
+});
+export const uncertaintyBasisInput = v.union(
+    noEvent,
+    uncertainOpenInput,
+    openFramingActivity.pick("kind"),
+    analystEvent,
+    documentaryPublicEvent,
+);
+export const initialUncertaintyBasisInput = v.union(
+    noEvent,
+    uncertainOpenInput.extend({ activityExcerpt: v.string() }),
+    analystEvent,
+    documentaryPublicEvent,
+);
 /** Request union: every accepted historical input shape plus the v14 grouped contract. */
 export const framingEventBasisInput = v.union(
+    uncertainOpenInput,
     noEvent,
     attributedOpenEventInput,
     supportedProvisionalOpenEvent,
@@ -104,11 +132,27 @@ export const framingEventBasisInput = v.union(
     publicReadEvent,
     documentaryPublicEvent,
 );
-/** Stored revision union: per-question conditions only; grouped v14 input is never persisted. */
+export const uncertainOpenEvent = openFramingActivity.extend({
+    activityExcerpt: v.string(),
+    eventPhrase: v.string(),
+    candidates: v.array(
+        v.object({
+            id: v.string(),
+            label: v.string(),
+            references: v.array(v.string()),
+            questionIds: v.array(v.string()),
+        }),
+    ),
+});
+/** Stored revision union: per-question conditions or named candidates; grouped v14 input is never persisted. */
 export const framingEventBasis = v.union(
+    uncertainOpenEvent,
     noEvent,
     supportedProvisionalOpenEvent,
-    analystEvent.extend({ messageId: v.id("agentMessageDeliveries") }),
+    analystEvent.extend({
+        messageId: v.id("agentMessageDeliveries"),
+        clarifiedRevisionId: v.optional(v.id("framingRevisions")),
+    }),
     publicEvent,
     publicReadEvent,
     documentaryPublicEvent,
@@ -134,15 +178,26 @@ export const framingWriteReceipt = framingRevisionResult.extend({
         v.literal("none"),
         v.literal("unspecified"),
     ),
-    publicCitations: v.object({
-        event: v.array(savedCitationReference),
-        conditions: v.array(
-            v.object({
-                questionId: v.string(),
-                references: v.array(savedCitationReference),
-            }),
-        ),
-    }),
+    publicCitations: v.union(
+        v.object({
+            event: v.array(savedCitationReference),
+            candidates: v.array(
+                v.object({
+                    candidateId: v.string(),
+                    references: v.array(v.string()),
+                }),
+            ),
+        }),
+        v.object({
+            event: v.array(savedCitationReference),
+            conditions: v.array(
+                v.object({
+                    questionId: v.string(),
+                    references: v.array(savedCitationReference),
+                }),
+            ),
+        }),
+    ),
 });
 
 export const FRAMING_RECEIPT_OPERATION_VERSION = 3;
@@ -152,6 +207,7 @@ export const WORKBENCH_SCOPED_DOCUMENTARY_VERSION = 13;
 export const WORKBENCH_FRAMING_ATTRIBUTION_VERSION = 14;
 /** v15 keeps v14 contracts; its framing method leaves launch readiness to the research status. */
 export const WORKBENCH_LAUNCH_STATUS_METHOD_VERSION = 15;
+export const WORKBENCH_FRAMING_UNCERTAINTY_VERSION = 16;
 
 export const framingQuestionValidator = v.object({
     id: v.string(),

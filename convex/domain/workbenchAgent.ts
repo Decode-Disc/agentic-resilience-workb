@@ -29,6 +29,7 @@ import {
     hasFramingProgram,
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
     WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
+    WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
 } from "./framingContracts";
 import { readResearchState } from "./researchState";
@@ -66,6 +67,9 @@ import {
     workbenchSchemas as schemas,
     supportsDirectedFraming,
     supportsFramingAttribution,
+    supportsFramingUncertainty,
+    initialUncertainNativeAdjustFramingInput,
+    uncertainNativeAdjustFramingInput,
     supportsFramingContractCorrections,
     supportsStatefulFramingSchema,
     type WorkbenchOperationAdmission,
@@ -186,19 +190,24 @@ function nativeWorkbenchOperation(
     );
     if (materialWire)
         return { description: operation.description, ...materialWire };
-    const framingInput = supportsFramingAttribution(version)
+    const framingInput = supportsFramingUncertainty(version)
         ? framingState === "initial"
-            ? initialAttributedNativeAdjustFramingInput
-            : attributedNativeAdjustFramingInput
-        : binding === "referenced"
+            ? initialUncertainNativeAdjustFramingInput
+            : uncertainNativeAdjustFramingInput
+        : supportsFramingAttribution(version)
           ? framingState === "initial"
-              ? initialDocumentaryNativeAdjustFramingInput
-              : documentaryNativeAdjustFramingInput
-          : supportsStatefulFramingSchema(version) && framingState === "initial"
-            ? initialNativeAdjustFramingInput
-            : supportsDirectedFraming(version)
-              ? directedNativeAdjustFramingInput
-              : legacyNativeAdjustFramingInput;
+              ? initialAttributedNativeAdjustFramingInput
+              : attributedNativeAdjustFramingInput
+          : binding === "referenced"
+            ? framingState === "initial"
+                ? initialDocumentaryNativeAdjustFramingInput
+                : documentaryNativeAdjustFramingInput
+            : supportsStatefulFramingSchema(version) &&
+                framingState === "initial"
+              ? initialNativeAdjustFramingInput
+              : supportsDirectedFraming(version)
+                ? directedNativeAdjustFramingInput
+                : legacyNativeAdjustFramingInput;
     if (name === "transmit_source_request" && modernSources)
         return {
             description:
@@ -217,7 +226,10 @@ function nativeWorkbenchOperation(
                   ? operation.inputValidator.omit("messageId")
                   : operation.inputValidator;
         return {
-            description: operation.description,
+            description: supportsFramingUncertainty(version)
+                ? operation.description +
+                  " A null publication date is unknown. State that uncertainty when comparing leads."
+                : operation.description,
             inputValidator,
             resultValidator: publicSearchWireResult(version),
         };
@@ -225,10 +237,12 @@ function nativeWorkbenchOperation(
     if (name === "adjust_framing")
         return {
             ...operation,
-            description: operation.description.replace(
-                "Supply the currently observed revision; stale edits are refused.",
-                "The harness binds the observed revision; stale edits are refused.",
-            ),
+            description: supportsFramingUncertainty(version)
+                ? "Save the proposed program. Each rationale explains what its answer would distinguish for the economic question. Keep company and event claims out of the rationale. The receipt identifies citations recorded for the event or named candidates."
+                : operation.description.replace(
+                      "Supply the currently observed revision; stale edits are refused.",
+                      "The harness binds the observed revision; stale edits are refused.",
+                  ),
             inputValidator: single
                 ? framingInput.omit("expectedRevision", "messageId")
                 : framingInput.omit("expectedRevision"),
@@ -714,9 +728,11 @@ export const workbenchDefinition: AgentDefinition & {
                 code === "framing_event_basis_required" ||
                 code === "framing_event_basis_invalid"
             )
-                return supportsFramingAttribution(this.version)
-                    ? "Classify every question exactly once across commonQuestionIds and one conditions group per hypothesis, citing displayed public passage references for each condition. Keep question text free of an If clause. Never attribute a generic phrase to the analyst when they did not name the event; leave it open and ask one focused clarification."
-                    : "Choose none for ordinary framing, open for an unresolved event, an exact analyst excerpt, or a public label with displayed passage references.";
+                return supportsFramingUncertainty(this.version)
+                    ? uncertaintyMethod
+                    : supportsFramingAttribution(this.version)
+                      ? "Classify every question exactly once across commonQuestionIds and one conditions group per hypothesis, citing displayed public passage references for each condition. Keep question text free of an If clause. Never attribute a generic phrase to the analyst when they did not name the event; leave it open and ask one focused clarification."
+                      : "Choose none for ordinary framing, open for an unresolved event, an exact analyst excerpt, or a public label with displayed passage references.";
         }
         if (code === "source_reference_not_observed")
             return "Use a reference from an adopted observation in this mission. No document was read by this refused operation.";
@@ -745,11 +761,13 @@ export const workbenchDefinition: AgentDefinition & {
             code === "framing_event_basis_required" ||
             code === "framing_event_basis_invalid"
         )
-            return supportsFramingAttribution(this.version)
-                ? "Classify every question exactly once across commonQuestionIds and one conditions group per hypothesis, citing displayed public passage references for each condition. Keep question text free of an If clause. Never attribute a generic phrase to the analyst when they did not name the event; leave it open and ask one focused clarification."
-                : supportsDirectedFraming(this.version)
-                  ? "Supply a valid eventBasis: none for ordinary framing, open for an unresolved event, an exact analyst excerpt, or a public label with readIds from adopted passages."
-                  : "Supply a valid eventBasis for the scope. Use none for ordinary framing, open for an unresolved event, a verbatim analyst excerpt, or dated references from this turn's adopted lookup.";
+            return supportsFramingUncertainty(this.version)
+                ? uncertaintyMethod
+                : supportsFramingAttribution(this.version)
+                  ? "Classify every question exactly once across commonQuestionIds and one conditions group per hypothesis, citing displayed public passage references for each condition. Keep question text free of an If clause. Never attribute a generic phrase to the analyst when they did not name the event; leave it open and ask one focused clarification."
+                  : supportsDirectedFraming(this.version)
+                    ? "Supply a valid eventBasis: none for ordinary framing, open for an unresolved event, an exact analyst excerpt, or a public label with readIds from adopted passages."
+                    : "Supply a valid eventBasis for the scope. Use none for ordinary framing, open for an unresolved event, a verbatim analyst excerpt, or dated references from this turn's adopted lookup.";
         if (code === "framing_read_only")
             return "The active instructions do not authorize this framing change. Answer without editing the saved program, or use a separate active edit request when permitted.";
         if (code === "source_request_target_required")
@@ -1237,6 +1255,34 @@ export const workbenchV15Definition: AgentDefinition & { id: "workbench_v1" } =
                 workbenchV14Definition.method?.(run) ?? "",
                 unconditionalStartDecision,
                 "",
+            );
+        },
+    };
+
+const uncertaintyMethod =
+    "Quote the unresolved eventPhrase. List plausible named candidate events with displayed public passage references. Assign every question once to commonQuestionIds or one candidate. Name its event within each candidate question. Explain what its answer would distinguish in the rationale. Ask one focused clarification.";
+export const workbenchV16Definition: AgentDefinition & { id: "workbench_v1" } =
+    {
+        ...workbenchV15Definition,
+        version: WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
+        skills: {
+            packageId: "research-methods-v7",
+            skillName: "workbench-framing",
+        },
+        method(run) {
+            const retained = workbenchV15Definition.method?.(run) ?? "";
+            if (run.fixedFramingRevisionId) return retained;
+            return replaceRetained(
+                replaceRetained(
+                    retained,
+                    framingAttributionMethod.join("\n"),
+                    uncertaintyMethod,
+                ),
+                framingContractCorrections(
+                    "",
+                    "displayed passage references",
+                )[2]!,
+                "Keep evidence for each candidate event separate from the analyst's intent.",
             );
         },
     };

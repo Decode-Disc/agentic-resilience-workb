@@ -24,6 +24,7 @@ import { reasoningPreferenceValues } from "../../../convex/modelConfigurationVal
 import {
     type CampaignManifest,
     framingReplayDocumentsContent,
+    framingReplayDocumentsSchema,
     sourcesReplayContent,
     sourcesReplaySchema,
 } from "../../../convex/qualificationCampaignPolicy.ts";
@@ -1074,6 +1075,29 @@ export function prepareFramingReplay(input: unknown) {
         descriptor.materialHash,
         "Frozen framing material hash changed",
     );
+    const parsed: unknown = JSON.parse(bytes.toString("utf8"));
+    if (parsed && typeof parsed === "object" && "format" in parsed) {
+        const material = z
+            .object({
+                format: z.literal("dated-framing-documents"),
+                documents: z.array(
+                    framingReplayDocumentsSchema.element.extend({
+                        publishedAt: z.iso.datetime().nullable(),
+                    }),
+                ),
+            })
+            .strict()
+            .parse(parsed);
+        assert.equal(descriptor.case, "ccc");
+        return {
+            materialHash: descriptor.materialHash,
+            case: descriptor.case,
+            unavailable: false,
+            documents: material.documents.map(({ publishedAt, ...doc }) =>
+                publishedAt ? { ...doc, publishedAt } : doc,
+            ),
+        };
+    }
     const material = z
         .object({
             documents: z.array(
@@ -1110,7 +1134,7 @@ export function prepareFramingReplay(input: unknown) {
                 }),
             }),
         })
-        .parse(JSON.parse(bytes.toString("utf8")));
+        .parse(parsed);
     const documents =
         descriptor.case === "nvidia"
             ? material.documents.map((doc) => {

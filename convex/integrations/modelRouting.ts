@@ -169,14 +169,14 @@ export function modelCallSettings(route: ModelRoute, deadlineAt?: number) {
                   ? {
                         enabled: route.reasoningEffort !== "none",
                         effort: route.reasoningEffort,
-                        exclude: true,
+                        exclude: false,
                     }
                   : reasoningEnabled
-                    ? { enabled: true, exclude: true }
+                    ? { enabled: true, exclude: false }
                     : {
                           enabled: false,
                           effort: "none" as const,
-                          exclude: true,
+                          exclude: false,
                       },
         usage: { include: true },
     };

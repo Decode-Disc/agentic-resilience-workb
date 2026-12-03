@@ -36,6 +36,7 @@ Read `PRODUCT.md` before product planning or implementation, relevant sections o
 | `archive/**` | history | - | Retired code kept verbatim outside the build; not current obligations or reusable owners. |
 | `docs/verification/**` | evidence | - | Dated verification reports; raw artifacts are immutable. |
 | `scripts/evaluations/source-selection/*.md` | evidence | - | Evaluation usage and dated judgments, not product acceptance. |
+| `scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/README.md` | evidence | - | Dated framing replay provenance and qualification scope. |
 | `scripts/evaluations/source-selection/fixtures/*/README.md` | evidence | - | Fixture provenance and evaluation boundaries. |
 | `scripts/evaluations/source-selection/fixtures/**` | excluded | - | Raw captures, frozen results and external copies. |
 | `scripts/evaluations/source-selection/runs/**` | excluded | - | Immutable experiment records and source snapshots. |

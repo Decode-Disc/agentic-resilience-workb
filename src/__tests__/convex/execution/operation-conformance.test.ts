@@ -353,7 +353,7 @@ test("current documentary definitions preserve native completion and referenced 
     );
     // Sources and inspection use native completion, while Workbench publishes text.
     expect(getAgentDefinition("sources_v1")).toMatchObject({
-        version: 9,
+        version: 10,
         completionTransport: "native_tool",
     });
     expect(getAgentDefinition("saved_material_inspection_v1")).toMatchObject({
@@ -369,7 +369,7 @@ test("current documentary definitions preserve native completion and referenced 
         completionTransport: "native_tool",
     });
     const workbench = getAgentDefinition("workbench_v1");
-    expect(workbench.version).toBe(15);
+    expect(workbench.version).toBe(16);
     expect(workbench.completionTransport).toBeUndefined();
     expect(typeof workbench.textCompletion).toBe("function");
 

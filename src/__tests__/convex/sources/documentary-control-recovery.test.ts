@@ -8,13 +8,15 @@ import {
     lookup,
 } from "@/__tests__/setup/documentary-control";
 
+import { executePreparationModel } from "@convex/sources/preparationModel";
+import { executionError } from "@convex/execution/errors";
 import { api, internal } from "@convex/_generated/api";
 import {
     initializeQualificationUsage,
     readQualificationUsage,
     updateQualificationUsage,
 } from "@convex/qualificationUsage";
-import { getFunctionName } from "convex/server";
+import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
 import {
     documentaryReply,
@@ -118,6 +120,7 @@ test.each([
         { address: "93.184.216.34", family: 4 },
     ]);
     const f = await fixture();
+    let emittedReasoning = false;
     let dispatches = 0;
     let observedBeforeRead: unknown;
     let billingReads = 0;
@@ -143,6 +146,32 @@ test.each([
                 new ReadableStream(
                     {
                         async pull(controller) {
+                            if (
+                                !emittedReasoning &&
+                                hasIdentity &&
+                                cancelled === true
+                            ) {
+                                emittedReasoning = true;
+                                const frame = {
+                                    id: "documentary-generation",
+                                    choices: [
+                                        {
+                                            index: 0,
+                                            delta: {
+                                                reasoning:
+                                                    "Observed before interruption",
+                                            },
+                                            finish_reason: null,
+                                        },
+                                    ],
+                                };
+                                controller.enqueue(
+                                    new TextEncoder().encode(
+                                        `data: ${JSON.stringify(frame)}\n\n`,
+                                    ),
+                                );
+                                return;
+                            }
                             observedBeforeRead = await f.t.run((ctx) =>
                                 ctx.db
                                     .query("providerCalls")
@@ -210,6 +239,21 @@ test.each([
     });
     const call = saved.calls[0];
     assert(call);
+    if (hasIdentity && cancelled === true) {
+        const parts = await f.t.run(async (ctx) => {
+            assert(call.invocationId);
+            const invocation = await ctx.db.get(call.invocationId);
+            assert(invocation?.reasoningTextId);
+            const id = invocation.reasoningTextId;
+            return ctx.db
+                .query("retainedTextFragments")
+                .withIndex("by_text_and_index", (q) => q.eq("textId", id))
+                .collect();
+        });
+        expect(parts.map((part) => part.content)).toEqual([
+            "Observed before interruption",
+        ]);
+    }
     expect(call.reportedCost).toBeUndefined();
     const contextId = await f.t.run(async (ctx) => {
         const contextId = await ctx.db.insert("browserTestContexts", {
@@ -747,6 +791,54 @@ test("Sources control uses publication metadata retained only on the capture", a
     });
     assert(outcome.kind === "success", JSON.stringify(outcome));
     expect(received).toEqual([expect.objectContaining({ publishedAt })]);
+});
+
+test("documentary control retains provider reasoning only in the protected invocation journal", async () => {
+    const f = await fixture();
+    const marker = "PROVIDER_JOURNAL_ONLY";
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+        const response = documentaryReply(init);
+        const event = {
+            id: "offline-valid",
+            model: "z-ai/glm-5.3-flash",
+            choices: [
+                { index: 0, delta: { reasoning: marker }, finish_reason: null },
+            ],
+        };
+        return new Response(
+            `data: ${JSON.stringify(event)}\n\n${await response.text()}`,
+            { headers: response.headers },
+        );
+    });
+    const outcome = await dispatchSourcesOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const call = await f.t.run((ctx) => ctx.db.query("providerCalls").unique());
+    assert(call?.invocationId);
+    const reader = f.t.withIdentity({ subject: f.userId });
+    const args = {
+        runId: f.runId,
+        invocationId: call.invocationId,
+        part: "reasoning" as const,
+        paginationOpts: { numItems: 1, cursor: null },
+    };
+    const read = api.adminOperations.listInvocationPayloadFragmentsPage;
+    await expect(reader.query(read, args)).rejects.toThrow("Unauthorized");
+    const snapshot = await reader.query(api.workbench.snapshot, {
+        runId: f.runId,
+    });
+    const history = await reader.query(api.workbench.history, {
+        runId: f.runId,
+        paginationOpts: args.paginationOpts,
+    });
+    expect(JSON.stringify({ outcome, snapshot, history })).not.toContain(
+        marker,
+    );
+    await f.t.run((ctx) => ctx.db.patch(f.visitorId, { role: "admin" }));
+    const page = await reader.query(read, args);
+    expect(page.page.map((p) => p.content)).toEqual([marker]);
 });
 
 test.each([
@@ -1415,4 +1507,122 @@ test("a corrected examination of the same launch passage preserves the launch bu
             ?.qualifications,
     ).toEqual([result.taskId]);
     expect(attempt).toBe(2);
+});
+
+test("a failed second reasoning fragment keeps the paid receipt and hides incomplete reasoning from the admin journal", async () => {
+    const f = await fixture();
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+        const response = documentaryReply(init);
+        const frame = {
+            id: "offline-valid",
+            choices: [
+                {
+                    index: 0,
+                    delta: { reasoning: "R".repeat(70000) },
+                    finish_reason: null,
+                },
+            ],
+        };
+        return new Response(
+            `data: ${JSON.stringify(frame)}\n\n${await response.text()}`,
+            { headers: response.headers },
+        );
+    });
+    const args = { requestId: f.requestId, expectedGeneration: 4 };
+    await dispatchFixtureOperation(f.t, args);
+    const execute = await registeredSourcesWorker();
+    const outcome = await f.t.action((ctx) =>
+        execute._handler(
+            {
+                ...ctx,
+                async runMutation(ref, ...args) {
+                    if (
+                        getFunctionName(ref) ===
+                        getFunctionName(
+                            internal.execution.invocationLifecycle
+                                .stageObservedReply,
+                        )
+                    ) {
+                        const input = args[0] as FunctionArgs<
+                            typeof internal.execution.invocationLifecycle.stageObservedReply
+                        >;
+                        if (
+                            input.part === "reasoning" &&
+                            input.fragment.index === 1
+                        )
+                            throw new Error("Second fragment unavailable");
+                    }
+                    return ctx.runMutation(ref, ...args);
+                },
+            },
+            { ...args, epoch: 1 },
+        ),
+    );
+    assert(outcome?.kind === "success", JSON.stringify(outcome));
+    const eventId = await f.t.run(async (ctx) => {
+        const call = await ctx.db.query("providerCalls").unique();
+        assert(call?.invocationId);
+        expect(call.status).toBe("succeeded");
+        const invocation = await ctx.db.get(call.invocationId);
+        assert(invocation?.reasoningTextId);
+        expect((await ctx.db.get(invocation.reasoningTextId))?.received).toBe(
+            1,
+        );
+        expect(
+            (await ctx.db.get(f.preparationId))?.sourcesMission?.qualifications,
+        ).toEqual([JSON.parse(outcome.valueJson).taskId]);
+        await ctx.db.patch(f.visitorId, { role: "admin" });
+        const event = (
+            await ctx.db.query("agentExecutionEvents").collect()
+        ).find((e) => e.invocationId === call.invocationId);
+        assert(event);
+        return event._id;
+    });
+    const detail = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.adminOperations.inspectJournalEvent, {
+            eventId,
+            runId: f.runId,
+        });
+    expect(detail.invocation?.hasReasoning).toBeUndefined();
+});
+
+test("a failed reasoning write preserves the original Sources execution error", async () => {
+    const f = await fixture();
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    assert(preparation);
+    const original = executionError("stale_execution");
+    let attempted = false;
+    await expect(
+        f.t.action((ctx) =>
+            executePreparationModel(
+                {
+                    ...ctx,
+                    async runMutation(ref, ...args) {
+                        if (
+                            getFunctionName(ref) ===
+                            "execution/invocationLifecycle:stageObservedReply"
+                        ) {
+                            attempted = true;
+                            throw new Error("Journal unavailable");
+                        }
+                        return ctx.runMutation(ref, ...args);
+                    },
+                },
+                {
+                    preparation,
+                    executionDeadlineAt: Date.now() + 60000,
+                    operation: "source_documentary_control",
+                    inputHash: "a".repeat(64),
+                    invocationInputJson: "{}",
+                    sourceId: f.sourceId,
+                    execute: async (_route, deps) => {
+                        deps.onReasoningDelta?.("partial reasoning");
+                        throw original;
+                    },
+                },
+            ),
+        ),
+    ).rejects.toMatchObject({ data: { code: "stale_execution" } });
+    expect(attempted).toBe(true);
 });

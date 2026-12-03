@@ -1,6 +1,9 @@
 import { MAX_MODEL_OPERATION_OUTPUT_BYTES } from "@convex/execution/agentDefinition";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
+import type {
+    AssistantMessageEvent,
+    TranscriptContext,
+} from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { asSchema } from "ai";
 import { agentOperationInputSchema, piInstructionSection } from "./modelInput";
@@ -47,4 +50,26 @@ export function piRequiredContextTokens(
             ? [{ role: "user" as const, content: initialInput, timestamp: 0 }]
             : []),
     ]).tokens;
+}
+
+export function visiblePiProgress(event: AssistantMessageEvent) {
+    if (
+        event.type === "done" ||
+        event.type === "error" ||
+        event.type === "thinking_start" ||
+        event.type === "thinking_delta" ||
+        event.type === "thinking_end"
+    )
+        return;
+    // Pi retains partials independently of the final message. Snapshot the visible block list
+    // even at stream start because the provider mutates its array as new blocks arrive.
+    const content = event.partial.content.filter(
+        (block) => block.type !== "thinking",
+    );
+    const partial = { ...event.partial, content };
+    if (event.type === "start") return { ...event, partial };
+    const block = event.partial.content[event.contentIndex];
+    if (!block || block.type === "thinking") return;
+    const contentIndex = content.indexOf(block);
+    if (contentIndex >= 0) return { ...event, contentIndex, partial };
 }

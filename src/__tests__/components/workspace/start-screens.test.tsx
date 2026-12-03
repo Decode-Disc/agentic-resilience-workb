@@ -6,7 +6,7 @@ import {
     within,
 } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import { ResearchComposerView } from "@/components/workspace/start/research-composer-view";
 import {
     CompanyMandatePanel,
@@ -504,4 +504,131 @@ it("keeps a conditional question collapsed beside clean, unmutated question text
     ).toBe("Who controls estimate review?");
     const editingSummary = screen.getByText("Condition");
     expect(editingSummary.closest("details")?.open).toBe(false);
+});
+
+it("keeps full questions visible while their rationales open and close independently", () => {
+    render(
+        <FramingProposal
+            questionTitles
+            questions={[
+                {
+                    id: "a",
+                    label: "Control",
+                    text: "Who controls routing?",
+                    rationale: "Locate the decision.",
+                },
+                {
+                    id: "b",
+                    label: "Cost",
+                    text: "Who bears the cost?",
+                    rationale: "Locate the expense.",
+                },
+            ]}
+        />,
+    );
+    const first = screen.getByRole("button", {
+        name: "Q1 Who controls routing?",
+    });
+    const second = screen.getByRole("button", {
+        name: "Q2 Who bears the cost?",
+    });
+    fireEvent.click(second);
+    expect(first.getAttribute("aria-expanded")).toBe("true");
+    expect(second.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(first);
+    expect(screen.queryByText("Locate the decision.")).toBeNull();
+    expect(screen.getByText("Locate the expense.")).toBeTruthy();
+});
+
+it("keeps a source without a reader inspectable and hides comparison when no candidate remains", () => {
+    const source = "https://example.org/announcement";
+    const view = render(
+        <FramingProposal
+            questions={[]}
+            uncertainty={{
+                eventPhrase: "recent change",
+                sentence: "Which release do you mean?",
+                candidates: [
+                    {
+                        id: "release",
+                        questions: [],
+                        label: "Release",
+                        passages: [
+                            {
+                                excerpt: "The issuer announced a release.",
+                                publishedAt: null,
+                                publisher: "example.org",
+                                originalUrl: source,
+                            },
+                        ],
+                    },
+                    {
+                        id: "withdrawal",
+                        questions: [],
+                        label: "Withdrawal",
+                        passages: [],
+                    },
+                ],
+            }}
+        />,
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: /can mean two events/ }),
+    );
+    const sheet = within(screen.getByRole("radiogroup"));
+    expect(
+        sheet.getByRole("link", { name: /Open original/ }).getAttribute("href"),
+    ).toBe(source);
+
+    expect(sheet.getByText("No passage found")).toBeTruthy();
+    expect(sheet.queryByRole("button", { name: "Read source" })).toBeNull();
+    view.rerender(
+        <FramingProposal
+            questions={[]}
+            uncertainty={{
+                eventPhrase: "recent change",
+                sentence: "The event is still open.",
+                candidates: [],
+            }}
+        />,
+    );
+    expect(screen.getByText(/Event unidentified/)).toBeTruthy();
+    expect(
+        screen.queryByRole("button", { name: /possible events?/ }),
+    ).toBeNull();
+});
+
+it("keeps candidate versions behind one disclosure and separates inspecting from choosing", () => {
+    const choose = vi.fn();
+    const qs = ["common", "sale", "launch"].map((id) => ({
+        id,
+        label: id,
+        text: `Who controls ${id}?`,
+        rationale: "Check decision rights.",
+    }));
+    render(
+        <FramingProposal
+            questions={qs}
+            onChooseEvent={choose}
+            uncertainty={{
+                eventPhrase: "latest change",
+                sentence: "",
+                candidates: qs.slice(1).map((q) => ({
+                    id: q.id,
+                    label: q.id,
+                    questions: [q],
+                    passages: [],
+                })),
+            }}
+        />,
+    );
+    expect(screen.queryByText("Who controls sale?")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /\+1 question on/ }));
+    const radios = screen.getAllByRole("radio");
+    assert(radios[0] && radios[1]);
+    fireEvent.keyDown(radios[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(radios[1]);
+    expect(choose).not.toHaveBeenCalled();
+    fireEvent.keyDown(radios[1], { key: " " });
+    expect(choose).toHaveBeenCalledWith("launch");
 });

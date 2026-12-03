@@ -31,3 +31,20 @@ test("serialization without model capabilities does not invent a live output all
         preparationModelOutputLimit({ model: "fixture/unprepared" }),
     ).toThrow("invalid_model_output_limit");
 });
+
+test("provider reasoning is requested for supported routes and omitted for an unsupported model", () => {
+    const supported = {
+        ...route,
+        descriptor: { ...route.descriptor, reasoning: true },
+    };
+    for (const choice of [
+        supported,
+        { ...supported, reasoningEffort: "high" as const },
+        { ...supported, reasoningEffort: "none" as const },
+        { model: route.model },
+    ])
+        expect(modelCallSettings(choice).request.reasoning?.exclude).toBe(
+            false,
+        );
+    expect(modelCallSettings(route).request.reasoning).toBeUndefined();
+});

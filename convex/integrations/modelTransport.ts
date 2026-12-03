@@ -51,6 +51,7 @@ export type ProviderResponse = {
 };
 
 export type AttemptDependencies = {
+    onReasoningDelta?: (text: string) => void;
     onVisibleText?: (text: string, sequence: number) => Promise<void>;
     finishVisibleOutput?: (
         complete: boolean,
@@ -87,7 +88,7 @@ export type StructuredAttempt<T> =
           retryable: boolean;
       });
 
-/** Retains assistant output only; provider envelopes and hidden reasoning are never persisted. */
+/** Retains assistant output only; reasoning is journaled separately from this visible reply. */
 export function rejectedOutputDiagnostic(
     reason: string,
     text?: string,
@@ -486,6 +487,8 @@ function createRoutedModel(
                             async transform(part, controller) {
                                 if (part.type === "error")
                                     state.streamError ??= part.error;
+                                if (part.type === "reasoning-delta")
+                                    dependencies.onReasoningDelta?.(part.delta);
                                 if (part.type === "text-delta") {
                                     const capture = state.visibleWriter?.write(
                                         part.delta,

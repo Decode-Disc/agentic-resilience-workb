@@ -730,7 +730,7 @@ export async function resolveFramingAcquisition(
         reference: {
             url: canonicalUrl,
             publishedAt:
-                candidate?.publishedAt === undefined
+                candidate?.publishedAt == null
                     ? undefined
                     : Date.parse(candidate.publishedAt),
             confirmedSec,

@@ -8,13 +8,13 @@ import {
     useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { AgentByline } from "@/components/chat/agent-identity";
+import { SOURCES_AGENT } from "@/components/chat/conversation-agent";
 import { ConversationHistory } from "@/components/chat/conversation-history";
 import type { ConversationMissionSnapshot } from "@/components/chat/conversation-mission";
 import { CompanyFaviconAvatar } from "@/components/company-favicon-avatar";
 import { ComposerToolbar } from "@/components/composer/composer";
 import { ComposerToolsMenu } from "@/components/composer/tools-menu";
-import { AgentByline } from "@/components/chat/agent-identity";
-import { SOURCES_AGENT } from "@/components/chat/conversation-agent";
 import Icon from "@/components/icon";
 import {
     Popover,
@@ -50,6 +50,11 @@ import {
     CoveragePresetPicker,
 } from "@/components/workspace/coverage-preset-picker";
 import { SourcesPreparationResult } from "@/components/workspace/sources/sources-screens";
+import {
+    FramingCitationReader,
+    FramingSourceDocument,
+    type FramingUncertainty,
+} from "@/components/workspace/start/framing-citations";
 import {
     CompanyCandidateLabel,
     CompanyContextBadge,
@@ -88,10 +93,49 @@ import {
 } from "./start-conversation-preview";
 import "./start-screen-preview.css";
 
+const announcementComparison: FramingUncertainty = {
+    eventPhrase: "the latest announcement",
+    sentence:
+        "Two announcements could change how insurers review estimates. Which one did you mean?",
+    candidates: [
+        {
+            id: "agreement",
+            questions: [
+                {
+                    id: "agreement",
+                    text: "Does the acquisition agreement change who controls the platform?",
+                },
+            ],
+            label: "Oct 15 acquisition agreement",
+            passages: [
+                {
+                    publisher: "Illustrative company release",
+                    publishedAt: Date.UTC(2026, 9, 15),
+                    excerpt:
+                        "The parties signed an agreement to acquire the claims platform. Today, insurers use the platform to assign estimates to repair partners and review the resulting invoices. Under the agreement, the buyer would operate that review service alongside its existing claims software. Insurers would continue to set their own approval thresholds. The announcement gives no timetable for moving customers onto the combined service.",
+                    readerReference: "example-agreement",
+                },
+            ],
+        },
+        {
+            id: "launch",
+            questions: [
+                {
+                    id: "launch",
+                    text: "Can insurers override estimate review through the reinspection launch?",
+                },
+            ],
+            label: "Reinspection launch",
+            passages: [],
+        },
+    ],
+};
+
 export const startScreenNames = [
     "composer",
     "confirm",
     "framing",
+    "framing-citations",
     "launched",
     "handoff",
 ] as const;
@@ -413,12 +457,14 @@ function EntryExample({
     );
 }
 function FramingExample({
+    uncertainty,
     trialControls,
     controller,
     composerControls,
     history,
     onLaunch,
 }: {
+    uncertainty?: FramingUncertainty;
     controller: StartConversationPreview;
     history: ReactNode;
     onLaunch: () => void;
@@ -452,7 +498,32 @@ function FramingExample({
     const inlineQuestion = questionAction?.id ? questionAction : null;
     const composerQuestion = inlineQuestion ? null : questionAction;
     const selectedQuestionId = state.selectedQuestionId;
-    const { scenario, needsContext, scope, questions, suppliedContext } = state;
+    const {
+        scenario,
+        needsContext,
+        scope,
+        questions: savedQuestions,
+        suppliedContext,
+    } = state;
+    const [chosen, setChosen] = useState<string>();
+    const questions = uncertainty?.eventPhrase
+        ? [
+              ...savedQuestions
+                  .filter((q) => ["q1", "q2", "q4"].includes(q.id))
+                  .map((q) => ({ ...q, condition: undefined })),
+              ...uncertainty.candidates
+                  .filter((c) => !chosen || c.id === chosen)
+                  .flatMap((c) =>
+                      (c.questions ?? []).map((q) => ({
+                          ...q,
+                          label: "Q4",
+                          shortLabel: c.label,
+                          rationale:
+                              "Identify who controls the insurer’s review decision.",
+                      })),
+                  ),
+          ]
+        : savedQuestions;
     const actionTrigger = useRef<HTMLElement | null>(null);
     const previousAction = useRef(false);
     useEffect(() => {
@@ -652,6 +723,12 @@ function FramingExample({
                         <FramingProposal
                             collapsible
                             composer={composer}
+                            chosenEvent={chosen}
+                            onChooseEvent={setChosen}
+                            onTellWorkbench={() =>
+                                refinementRef.current?.focus()
+                            }
+                            uncertainty={uncertainty}
                             clarification={
                                 needsContext ? (
                                     <FramingClarification
@@ -1138,7 +1215,7 @@ function ConfirmationExample({
     );
 }
 export function StartScreenPreview({
-    name,
+    name: requestedName,
     theme,
     onNavigate,
     onStatus,
@@ -1148,6 +1225,8 @@ export function StartScreenPreview({
     onNavigate: (screen: StartScreenName) => void;
     onStatus?: (message: string) => void;
 }) {
+    const comparing = requestedName === "framing-citations";
+    const name = comparing ? "framing" : requestedName;
     const controller = useStartConversationPreview(name, onStatus);
     const { state, reply, activeTurn } = controller;
     const modelControls = usePreviewModelSelector();
@@ -1253,16 +1332,40 @@ export function StartScreenPreview({
                 {name === "framing" ||
                 ((name === "launched" || name === "handoff") &&
                     !state.launched) ? (
-                    <FramingExample
-                        trialControls={trialControls}
-                        controller={controller}
-                        composerControls={composerControls}
-                        history={history}
-                        onLaunch={() => {
-                            controller.startResearch();
-                            onNavigate("launched");
-                        }}
-                    />
+                    <FramingCitationReader
+                        value={
+                            comparing
+                                ? (reference, passage, candidate) =>
+                                      reference === "example-agreement" && (
+                                          <FramingSourceDocument
+                                              passage={passage}
+                                              candidate={candidate}
+                                              reading={{
+                                                  title: "Acquisition agreement",
+                                                  completeness: "partial",
+                                                  excerpt: passage.excerpt,
+                                                  before: "Insurers currently use the platform to route claims to repair partners.",
+                                                  after: "The transaction remains subject to closing conditions. Existing customer agreements continue to govern the review workflow.",
+                                                  documentsAvailable: false,
+                                              }}
+                                          />
+                                      )
+                                : null
+                        }>
+                        <FramingExample
+                            uncertainty={
+                                comparing ? announcementComparison : undefined
+                            }
+                            trialControls={trialControls}
+                            controller={controller}
+                            composerControls={composerControls}
+                            history={history}
+                            onLaunch={() => {
+                                controller.startResearch();
+                                onNavigate("launched");
+                            }}
+                        />
+                    </FramingCitationReader>
                 ) : name === "launched" || name === "handoff" ? (
                     <ResearchExample
                         trialControls={trialControls}

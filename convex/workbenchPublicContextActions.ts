@@ -1,5 +1,6 @@
 "use node";
 
+import { supportsFramingUncertainty } from "@convex/domain/workbenchContracts";
 import { internal } from "@convex/_generated/api";
 import { internalAction } from "@convex/_generated/server";
 import {
@@ -177,6 +178,12 @@ function publicSearchOutcome(
     definitionVersion: number,
     replayCorpusHash?: string,
 ) {
+    const leads = supportsFramingUncertainty(definitionVersion)
+        ? candidates.map((candidate) => ({
+              ...candidate,
+              publishedAt: candidate.publishedAt ?? null,
+          }))
+        : candidates;
     return {
         kind: "success" as const,
         valueJson: JSON.stringify({
@@ -184,7 +191,7 @@ function publicSearchOutcome(
             candidates:
                 savedMaterialBinding("workbench_v1", definitionVersion) ===
                 "referenced"
-                    ? candidates.map((candidate, index) => ({
+                    ? leads.map((candidate, index) => ({
                           ...candidate,
                           reference: documentaryReference({
                               issuer: "operation",
@@ -193,10 +200,10 @@ function publicSearchOutcome(
                               index,
                           }),
                       }))
-                    : candidates,
+                    : leads,
             ...(replayCorpusHash ? { replayCorpusHash } : {}),
         }),
-        progressKeys: candidates.map((lead) =>
+        progressKeys: leads.map((lead) =>
             sha256Hex(stableStringify({ kind: "public_lead", ...lead })),
         ),
     };

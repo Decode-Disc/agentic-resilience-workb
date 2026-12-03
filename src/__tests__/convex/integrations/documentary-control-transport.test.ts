@@ -409,7 +409,12 @@ test("writes valid Unicode when a provider delta ends with half of a surrogate p
                 choices: [
                     {
                         index: 0,
-                        delta: { content: part },
+                        delta: {
+                            content: part,
+                            ...(index === 0
+                                ? { reasoning: "Private fixture reasoning." }
+                                : {}),
+                        },
                         finish_reason: index === 1 ? "stop" : null,
                     },
                 ],
@@ -417,6 +422,7 @@ test("writes valid Unicode when a provider delta ends with half of a surrogate p
     );
     const sse = [...frames, "data: [DONE]\n\n"].join("");
     const captured: string[] = [];
+    const reasoning: string[] = [];
     const result = await examineDocumentaryContributions(input, currentRoute, {
         apiKey: "offline-only",
         authority: modelAttemptAuthority(),
@@ -424,6 +430,9 @@ test("writes valid Unicode when a provider delta ends with half of a surrogate p
             new Response(sse, {
                 headers: { "content-type": "text/event-stream" },
             }),
+        onReasoningDelta: (delta) => {
+            reasoning.push(delta);
+        },
         onVisibleText: async (text, sequence) => {
             if (
                 new TextDecoder().decode(new TextEncoder().encode(text)) !==
@@ -436,6 +445,7 @@ test("writes valid Unicode when a provider delta ends with half of a surrogate p
     });
     expect(result.status).toBe("succeeded");
     expect(captured.join("")).toBe(content);
+    expect(reasoning.join("")).toBe("Private fixture reasoning.");
 });
 
 test.each([

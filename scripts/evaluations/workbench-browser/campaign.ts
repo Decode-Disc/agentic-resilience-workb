@@ -269,7 +269,7 @@ async function executeCampaign(
             input &&
             typeof input === "object" &&
             "version" in input &&
-            (input.version === 2 || input.version === 3)
+            (input.version === 2 || input.version === 3 || input.version === 4)
         ) {
             let values = { executionSurface: "backend", ...input } as Record<
                 string,
@@ -369,7 +369,7 @@ async function executeCampaign(
                 campaignPreparationSchema.parse(resolvedInput),
             ),
         );
-        if (manifest.version === 3) {
+        if ("analysis" in manifest) {
             const { prepareCampaignReviewer } = await import(
                 "./campaign-review.ts"
             );
@@ -617,7 +617,7 @@ async function executeCampaign(
             !boundaries.reviewTransport &&
             !existsSync(retainedPath) &&
             !(
-                manifest.version === 3 &&
+                "analysis" in manifest &&
                 (manifest.analysis.accounting === "native_subscription" ||
                     manifest.analysis.accounting === "api_cost")
             )
@@ -810,7 +810,7 @@ async function executeCampaign(
             "Local mandate differs from the server authorization",
         );
     if (
-        manifest.version === 3 &&
+        "analysis" in manifest &&
         existingCampaign &&
         ["run", "close"].includes(action)
     )
@@ -896,7 +896,7 @@ async function executeCampaign(
         return;
     }
     if (
-        manifest.version === 3 &&
+        "analysis" in manifest &&
         existingCampaign &&
         ["run", "close"].includes(action)
     ) {
@@ -1702,7 +1702,7 @@ async function executeCampaign(
                 recovery: recovering || action === "close",
             });
             save(lotRoot, "review-template", template);
-            if (manifest.version === 3) {
+            if ("analysis" in manifest) {
                 reviewOutcome = await reviewLot(
                     lot,
                     result.reconciled,

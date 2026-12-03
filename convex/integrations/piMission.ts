@@ -24,6 +24,7 @@ import { generationInterruption } from "@convex/execution/missionData";
 import { revisionRoute } from "@convex/execution/modelConfigurationCore";
 import {
     piRequiredContextTokens,
+    visiblePiProgress,
     piToolMetadata,
 } from "@convex/integrations/piModelAdapter";
 import {
@@ -110,7 +111,11 @@ import {
 import { configuredNativeModel } from "./piModelProfiles";
 import { createNativeInputDelivery } from "./piNativeInput";
 import { openMissionPiStorage } from "./piStorage";
-import { createPiToolArgumentsCapture } from "./piToolArguments";
+import { retainProviderReasoning } from "@convex/execution/observedReply";
+import {
+    piReasoningDelta,
+    createPiToolArgumentsCapture,
+} from "./piToolArguments";
 
 export { piToolMetadata } from "./piModelAdapter";
 
@@ -1232,6 +1237,7 @@ export async function runPiMission(
                     let upstreamProvider: string | undefined;
                     let reportedCost: number | undefined;
                     let generationId: string | undefined;
+                    const reasoning: string[] = [];
                     const argumentCapture = createPiToolArgumentsCapture(
                         model.api,
                     );
@@ -1341,6 +1347,8 @@ export async function runPiMission(
                             timeoutMs: authority.timeoutMs,
                             signal: generationSignal,
                             onProviderStreamEvent: async (data, eventModel) => {
+                                const delta = piReasoningDelta(data);
+                                if (delta) reasoning.push(delta);
                                 argumentCapture.observe(data);
                                 await options?.onProviderStreamEvent?.(
                                     data,
@@ -1398,9 +1406,20 @@ export async function runPiMission(
                             },
                         },
                     );
-                    for await (const event of stream) {
-                        if (event.type !== "done" && event.type !== "error")
-                            onProgress?.(event);
+                    try {
+                        for await (const event of stream) {
+                            const visible = visiblePiProgress(event);
+                            if (visible) onProgress?.(visible);
+                        }
+                    } finally {
+                        await retainProviderReasoning(
+                            ctx,
+                            {
+                                invocationId: retained._id,
+                                expectedGeneration: args.expectedGeneration,
+                            },
+                            reasoning,
+                        );
                     }
                     const received = await stream.result();
                     if (preparationCode === "pi_writer_fenced")

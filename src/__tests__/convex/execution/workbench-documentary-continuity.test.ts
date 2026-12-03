@@ -1030,7 +1030,8 @@ test.each([
                       kind: "open",
                       activityExcerpt: excerpt,
                       commonQuestionIds: ["control"],
-                      conditions: [],
+                      eventPhrase: "the latest announcement",
+                      candidates: [],
                   }
                 : { kind: "open", activityExcerpt: excerpt },
         content: {

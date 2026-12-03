@@ -11,6 +11,7 @@ import {
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
     WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
+    WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
 } from "@convex/domain/framingContracts";
 import { requireSavedMaterialScope } from "@convex/domain/savedMaterialAuthority";
 import {
@@ -19,6 +20,7 @@ import {
     SAVED_MATERIAL_DEFINITION_VERSION,
     SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
+    FRAMING_PROJECTION_SOURCES_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
     WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
@@ -136,8 +138,8 @@ function retainedMethod(base: Authority): Authority {
 }
 
 export const currentVersions = {
-    workbench_v1: WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
-    sources_v1: SCOPED_DOCUMENTARY_SOURCES_VERSION,
+    workbench_v1: WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
+    sources_v1: FRAMING_PROJECTION_SOURCES_VERSION,
     saved_material_inspection_v1: SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     conversation_validation_v1: 3,
     execution_validation_v1: 3,
@@ -158,12 +160,17 @@ const bindings: Record<
         [WORKBENCH_FRAMING_RECEIPT_VERSION]: workbench,
         [WORKBENCH_FRAMING_ATTRIBUTION_VERSION]: workbench,
         [WORKBENCH_LAUNCH_STATUS_METHOD_VERSION]: workbench,
+        [WORKBENCH_FRAMING_UNCERTAINTY_VERSION]: workbench,
     },
     sources_v1: {
         4: sources,
         5: sources,
         [retainedMethodVersion("sources_v1")]: retainedMethod(sources),
         [REFERENCED_SOURCES_VERSION]: sources,
+        [FRAMING_PROJECTION_SOURCES_VERSION]: {
+            ...sources,
+            completionTransport: "native_tool",
+        },
         [SCOPED_DOCUMENTARY_SOURCES_VERSION]: {
             ...sources,
             completionTransport: "native_tool",

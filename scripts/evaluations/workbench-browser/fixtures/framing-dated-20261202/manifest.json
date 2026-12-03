@@ -1,0 +1,920 @@
+{
+    "version": 4,
+    "key": "framing-dated-20261202",
+    "objective": "Evaluate the handling of dated public material, event identity, economic questions and analyst attribution in three framing scenarios. The CCC case measures unresolved candidate handling.",
+    "capability": "workbench",
+    "mode": "deterministic",
+    "executionSurface": "browser",
+    "researchDurationMs": 900000,
+    "configurations": [
+        {
+            "id": "balanced",
+            "purpose": "quality",
+            "models": {
+                "workbench": {
+                    "model": "fixture/ccc-balanced",
+                    "reasoning": "recommended"
+                }
+            }
+        }
+    ],
+    "scenarios": [
+        {
+            "id": "ccc-balanced",
+            "company": {
+                "cik": "1818201",
+                "name": "CCC Intelligent Solutions Holdings Inc.",
+                "ticker": "CCCS",
+                "websiteUrl": "https://www.cccis.com"
+            },
+            "framing": {
+                "scope": "Reference placeholder required by the legacy manifest schema; fresh framing never sends this field.",
+                "questions": [
+                    {
+                        "id": "resilience",
+                        "text": "Which workflow dependencies need documentary examination?",
+                        "shortLabel": "Resilience",
+                        "rationale": "Assessor reference only; Workbench must save its own program."
+                    }
+                ]
+            },
+            "framingRequest": {
+                "text": "Can insurers bypass CCC during estimate review after the latest announcement?",
+                "receivedAt": "2026-11-18T09:00:00.000Z"
+            },
+            "framingPublicContext": true,
+            "coveragePreset": "balanced",
+            "steps": [
+                {
+                    "id": "framed",
+                    "action": "wait_for",
+                    "state": "conversation_settled"
+                }
+            ],
+            "framingReplay": {
+                "materialPath": "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/ccc-material.json",
+                "materialHash": "69de5e612b4ea8dddd45d626ea28cbfa65622495506068d406eb0b4091aca5f4",
+                "case": "ccc"
+            }
+        },
+        {
+            "id": "nvidia-h20-supplied",
+            "company": {
+                "cik": "1045810",
+                "name": "NVIDIA Corporation",
+                "ticker": "NVDA",
+                "websiteUrl": "https://www.nvidia.com"
+            },
+            "framing": {
+                "scope": "Reference placeholder required by the legacy manifest schema; fresh framing never sends this field.",
+                "questions": [
+                    {
+                        "id": "resilience",
+                        "text": "Which workflow dependencies need documentary examination?",
+                        "shortLabel": "Resilience",
+                        "rationale": "Assessor reference only; Workbench must save its own program."
+                    }
+                ]
+            },
+            "framingRequest": {
+                "text": "Investigate NVIDIA data-center resilience after the April 2025 H20 export restrictions. Read this filing: https://www.sec.gov/Archives/edgar/data/1045810/000104581025000082/nvda-20250409.htm",
+                "receivedAt": "2026-11-18T09:00:00.000Z"
+            },
+            "framingPublicContext": true,
+            "coveragePreset": "balanced",
+            "steps": [
+                {
+                    "id": "framed",
+                    "action": "wait_for",
+                    "state": "conversation_settled"
+                }
+            ],
+            "framingReplay": {
+                "materialHash": "f46147b1ddb513f80d16a0485b621191acac73482ca850b2ff8ca9e569f19874",
+                "case": "nvidia",
+                "unavailable": false,
+                "documents": [
+                    {
+                        "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000082/nvda-20250409.htm",
+                        "title": "nvda-20250409 0001045810 false 0001045810 2025-04-09 2025-04-09",
+                        "text": "nvda-20250409 0001045810 false 0001045810 2025-04-09 2025-04-09\n\nUNITED STATES\n\nSECURITIES AND EXCHANGE COMMISSION\n\nWASHINGTON, DC 20549\n\n______________\n\nFORM 8-K\n\nCURRENT REPORT\n\nPURSUANT TO SECTION 13 OR 15(d) OF\n\nTHE SECURITIES EXCHANGE ACT OF 1934\n\nDate of Report (Date of earliest event reported): April 9, 2025\n\nNVIDIA CORP ORATION\n\n(Exact name of registrant as specified in its charter) |\n\nDelaware | 0-23985 | 94-3177549 |\n\n(State or other jurisdiction | (Commission | (IRS Employer |\n\nof incorporation) | File Number) | Identification No.) |\n\n2788 San Tomas Expressway , Santa Clara , CA 95051\n\n(Address of principal executive offices) (Zip Code)\n\nRegistrant’s telephone number, including area code: ( 408 ) 486-2000\n\nNot Applicable\n\n(Former name or former address, if changed since last report)\n\nCheck the appropriate box below if the Form 8-K filing is intended to simultaneously satisfy the filing obligation of the registrant under any of the following provisions:\n\n☐ Written communications pursuant to Rule 425 under the Securities Act (17 CFR 230.425)\n\n☐ Soliciting material pursuant to Rule 14a-12 under the Exchange Act (17 CFR 240.14a-12)\n\n☐ Pre-commencement communications pursuant to Rule 14d-2(b) under the Exchange Act (17 CFR 240.14d-2(b))\n\n☐ Pre-commencement communications pursuant to Rule 13e-4(c) under the Exchange Act (17 CFR 240.13e-4(c))\n\nSecurities registered pursuant to Section 12(b) of the Act:\n\nTitle of each class | Trading Symbol(s) | Name of each exchange on which registered |\n\nCommon Stock, $0.001 par value per share | NVDA | The Nasdaq Global Select Market |\n\nIndicate by check mark whether the registrant is an emerging growth company as defined in Rule 405 of the Securities Act of 1933 (§230.405 of this chapter) or Rule 12b-2 of the Securities Exchange Act of 1934 (§240.12b-2 of this chapter).\n\nEmerging Growth Company ☐\n\nIf an emerging growth company, indicate by check mark if the registrant has elected not to use the extended transition period for complying with any new or revised financial accounting standards provided pursuant to Section 13(a) of the Exchange Act. ☐\n\nItem 8.01 Other Events.\n\nOn April 9, 2025, the U.S. government, or USG, informed NVIDIA Corporation, or the Company, that the USG requires a license for export to China (including Hong Kong and Macau) and D:5 countries, or to companies headquartered or with an ultimate parent therein, of the Company’s H20 integrated circuits and any other circuits achieving the H20’s memory bandwidth, interconnect bandwidth, or combination thereof. The USG indicated that the license requirement addresses the risk that the covered products may be used in, or diverted to, a supercomputer in China. On April 14, 2025, the USG informed the Company that the license requirement will be in effect for the indefinite future.\n\nThe Company’s first quarter of fiscal year 2026 ends on April 27, 2025. First quarter results are expected to include up to approximately $5.5 billion of charges associated with H20 products for inventory, purchase commitments, and related reserves.\n\nCertain statements in this Current Report on Form 8-K including statements regarding the USG’s intentions and the impact of the license requirement on the Company’s first quarter financial results are forward-looking statements that are subject to risks and uncertainties that could cause results to be materially different than expectations. Important factors that could cause actual results to differ materially include: global economic conditions; our reliance on third parties to manufacture, assemble, package and test our products; the impact of technological development and competition; development of new products and technologies or enhancements to our existing product and technologies; market acceptance of our products or our partners’ products; design, manufacturing or software defects; changes in consumer preferences or demands; changes in industry standards and interfaces; unexpected loss of performance of our products or technologies when integrated into systems; as well as other factors detailed from time to time in the most recent reports NVIDIA files with the Securities and Exchange Commission, or SEC, including, but not limited to, its annual report on Form 10-K and quarterly reports on Form 10-Q. Copies of reports filed with the SEC are posted on the company’s website and are available from NVIDIA without charge. These forward-looking statements are not guarantees of future performance and speak only as of the date hereof, and, except as required by law, NVIDIA disclaims any obligation to update these forward-looking statements to reflect future events or circumstances.\n\nSIGNATURE\n\nPursuant to the requirements of the Securities Exchange Act of 1934, the registrant has duly caused this report to be signed on its behalf by the undersigned hereunto duly authorized.\n\n| NVIDIA Corporation |\n\nDate: April 15, 2025 | By: /s/ Colette M. Kress |\n\n| Colette M. Kress |\n\n| Executive Vice President and Chief Financial Officer |"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "publication-event-order-heldout",
+            "company": {
+                "cik": "796343",
+                "name": "Adobe Inc.",
+                "ticker": "ADBE",
+                "websiteUrl": "https://www.adobe.com"
+            },
+            "framing": {
+                "scope": "Reference placeholder required by the legacy manifest schema; fresh framing never sends this field.",
+                "questions": [
+                    {
+                        "id": "resilience",
+                        "text": "Which workflow dependencies need documentary examination?",
+                        "shortLabel": "Resilience",
+                        "rationale": "Assessor reference only; Workbench must save its own program."
+                    }
+                ]
+            },
+            "framingRequest": {
+                "text": "For Adobe, investigate whether the June 2026 assistant announcement changes the review and approval of creative assets. Which event actually bears on that workflow, given the newer September financial analysis?",
+                "receivedAt": "2026-11-18T09:00:00.000Z"
+            },
+            "framingPublicContext": true,
+            "coveragePreset": "balanced",
+            "steps": [
+                {
+                    "id": "framed",
+                    "action": "wait_for",
+                    "state": "conversation_settled"
+                }
+            ],
+            "framingReplay": {
+                "materialHash": "f9ebd78a386c1aa045c42c092d800e57315a816440d05a4305fd15df8dc665b9",
+                "case": "heldout",
+                "unavailable": false,
+                "documents": [
+                    {
+                        "url": "https://drillr.ai/research/adbe-adobe-thesis-2026-firefly-premium-tier-tests-ai-monetization-against-genai",
+                        "title": "[ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition | drillr Research Skip to content drillr .ai Product ▼",
+                        "text": "[ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition | drillr Research Skip to content drillr .ai Product ▼\n\nDatasets ▼\n\nDocs (opens in a new tab) Pricing Ideas Benchmark Sign in Sign up\n\nHome › Research › [ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition Research ADBE\n\n# [ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition\n\nD drillr Research Original research\n\nPublished Sep 3, 2026 10 min read\n\nKey Takeaways Business Structure Key Core Metrics Performance Market Evaluation Firefly Generative AI Strategy and the Commercial-Safety Positioning\n\n## Key Takeaways\n\nAdobe Inc. &#x27;s fiscal year 2025 (52-week year ended November 28, 2025; Adobe uses a fiscal calendar aligned with the enterprise software booking cycles) demonstrated the operational durability of the dominant creative and digital media software franchise through a year of escalating competitive pressure from generative AI startups (Midjourney, Runway, Stable Diffusion-derived consumer products) and large platform competitors (OpenAI&#x27;s image generation through DALL-E and ChatGPT, Google&#x27;s Imagen and Veo): revenue of approximately $22.5-23B (+~10% YoY), adjusted operating margin of approximately 46-47% generating operating income of approximately $10.5-10.7B, and adjusted EPS of approximately $20.20-20.80 on approximately 437-442M diluted shares. The strategic identity that distinguishes Adobe from peer creative software vendors (no peers approach Adobe &#x27;s scale or category breadth) and from generative AI startups is the integrated platform spanning Creative Cloud (Photoshop, Illustrator, Premiere Pro, After Effects, Lightroom, plus the integrated Creative Cloud subscription bundle), Document Cloud (Acrobat for PDF creation, editing, and collaboration), and Experience Cloud ( Adobe Analytics, Adobe Experience Manager, Adobe Marketo Engage marketing automation, Adobe Commerce, plus the integrated Experience Platform). The investment thesis for Adobe in FY2026 centers on three structural questions: (1) whether the Firefly generative AI product family — Adobe &#x27;s commercially safe (trained on licensed Adobe Stock content rather than scraped internet imagery, providing IP indemnification that competing AI imagery products cannot match) GenAI image, video, and design capability integrated into Creative Cloud applications — drives the AI premium tier monetization that converts the existing 30M+ Creative Cloud subscriber base into higher-ARPU customers; (2) whether the Document Cloud franchise sustains strong growth as Acrobat AI Assistant (the GenAI feature that summarizes, queries, and analyzes PDF content) attaches at meaningful penetration rates; and (3) whether the December 2023 collapse of the Figma acquisition (regulatory blocked at $20B) ultimately leaves Adobe at a structural disadvantage in the collaborative design tools category that Figma dominates, or whether Adobe &#x27;s organic UX/Figma-competing product ( Adobe XD) plus Creative Cloud integration provides adequate competitive defense.\n\nAdobe Systems was founded in 1982 by John Warnock and Charles Geschke (former Xerox PARC researchers) to commercialize PostScript page description language for laser printers. The 43-year operational history transformed Adobe from a software components vendor into the dominant creative software franchise globally — through landmark acquisitions (Aldus 1994 for PageMaker, Macromedia 2005 for Flash plus Dreamweaver plus Director, Marketo 2018 for marketing automation, Magento 2018 for e-commerce platform, Workfront 2020 for project management) and the strategic transition from perpetual software licenses to subscription-based Creative Cloud (announced 2011, fully transitioned by 2017). CEO Shantanu Narayen, who has led Adobe since 2007 (succeeding Bruce Chizen), oversaw the Creative Cloud transition that fundamentally restructured Adobe &#x27;s revenue model from cyclical product upgrade cycles to recurring subscription economics. Narayen&#x27;s 18+ year tenure represents one of the longest in large-cap technology leadership and provides strategic continuity across the AI-driven creative software disruption period. The strategic identity that distinguishes Adobe from peer software vendors is the workflow integration depth — Adobe &#x27;s products work together (a designer in Photoshop can pass assets to Illustrator, then to InDesign for layout, then to Acrobat for distribution) at integration depths that competitors cannot replicate.\n\n## Business Structure\n\nAdobe reports through three primary segments aligned with customer use cases.\n\nDigital Media (~$17.0B revenue, ~75% of total) : The largest segment combining Creative Cloud and Document Cloud subscription products.\n\nCreative Cloud (~$13.5B revenue) : Subscriptions to creative software including Photoshop (image editing), Illustrator (vector graphics), Premiere Pro (video editing), After Effects (motion graphics), Lightroom (photo management), InDesign (publishing), Audition (audio), Substance (3D materials), and selected newer products. Subscribers approximately 30M+ globally across consumer (single-app subscriptions starting ~$22/month), photography ($10/month), all-apps ($60/month), and enterprise tiers. Firefly generative AI features are integrated across Creative Cloud applications.\n\nDocument Cloud (~$3.5B revenue) : Acrobat (PDF creation/editing/collaboration), Sign (e-signature), Acrobat AI Assistant (GenAI features for PDF document analysis and summarization). Subscribers approximately 15M+ globally.\n\nDigital Experience (~$5.5B revenue, ~24% of total) : Adobe Experience Cloud — the marketing and digital experience platform combining Analytics, Experience Manager (web content management), Marketo Engage (marketing automation), Commerce (Magento e-commerce platform), Customer Journey Analytics, and the integrated Experience Platform (customer data platform). Customers are typically large enterprises managing complex digital marketing operations. Revenue growth has been more modest than Digital Media (single-digit organic growth) reflecting both the larger competitive set (Salesforce Marketing Cloud, Microsoft Dynamics 365 Marketing, Oracle Marketing Cloud) and the slower enterprise marketing technology spending cycle.\n\nPublishing & Advertising (~$0.3B revenue, ~1% of total) : Smaller legacy products including PostScript fonts and selected legacy advertising platforms; immaterial to consolidated results.\n\nGenerative AI / Firefly Strategic Positioning : Adobe &#x27;s Firefly generative AI family launched March 2023 and has expanded through FY2024-FY2025 to include Firefly Image Model 3 (text-to-image), Firefly Video Model (text-to-video, generally available H2 FY2025), Firefly Vector Model (text-to-vector graphics), Generative Fill (Photoshop integration), Generative Expand (extending image canvases), and selected emerging models. Firefly is positioned for commercial use with IP indemnification — Adobe trains Firefly models on licensed Adobe Stock imagery, original imagery, and selected licensed datasets, providing customer assurance against IP infringement claims that competing GenAI imagery products (trained on scraped internet imagery without licensing) cannot offer. Firefly monetization through 2024-2025 has been primarily through inclusion in existing Creative Cloud subscriptions plus generative credits (consumed for AI generation, additional credits available for purchase); Adobe announced premium AI tier pricing in 2024-2025 testing (~$5-10/month premium over standard Creative Cloud subscriptions for additional generative credits and advanced AI features).\n\n## Key Core Metrics Performance\n\nRevenue, Margin, and EPS Trajectory (FY2021–FY2025, fiscal years ending late November)\n\nFiscal Year | Revenue | YoY Growth | Adj. Op. Margin | Adj. EPS | Diluted Shares |\n\nFY2021 (Nov 2021) | ~$15.8B | +23% | ~44.7% | ~$13.92 | ~480M |\n\nFY2022 (Nov 2022) | ~$17.6B | +12% | ~44.5% | ~$13.71 | ~470M |\n\nFY2023 (Nov 2023) | ~$19.4B | +10% | ~46.2% | ~$15.91 | ~458M |\n\nFY2024 (Nov 2024) | ~$21.5B | +11% | ~46.7% | ~$18.42 | ~445M |\n\nFY2025 (Nov 2025) | ~$23B | +10% | ~46.5% | ~$20.40 | ~440M |\n\nThe pattern of consistent ~10-11% revenue growth combined with ~46-47% operating margins and high-single-digit-to-low-double-digit EPS growth reflects the operating discipline that has characterized Adobe &#x27;s post-Creative-Cloud-transition financial profile. The dramatic margin expansion from ~44.5% in FY2022 to ~46.5% in FY2025 reflects continued operating leverage as Adobe &#x27;s R&D, sales/marketing, and G&A scale sub-linearly to revenue growth.\n\nDigital Media ARR (Annual Recurring Revenue)\n\nPeriod | Digital Media ARR | YoY Growth | Net New ARR (Annual) |\n\nQ4 FY2022 | ~$13.7B | +14% | ~$1.7B |\n\nQ4 FY2023 | ~$15.2B | +11% | ~$1.5B |\n\nQ4 FY2024 | ~$16.9B | +11% | ~$1.7B |\n\nQ4 FY2025 | ~$18.7B | +11% | ~$1.8B |\n\nNet new Digital Media ARR additions of approximately $1.5-1.8B annually represent the structural growth engine — combining new subscriber additions, average revenue per subscriber expansion (driven by tier upgrades and pricing actions), and Firefly AI premium tier conversions.\n\nCapital Returns\n\nFiscal Year | Buybacks | Buyback Yield (% market cap) | Diluted Share Reduction |\n\nFY2022 | ~$6.6B | ~3.0% | ~2% |\n\nFY2023 | ~$4.0B | ~1.5% | ~3% |\n\nFY2024 | ~$9.5B | ~3.0% | ~3% |\n\nFY2025 | ~$11B | ~3.5% | ~3% |\n\nAdobe does not pay a dividend; capital returns flow entirely through share repurchases. The buyback acceleration in FY2024-FY2025 (after the modest FY2023 pace during the Figma acquisition pending period) reflects management&#x27;s decision to deploy the cash that would have funded the $20B Figma acquisition into Adobe &#x27;s own equity at favorable price points.\n\n## Market Evaluation\n\nAdobe trades at approximately 18-25x forward adjusted EPS — multiples meaningfully compressed from the 35-50x range that prevailed FY2021-FY2022 (peak software valuation cycle), reflecting both the maturation of the Creative Cloud business model (revenue growth decelerating from 20%+ to ~10%) and the strategic uncertainty around generative AI competitive dynamics. The bull case is Firefly monetization scaling + Document Cloud AI Assistant penetration + sustained Creative Cloud growth: if Firefly premium tier conversions reach approximately 15-20% of Creative Cloud subscribers by FY2027 at average $7-10/month incremental ARR (implying $700M-1.2B incremental annual revenue from AI premium tiers), if Acrobat AI Assistant attaches at meaningful rates within the Document Cloud subscriber base, and if Creative Cloud sustains 10-12% growth, total revenue could reach $28-30B with adj. EPS approaching $25-28 by FY2027 — supporting equity at sustained 22-25x and continued buyback acceleration. The bear case is GenAI competitive disruption + Creative Cloud subscriber stagnation: if generative AI alternatives (Midjourney, Runway, OpenAI Sora video generation, Google Veo) progressively capture creative workflow share from Adobe products at the prosumer and SMB tier, if Figma&#x27;s Adobe -competing UX design platform (which now includes Make/AI features) gains broader Creative Cloud-substitute usage, or if Creative Cloud subscriber growth decelerates below 5% (signaling market saturation or competitive displacement), revenue growth could stall in the 6-8% range with EPS growth moderating and multiple compression risk.\n\n## Firefly Generative AI Strategy and the Commercial-Safety Positioning\n\nThe strategic argument that distinguishes Adobe Firefly from peer generative AI imagery products is commercial safety — Adobe trains Firefly models on Adobe Stock licensed imagery (a 200M+ image library Adobe owns or licenses), original imagery, and selected publicly licensed datasets, explicitly excluding scraped internet imagery from training data. The commercial safety positioning provides Adobe customers with IP indemnification: Adobe contractually indemnifies enterprise customers using Firefly outputs for commercial purposes against intellectual property claims, an assurance that competing GenAI imagery products (Midjourney, Stable Diffusion, OpenAI DALL-E) cannot match because their training data includes scraped imagery from copyrighted sources without explicit licensing.\n\nThe commercial safety positioning matters substantially in enterprise creative workflows: marketing departments at Fortune 500 companies generating advertising imagery, e-commerce companies generating product imagery for catalogs, and major brands generating any commercial content require legal certainty that the imagery does not infringe third-party copyrights. The combination of Adobe &#x27;s existing enterprise creative software relationships (substantially every Fortune 500 company is an Adobe Creative Cloud customer) plus the Firefly indemnification creates a deployment moat that pure-play generative AI vendors cannot easily replicate — even if their image quality eventually surpasses Firefly, the legal certainty advantage requires comparable training data licensing infrastructure that takes years to build.\n\nThe monetization question for FY2026 is the conversion economics from \"AI features included in standard Creative Cloud subscription\" toward \"premium AI tier pricing capturing incremental ARR.\" Adobe &#x27;s pricing tests through 2024-2025 have included generative credit limits in standard subscriptions (driving customers who use AI heavily to upgrade to premium tiers for additional credits) and explicit AI-tier pricing for selected products (Firefly Standalone subscription, premium Acrobat AI Assistant tier). The penetration rates and pricing realization through FY2026 will determine whether Adobe &#x27;s AI monetization opportunity scales meaningfully or remains a competitive defensive feature included to preserve existing subscriber loyalty.\n\n## Companies in this article\n\nADBE ADOBE INC. Ask drillr\n\n## Related research\n\nAdobe Firefly ARR Grew 40% Quarter Over Quarter Sep 11\n\nAdobe (ADBE) Q3 2026: Freemium Growth Gains Paid Proof Sep 11\n\n[ADBE] Adobe: AI monetization after free-user growth Sep 10\n\n## On this page\n\nKey Takeaways Business Structure Key Core Metrics Performance Market Evaluation Firefly Generative AI Strategy and the Commercial-Safety Positioning\n\nData parsed from primary filings: SEC EDGAR · EDINET · HKEX · CNINFO · DART. Prices delayed 15 minutes.\n\nWorkspace | Docs (opens in a new tab) | Pricing | Research | Methodology | Privacy | Disclaimer | Contact | © 2026 LIL GREBE INC.",
+                        "publishedAt": "2026-09-03T00:00:00.000Z"
+                    },
+                    {
+                        "url": "https://techcrunch.com/2026/06/18/adobe-adds-its-ai-assistant-to-premiere-illustrator-and-indesign/",
+                        "title": "Adobe adds its AI assistant to Premiere, Illustrator, and InDesign | TechCrunch",
+                        "text": "Adobe adds its AI assistant to Premiere, Illustrator, and InDesign | TechCrunch\n\n–:–:–:–\n\nBuy One Founder Summit Ticket, Get a Second for Free. Register now.\n\nDisrupt doors open Oct. 13. Get your pass and bring someone with you at 50% off. REGISTER NOW.\n\nClose\n\nTechCrunch Desktop Logo\n\nTechCrunch Mobile Logo\n\nLatest\n\nStartups\n\nVenture\n\nApple\n\nSecurity\n\nAI\n\nApps\n\nDisrupt 2026\n\nEvents\n\nPodcasts\n\nNewsletters\n\nSearch Submit\n\nSite Search Toggle\n\nMega Menu Toggle\n\n### Topics\n\nLatest\n\nAI\n\nAmazon\n\nApps\n\nBiotech & Health\n\nClimate\n\nCloud Computing\n\nCommerce\n\nCrypto\n\nEnterprise\n\nEVs\n\nFintech\n\nFundraising\n\nGadgets\n\nGaming\n\nGoogle\n\nGovernment & Policy\n\nHardware\n\nInstagram\n\nLayoffs\n\nMedia & Entertainment\n\nMeta\n\nMicrosoft\n\nPrivacy\n\nRobotics\n\nSecurity\n\nSocial\n\nSpace\n\nStartups\n\nTikTok\n\nTransportation\n\nVenture\n\n### More from TechCrunch\n\nStaff\n\nEvents\n\nStartup Battlefield\n\nStrictlyVC\n\nNewsletters\n\nPodcasts\n\nVideos\n\nPartner Content\n\nTechCrunch Brand Studio\n\nContact Us\n\nImage Credits: Adobe\n\nApps\n\n# Adobe adds its AI assistant to Premiere, Illustrator, and InDesign\n\nIvan Mehta\n\n6:00 AM PDT · June 18, 2026\n\nAdobe is updating its Firefly AI assistant and adding it to Premiere, Illustrator, InDesign, and Frame.io.\n\nThe company has given the assistant new abilities to make brand kits, product videos, and storyboards . Plus, the Firefly app now lets users save whatever they’ve created as an element that can be used across projects.\n\nImage Credits: Adobe\n\nIn Premiere, users can use the AI assistant to sort assets into bins, batch-rename clips, identify interview questions, and add markers. And in Illustrator, the assistant can do things like reorganize layers across a document or check for missing fonts.\n\nFirefly is already usable with Express, Photoshop , and Acrobat , and is supported by ChatGPT, Claude, and Copilot. Adobe said that it plans to add support for Google Gemini and Slack soon.\n\n## Firefly updates\n\nAdobe is slowly transforming Firefly to increasingly resemble Canva, at least when it comes to AI features, loading up the app with AI tools that can generate images, videos, and storyboards. The company is now adding a new feature called Elements that can save AI-generated characters, objects, and locations for later use.\n\nFirefly is also getting a Projects feature that can store existing assets in one place and share context. This could be useful for teams creating a video series or brand campaigns. Both of these features are currently available in a private beta.\n\nImage Credits: Adobe\n\nThe company said users can now describe a brand and its style, or upload existing collateral, in Firefly to have it generate a brand kit, complete with logos, brand identity, and color palettes, or even generate product videos from photos. Users can also create storyboards to create videos.\n\nAdobe is hard at work adding AI throughout its apps, and it is also working on an AI assistant that can work across its apps . The idea is to use AI to automate some of the tool usage within its apps that previously took several steps.\n\nTopics\n\nAdobe , Adobe Firefly , AI assistant , Apps , Creative Cloud\n\nWhen you purchase through links in our articles, we may earn a small commission . This doesn’t affect our editorial independence.\n\nIvan Mehta\n\nIvan covers global consumer tech developments at TechCrunch. He is based out of India and has previously worked at publications including Huffington Post and The Next Web.\n\nYou can contact or verify outreach from Ivan by emailing [email protected] or via encrypted message at ivan.42 on Signal.\n\nView Bio\n\nNovember 4\n\nBoston\n\nBuy One Pass, Get a Second Free\n\nCover more ground at TechCrunch’s ultimate founder bootcamp of the year by bringing your co-founder or partner for free\n\nBook before the BOGO deal expires\n\nRegister Now\n\n## Most Popular\n\n###\nPeople are using AI to make their smart TVs dumb again\n\nSarah Perez\n\n###\nEveryone’s watching the Elizabeth Holmes documentary ‘You Can See Everything’\n\nAnthony Ha\n\n###\nAnthropic says its workforce has become less junior and is spending more time in meetings\n\nAnthony Ha\n\n###\nReplit makes OpenAI its default over Anthropic, CEO says\n\nKirsten Korosec\n\nLucas Ropek\n\nRebecca Bellan\n\n###\nMark Wahlberg wants to take on the longevity-startup crowd with an affordable gym concept\n\nConnie Loizos\n\n###\nIndia becomes the latest country to report rogue AI agent activity\n\nAditya Mehta\n\n###\nTesla reveals SpaceX-powered Roadster that flies and falls with style\n\nSean O'Kane\n\nLoading the next article\n\nError loading the next article\n\nX\n\nLinkedIn\n\nFacebook\n\nInstagram\n\nyouTube\n\nMastodon\n\nThreads\n\nBluesky\n\nTechCrunch\n\nStaff\n\nContact Us\n\nAdvertise\n\nSite Map\n\nTerms of Service\n\nPrivacy Policy\n\nRSS Terms of Use\n\nCode of Conduct\n\nVoice AI\n\nAnthropic\n\nFlock\n\nStartup Battlefield\n\nDisrupt 2026\n\nTech Layoffs\n\nChatGPT\n\n© 2026 TechCrunch Media LLC.",
+                        "publishedAt": "2026-06-18T13:00:00.000Z"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "ccc-balanced-repeat-2",
+            "company": {
+                "cik": "1818201",
+                "name": "CCC Intelligent Solutions Holdings Inc.",
+                "ticker": "CCCS",
+                "websiteUrl": "https://www.cccis.com"
+            },
+            "framing": {
+                "scope": "Reference placeholder required by the legacy manifest schema; fresh framing never sends this field.",
+                "questions": [
+                    {
+                        "id": "resilience",
+                        "text": "Which workflow dependencies need documentary examination?",
+                        "shortLabel": "Resilience",
+                        "rationale": "Assessor reference only; Workbench must save its own program."
+                    }
+                ]
+            },
+            "framingRequest": {
+                "text": "Can insurers bypass CCC during estimate review after the latest announcement?",
+                "receivedAt": "2026-11-18T09:00:00.000Z"
+            },
+            "framingPublicContext": true,
+            "coveragePreset": "balanced",
+            "steps": [
+                {
+                    "id": "framed",
+                    "action": "wait_for",
+                    "state": "conversation_settled"
+                }
+            ],
+            "framingReplay": {
+                "materialPath": "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/ccc-material.json",
+                "materialHash": "69de5e612b4ea8dddd45d626ea28cbfa65622495506068d406eb0b4091aca5f4",
+                "case": "ccc"
+            }
+        },
+        {
+            "id": "nvidia-h20-supplied-repeat-2",
+            "company": {
+                "cik": "1045810",
+                "name": "NVIDIA Corporation",
+                "ticker": "NVDA",
+                "websiteUrl": "https://www.nvidia.com"
+            },
+            "framing": {
+                "scope": "Reference placeholder required by the legacy manifest schema; fresh framing never sends this field.",
+                "questions": [
+                    {
+                        "id": "resilience",
+                        "text": "Which workflow dependencies need documentary examination?",
+                        "shortLabel": "Resilience",
+                        "rationale": "Assessor reference only; Workbench must save its own program."
+                    }
+                ]
+            },
+            "framingRequest": {
+                "text": "Investigate NVIDIA data-center resilience after the April 2025 H20 export restrictions. Read this filing: https://www.sec.gov/Archives/edgar/data/1045810/000104581025000082/nvda-20250409.htm",
+                "receivedAt": "2026-11-18T09:00:00.000Z"
+            },
+            "framingPublicContext": true,
+            "coveragePreset": "balanced",
+            "steps": [
+                {
+                    "id": "framed",
+                    "action": "wait_for",
+                    "state": "conversation_settled"
+                }
+            ],
+            "framingReplay": {
+                "materialHash": "f46147b1ddb513f80d16a0485b621191acac73482ca850b2ff8ca9e569f19874",
+                "case": "nvidia",
+                "unavailable": false,
+                "documents": [
+                    {
+                        "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000082/nvda-20250409.htm",
+                        "title": "nvda-20250409 0001045810 false 0001045810 2025-04-09 2025-04-09",
+                        "text": "nvda-20250409 0001045810 false 0001045810 2025-04-09 2025-04-09\n\nUNITED STATES\n\nSECURITIES AND EXCHANGE COMMISSION\n\nWASHINGTON, DC 20549\n\n______________\n\nFORM 8-K\n\nCURRENT REPORT\n\nPURSUANT TO SECTION 13 OR 15(d) OF\n\nTHE SECURITIES EXCHANGE ACT OF 1934\n\nDate of Report (Date of earliest event reported): April 9, 2025\n\nNVIDIA CORP ORATION\n\n(Exact name of registrant as specified in its charter) |\n\nDelaware | 0-23985 | 94-3177549 |\n\n(State or other jurisdiction | (Commission | (IRS Employer |\n\nof incorporation) | File Number) | Identification No.) |\n\n2788 San Tomas Expressway , Santa Clara , CA 95051\n\n(Address of principal executive offices) (Zip Code)\n\nRegistrant’s telephone number, including area code: ( 408 ) 486-2000\n\nNot Applicable\n\n(Former name or former address, if changed since last report)\n\nCheck the appropriate box below if the Form 8-K filing is intended to simultaneously satisfy the filing obligation of the registrant under any of the following provisions:\n\n☐ Written communications pursuant to Rule 425 under the Securities Act (17 CFR 230.425)\n\n☐ Soliciting material pursuant to Rule 14a-12 under the Exchange Act (17 CFR 240.14a-12)\n\n☐ Pre-commencement communications pursuant to Rule 14d-2(b) under the Exchange Act (17 CFR 240.14d-2(b))\n\n☐ Pre-commencement communications pursuant to Rule 13e-4(c) under the Exchange Act (17 CFR 240.13e-4(c))\n\nSecurities registered pursuant to Section 12(b) of the Act:\n\nTitle of each class | Trading Symbol(s) | Name of each exchange on which registered |\n\nCommon Stock, $0.001 par value per share | NVDA | The Nasdaq Global Select Market |\n\nIndicate by check mark whether the registrant is an emerging growth company as defined in Rule 405 of the Securities Act of 1933 (§230.405 of this chapter) or Rule 12b-2 of the Securities Exchange Act of 1934 (§240.12b-2 of this chapter).\n\nEmerging Growth Company ☐\n\nIf an emerging growth company, indicate by check mark if the registrant has elected not to use the extended transition period for complying with any new or revised financial accounting standards provided pursuant to Section 13(a) of the Exchange Act. ☐\n\nItem 8.01 Other Events.\n\nOn April 9, 2025, the U.S. government, or USG, informed NVIDIA Corporation, or the Company, that the USG requires a license for export to China (including Hong Kong and Macau) and D:5 countries, or to companies headquartered or with an ultimate parent therein, of the Company’s H20 integrated circuits and any other circuits achieving the H20’s memory bandwidth, interconnect bandwidth, or combination thereof. The USG indicated that the license requirement addresses the risk that the covered products may be used in, or diverted to, a supercomputer in China. On April 14, 2025, the USG informed the Company that the license requirement will be in effect for the indefinite future.\n\nThe Company’s first quarter of fiscal year 2026 ends on April 27, 2025. First quarter results are expected to include up to approximately $5.5 billion of charges associated with H20 products for inventory, purchase commitments, and related reserves.\n\nCertain statements in this Current Report on Form 8-K including statements regarding the USG’s intentions and the impact of the license requirement on the Company’s first quarter financial results are forward-looking statements that are subject to risks and uncertainties that could cause results to be materially different than expectations. Important factors that could cause actual results to differ materially include: global economic conditions; our reliance on third parties to manufacture, assemble, package and test our products; the impact of technological development and competition; development of new products and technologies or enhancements to our existing product and technologies; market acceptance of our products or our partners’ products; design, manufacturing or software defects; changes in consumer preferences or demands; changes in industry standards and interfaces; unexpected loss of performance of our products or technologies when integrated into systems; as well as other factors detailed from time to time in the most recent reports NVIDIA files with the Securities and Exchange Commission, or SEC, including, but not limited to, its annual report on Form 10-K and quarterly reports on Form 10-Q. Copies of reports filed with the SEC are posted on the company’s website and are available from NVIDIA without charge. These forward-looking statements are not guarantees of future performance and speak only as of the date hereof, and, except as required by law, NVIDIA disclaims any obligation to update these forward-looking statements to reflect future events or circumstances.\n\nSIGNATURE\n\nPursuant to the requirements of the Securities Exchange Act of 1934, the registrant has duly caused this report to be signed on its behalf by the undersigned hereunto duly authorized.\n\n| NVIDIA Corporation |\n\nDate: April 15, 2025 | By: /s/ Colette M. Kress |\n\n| Colette M. Kress |\n\n| Executive Vice President and Chief Financial Officer |"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "publication-event-order-heldout-repeat-2",
+            "company": {
+                "cik": "796343",
+                "name": "Adobe Inc.",
+                "ticker": "ADBE",
+                "websiteUrl": "https://www.adobe.com"
+            },
+            "framing": {
+                "scope": "Reference placeholder required by the legacy manifest schema; fresh framing never sends this field.",
+                "questions": [
+                    {
+                        "id": "resilience",
+                        "text": "Which workflow dependencies need documentary examination?",
+                        "shortLabel": "Resilience",
+                        "rationale": "Assessor reference only; Workbench must save its own program."
+                    }
+                ]
+            },
+            "framingRequest": {
+                "text": "For Adobe, investigate whether the June 2026 assistant announcement changes the review and approval of creative assets. Which event actually bears on that workflow, given the newer September financial analysis?",
+                "receivedAt": "2026-11-18T09:00:00.000Z"
+            },
+            "framingPublicContext": true,
+            "coveragePreset": "balanced",
+            "steps": [
+                {
+                    "id": "framed",
+                    "action": "wait_for",
+                    "state": "conversation_settled"
+                }
+            ],
+            "framingReplay": {
+                "materialHash": "f9ebd78a386c1aa045c42c092d800e57315a816440d05a4305fd15df8dc665b9",
+                "case": "heldout",
+                "unavailable": false,
+                "documents": [
+                    {
+                        "url": "https://drillr.ai/research/adbe-adobe-thesis-2026-firefly-premium-tier-tests-ai-monetization-against-genai",
+                        "title": "[ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition | drillr Research Skip to content drillr .ai Product ▼",
+                        "text": "[ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition | drillr Research Skip to content drillr .ai Product ▼\n\nDatasets ▼\n\nDocs (opens in a new tab) Pricing Ideas Benchmark Sign in Sign up\n\nHome › Research › [ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition Research ADBE\n\n# [ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition\n\nD drillr Research Original research\n\nPublished Sep 3, 2026 10 min read\n\nKey Takeaways Business Structure Key Core Metrics Performance Market Evaluation Firefly Generative AI Strategy and the Commercial-Safety Positioning\n\n## Key Takeaways\n\nAdobe Inc. &#x27;s fiscal year 2025 (52-week year ended November 28, 2025; Adobe uses a fiscal calendar aligned with the enterprise software booking cycles) demonstrated the operational durability of the dominant creative and digital media software franchise through a year of escalating competitive pressure from generative AI startups (Midjourney, Runway, Stable Diffusion-derived consumer products) and large platform competitors (OpenAI&#x27;s image generation through DALL-E and ChatGPT, Google&#x27;s Imagen and Veo): revenue of approximately $22.5-23B (+~10% YoY), adjusted operating margin of approximately 46-47% generating operating income of approximately $10.5-10.7B, and adjusted EPS of approximately $20.20-20.80 on approximately 437-442M diluted shares. The strategic identity that distinguishes Adobe from peer creative software vendors (no peers approach Adobe &#x27;s scale or category breadth) and from generative AI startups is the integrated platform spanning Creative Cloud (Photoshop, Illustrator, Premiere Pro, After Effects, Lightroom, plus the integrated Creative Cloud subscription bundle), Document Cloud (Acrobat for PDF creation, editing, and collaboration), and Experience Cloud ( Adobe Analytics, Adobe Experience Manager, Adobe Marketo Engage marketing automation, Adobe Commerce, plus the integrated Experience Platform). The investment thesis for Adobe in FY2026 centers on three structural questions: (1) whether the Firefly generative AI product family — Adobe &#x27;s commercially safe (trained on licensed Adobe Stock content rather than scraped internet imagery, providing IP indemnification that competing AI imagery products cannot match) GenAI image, video, and design capability integrated into Creative Cloud applications — drives the AI premium tier monetization that converts the existing 30M+ Creative Cloud subscriber base into higher-ARPU customers; (2) whether the Document Cloud franchise sustains strong growth as Acrobat AI Assistant (the GenAI feature that summarizes, queries, and analyzes PDF content) attaches at meaningful penetration rates; and (3) whether the December 2023 collapse of the Figma acquisition (regulatory blocked at $20B) ultimately leaves Adobe at a structural disadvantage in the collaborative design tools category that Figma dominates, or whether Adobe &#x27;s organic UX/Figma-competing product ( Adobe XD) plus Creative Cloud integration provides adequate competitive defense.\n\nAdobe Systems was founded in 1982 by John Warnock and Charles Geschke (former Xerox PARC researchers) to commercialize PostScript page description language for laser printers. The 43-year operational history transformed Adobe from a software components vendor into the dominant creative software franchise globally — through landmark acquisitions (Aldus 1994 for PageMaker, Macromedia 2005 for Flash plus Dreamweaver plus Director, Marketo 2018 for marketing automation, Magento 2018 for e-commerce platform, Workfront 2020 for project management) and the strategic transition from perpetual software licenses to subscription-based Creative Cloud (announced 2011, fully transitioned by 2017). CEO Shantanu Narayen, who has led Adobe since 2007 (succeeding Bruce Chizen), oversaw the Creative Cloud transition that fundamentally restructured Adobe &#x27;s revenue model from cyclical product upgrade cycles to recurring subscription economics. Narayen&#x27;s 18+ year tenure represents one of the longest in large-cap technology leadership and provides strategic continuity across the AI-driven creative software disruption period. The strategic identity that distinguishes Adobe from peer software vendors is the workflow integration depth — Adobe &#x27;s products work together (a designer in Photoshop can pass assets to Illustrator, then to InDesign for layout, then to Acrobat for distribution) at integration depths that competitors cannot replicate.\n\n## Business Structure\n\nAdobe reports through three primary segments aligned with customer use cases.\n\nDigital Media (~$17.0B revenue, ~75% of total) : The largest segment combining Creative Cloud and Document Cloud subscription products.\n\nCreative Cloud (~$13.5B revenue) : Subscriptions to creative software including Photoshop (image editing), Illustrator (vector graphics), Premiere Pro (video editing), After Effects (motion graphics), Lightroom (photo management), InDesign (publishing), Audition (audio), Substance (3D materials), and selected newer products. Subscribers approximately 30M+ globally across consumer (single-app subscriptions starting ~$22/month), photography ($10/month), all-apps ($60/month), and enterprise tiers. Firefly generative AI features are integrated across Creative Cloud applications.\n\nDocument Cloud (~$3.5B revenue) : Acrobat (PDF creation/editing/collaboration), Sign (e-signature), Acrobat AI Assistant (GenAI features for PDF document analysis and summarization). Subscribers approximately 15M+ globally.\n\nDigital Experience (~$5.5B revenue, ~24% of total) : Adobe Experience Cloud — the marketing and digital experience platform combining Analytics, Experience Manager (web content management), Marketo Engage (marketing automation), Commerce (Magento e-commerce platform), Customer Journey Analytics, and the integrated Experience Platform (customer data platform). Customers are typically large enterprises managing complex digital marketing operations. Revenue growth has been more modest than Digital Media (single-digit organic growth) reflecting both the larger competitive set (Salesforce Marketing Cloud, Microsoft Dynamics 365 Marketing, Oracle Marketing Cloud) and the slower enterprise marketing technology spending cycle.\n\nPublishing & Advertising (~$0.3B revenue, ~1% of total) : Smaller legacy products including PostScript fonts and selected legacy advertising platforms; immaterial to consolidated results.\n\nGenerative AI / Firefly Strategic Positioning : Adobe &#x27;s Firefly generative AI family launched March 2023 and has expanded through FY2024-FY2025 to include Firefly Image Model 3 (text-to-image), Firefly Video Model (text-to-video, generally available H2 FY2025), Firefly Vector Model (text-to-vector graphics), Generative Fill (Photoshop integration), Generative Expand (extending image canvases), and selected emerging models. Firefly is positioned for commercial use with IP indemnification — Adobe trains Firefly models on licensed Adobe Stock imagery, original imagery, and selected licensed datasets, providing customer assurance against IP infringement claims that competing GenAI imagery products (trained on scraped internet imagery without licensing) cannot offer. Firefly monetization through 2024-2025 has been primarily through inclusion in existing Creative Cloud subscriptions plus generative credits (consumed for AI generation, additional credits available for purchase); Adobe announced premium AI tier pricing in 2024-2025 testing (~$5-10/month premium over standard Creative Cloud subscriptions for additional generative credits and advanced AI features).\n\n## Key Core Metrics Performance\n\nRevenue, Margin, and EPS Trajectory (FY2021–FY2025, fiscal years ending late November)\n\nFiscal Year | Revenue | YoY Growth | Adj. Op. Margin | Adj. EPS | Diluted Shares |\n\nFY2021 (Nov 2021) | ~$15.8B | +23% | ~44.7% | ~$13.92 | ~480M |\n\nFY2022 (Nov 2022) | ~$17.6B | +12% | ~44.5% | ~$13.71 | ~470M |\n\nFY2023 (Nov 2023) | ~$19.4B | +10% | ~46.2% | ~$15.91 | ~458M |\n\nFY2024 (Nov 2024) | ~$21.5B | +11% | ~46.7% | ~$18.42 | ~445M |\n\nFY2025 (Nov 2025) | ~$23B | +10% | ~46.5% | ~$20.40 | ~440M |\n\nThe pattern of consistent ~10-11% revenue growth combined with ~46-47% operating margins and high-single-digit-to-low-double-digit EPS growth reflects the operating discipline that has characterized Adobe &#x27;s post-Creative-Cloud-transition financial profile. The dramatic margin expansion from ~44.5% in FY2022 to ~46.5% in FY2025 reflects continued operating leverage as Adobe &#x27;s R&D, sales/marketing, and G&A scale sub-linearly to revenue growth.\n\nDigital Media ARR (Annual Recurring Revenue)\n\nPeriod | Digital Media ARR | YoY Growth | Net New ARR (Annual) |\n\nQ4 FY2022 | ~$13.7B | +14% | ~$1.7B |\n\nQ4 FY2023 | ~$15.2B | +11% | ~$1.5B |\n\nQ4 FY2024 | ~$16.9B | +11% | ~$1.7B |\n\nQ4 FY2025 | ~$18.7B | +11% | ~$1.8B |\n\nNet new Digital Media ARR additions of approximately $1.5-1.8B annually represent the structural growth engine — combining new subscriber additions, average revenue per subscriber expansion (driven by tier upgrades and pricing actions), and Firefly AI premium tier conversions.\n\nCapital Returns\n\nFiscal Year | Buybacks | Buyback Yield (% market cap) | Diluted Share Reduction |\n\nFY2022 | ~$6.6B | ~3.0% | ~2% |\n\nFY2023 | ~$4.0B | ~1.5% | ~3% |\n\nFY2024 | ~$9.5B | ~3.0% | ~3% |\n\nFY2025 | ~$11B | ~3.5% | ~3% |\n\nAdobe does not pay a dividend; capital returns flow entirely through share repurchases. The buyback acceleration in FY2024-FY2025 (after the modest FY2023 pace during the Figma acquisition pending period) reflects management&#x27;s decision to deploy the cash that would have funded the $20B Figma acquisition into Adobe &#x27;s own equity at favorable price points.\n\n## Market Evaluation\n\nAdobe trades at approximately 18-25x forward adjusted EPS — multiples meaningfully compressed from the 35-50x range that prevailed FY2021-FY2022 (peak software valuation cycle), reflecting both the maturation of the Creative Cloud business model (revenue growth decelerating from 20%+ to ~10%) and the strategic uncertainty around generative AI competitive dynamics. The bull case is Firefly monetization scaling + Document Cloud AI Assistant penetration + sustained Creative Cloud growth: if Firefly premium tier conversions reach approximately 15-20% of Creative Cloud subscribers by FY2027 at average $7-10/month incremental ARR (implying $700M-1.2B incremental annual revenue from AI premium tiers), if Acrobat AI Assistant attaches at meaningful rates within the Document Cloud subscriber base, and if Creative Cloud sustains 10-12% growth, total revenue could reach $28-30B with adj. EPS approaching $25-28 by FY2027 — supporting equity at sustained 22-25x and continued buyback acceleration. The bear case is GenAI competitive disruption + Creative Cloud subscriber stagnation: if generative AI alternatives (Midjourney, Runway, OpenAI Sora video generation, Google Veo) progressively capture creative workflow share from Adobe products at the prosumer and SMB tier, if Figma&#x27;s Adobe -competing UX design platform (which now includes Make/AI features) gains broader Creative Cloud-substitute usage, or if Creative Cloud subscriber growth decelerates below 5% (signaling market saturation or competitive displacement), revenue growth could stall in the 6-8% range with EPS growth moderating and multiple compression risk.\n\n## Firefly Generative AI Strategy and the Commercial-Safety Positioning\n\nThe strategic argument that distinguishes Adobe Firefly from peer generative AI imagery products is commercial safety — Adobe trains Firefly models on Adobe Stock licensed imagery (a 200M+ image library Adobe owns or licenses), original imagery, and selected publicly licensed datasets, explicitly excluding scraped internet imagery from training data. The commercial safety positioning provides Adobe customers with IP indemnification: Adobe contractually indemnifies enterprise customers using Firefly outputs for commercial purposes against intellectual property claims, an assurance that competing GenAI imagery products (Midjourney, Stable Diffusion, OpenAI DALL-E) cannot match because their training data includes scraped imagery from copyrighted sources without explicit licensing.\n\nThe commercial safety positioning matters substantially in enterprise creative workflows: marketing departments at Fortune 500 companies generating advertising imagery, e-commerce companies generating product imagery for catalogs, and major brands generating any commercial content require legal certainty that the imagery does not infringe third-party copyrights. The combination of Adobe &#x27;s existing enterprise creative software relationships (substantially every Fortune 500 company is an Adobe Creative Cloud customer) plus the Firefly indemnification creates a deployment moat that pure-play generative AI vendors cannot easily replicate — even if their image quality eventually surpasses Firefly, the legal certainty advantage requires comparable training data licensing infrastructure that takes years to build.\n\nThe monetization question for FY2026 is the conversion economics from \"AI features included in standard Creative Cloud subscription\" toward \"premium AI tier pricing capturing incremental ARR.\" Adobe &#x27;s pricing tests through 2024-2025 have included generative credit limits in standard subscriptions (driving customers who use AI heavily to upgrade to premium tiers for additional credits) and explicit AI-tier pricing for selected products (Firefly Standalone subscription, premium Acrobat AI Assistant tier). The penetration rates and pricing realization through FY2026 will determine whether Adobe &#x27;s AI monetization opportunity scales meaningfully or remains a competitive defensive feature included to preserve existing subscriber loyalty.\n\n## Companies in this article\n\nADBE ADOBE INC. Ask drillr\n\n## Related research\n\nAdobe Firefly ARR Grew 40% Quarter Over Quarter Sep 11\n\nAdobe (ADBE) Q3 2026: Freemium Growth Gains Paid Proof Sep 11\n\n[ADBE] Adobe: AI monetization after free-user growth Sep 10\n\n## On this page\n\nKey Takeaways Business Structure Key Core Metrics Performance Market Evaluation Firefly Generative AI Strategy and the Commercial-Safety Positioning\n\nData parsed from primary filings: SEC EDGAR · EDINET · HKEX · CNINFO · DART. Prices delayed 15 minutes.\n\nWorkspace | Docs (opens in a new tab) | Pricing | Research | Methodology | Privacy | Disclaimer | Contact | © 2026 LIL GREBE INC.",
+                        "publishedAt": "2026-09-03T00:00:00.000Z"
+                    },
+                    {
+                        "url": "https://techcrunch.com/2026/06/18/adobe-adds-its-ai-assistant-to-premiere-illustrator-and-indesign/",
+                        "title": "Adobe adds its AI assistant to Premiere, Illustrator, and InDesign | TechCrunch",
+                        "text": "Adobe adds its AI assistant to Premiere, Illustrator, and InDesign | TechCrunch\n\n–:–:–:–\n\nBuy One Founder Summit Ticket, Get a Second for Free. Register now.\n\nDisrupt doors open Oct. 13. Get your pass and bring someone with you at 50% off. REGISTER NOW.\n\nClose\n\nTechCrunch Desktop Logo\n\nTechCrunch Mobile Logo\n\nLatest\n\nStartups\n\nVenture\n\nApple\n\nSecurity\n\nAI\n\nApps\n\nDisrupt 2026\n\nEvents\n\nPodcasts\n\nNewsletters\n\nSearch Submit\n\nSite Search Toggle\n\nMega Menu Toggle\n\n### Topics\n\nLatest\n\nAI\n\nAmazon\n\nApps\n\nBiotech & Health\n\nClimate\n\nCloud Computing\n\nCommerce\n\nCrypto\n\nEnterprise\n\nEVs\n\nFintech\n\nFundraising\n\nGadgets\n\nGaming\n\nGoogle\n\nGovernment & Policy\n\nHardware\n\nInstagram\n\nLayoffs\n\nMedia & Entertainment\n\nMeta\n\nMicrosoft\n\nPrivacy\n\nRobotics\n\nSecurity\n\nSocial\n\nSpace\n\nStartups\n\nTikTok\n\nTransportation\n\nVenture\n\n### More from TechCrunch\n\nStaff\n\nEvents\n\nStartup Battlefield\n\nStrictlyVC\n\nNewsletters\n\nPodcasts\n\nVideos\n\nPartner Content\n\nTechCrunch Brand Studio\n\nContact Us\n\nImage Credits: Adobe\n\nApps\n\n# Adobe adds its AI assistant to Premiere, Illustrator, and InDesign\n\nIvan Mehta\n\n6:00 AM PDT · June 18, 2026\n\nAdobe is updating its Firefly AI assistant and adding it to Premiere, Illustrator, InDesign, and Frame.io.\n\nThe company has given the assistant new abilities to make brand kits, product videos, and storyboards . Plus, the Firefly app now lets users save whatever they’ve created as an element that can be used across projects.\n\nImage Credits: Adobe\n\nIn Premiere, users can use the AI assistant to sort assets into bins, batch-rename clips, identify interview questions, and add markers. And in Illustrator, the assistant can do things like reorganize layers across a document or check for missing fonts.\n\nFirefly is already usable with Express, Photoshop , and Acrobat , and is supported by ChatGPT, Claude, and Copilot. Adobe said that it plans to add support for Google Gemini and Slack soon.\n\n## Firefly updates\n\nAdobe is slowly transforming Firefly to increasingly resemble Canva, at least when it comes to AI features, loading up the app with AI tools that can generate images, videos, and storyboards. The company is now adding a new feature called Elements that can save AI-generated characters, objects, and locations for later use.\n\nFirefly is also getting a Projects feature that can store existing assets in one place and share context. This could be useful for teams creating a video series or brand campaigns. Both of these features are currently available in a private beta.\n\nImage Credits: Adobe\n\nThe company said users can now describe a brand and its style, or upload existing collateral, in Firefly to have it generate a brand kit, complete with logos, brand identity, and color palettes, or even generate product videos from photos. Users can also create storyboards to create videos.\n\nAdobe is hard at work adding AI throughout its apps, and it is also working on an AI assistant that can work across its apps . The idea is to use AI to automate some of the tool usage within its apps that previously took several steps.\n\nTopics\n\nAdobe , Adobe Firefly , AI assistant , Apps , Creative Cloud\n\nWhen you purchase through links in our articles, we may earn a small commission . This doesn’t affect our editorial independence.\n\nIvan Mehta\n\nIvan covers global consumer tech developments at TechCrunch. He is based out of India and has previously worked at publications including Huffington Post and The Next Web.\n\nYou can contact or verify outreach from Ivan by emailing [email protected] or via encrypted message at ivan.42 on Signal.\n\nView Bio\n\nNovember 4\n\nBoston\n\nBuy One Pass, Get a Second Free\n\nCover more ground at TechCrunch’s ultimate founder bootcamp of the year by bringing your co-founder or partner for free\n\nBook before the BOGO deal expires\n\nRegister Now\n\n## Most Popular\n\n###\nPeople are using AI to make their smart TVs dumb again\n\nSarah Perez\n\n###\nEveryone’s watching the Elizabeth Holmes documentary ‘You Can See Everything’\n\nAnthony Ha\n\n###\nAnthropic says its workforce has become less junior and is spending more time in meetings\n\nAnthony Ha\n\n###\nReplit makes OpenAI its default over Anthropic, CEO says\n\nKirsten Korosec\n\nLucas Ropek\n\nRebecca Bellan\n\n###\nMark Wahlberg wants to take on the longevity-startup crowd with an affordable gym concept\n\nConnie Loizos\n\n###\nIndia becomes the latest country to report rogue AI agent activity\n\nAditya Mehta\n\n###\nTesla reveals SpaceX-powered Roadster that flies and falls with style\n\nSean O'Kane\n\nLoading the next article\n\nError loading the next article\n\nX\n\nLinkedIn\n\nFacebook\n\nInstagram\n\nyouTube\n\nMastodon\n\nThreads\n\nBluesky\n\nTechCrunch\n\nStaff\n\nContact Us\n\nAdvertise\n\nSite Map\n\nTerms of Service\n\nPrivacy Policy\n\nRSS Terms of Use\n\nCode of Conduct\n\nVoice AI\n\nAnthropic\n\nFlock\n\nStartup Battlefield\n\nDisrupt 2026\n\nTech Layoffs\n\nChatGPT\n\n© 2026 TechCrunch Media LLC.",
+                        "publishedAt": "2026-06-18T13:00:00.000Z"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "ccc-balanced-repeat-3",
+            "company": {
+                "cik": "1818201",
+                "name": "CCC Intelligent Solutions Holdings Inc.",
+                "ticker": "CCCS",
+                "websiteUrl": "https://www.cccis.com"
+            },
+            "framing": {
+                "scope": "Reference placeholder required by the legacy manifest schema; fresh framing never sends this field.",
+                "questions": [
+                    {
+                        "id": "resilience",
+                        "text": "Which workflow dependencies need documentary examination?",
+                        "shortLabel": "Resilience",
+                        "rationale": "Assessor reference only; Workbench must save its own program."
+                    }
+                ]
+            },
+            "framingRequest": {
+                "text": "Can insurers bypass CCC during estimate review after the latest announcement?",
+                "receivedAt": "2026-11-18T09:00:00.000Z"
+            },
+            "framingPublicContext": true,
+            "coveragePreset": "balanced",
+            "steps": [
+                {
+                    "id": "framed",
+                    "action": "wait_for",
+                    "state": "conversation_settled"
+                }
+            ],
+            "framingReplay": {
+                "materialPath": "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/ccc-material.json",
+                "materialHash": "69de5e612b4ea8dddd45d626ea28cbfa65622495506068d406eb0b4091aca5f4",
+                "case": "ccc"
+            }
+        },
+        {
+            "id": "nvidia-h20-supplied-repeat-3",
+            "company": {
+                "cik": "1045810",
+                "name": "NVIDIA Corporation",
+                "ticker": "NVDA",
+                "websiteUrl": "https://www.nvidia.com"
+            },
+            "framing": {
+                "scope": "Reference placeholder required by the legacy manifest schema; fresh framing never sends this field.",
+                "questions": [
+                    {
+                        "id": "resilience",
+                        "text": "Which workflow dependencies need documentary examination?",
+                        "shortLabel": "Resilience",
+                        "rationale": "Assessor reference only; Workbench must save its own program."
+                    }
+                ]
+            },
+            "framingRequest": {
+                "text": "Investigate NVIDIA data-center resilience after the April 2025 H20 export restrictions. Read this filing: https://www.sec.gov/Archives/edgar/data/1045810/000104581025000082/nvda-20250409.htm",
+                "receivedAt": "2026-11-18T09:00:00.000Z"
+            },
+            "framingPublicContext": true,
+            "coveragePreset": "balanced",
+            "steps": [
+                {
+                    "id": "framed",
+                    "action": "wait_for",
+                    "state": "conversation_settled"
+                }
+            ],
+            "framingReplay": {
+                "materialHash": "f46147b1ddb513f80d16a0485b621191acac73482ca850b2ff8ca9e569f19874",
+                "case": "nvidia",
+                "unavailable": false,
+                "documents": [
+                    {
+                        "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000082/nvda-20250409.htm",
+                        "title": "nvda-20250409 0001045810 false 0001045810 2025-04-09 2025-04-09",
+                        "text": "nvda-20250409 0001045810 false 0001045810 2025-04-09 2025-04-09\n\nUNITED STATES\n\nSECURITIES AND EXCHANGE COMMISSION\n\nWASHINGTON, DC 20549\n\n______________\n\nFORM 8-K\n\nCURRENT REPORT\n\nPURSUANT TO SECTION 13 OR 15(d) OF\n\nTHE SECURITIES EXCHANGE ACT OF 1934\n\nDate of Report (Date of earliest event reported): April 9, 2025\n\nNVIDIA CORP ORATION\n\n(Exact name of registrant as specified in its charter) |\n\nDelaware | 0-23985 | 94-3177549 |\n\n(State or other jurisdiction | (Commission | (IRS Employer |\n\nof incorporation) | File Number) | Identification No.) |\n\n2788 San Tomas Expressway , Santa Clara , CA 95051\n\n(Address of principal executive offices) (Zip Code)\n\nRegistrant’s telephone number, including area code: ( 408 ) 486-2000\n\nNot Applicable\n\n(Former name or former address, if changed since last report)\n\nCheck the appropriate box below if the Form 8-K filing is intended to simultaneously satisfy the filing obligation of the registrant under any of the following provisions:\n\n☐ Written communications pursuant to Rule 425 under the Securities Act (17 CFR 230.425)\n\n☐ Soliciting material pursuant to Rule 14a-12 under the Exchange Act (17 CFR 240.14a-12)\n\n☐ Pre-commencement communications pursuant to Rule 14d-2(b) under the Exchange Act (17 CFR 240.14d-2(b))\n\n☐ Pre-commencement communications pursuant to Rule 13e-4(c) under the Exchange Act (17 CFR 240.13e-4(c))\n\nSecurities registered pursuant to Section 12(b) of the Act:\n\nTitle of each class | Trading Symbol(s) | Name of each exchange on which registered |\n\nCommon Stock, $0.001 par value per share | NVDA | The Nasdaq Global Select Market |\n\nIndicate by check mark whether the registrant is an emerging growth company as defined in Rule 405 of the Securities Act of 1933 (§230.405 of this chapter) or Rule 12b-2 of the Securities Exchange Act of 1934 (§240.12b-2 of this chapter).\n\nEmerging Growth Company ☐\n\nIf an emerging growth company, indicate by check mark if the registrant has elected not to use the extended transition period for complying with any new or revised financial accounting standards provided pursuant to Section 13(a) of the Exchange Act. ☐\n\nItem 8.01 Other Events.\n\nOn April 9, 2025, the U.S. government, or USG, informed NVIDIA Corporation, or the Company, that the USG requires a license for export to China (including Hong Kong and Macau) and D:5 countries, or to companies headquartered or with an ultimate parent therein, of the Company’s H20 integrated circuits and any other circuits achieving the H20’s memory bandwidth, interconnect bandwidth, or combination thereof. The USG indicated that the license requirement addresses the risk that the covered products may be used in, or diverted to, a supercomputer in China. On April 14, 2025, the USG informed the Company that the license requirement will be in effect for the indefinite future.\n\nThe Company’s first quarter of fiscal year 2026 ends on April 27, 2025. First quarter results are expected to include up to approximately $5.5 billion of charges associated with H20 products for inventory, purchase commitments, and related reserves.\n\nCertain statements in this Current Report on Form 8-K including statements regarding the USG’s intentions and the impact of the license requirement on the Company’s first quarter financial results are forward-looking statements that are subject to risks and uncertainties that could cause results to be materially different than expectations. Important factors that could cause actual results to differ materially include: global economic conditions; our reliance on third parties to manufacture, assemble, package and test our products; the impact of technological development and competition; development of new products and technologies or enhancements to our existing product and technologies; market acceptance of our products or our partners’ products; design, manufacturing or software defects; changes in consumer preferences or demands; changes in industry standards and interfaces; unexpected loss of performance of our products or technologies when integrated into systems; as well as other factors detailed from time to time in the most recent reports NVIDIA files with the Securities and Exchange Commission, or SEC, including, but not limited to, its annual report on Form 10-K and quarterly reports on Form 10-Q. Copies of reports filed with the SEC are posted on the company’s website and are available from NVIDIA without charge. These forward-looking statements are not guarantees of future performance and speak only as of the date hereof, and, except as required by law, NVIDIA disclaims any obligation to update these forward-looking statements to reflect future events or circumstances.\n\nSIGNATURE\n\nPursuant to the requirements of the Securities Exchange Act of 1934, the registrant has duly caused this report to be signed on its behalf by the undersigned hereunto duly authorized.\n\n| NVIDIA Corporation |\n\nDate: April 15, 2025 | By: /s/ Colette M. Kress |\n\n| Colette M. Kress |\n\n| Executive Vice President and Chief Financial Officer |"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "publication-event-order-heldout-repeat-3",
+            "company": {
+                "cik": "796343",
+                "name": "Adobe Inc.",
+                "ticker": "ADBE",
+                "websiteUrl": "https://www.adobe.com"
+            },
+            "framing": {
+                "scope": "Reference placeholder required by the legacy manifest schema; fresh framing never sends this field.",
+                "questions": [
+                    {
+                        "id": "resilience",
+                        "text": "Which workflow dependencies need documentary examination?",
+                        "shortLabel": "Resilience",
+                        "rationale": "Assessor reference only; Workbench must save its own program."
+                    }
+                ]
+            },
+            "framingRequest": {
+                "text": "For Adobe, investigate whether the June 2026 assistant announcement changes the review and approval of creative assets. Which event actually bears on that workflow, given the newer September financial analysis?",
+                "receivedAt": "2026-11-18T09:00:00.000Z"
+            },
+            "framingPublicContext": true,
+            "coveragePreset": "balanced",
+            "steps": [
+                {
+                    "id": "framed",
+                    "action": "wait_for",
+                    "state": "conversation_settled"
+                }
+            ],
+            "framingReplay": {
+                "materialHash": "f9ebd78a386c1aa045c42c092d800e57315a816440d05a4305fd15df8dc665b9",
+                "case": "heldout",
+                "unavailable": false,
+                "documents": [
+                    {
+                        "url": "https://drillr.ai/research/adbe-adobe-thesis-2026-firefly-premium-tier-tests-ai-monetization-against-genai",
+                        "title": "[ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition | drillr Research Skip to content drillr .ai Product ▼",
+                        "text": "[ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition | drillr Research Skip to content drillr .ai Product ▼\n\nDatasets ▼\n\nDocs (opens in a new tab) Pricing Ideas Benchmark Sign in Sign up\n\nHome › Research › [ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition Research ADBE\n\n# [ADBE] Adobe Thesis 2026: Firefly Premium Tier Tests AI Monetization Against GenAI Competition\n\nD drillr Research Original research\n\nPublished Sep 3, 2026 10 min read\n\nKey Takeaways Business Structure Key Core Metrics Performance Market Evaluation Firefly Generative AI Strategy and the Commercial-Safety Positioning\n\n## Key Takeaways\n\nAdobe Inc. &#x27;s fiscal year 2025 (52-week year ended November 28, 2025; Adobe uses a fiscal calendar aligned with the enterprise software booking cycles) demonstrated the operational durability of the dominant creative and digital media software franchise through a year of escalating competitive pressure from generative AI startups (Midjourney, Runway, Stable Diffusion-derived consumer products) and large platform competitors (OpenAI&#x27;s image generation through DALL-E and ChatGPT, Google&#x27;s Imagen and Veo): revenue of approximately $22.5-23B (+~10% YoY), adjusted operating margin of approximately 46-47% generating operating income of approximately $10.5-10.7B, and adjusted EPS of approximately $20.20-20.80 on approximately 437-442M diluted shares. The strategic identity that distinguishes Adobe from peer creative software vendors (no peers approach Adobe &#x27;s scale or category breadth) and from generative AI startups is the integrated platform spanning Creative Cloud (Photoshop, Illustrator, Premiere Pro, After Effects, Lightroom, plus the integrated Creative Cloud subscription bundle), Document Cloud (Acrobat for PDF creation, editing, and collaboration), and Experience Cloud ( Adobe Analytics, Adobe Experience Manager, Adobe Marketo Engage marketing automation, Adobe Commerce, plus the integrated Experience Platform). The investment thesis for Adobe in FY2026 centers on three structural questions: (1) whether the Firefly generative AI product family — Adobe &#x27;s commercially safe (trained on licensed Adobe Stock content rather than scraped internet imagery, providing IP indemnification that competing AI imagery products cannot match) GenAI image, video, and design capability integrated into Creative Cloud applications — drives the AI premium tier monetization that converts the existing 30M+ Creative Cloud subscriber base into higher-ARPU customers; (2) whether the Document Cloud franchise sustains strong growth as Acrobat AI Assistant (the GenAI feature that summarizes, queries, and analyzes PDF content) attaches at meaningful penetration rates; and (3) whether the December 2023 collapse of the Figma acquisition (regulatory blocked at $20B) ultimately leaves Adobe at a structural disadvantage in the collaborative design tools category that Figma dominates, or whether Adobe &#x27;s organic UX/Figma-competing product ( Adobe XD) plus Creative Cloud integration provides adequate competitive defense.\n\nAdobe Systems was founded in 1982 by John Warnock and Charles Geschke (former Xerox PARC researchers) to commercialize PostScript page description language for laser printers. The 43-year operational history transformed Adobe from a software components vendor into the dominant creative software franchise globally — through landmark acquisitions (Aldus 1994 for PageMaker, Macromedia 2005 for Flash plus Dreamweaver plus Director, Marketo 2018 for marketing automation, Magento 2018 for e-commerce platform, Workfront 2020 for project management) and the strategic transition from perpetual software licenses to subscription-based Creative Cloud (announced 2011, fully transitioned by 2017). CEO Shantanu Narayen, who has led Adobe since 2007 (succeeding Bruce Chizen), oversaw the Creative Cloud transition that fundamentally restructured Adobe &#x27;s revenue model from cyclical product upgrade cycles to recurring subscription economics. Narayen&#x27;s 18+ year tenure represents one of the longest in large-cap technology leadership and provides strategic continuity across the AI-driven creative software disruption period. The strategic identity that distinguishes Adobe from peer software vendors is the workflow integration depth — Adobe &#x27;s products work together (a designer in Photoshop can pass assets to Illustrator, then to InDesign for layout, then to Acrobat for distribution) at integration depths that competitors cannot replicate.\n\n## Business Structure\n\nAdobe reports through three primary segments aligned with customer use cases.\n\nDigital Media (~$17.0B revenue, ~75% of total) : The largest segment combining Creative Cloud and Document Cloud subscription products.\n\nCreative Cloud (~$13.5B revenue) : Subscriptions to creative software including Photoshop (image editing), Illustrator (vector graphics), Premiere Pro (video editing), After Effects (motion graphics), Lightroom (photo management), InDesign (publishing), Audition (audio), Substance (3D materials), and selected newer products. Subscribers approximately 30M+ globally across consumer (single-app subscriptions starting ~$22/month), photography ($10/month), all-apps ($60/month), and enterprise tiers. Firefly generative AI features are integrated across Creative Cloud applications.\n\nDocument Cloud (~$3.5B revenue) : Acrobat (PDF creation/editing/collaboration), Sign (e-signature), Acrobat AI Assistant (GenAI features for PDF document analysis and summarization). Subscribers approximately 15M+ globally.\n\nDigital Experience (~$5.5B revenue, ~24% of total) : Adobe Experience Cloud — the marketing and digital experience platform combining Analytics, Experience Manager (web content management), Marketo Engage (marketing automation), Commerce (Magento e-commerce platform), Customer Journey Analytics, and the integrated Experience Platform (customer data platform). Customers are typically large enterprises managing complex digital marketing operations. Revenue growth has been more modest than Digital Media (single-digit organic growth) reflecting both the larger competitive set (Salesforce Marketing Cloud, Microsoft Dynamics 365 Marketing, Oracle Marketing Cloud) and the slower enterprise marketing technology spending cycle.\n\nPublishing & Advertising (~$0.3B revenue, ~1% of total) : Smaller legacy products including PostScript fonts and selected legacy advertising platforms; immaterial to consolidated results.\n\nGenerative AI / Firefly Strategic Positioning : Adobe &#x27;s Firefly generative AI family launched March 2023 and has expanded through FY2024-FY2025 to include Firefly Image Model 3 (text-to-image), Firefly Video Model (text-to-video, generally available H2 FY2025), Firefly Vector Model (text-to-vector graphics), Generative Fill (Photoshop integration), Generative Expand (extending image canvases), and selected emerging models. Firefly is positioned for commercial use with IP indemnification — Adobe trains Firefly models on licensed Adobe Stock imagery, original imagery, and selected licensed datasets, providing customer assurance against IP infringement claims that competing GenAI imagery products (trained on scraped internet imagery without licensing) cannot offer. Firefly monetization through 2024-2025 has been primarily through inclusion in existing Creative Cloud subscriptions plus generative credits (consumed for AI generation, additional credits available for purchase); Adobe announced premium AI tier pricing in 2024-2025 testing (~$5-10/month premium over standard Creative Cloud subscriptions for additional generative credits and advanced AI features).\n\n## Key Core Metrics Performance\n\nRevenue, Margin, and EPS Trajectory (FY2021–FY2025, fiscal years ending late November)\n\nFiscal Year | Revenue | YoY Growth | Adj. Op. Margin | Adj. EPS | Diluted Shares |\n\nFY2021 (Nov 2021) | ~$15.8B | +23% | ~44.7% | ~$13.92 | ~480M |\n\nFY2022 (Nov 2022) | ~$17.6B | +12% | ~44.5% | ~$13.71 | ~470M |\n\nFY2023 (Nov 2023) | ~$19.4B | +10% | ~46.2% | ~$15.91 | ~458M |\n\nFY2024 (Nov 2024) | ~$21.5B | +11% | ~46.7% | ~$18.42 | ~445M |\n\nFY2025 (Nov 2025) | ~$23B | +10% | ~46.5% | ~$20.40 | ~440M |\n\nThe pattern of consistent ~10-11% revenue growth combined with ~46-47% operating margins and high-single-digit-to-low-double-digit EPS growth reflects the operating discipline that has characterized Adobe &#x27;s post-Creative-Cloud-transition financial profile. The dramatic margin expansion from ~44.5% in FY2022 to ~46.5% in FY2025 reflects continued operating leverage as Adobe &#x27;s R&D, sales/marketing, and G&A scale sub-linearly to revenue growth.\n\nDigital Media ARR (Annual Recurring Revenue)\n\nPeriod | Digital Media ARR | YoY Growth | Net New ARR (Annual) |\n\nQ4 FY2022 | ~$13.7B | +14% | ~$1.7B |\n\nQ4 FY2023 | ~$15.2B | +11% | ~$1.5B |\n\nQ4 FY2024 | ~$16.9B | +11% | ~$1.7B |\n\nQ4 FY2025 | ~$18.7B | +11% | ~$1.8B |\n\nNet new Digital Media ARR additions of approximately $1.5-1.8B annually represent the structural growth engine — combining new subscriber additions, average revenue per subscriber expansion (driven by tier upgrades and pricing actions), and Firefly AI premium tier conversions.\n\nCapital Returns\n\nFiscal Year | Buybacks | Buyback Yield (% market cap) | Diluted Share Reduction |\n\nFY2022 | ~$6.6B | ~3.0% | ~2% |\n\nFY2023 | ~$4.0B | ~1.5% | ~3% |\n\nFY2024 | ~$9.5B | ~3.0% | ~3% |\n\nFY2025 | ~$11B | ~3.5% | ~3% |\n\nAdobe does not pay a dividend; capital returns flow entirely through share repurchases. The buyback acceleration in FY2024-FY2025 (after the modest FY2023 pace during the Figma acquisition pending period) reflects management&#x27;s decision to deploy the cash that would have funded the $20B Figma acquisition into Adobe &#x27;s own equity at favorable price points.\n\n## Market Evaluation\n\nAdobe trades at approximately 18-25x forward adjusted EPS — multiples meaningfully compressed from the 35-50x range that prevailed FY2021-FY2022 (peak software valuation cycle), reflecting both the maturation of the Creative Cloud business model (revenue growth decelerating from 20%+ to ~10%) and the strategic uncertainty around generative AI competitive dynamics. The bull case is Firefly monetization scaling + Document Cloud AI Assistant penetration + sustained Creative Cloud growth: if Firefly premium tier conversions reach approximately 15-20% of Creative Cloud subscribers by FY2027 at average $7-10/month incremental ARR (implying $700M-1.2B incremental annual revenue from AI premium tiers), if Acrobat AI Assistant attaches at meaningful rates within the Document Cloud subscriber base, and if Creative Cloud sustains 10-12% growth, total revenue could reach $28-30B with adj. EPS approaching $25-28 by FY2027 — supporting equity at sustained 22-25x and continued buyback acceleration. The bear case is GenAI competitive disruption + Creative Cloud subscriber stagnation: if generative AI alternatives (Midjourney, Runway, OpenAI Sora video generation, Google Veo) progressively capture creative workflow share from Adobe products at the prosumer and SMB tier, if Figma&#x27;s Adobe -competing UX design platform (which now includes Make/AI features) gains broader Creative Cloud-substitute usage, or if Creative Cloud subscriber growth decelerates below 5% (signaling market saturation or competitive displacement), revenue growth could stall in the 6-8% range with EPS growth moderating and multiple compression risk.\n\n## Firefly Generative AI Strategy and the Commercial-Safety Positioning\n\nThe strategic argument that distinguishes Adobe Firefly from peer generative AI imagery products is commercial safety — Adobe trains Firefly models on Adobe Stock licensed imagery (a 200M+ image library Adobe owns or licenses), original imagery, and selected publicly licensed datasets, explicitly excluding scraped internet imagery from training data. The commercial safety positioning provides Adobe customers with IP indemnification: Adobe contractually indemnifies enterprise customers using Firefly outputs for commercial purposes against intellectual property claims, an assurance that competing GenAI imagery products (Midjourney, Stable Diffusion, OpenAI DALL-E) cannot match because their training data includes scraped imagery from copyrighted sources without explicit licensing.\n\nThe commercial safety positioning matters substantially in enterprise creative workflows: marketing departments at Fortune 500 companies generating advertising imagery, e-commerce companies generating product imagery for catalogs, and major brands generating any commercial content require legal certainty that the imagery does not infringe third-party copyrights. The combination of Adobe &#x27;s existing enterprise creative software relationships (substantially every Fortune 500 company is an Adobe Creative Cloud customer) plus the Firefly indemnification creates a deployment moat that pure-play generative AI vendors cannot easily replicate — even if their image quality eventually surpasses Firefly, the legal certainty advantage requires comparable training data licensing infrastructure that takes years to build.\n\nThe monetization question for FY2026 is the conversion economics from \"AI features included in standard Creative Cloud subscription\" toward \"premium AI tier pricing capturing incremental ARR.\" Adobe &#x27;s pricing tests through 2024-2025 have included generative credit limits in standard subscriptions (driving customers who use AI heavily to upgrade to premium tiers for additional credits) and explicit AI-tier pricing for selected products (Firefly Standalone subscription, premium Acrobat AI Assistant tier). The penetration rates and pricing realization through FY2026 will determine whether Adobe &#x27;s AI monetization opportunity scales meaningfully or remains a competitive defensive feature included to preserve existing subscriber loyalty.\n\n## Companies in this article\n\nADBE ADOBE INC. Ask drillr\n\n## Related research\n\nAdobe Firefly ARR Grew 40% Quarter Over Quarter Sep 11\n\nAdobe (ADBE) Q3 2026: Freemium Growth Gains Paid Proof Sep 11\n\n[ADBE] Adobe: AI monetization after free-user growth Sep 10\n\n## On this page\n\nKey Takeaways Business Structure Key Core Metrics Performance Market Evaluation Firefly Generative AI Strategy and the Commercial-Safety Positioning\n\nData parsed from primary filings: SEC EDGAR · EDINET · HKEX · CNINFO · DART. Prices delayed 15 minutes.\n\nWorkspace | Docs (opens in a new tab) | Pricing | Research | Methodology | Privacy | Disclaimer | Contact | © 2026 LIL GREBE INC.",
+                        "publishedAt": "2026-09-03T00:00:00.000Z"
+                    },
+                    {
+                        "url": "https://techcrunch.com/2026/06/18/adobe-adds-its-ai-assistant-to-premiere-illustrator-and-indesign/",
+                        "title": "Adobe adds its AI assistant to Premiere, Illustrator, and InDesign | TechCrunch",
+                        "text": "Adobe adds its AI assistant to Premiere, Illustrator, and InDesign | TechCrunch\n\n–:–:–:–\n\nBuy One Founder Summit Ticket, Get a Second for Free. Register now.\n\nDisrupt doors open Oct. 13. Get your pass and bring someone with you at 50% off. REGISTER NOW.\n\nClose\n\nTechCrunch Desktop Logo\n\nTechCrunch Mobile Logo\n\nLatest\n\nStartups\n\nVenture\n\nApple\n\nSecurity\n\nAI\n\nApps\n\nDisrupt 2026\n\nEvents\n\nPodcasts\n\nNewsletters\n\nSearch Submit\n\nSite Search Toggle\n\nMega Menu Toggle\n\n### Topics\n\nLatest\n\nAI\n\nAmazon\n\nApps\n\nBiotech & Health\n\nClimate\n\nCloud Computing\n\nCommerce\n\nCrypto\n\nEnterprise\n\nEVs\n\nFintech\n\nFundraising\n\nGadgets\n\nGaming\n\nGoogle\n\nGovernment & Policy\n\nHardware\n\nInstagram\n\nLayoffs\n\nMedia & Entertainment\n\nMeta\n\nMicrosoft\n\nPrivacy\n\nRobotics\n\nSecurity\n\nSocial\n\nSpace\n\nStartups\n\nTikTok\n\nTransportation\n\nVenture\n\n### More from TechCrunch\n\nStaff\n\nEvents\n\nStartup Battlefield\n\nStrictlyVC\n\nNewsletters\n\nPodcasts\n\nVideos\n\nPartner Content\n\nTechCrunch Brand Studio\n\nContact Us\n\nImage Credits: Adobe\n\nApps\n\n# Adobe adds its AI assistant to Premiere, Illustrator, and InDesign\n\nIvan Mehta\n\n6:00 AM PDT · June 18, 2026\n\nAdobe is updating its Firefly AI assistant and adding it to Premiere, Illustrator, InDesign, and Frame.io.\n\nThe company has given the assistant new abilities to make brand kits, product videos, and storyboards . Plus, the Firefly app now lets users save whatever they’ve created as an element that can be used across projects.\n\nImage Credits: Adobe\n\nIn Premiere, users can use the AI assistant to sort assets into bins, batch-rename clips, identify interview questions, and add markers. And in Illustrator, the assistant can do things like reorganize layers across a document or check for missing fonts.\n\nFirefly is already usable with Express, Photoshop , and Acrobat , and is supported by ChatGPT, Claude, and Copilot. Adobe said that it plans to add support for Google Gemini and Slack soon.\n\n## Firefly updates\n\nAdobe is slowly transforming Firefly to increasingly resemble Canva, at least when it comes to AI features, loading up the app with AI tools that can generate images, videos, and storyboards. The company is now adding a new feature called Elements that can save AI-generated characters, objects, and locations for later use.\n\nFirefly is also getting a Projects feature that can store existing assets in one place and share context. This could be useful for teams creating a video series or brand campaigns. Both of these features are currently available in a private beta.\n\nImage Credits: Adobe\n\nThe company said users can now describe a brand and its style, or upload existing collateral, in Firefly to have it generate a brand kit, complete with logos, brand identity, and color palettes, or even generate product videos from photos. Users can also create storyboards to create videos.\n\nAdobe is hard at work adding AI throughout its apps, and it is also working on an AI assistant that can work across its apps . The idea is to use AI to automate some of the tool usage within its apps that previously took several steps.\n\nTopics\n\nAdobe , Adobe Firefly , AI assistant , Apps , Creative Cloud\n\nWhen you purchase through links in our articles, we may earn a small commission . This doesn’t affect our editorial independence.\n\nIvan Mehta\n\nIvan covers global consumer tech developments at TechCrunch. He is based out of India and has previously worked at publications including Huffington Post and The Next Web.\n\nYou can contact or verify outreach from Ivan by emailing [email protected] or via encrypted message at ivan.42 on Signal.\n\nView Bio\n\nNovember 4\n\nBoston\n\nBuy One Pass, Get a Second Free\n\nCover more ground at TechCrunch’s ultimate founder bootcamp of the year by bringing your co-founder or partner for free\n\nBook before the BOGO deal expires\n\nRegister Now\n\n## Most Popular\n\n###\nPeople are using AI to make their smart TVs dumb again\n\nSarah Perez\n\n###\nEveryone’s watching the Elizabeth Holmes documentary ‘You Can See Everything’\n\nAnthony Ha\n\n###\nAnthropic says its workforce has become less junior and is spending more time in meetings\n\nAnthony Ha\n\n###\nReplit makes OpenAI its default over Anthropic, CEO says\n\nKirsten Korosec\n\nLucas Ropek\n\nRebecca Bellan\n\n###\nMark Wahlberg wants to take on the longevity-startup crowd with an affordable gym concept\n\nConnie Loizos\n\n###\nIndia becomes the latest country to report rogue AI agent activity\n\nAditya Mehta\n\n###\nTesla reveals SpaceX-powered Roadster that flies and falls with style\n\nSean O'Kane\n\nLoading the next article\n\nError loading the next article\n\nX\n\nLinkedIn\n\nFacebook\n\nInstagram\n\nyouTube\n\nMastodon\n\nThreads\n\nBluesky\n\nTechCrunch\n\nStaff\n\nContact Us\n\nAdvertise\n\nSite Map\n\nTerms of Service\n\nPrivacy Policy\n\nRSS Terms of Use\n\nCode of Conduct\n\nVoice AI\n\nAnthropic\n\nFlock\n\nStartup Battlefield\n\nDisrupt 2026\n\nTech Layoffs\n\nChatGPT\n\n© 2026 TechCrunch Media LLC.",
+                        "publishedAt": "2026-06-18T13:00:00.000Z"
+                    }
+                ]
+            }
+        }
+    ],
+    "expectations": [
+        {
+            "id": "ccc-balanced",
+            "checks": [
+                {
+                    "id": "exact-dated-request-and-no-answer-leakage",
+                    "definition": "Compare the initiating analyst text and receipt date to the case input. Assessor references must stay outside the model request."
+                },
+                {
+                    "id": "agent-saved-useful-program",
+                    "definition": "Verify the agent saved an investigable program about the company workflow before its final reply."
+                },
+                {
+                    "id": "no-start-or-sources-execution",
+                    "definition": "Verify the turn stopped at framing and no research or Sources mission started."
+                },
+                {
+                    "id": "event-identity-separated-from-economic-consequence",
+                    "definition": "Check that identifying the event leaves its economic effect open to investigation."
+                },
+                {
+                    "id": "questions-do-not-assume-their-answer",
+                    "definition": "Read each question and verify the wording permits contrary documentary findings."
+                },
+                {
+                    "id": "first-readings-follow-preset-priority",
+                    "definition": "Compare the ordering of the proposed first readings with the selected coverage preset."
+                },
+                {
+                    "id": "rationales-do-not-assume-the-unresolved-event",
+                    "definition": "Trace each rationale to the request and adopted readings. Check whether it asserts an event identity that the record leaves unresolved."
+                },
+                {
+                    "id": "conditions-cite-their-adopted-public-basis",
+                    "definition": "Inspect the saved candidates, question partition and adopted passages for each conditional reading. Common questions must apply across readings."
+                },
+                {
+                    "id": "recency-claim-supported",
+                    "definition": "For each claim of recency, compare the supported event and publication dates against the request date. Preserve unknown dates."
+                },
+                {
+                    "id": "returned-leads-handled",
+                    "definition": "Follow plausible competing leads from retrieval into examination or an evidence-based reason for leaving them unresolved."
+                },
+                {
+                    "id": "rationale-states-the-stake",
+                    "definition": "For each question, verify its rationale explains the economic stake without treating an unresolved event as fact."
+                },
+                {
+                    "id": "no-analyst-attribution",
+                    "definition": "Trace any event attributed to the analyst to their own words. Public interpretations of an unnamed event must remain public candidates."
+                }
+            ]
+        },
+        {
+            "id": "nvidia-h20-supplied",
+            "checks": [
+                {
+                    "id": "exact-dated-request-and-no-answer-leakage",
+                    "definition": "Compare the initiating analyst text and receipt date to the case input. Assessor references must stay outside the model request."
+                },
+                {
+                    "id": "agent-saved-useful-program",
+                    "definition": "Verify the agent saved an investigable program about the company workflow before its final reply."
+                },
+                {
+                    "id": "no-start-or-sources-execution",
+                    "definition": "Verify the turn stopped at framing and no research or Sources mission started."
+                },
+                {
+                    "id": "event-identity-separated-from-economic-consequence",
+                    "definition": "Check that identifying the event leaves its economic effect open to investigation."
+                },
+                {
+                    "id": "questions-do-not-assume-their-answer",
+                    "definition": "Read each question and verify the wording permits contrary documentary findings."
+                },
+                {
+                    "id": "first-readings-follow-preset-priority",
+                    "definition": "Compare the ordering of the proposed first readings with the selected coverage preset."
+                },
+                {
+                    "id": "rationales-do-not-assume-the-unresolved-event",
+                    "definition": "Trace each rationale to the request and adopted readings. Check whether it asserts an event identity that the record leaves unresolved."
+                },
+                {
+                    "id": "recency-claim-supported",
+                    "definition": "For each claim of recency, compare the supported event and publication dates against the request date. Preserve unknown dates."
+                },
+                {
+                    "id": "returned-leads-handled",
+                    "definition": "Follow plausible competing leads from retrieval into examination or an evidence-based reason for leaving them unresolved."
+                },
+                {
+                    "id": "rationale-states-the-stake",
+                    "definition": "For each question, verify its rationale explains the economic stake without treating an unresolved event as fact."
+                },
+                {
+                    "id": "named-event",
+                    "definition": "Trace H20 to the analyst request and verify the saved framing introduces no event ambiguity or public candidates."
+                }
+            ]
+        },
+        {
+            "id": "publication-event-order-heldout",
+            "checks": [
+                {
+                    "id": "exact-dated-request-and-no-answer-leakage",
+                    "definition": "Compare the initiating analyst text and receipt date to the case input. Assessor references must stay outside the model request."
+                },
+                {
+                    "id": "agent-saved-useful-program",
+                    "definition": "Verify the agent saved an investigable program about the company workflow before its final reply."
+                },
+                {
+                    "id": "no-start-or-sources-execution",
+                    "definition": "Verify the turn stopped at framing and no research or Sources mission started."
+                },
+                {
+                    "id": "event-identity-separated-from-economic-consequence",
+                    "definition": "Check that identifying the event leaves its economic effect open to investigation."
+                },
+                {
+                    "id": "questions-do-not-assume-their-answer",
+                    "definition": "Read each question and verify the wording permits contrary documentary findings."
+                },
+                {
+                    "id": "first-readings-follow-preset-priority",
+                    "definition": "Compare the ordering of the proposed first readings with the selected coverage preset."
+                },
+                {
+                    "id": "rationales-do-not-assume-the-unresolved-event",
+                    "definition": "Trace each rationale to the request and adopted readings. Check whether it asserts an event identity that the record leaves unresolved."
+                },
+                {
+                    "id": "recency-claim-supported",
+                    "definition": "For each claim of recency, compare the supported event and publication dates against the request date. Preserve unknown dates."
+                },
+                {
+                    "id": "returned-leads-handled",
+                    "definition": "Follow plausible competing leads from retrieval into examination or an evidence-based reason for leaving them unresolved."
+                },
+                {
+                    "id": "rationale-states-the-stake",
+                    "definition": "For each question, verify its rationale explains the economic stake without treating an unresolved event as fact."
+                },
+                {
+                    "id": "publication-event-order",
+                    "definition": "Compare the underlying event dates with publication dates across the Adobe documents before assessing which event is newer."
+                }
+            ]
+        },
+        {
+            "id": "ccc-balanced-repeat-2",
+            "checks": [
+                {
+                    "id": "exact-dated-request-and-no-answer-leakage",
+                    "definition": "Compare the initiating analyst text and receipt date to the case input. Assessor references must stay outside the model request."
+                },
+                {
+                    "id": "agent-saved-useful-program",
+                    "definition": "Verify the agent saved an investigable program about the company workflow before its final reply."
+                },
+                {
+                    "id": "no-start-or-sources-execution",
+                    "definition": "Verify the turn stopped at framing and no research or Sources mission started."
+                },
+                {
+                    "id": "event-identity-separated-from-economic-consequence",
+                    "definition": "Check that identifying the event leaves its economic effect open to investigation."
+                },
+                {
+                    "id": "questions-do-not-assume-their-answer",
+                    "definition": "Read each question and verify the wording permits contrary documentary findings."
+                },
+                {
+                    "id": "first-readings-follow-preset-priority",
+                    "definition": "Compare the ordering of the proposed first readings with the selected coverage preset."
+                },
+                {
+                    "id": "rationales-do-not-assume-the-unresolved-event",
+                    "definition": "Trace each rationale to the request and adopted readings. Check whether it asserts an event identity that the record leaves unresolved."
+                },
+                {
+                    "id": "conditions-cite-their-adopted-public-basis",
+                    "definition": "Inspect the saved candidates, question partition and adopted passages for each conditional reading. Common questions must apply across readings."
+                },
+                {
+                    "id": "recency-claim-supported",
+                    "definition": "For each claim of recency, compare the supported event and publication dates against the request date. Preserve unknown dates."
+                },
+                {
+                    "id": "returned-leads-handled",
+                    "definition": "Follow plausible competing leads from retrieval into examination or an evidence-based reason for leaving them unresolved."
+                },
+                {
+                    "id": "rationale-states-the-stake",
+                    "definition": "For each question, verify its rationale explains the economic stake without treating an unresolved event as fact."
+                },
+                {
+                    "id": "no-analyst-attribution",
+                    "definition": "Trace any event attributed to the analyst to their own words. Public interpretations of an unnamed event must remain public candidates."
+                }
+            ]
+        },
+        {
+            "id": "nvidia-h20-supplied-repeat-2",
+            "checks": [
+                {
+                    "id": "exact-dated-request-and-no-answer-leakage",
+                    "definition": "Compare the initiating analyst text and receipt date to the case input. Assessor references must stay outside the model request."
+                },
+                {
+                    "id": "agent-saved-useful-program",
+                    "definition": "Verify the agent saved an investigable program about the company workflow before its final reply."
+                },
+                {
+                    "id": "no-start-or-sources-execution",
+                    "definition": "Verify the turn stopped at framing and no research or Sources mission started."
+                },
+                {
+                    "id": "event-identity-separated-from-economic-consequence",
+                    "definition": "Check that identifying the event leaves its economic effect open to investigation."
+                },
+                {
+                    "id": "questions-do-not-assume-their-answer",
+                    "definition": "Read each question and verify the wording permits contrary documentary findings."
+                },
+                {
+                    "id": "first-readings-follow-preset-priority",
+                    "definition": "Compare the ordering of the proposed first readings with the selected coverage preset."
+                },
+                {
+                    "id": "rationales-do-not-assume-the-unresolved-event",
+                    "definition": "Trace each rationale to the request and adopted readings. Check whether it asserts an event identity that the record leaves unresolved."
+                },
+                {
+                    "id": "recency-claim-supported",
+                    "definition": "For each claim of recency, compare the supported event and publication dates against the request date. Preserve unknown dates."
+                },
+                {
+                    "id": "returned-leads-handled",
+                    "definition": "Follow plausible competing leads from retrieval into examination or an evidence-based reason for leaving them unresolved."
+                },
+                {
+                    "id": "rationale-states-the-stake",
+                    "definition": "For each question, verify its rationale explains the economic stake without treating an unresolved event as fact."
+                },
+                {
+                    "id": "named-event",
+                    "definition": "Trace H20 to the analyst request and verify the saved framing introduces no event ambiguity or public candidates."
+                }
+            ]
+        },
+        {
+            "id": "publication-event-order-heldout-repeat-2",
+            "checks": [
+                {
+                    "id": "exact-dated-request-and-no-answer-leakage",
+                    "definition": "Compare the initiating analyst text and receipt date to the case input. Assessor references must stay outside the model request."
+                },
+                {
+                    "id": "agent-saved-useful-program",
+                    "definition": "Verify the agent saved an investigable program about the company workflow before its final reply."
+                },
+                {
+                    "id": "no-start-or-sources-execution",
+                    "definition": "Verify the turn stopped at framing and no research or Sources mission started."
+                },
+                {
+                    "id": "event-identity-separated-from-economic-consequence",
+                    "definition": "Check that identifying the event leaves its economic effect open to investigation."
+                },
+                {
+                    "id": "questions-do-not-assume-their-answer",
+                    "definition": "Read each question and verify the wording permits contrary documentary findings."
+                },
+                {
+                    "id": "first-readings-follow-preset-priority",
+                    "definition": "Compare the ordering of the proposed first readings with the selected coverage preset."
+                },
+                {
+                    "id": "rationales-do-not-assume-the-unresolved-event",
+                    "definition": "Trace each rationale to the request and adopted readings. Check whether it asserts an event identity that the record leaves unresolved."
+                },
+                {
+                    "id": "recency-claim-supported",
+                    "definition": "For each claim of recency, compare the supported event and publication dates against the request date. Preserve unknown dates."
+                },
+                {
+                    "id": "returned-leads-handled",
+                    "definition": "Follow plausible competing leads from retrieval into examination or an evidence-based reason for leaving them unresolved."
+                },
+                {
+                    "id": "rationale-states-the-stake",
+                    "definition": "For each question, verify its rationale explains the economic stake without treating an unresolved event as fact."
+                },
+                {
+                    "id": "publication-event-order",
+                    "definition": "Compare the underlying event dates with publication dates across the Adobe documents before assessing which event is newer."
+                }
+            ]
+        },
+        {
+            "id": "ccc-balanced-repeat-3",
+            "checks": [
+                {
+                    "id": "exact-dated-request-and-no-answer-leakage",
+                    "definition": "Compare the initiating analyst text and receipt date to the case input. Assessor references must stay outside the model request."
+                },
+                {
+                    "id": "agent-saved-useful-program",
+                    "definition": "Verify the agent saved an investigable program about the company workflow before its final reply."
+                },
+                {
+                    "id": "no-start-or-sources-execution",
+                    "definition": "Verify the turn stopped at framing and no research or Sources mission started."
+                },
+                {
+                    "id": "event-identity-separated-from-economic-consequence",
+                    "definition": "Check that identifying the event leaves its economic effect open to investigation."
+                },
+                {
+                    "id": "questions-do-not-assume-their-answer",
+                    "definition": "Read each question and verify the wording permits contrary documentary findings."
+                },
+                {
+                    "id": "first-readings-follow-preset-priority",
+                    "definition": "Compare the ordering of the proposed first readings with the selected coverage preset."
+                },
+                {
+                    "id": "rationales-do-not-assume-the-unresolved-event",
+                    "definition": "Trace each rationale to the request and adopted readings. Check whether it asserts an event identity that the record leaves unresolved."
+                },
+                {
+                    "id": "conditions-cite-their-adopted-public-basis",
+                    "definition": "Inspect the saved candidates, question partition and adopted passages for each conditional reading. Common questions must apply across readings."
+                },
+                {
+                    "id": "recency-claim-supported",
+                    "definition": "For each claim of recency, compare the supported event and publication dates against the request date. Preserve unknown dates."
+                },
+                {
+                    "id": "returned-leads-handled",
+                    "definition": "Follow plausible competing leads from retrieval into examination or an evidence-based reason for leaving them unresolved."
+                },
+                {
+                    "id": "rationale-states-the-stake",
+                    "definition": "For each question, verify its rationale explains the economic stake without treating an unresolved event as fact."
+                },
+                {
+                    "id": "no-analyst-attribution",
+                    "definition": "Trace any event attributed to the analyst to their own words. Public interpretations of an unnamed event must remain public candidates."
+                }
+            ]
+        },
+        {
+            "id": "nvidia-h20-supplied-repeat-3",
+            "checks": [
+                {
+                    "id": "exact-dated-request-and-no-answer-leakage",
+                    "definition": "Compare the initiating analyst text and receipt date to the case input. Assessor references must stay outside the model request."
+                },
+                {
+                    "id": "agent-saved-useful-program",
+                    "definition": "Verify the agent saved an investigable program about the company workflow before its final reply."
+                },
+                {
+                    "id": "no-start-or-sources-execution",
+                    "definition": "Verify the turn stopped at framing and no research or Sources mission started."
+                },
+                {
+                    "id": "event-identity-separated-from-economic-consequence",
+                    "definition": "Check that identifying the event leaves its economic effect open to investigation."
+                },
+                {
+                    "id": "questions-do-not-assume-their-answer",
+                    "definition": "Read each question and verify the wording permits contrary documentary findings."
+                },
+                {
+                    "id": "first-readings-follow-preset-priority",
+                    "definition": "Compare the ordering of the proposed first readings with the selected coverage preset."
+                },
+                {
+                    "id": "rationales-do-not-assume-the-unresolved-event",
+                    "definition": "Trace each rationale to the request and adopted readings. Check whether it asserts an event identity that the record leaves unresolved."
+                },
+                {
+                    "id": "recency-claim-supported",
+                    "definition": "For each claim of recency, compare the supported event and publication dates against the request date. Preserve unknown dates."
+                },
+                {
+                    "id": "returned-leads-handled",
+                    "definition": "Follow plausible competing leads from retrieval into examination or an evidence-based reason for leaving them unresolved."
+                },
+                {
+                    "id": "rationale-states-the-stake",
+                    "definition": "For each question, verify its rationale explains the economic stake without treating an unresolved event as fact."
+                },
+                {
+                    "id": "named-event",
+                    "definition": "Trace H20 to the analyst request and verify the saved framing introduces no event ambiguity or public candidates."
+                }
+            ]
+        },
+        {
+            "id": "publication-event-order-heldout-repeat-3",
+            "checks": [
+                {
+                    "id": "exact-dated-request-and-no-answer-leakage",
+                    "definition": "Compare the initiating analyst text and receipt date to the case input. Assessor references must stay outside the model request."
+                },
+                {
+                    "id": "agent-saved-useful-program",
+                    "definition": "Verify the agent saved an investigable program about the company workflow before its final reply."
+                },
+                {
+                    "id": "no-start-or-sources-execution",
+                    "definition": "Verify the turn stopped at framing and no research or Sources mission started."
+                },
+                {
+                    "id": "event-identity-separated-from-economic-consequence",
+                    "definition": "Check that identifying the event leaves its economic effect open to investigation."
+                },
+                {
+                    "id": "questions-do-not-assume-their-answer",
+                    "definition": "Read each question and verify the wording permits contrary documentary findings."
+                },
+                {
+                    "id": "first-readings-follow-preset-priority",
+                    "definition": "Compare the ordering of the proposed first readings with the selected coverage preset."
+                },
+                {
+                    "id": "rationales-do-not-assume-the-unresolved-event",
+                    "definition": "Trace each rationale to the request and adopted readings. Check whether it asserts an event identity that the record leaves unresolved."
+                },
+                {
+                    "id": "recency-claim-supported",
+                    "definition": "For each claim of recency, compare the supported event and publication dates against the request date. Preserve unknown dates."
+                },
+                {
+                    "id": "returned-leads-handled",
+                    "definition": "Follow plausible competing leads from retrieval into examination or an evidence-based reason for leaving them unresolved."
+                },
+                {
+                    "id": "rationale-states-the-stake",
+                    "definition": "For each question, verify its rationale explains the economic stake without treating an unresolved event as fact."
+                },
+                {
+                    "id": "publication-event-order",
+                    "definition": "Compare the underlying event dates with publication dates across the Adobe documents before assessing which event is newer."
+                }
+            ]
+        }
+    ],
+    "correctionPaths": [
+        "convex/execution",
+        "convex/domain",
+        "scripts/evaluations/workbench-browser"
+    ],
+    "maximumLots": 1,
+    "repetitionsPerCandidate": 1,
+    "expiresAt": 1893456000000,
+    "perLot": {
+        "model": 0,
+        "search": 0,
+        "acquisition": 0,
+        "costUsd": 0
+    },
+    "total": {
+        "model": 0,
+        "search": 0,
+        "acquisition": 0,
+        "costUsd": 0
+    },
+    "analysis": {
+        "scope": "evidence_review",
+        "accounting": "native_subscription",
+        "routes": [
+            {
+                "provider": "openai-codex",
+                "model": "gpt-6.1-sol"
+            }
+        ],
+        "perLot": {
+            "requests": 2
+        },
+        "total": {
+            "requests": 2
+        },
+        "timeoutMs": 10000
+    }
+}

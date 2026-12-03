@@ -885,6 +885,7 @@ export const noteBackendInterruption = internalMutation({
 });
 
 const observedReplyPart = v.union(
+    v.literal("reasoning"),
     v.literal("response"),
     v.literal("raw"),
     v.literal("reply"),
@@ -922,6 +923,18 @@ export const stageObservedReply = internalMutation({
             !invocation.missionId
         ) {
             throw executionError("invocation_unavailable");
+        }
+        if (args.part === "reasoning") {
+            if (invocation.status !== "started")
+                throw executionError("invocation_unavailable");
+            const id = await stageRetainedText(
+                ctx,
+                `${invocation._id}:reasoning`,
+                args.fragment,
+            );
+            if (!invocation.reasoningTextId)
+                await ctx.db.patch(invocation._id, { reasoningTextId: id });
+            return id;
         }
         const key =
             args.part === "response"

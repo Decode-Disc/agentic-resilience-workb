@@ -21,7 +21,8 @@ export async function stageObservedBody(
 ) {
     if (
         json === undefined ||
-        new TextEncoder().encode(json).length <= RETAINED_TEXT_INLINE_BYTES
+        (part !== "reasoning" &&
+            new TextEncoder().encode(json).length <= RETAINED_TEXT_INLINE_BYTES)
     )
         return undefined;
     const { manifest, parts } = retainedTextParts(json);
@@ -32,4 +33,20 @@ export async function stageObservedBody(
             { ...authority, part, fragment: { ...manifest, index, content } },
         );
     return textId;
+}
+
+/** Provider reasoning is an optional admin diagnostic. Losing it must preserve the model outcome. */
+export async function retainProviderReasoning(
+    ctx: ActionCtx,
+    authority: Pick<StageArgs, "invocationId" | "expectedGeneration">,
+    chunks: readonly string[],
+) {
+    if (!chunks.length) return;
+    try {
+        await stageObservedBody(ctx, authority, "reasoning", chunks.join(""));
+    } catch {
+        console.warn("Provider reasoning could not be retained", {
+            invocationId: authority.invocationId,
+        });
+    }
 }

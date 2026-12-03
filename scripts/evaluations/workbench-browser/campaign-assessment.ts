@@ -132,7 +132,10 @@ export function campaignReviewTemplate(
         cases: manifest.expectations.map((c) => ({
             id: c.id,
             checks: Object.fromEntries(
-                c.checks.map((key) => [key, "inconclusive"]),
+                c.checks.map((check) => [
+                    typeof check === "string" ? check : check.id,
+                    "inconclusive",
+                ]),
             ),
             finding: "",
             evidence: [] as string[],

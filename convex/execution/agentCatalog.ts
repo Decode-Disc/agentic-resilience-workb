@@ -14,6 +14,7 @@ import {
 } from "@convex/domain/savedMaterialInspection";
 import {
     sourcesDefinition,
+    sourcesV9Definition,
     sourcesMethodControlDefinition,
     sourcesV4Definition,
     sourcesV5Definition,
@@ -30,6 +31,7 @@ import {
     workbenchV11Definition,
     workbenchV14Definition,
     workbenchV15Definition,
+    workbenchV16Definition,
 } from "@convex/domain/workbenchAgent";
 import { getFunctionName } from "convex/server";
 import {
@@ -53,7 +55,7 @@ import { operationResultSchema } from "./operationResults";
 function definitions() {
     return {
         [sourcesDefinition.id]: sourcesDefinition,
-        [workbenchV15Definition.id]: workbenchV15Definition,
+        [workbenchV16Definition.id]: workbenchV16Definition,
         [conversationValidationV3Definition.id]:
             conversationValidationV3Definition,
         [executionValidationV3Definition.id]: executionValidationV3Definition,
@@ -182,9 +184,11 @@ function supportedDefinitions(): readonly AgentDefinition[] {
         workbenchV10Definition,
         workbenchV11Definition,
         workbenchV14Definition,
+        workbenchV15Definition,
         sourcesV4Definition,
         sourcesV5Definition,
         sourcesV7Definition,
+        sourcesV9Definition,
         savedMaterialInspectionDefinition,
         documentaryInspectionDefinition,
         conversationValidationV2Definition,

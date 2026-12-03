@@ -6,6 +6,7 @@ import {
     SAVED_MATERIAL_DEFINITION_ID,
     SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
+    FRAMING_PROJECTION_SOURCES_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
     WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
@@ -20,6 +21,7 @@ export {
     SAVED_MATERIAL_DEFINITION_VERSION,
     SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
+    FRAMING_PROJECTION_SOURCES_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
     WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
@@ -30,6 +32,7 @@ import { validate } from "convex-helpers/validators";
 import {
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
     WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
+    WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
     WORKBENCH_FRAMING_METHOD_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
     WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
@@ -315,11 +318,13 @@ export function savedMaterialBinding(
                 version === WORKBENCH_FRAMING_METHOD_VERSION ||
                 version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
                 version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
-                version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION)) ||
+                version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION ||
+                version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION)) ||
         (definitionId === "sources_v1" &&
             (version === REFERENCED_SOURCES_VERSION ||
                 version === NATIVE_COMPLETION_SOURCES_VERSION ||
-                version === SCOPED_DOCUMENTARY_SOURCES_VERSION)) ||
+                version === SCOPED_DOCUMENTARY_SOURCES_VERSION ||
+                version === FRAMING_PROJECTION_SOURCES_VERSION)) ||
         (definitionId === SAVED_MATERIAL_DEFINITION_ID &&
             (version === REFERENCED_INSPECTION_VERSION ||
                 version === NATIVE_COMPLETION_INSPECTION_VERSION ||
@@ -337,9 +342,11 @@ export function supportsScopedDocumentaryExamination(
         (definitionId === "workbench_v1" &&
             (version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
                 version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
-                version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION)) ||
+                version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION ||
+                version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION)) ||
         (definitionId === "sources_v1" &&
-            version === SCOPED_DOCUMENTARY_SOURCES_VERSION) ||
+            (version === SCOPED_DOCUMENTARY_SOURCES_VERSION ||
+                version === FRAMING_PROJECTION_SOURCES_VERSION)) ||
         (definitionId === SAVED_MATERIAL_DEFINITION_ID &&
             version === SCOPED_DOCUMENTARY_INSPECTION_VERSION)
     );

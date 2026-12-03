@@ -390,6 +390,7 @@ export const executionTables = {
         .index("by_run_and_status", ["runId", "status"])
         .index("by_pi_active_writer", ["piActiveWriter"]),
     agentInvocations: defineTable({
+        reasoningTextId: v.optional(v.id("retainedTexts")),
         visibleOutput: v.optional(
             v.object({
                 textId: v.id("retainedTexts"),

@@ -20,7 +20,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-test("new conversations expose initial requirements and refresh the schema after a saved draft", async () => {
+test("pinned v15 conversations expose initial requirements and refresh the schema after a saved draft", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     const scope =
         "Investigate insurer estimate review after the latest announcement.";
@@ -41,7 +41,7 @@ test("new conversations expose initial requirements and refresh the schema after
         60000,
         scope,
         undefined,
-        null,
+        15,
     );
     const errors: unknown[] = [];
     let generation = 0;

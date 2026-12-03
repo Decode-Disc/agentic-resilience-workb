@@ -330,19 +330,25 @@ export async function stageRetainedText(
     return textId;
 }
 
+export function isCompleteRetainedText(
+    text: Doc<"retainedTexts"> | null,
+): text is Doc<"retainedTexts"> {
+    return (
+        !!text &&
+        (!text.stream || text.stream.sealed) &&
+        text.received === text.fragmentHashes.length &&
+        text.receivedBytes === text.sizeBytes &&
+        text.receivedCharacters === text.characters
+    );
+}
+
 /** Publication is atomic in the owning journal/commit transaction and requires every immutable fragment. */
 export async function completeRetainedText(
     ctx: QueryCtx,
     textId: Id<"retainedTexts">,
 ) {
     const text = await ctx.db.get(textId);
-    if (
-        !text ||
-        (text.stream && !text.stream.sealed) ||
-        text.received !== text.fragmentHashes.length ||
-        text.receivedBytes !== text.sizeBytes ||
-        text.receivedCharacters !== text.characters
-    )
+    if (!isCompleteRetainedText(text))
         throw executionError("retained_text_incomplete");
     return text;
 }

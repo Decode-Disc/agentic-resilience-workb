@@ -277,7 +277,7 @@ async function reviewerRuntime(
 
 /** Resolve fresh route preference before immutable authorization; existing mandates never pass here. */
 export async function prepareCampaignReviewer(
-    manifest: Extract<CampaignManifest, { version: 3 }>,
+    manifest: Extract<CampaignManifest, { version: 3 | 4 }>,
     runtime?: ModelRuntime,
 ) {
     const selected = await reviewerRuntime(runtime);
@@ -323,7 +323,10 @@ export async function prepareCampaignReviewer(
 
 function verifiedPricingHash(
     model: Model | undefined,
-    pricing: Extract<CampaignManifest, { version: 3 }>["analysis"]["pricing"],
+    pricing: Extract<
+        CampaignManifest,
+        { version: 3 | 4 }
+    >["analysis"]["pricing"],
 ) {
     assert(model && pricing, "Reviewer model pricing is unavailable");
     assert(
@@ -652,7 +655,7 @@ export async function runAccountableCampaignReview(options: {
     transport?: CampaignReviewTransport;
 }) {
     const { root, manifest, template, client } = options;
-    if (manifest.version !== 3)
+    if (!("analysis" in manifest))
         return {
             status: "pending" as const,
             reason: "analysis_not_authorized",
@@ -1744,7 +1747,7 @@ export async function runPiCampaignReview(options: {
             throw new Error(failure);
         }
         const requestLimit =
-            captured.manifest.version === 3
+            "analysis" in captured.manifest
                 ? captured.manifest.analysis.perLot.requests
                 : undefined;
         const requestContext =

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -562,7 +562,6 @@ test("prepared directed-framing comparisons keep fresh requests, shared material
 });
 
 test("campaign preparation freezes retrieval material for a future real-model mandate without dispatch", async () => {
-    const { writeFileSync } = await import("node:fs");
     const { createHash } = await import("node:crypto");
     const { resolve } = await import("node:path");
     const { runCampaign } = await import(
@@ -576,6 +575,10 @@ test("campaign preparation freezes retrieval material for a future real-model ma
         const materialHash = createHash("sha256")
             .update(readFileSync(materialPath))
             .digest("hex");
+        assert.equal(
+            materialHash,
+            "48943261ddef51ecca75da8b315ddd7ad2f0fb712838cf5df87abd6fe19c5be6",
+        );
         const input = JSON.parse(
             readFileSync(
                 "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/campaign-input.json",
@@ -662,6 +665,68 @@ test("campaign preparation freezes retrieval material for a future real-model ma
         await assert.rejects(
             runCampaign("prepare", join(root, "tampered"), { manifest: path }),
             /hash|changed/i,
+        );
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("dated CCC replay pins the corpus, preserves unknown dates, and rejects changed bytes", async () => {
+    const { prepareFramingReplay } = await import(
+        "../../../scripts/evaluations/workbench-browser/protocol.ts"
+    );
+    const manifest = JSON.parse(
+        readFileSync(
+            "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/manifest.json",
+            "utf8",
+        ),
+    );
+    const { campaignPreparationSchema } = await import(
+        "../../../convex/qualificationCampaignPolicy.ts"
+    );
+    const scenarios = manifest.scenarios.map((s) => ({
+        ...s,
+        framingReplay: prepareFramingReplay(s.framingReplay),
+    }));
+    const draft = campaignPreparationSchema.parse({
+        ...manifest,
+        scenarios,
+        batteryHash: "a".repeat(64),
+    });
+    assert.equal(draft.scenarios.length, 9);
+    assert.deepEqual(
+        [...new Set(draft.scenarios.map((s) => s.company.cik))].map(
+            (cik) =>
+                draft.scenarios.filter((s) => s.company.cik === cik).length,
+        ),
+        [3, 3, 3],
+    );
+    const descriptor = manifest.scenarios[0].framingReplay;
+    assert.equal(
+        descriptor.materialHash,
+        "69de5e612b4ea8dddd45d626ea28cbfa65622495506068d406eb0b4091aca5f4",
+    );
+    const replay = prepareFramingReplay(descriptor);
+    assert.deepEqual(
+        replay.documents.map((doc) => doc.publishedAt ?? null),
+        [
+            null,
+            null,
+            "2026-10-15T00:00:00.000Z",
+            "2026-11-13T19:17:12.000Z",
+            "2024-07-30T00:00:00.000Z",
+        ],
+    );
+    const root = mkdtempSync(join(tmpdir(), "dated-framing-"));
+    try {
+        const materialPath = join(root, "changed.json");
+        writeFileSync(
+            materialPath,
+            `${readFileSync(descriptor.materialPath, "utf8")} `,
+        );
+        assert.throws(
+            () => prepareFramingReplay({ ...descriptor, materialPath }),
+            /hash changed/i,
         );
     } finally {
         rmSync(root, { recursive: true, force: true });

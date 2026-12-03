@@ -89,7 +89,7 @@ async function enqueueLookup(
         | "search_public_context"
         | "read_public_context" = "verify_public_context",
     originalText?: string,
-    version?: 4 | 5 | 6 | 7,
+    version?: 4 | 5 | 6 | 7 | 15 | 16,
     preset:
         | "balanced"
         | "first_party_depth"
@@ -2428,4 +2428,39 @@ test("an expired writer cannot send public discovery after claiming the operatio
     expect(stalled).toMatchObject({ code: "pi_writer_fenced" });
     expect(fetchResult).not.toHaveBeenCalled();
     expect(await providerReceipts(next)).toEqual([]);
+});
+
+test.each([
+    15, 16,
+] as const)("Workbench %i journals the versioned unknown date and lead progress identity", async (version) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const lead = {
+        url: "https://example.org/news",
+        title: "Product news",
+        publisher: "example.org",
+        ...(version === 16 ? { publishedAt: null } : {}),
+    };
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            Response.json({
+                results: [{ id: "news", url: lead.url, title: lead.title }],
+            }),
+        ),
+    );
+    const f = await enqueueLookup(
+        "recent news",
+        1,
+        "search_public_context",
+        undefined,
+        version,
+    );
+    const outcome = await dispatchLookup(f);
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const candidates = JSON.parse(outcome.valueJson).candidates;
+    expect(candidates).toEqual([{ ...lead, reference: expect.any(String) }]);
+    const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
+    expect(mission?.progressKeys).toContain(
+        sha256Hex(stableStringify({ kind: "public_lead", ...lead })),
+    );
 });

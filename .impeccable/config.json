@@ -50,6 +50,15 @@
         ],
         "createdAt": "2026-11-27T19:29:38.989Z",
         "reason": "Codex: DESIGN.md specifies Geist Variable as the Workbench body and heading typeface; this citation-note mockup uses that installed typeface."
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          ".agents/artifacts/framing-structural-corrections/05-d1c-start-card-mockup.html"
+        ],
+        "createdAt": "2026-12-02T18:29:06.983Z",
+        "reason": "Claude: scratch design-discussion mockup reproduces the existing Start card type sizes (start-screens.module.css .framingScope 14.5px) for a before/after comparison"
       }
     ]
   }

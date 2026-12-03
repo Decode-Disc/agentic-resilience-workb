@@ -330,6 +330,7 @@ const steps: Record<
             if (await purgeInvocationJournalBatch(ctx, invocation._id))
                 return true;
             for (const field of [
+                "reasoningTextId",
                 "receivedOutputTextId",
                 "outputTextId",
                 "rawOutputTextId",
@@ -339,11 +340,13 @@ const steps: Record<
                 if (!id) continue;
                 const text = await ctx.db.get(id);
                 const key =
-                    field === "inputTextId"
-                        ? `${invocation._id}:input`
-                        : field === "rawOutputTextId"
-                          ? `${invocation._id}:raw_output`
-                          : `${invocation._id}:response:${text?.contentHash}`;
+                    field === "reasoningTextId"
+                        ? `${invocation._id}:reasoning`
+                        : field === "inputTextId"
+                          ? `${invocation._id}:input`
+                          : field === "rawOutputTextId"
+                            ? `${invocation._id}:raw_output`
+                            : `${invocation._id}:response:${text?.contentHash}`;
                 if (
                     text &&
                     !(await deleteRetainedTextBatch(

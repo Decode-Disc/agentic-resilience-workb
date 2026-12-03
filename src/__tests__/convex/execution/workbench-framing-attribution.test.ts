@@ -1,13 +1,14 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
+import { displayedQuestionCondition } from "@convex/domain/framingCondition";
 import {
     framingEventBasis,
     framingEventBasisInput,
 } from "@convex/domain/framingContracts";
 import { framingBasisAfterEdit } from "@convex/domain/framingProvenance";
-import { displayedQuestionCondition } from "@convex/domain/framingCondition";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
+import { publishTurn } from "@convex/execution/conversationCore";
 import type { FunctionArgs } from "convex/server";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
@@ -16,13 +17,14 @@ import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
-import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
 import {
     nativePiFixtureRoute,
     nativeTextReply,
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
+import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
 import {
     seedWorkbench,
     workbenchAdmissionInput,
@@ -66,14 +68,14 @@ type EnqueueInput = FunctionArgs<
     typeof internal.execution.operations.enqueue
 >["input"];
 
-async function attributionWorkbench(message: string) {
+async function attributionWorkbench(message: string, version: 14 | 16 = 14) {
     const fixture = await seedWorkbench(
         true,
         undefined,
         60000,
         message,
         undefined,
-        14,
+        version,
     );
     const { t, client, runId } = fixture;
     const queued = await t.run((ctx) =>
@@ -436,7 +438,7 @@ test("a direct edit drops only the condition of the question it changed", () => 
         createdAt: 1,
     };
     const unchanged = framingBasisAfterEdit(previous, previous.content);
-    assert(unchanged?.kind === "open");
+    assert(unchanged?.kind === "open" && !("eventPhrase" in unchanged));
     expect(unchanged.conditions).toHaveLength(1);
     const edited = framingBasisAfterEdit(previous, {
         ...content,
@@ -445,7 +447,7 @@ test("a direct edit drops only the condition of the question it changed", () => 
             { ...bypassQuestion, text: "Could insurers bypass the platform?" },
         ],
     });
-    assert(edited?.kind === "open");
+    assert(edited?.kind === "open" && !("eventPhrase" in edited));
     expect(edited.conditions).toEqual([]);
     expect(edited.activityExcerpt).toBe(excerpt);
     expect(
@@ -521,7 +523,10 @@ test("an all-common v14 program carries its activity anchor and publishes its co
     expect(reply).toContain("No public citation was recorded.");
 });
 
-async function passagedAttributionWorkbench(message = excerpt) {
+async function passagedAttributionWorkbench(
+    message = excerpt,
+    version: 14 | 16 = 14,
+) {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     vi.stubEnv(
         "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
@@ -566,7 +571,7 @@ async function passagedAttributionWorkbench(message = excerpt) {
         60000,
         message,
         undefined,
-        14,
+        version,
     );
     const { t, runId } = fixture;
     const active = await t.mutation(
@@ -587,9 +592,13 @@ async function passagedAttributionWorkbench(message = excerpt) {
         assert(sent);
         return sent._id;
     });
-    const dispatch = async (cause: string, input: EnqueueInput) => {
+    const dispatch = async (
+        cause: string,
+        input: EnqueueInput,
+        missionId = active.missionId,
+    ) => {
         const id = await t.mutation(internal.execution.operations.enqueue, {
-            missionId: active.missionId,
+            missionId,
             expectedGeneration: 1,
             cause,
             input,
@@ -784,7 +793,10 @@ test("a v14 conditional save unfolds, replays exactly and keeps clean question t
     const afterRationale = await f.client.query(api.framing.get, {
         runId: f.runId,
     });
-    assert(afterRationale?.eventBasis?.kind === "open");
+    assert(
+        afterRationale?.eventBasis?.kind === "open" &&
+            !("eventPhrase" in afterRationale.eventBasis),
+    );
     expect(afterRationale.eventBasis.conditions).toHaveLength(1);
 
     const textEdit = await f.client.mutation(api.framing.save, {
@@ -806,18 +818,30 @@ test("a v14 conditional save unfolds, replays exactly and keeps clean question t
     const afterText = await f.client.query(api.framing.get, {
         runId: f.runId,
     });
-    assert(afterText?.eventBasis?.kind === "open");
+    assert(
+        afterText?.eventBasis?.kind === "open" &&
+            !("eventPhrase" in afterText.eventBasis),
+    );
     expect(afterText.eventBasis.conditions).toEqual([]);
 });
 
-test("Start forwards structured v14 conditions to the research plan and Sources", async () => {
+test.each([
+    14, 16,
+] as const)("Start forwards the pinned v%i question text to the research plan and Sources", async (version) => {
+    const eventQuestion = "Does the product release change review authority?";
+    const savedQuestions =
+        version === 16
+            ? questions.map((q) =>
+                  q.id === "q2" ? { ...q, text: eventQuestion } : q,
+              )
+            : questions;
     const { t, client, runId } = await seedWorkbench(
         true,
         undefined,
         60000,
         excerpt,
         undefined,
-        14,
+        version,
     );
     const seeded = await t.run(async (ctx) => {
         const run = await ctx.db.get(runId);
@@ -825,21 +849,36 @@ test("Start forwards structured v14 conditions to the research plan and Sources"
         const revision = await ctx.db.get(run.currentFramingRevisionId);
         assert(revision);
         await ctx.db.patch(revision._id, {
-            content: { scope: excerpt, questions },
-            eventBasis: {
-                kind: "open",
-                activityExcerpt: excerpt,
-                conditions: [
-                    {
-                        questionId: "q2",
-                        hypothesis,
-                        basis: {
-                            kind: "public",
-                            references: ["displayed-passage"],
-                        },
-                    },
-                ],
-            },
+            content: { scope: excerpt, questions: savedQuestions },
+            eventBasis:
+                version === 16
+                    ? {
+                          kind: "open",
+                          activityExcerpt: excerpt,
+                          eventPhrase: "recent news",
+                          candidates: [
+                              {
+                                  id: "release",
+                                  label: "the product release",
+                                  references: ["displayed-passage"],
+                                  questionIds: ["q2"],
+                              },
+                          ],
+                      }
+                    : {
+                          kind: "open",
+                          activityExcerpt: excerpt,
+                          conditions: [
+                              {
+                                  questionId: "q2",
+                                  hypothesis,
+                                  basis: {
+                                      kind: "public",
+                                      references: ["displayed-passage"],
+                                  },
+                              },
+                          ],
+                      },
         });
         return revision._id;
     });
@@ -880,11 +919,16 @@ test("Start forwards structured v14 conditions to the research plan and Sources"
         envelope: sourcesTestEnvelope,
     });
     expect(preparationId).toBeTruthy();
-    const conditional = `If ${hypothesis}, Could insurers bypass the platform for review?`;
+    const conditional =
+        version === 16
+            ? eventQuestion
+            : `If ${hypothesis}, Could insurers bypass the platform for review?`;
     const stored = await client.query(api.framing.get, { runId });
     expect(stored?.content.questions.map(({ text }) => text)).toEqual([
         "Who controls estimate review?",
-        "Could insurers bypass the platform for review?",
+        version === 16
+            ? eventQuestion
+            : "Could insurers bypass the platform for review?",
     ]);
     const planned = await t.run(async (ctx) => {
         const plan = await ctx.db
@@ -944,7 +988,7 @@ test("Start forwards structured v14 conditions to the research plan and Sources"
     expect(
         sourcesFraming.questions.find((question) => question.id === "q2")
             ?.condition,
-    ).toBe(hypothesis);
+    ).toBe(version === 16 ? undefined : hypothesis);
     expect(
         sourcesFraming.questions.find((question) => question.id === "q1")
             ?.condition,
@@ -992,7 +1036,10 @@ test("a v14 condition group covers several questions and records each member", a
         },
     });
     const stored = await f.client.query(api.framing.get, { runId: f.runId });
-    assert(stored?.eventBasis?.kind === "open");
+    assert(
+        stored?.eventBasis?.kind === "open" &&
+            !("eventPhrase" in stored.eventBasis),
+    );
     expect(stored.eventBasis.conditions).toEqual([
         {
             questionId: "q2",
@@ -1345,7 +1392,10 @@ test("an unchanged condition survives a later analyst message without re-reading
     });
     assert(carried.kind === "success", JSON.stringify(carried));
     const stored = await f.client.query(api.framing.get, { runId: f.runId });
-    assert(stored?.eventBasis?.kind === "open");
+    assert(
+        stored?.eventBasis?.kind === "open" &&
+            !("eventPhrase" in stored.eventBasis),
+    );
     expect(stored.eventBasis).toMatchObject({
         kind: "open",
         activityExcerpt: excerpt,
@@ -1357,4 +1407,561 @@ test("an unchanged condition survives a later analyst message without re-reading
             },
         ],
     });
+});
+
+test("an unchanged open repeat retains the candidate event and its adopted passage in Workbench context", async () => {
+    const f = await passagedAttributionWorkbench();
+    const reference = await adoptedPassage(f);
+    const content = { scope: excerpt, questions };
+    const eventBasis = {
+        kind: "open" as const,
+        activityExcerpt: excerpt,
+        eventPhrase: "announcement",
+        candidates: [
+            {
+                id: "release",
+                label: "Product release",
+                questionIds: ["q2"],
+                references: [reference],
+            },
+        ],
+    };
+    await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run?.currentFramingRevisionId);
+        await ctx.db.patch(run.currentFramingRevisionId, {
+            content,
+            eventBasis,
+        });
+    });
+    const repeated = await f.dispatch("repeat-candidates", {
+        kind: "adjust_framing",
+        messageId: f.messageId,
+        expectedRevision: 1,
+        content,
+        eventBasis: { kind: "open" },
+    });
+    assert(
+        repeated.outcome.kind === "success",
+        JSON.stringify(repeated.outcome),
+    );
+    const stored = await f.client.query(api.framing.get, { runId: f.runId });
+    expect(stored?.eventBasis).toEqual(eventBasis);
+    expect(
+        displayedQuestionCondition(stored?.eventBasis, "q2", "What changes?"),
+    ).toBeUndefined();
+    const facts = await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        const run = await ctx.db.get(f.runId);
+        assert(run && mission);
+        return getAgentDefinition(
+            "workbench_v1",
+            mission.definitionVersion,
+        ).context(ctx, mission, run);
+    });
+    expect(facts).toMatchObject({
+        kind: "ready",
+        context: {
+            framing: { eventBasis, conditionReferences: [{ reference }] },
+        },
+    });
+});
+
+test("v16 saves a named candidate with its citation and returns the candidate receipt", async () => {
+    const f = await passagedAttributionWorkbench(
+        `${excerpt} after the recent news`,
+        16,
+    );
+    const reference = await adoptedPassage(f);
+    const candidate = {
+        id: "release",
+        label: "Product release",
+        questionIds: ["q2"],
+    };
+    const saved = await f.dispatch("save-candidates", {
+        kind: "adjust_framing",
+        messageId: f.messageId,
+        expectedRevision: 1,
+        content: { scope: excerpt, questions },
+        eventBasis: {
+            kind: "open",
+            activityExcerpt: excerpt,
+            eventPhrase: "recent news",
+            commonQuestionIds: ["q1"],
+            candidates: [
+                {
+                    ...candidate,
+                    basis: { kind: "public", references: [reference] },
+                },
+            ],
+        },
+    });
+    assert(saved.outcome.kind === "success", JSON.stringify(saved.outcome));
+    expect(JSON.parse(saved.outcome.valueJson).publicCitations).toEqual({
+        event: [],
+        candidates: [{ candidateId: "release", references: [reference] }],
+    });
+    const snapshot = await f.client.query(api.workbench.snapshot, {
+        runId: f.runId,
+    });
+    expect(snapshot.framingUncertainty).toEqual({
+        eventPhrase: "recent news",
+        sentence:
+            'Your request mentions "recent news". It could refer to Product release. Until you confirm, the program keeps the event open.',
+        candidates: [
+            {
+                id: "release",
+                questions: [
+                    {
+                        id: "q2",
+                        text: "Could insurers bypass the platform for review?",
+                    },
+                ],
+                label: "Product release",
+                passages: [
+                    {
+                        originalUrl: "https://example.com/first",
+                        readerReference: reference,
+                        publisher: "example.com",
+                        publishedAt: expect.any(Number),
+                        excerpt: expect.stringContaining("validation rights"),
+                    },
+                ],
+            },
+        ],
+    });
+    assert(snapshot.framing);
+    const readerArgs = {
+        runId: f.runId,
+        revisionId: snapshot.framing._id,
+        reference,
+    };
+    const reading = await f.client.query(
+        api.workbench.framingSource,
+        readerArgs,
+    );
+    expect(reading?.excerpt).toBe(
+        snapshot.framingUncertainty?.candidates[0]?.passages[0]?.excerpt,
+    );
+    expect([reading?.before, reading?.after].some(Boolean)).toBe(true);
+    expect(
+        await f.client.query(api.workbench.framingSource, {
+            ...readerArgs,
+            reference: "unrelated",
+        }),
+    ).toBeNull();
+    const declaration = {
+        ...candidate,
+        basis: { kind: "public" as const, references: [reference] },
+    };
+    for (const [cause, candidates, index] of [
+        ["blank-id", [{ ...declaration, id: " " }], 0],
+        ["duplicate-id", [declaration, { ...declaration, questionIds: [] }], 1],
+    ] as const) {
+        const rejected = await f.dispatch(
+            cause,
+            openWrite(
+                {
+                    kind: "open",
+                    eventPhrase: "recent news",
+                    commonQuestionIds: ["q1"],
+                    candidates: candidates.map((c) => ({
+                        ...c,
+                        questionIds: [...c.questionIds],
+                    })),
+                },
+                2,
+                f.messageId,
+            ),
+        );
+        expect(rejected.outcome).toMatchObject({
+            kind: "refused",
+            validation: { path: `eventBasis.candidates[${index}].id` },
+        });
+    }
+    const other = await createAdmittedPreflight(f.t);
+    await expect(
+        f.t
+            .withIdentity({ subject: other.userId })
+            .query(api.workbench.snapshot, { runId: f.runId }),
+    ).rejects.toThrow("Unauthorized");
+    const stored = await f.client.query(api.framing.get, { runId: f.runId });
+    expect(stored?.eventBasis).toEqual({
+        kind: "open",
+        activityExcerpt: excerpt,
+        eventPhrase: "recent news",
+        candidates: [{ ...candidate, references: [reference] }],
+    });
+    const outsider = f.t.withIdentity({ subject: other.userId });
+    const foreign = await outsider.mutation(api.framing.confirmCompany, {
+        preflightId: other.preflightId,
+        idempotencyKey: "foreign-dossier",
+        coveragePreset: "balanced",
+    });
+    await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(foreign.runId);
+        assert(run?.currentFramingRevisionId && stored?.eventBasis);
+        await ctx.db.patch(run.currentFramingRevisionId, {
+            eventBasis: stored.eventBasis,
+        });
+    });
+    const foreignSnapshot = await outsider.query(api.workbench.snapshot, {
+        runId: foreign.runId,
+    });
+    assert(foreignSnapshot.framing);
+    expect(
+        await outsider.query(api.workbench.framingSource, {
+            ...readerArgs,
+            runId: foreign.runId,
+            revisionId: foreignSnapshot.framing._id,
+        }),
+    ).toBeNull();
+    expect(foreignSnapshot.framingUncertainty?.candidates).toEqual([
+        {
+            id: "release",
+            questions: [],
+            label: "Product release",
+            passages: [],
+        },
+    ]);
+    await f.t.run(async (ctx) => {
+        const capture = await ctx.db
+            .query("sourceCaptures")
+            .withIndex("by_run_and_status", (q) =>
+                q.eq("runId", f.runId).eq("status", "committed"),
+            )
+            .unique();
+        assert(capture);
+        await ctx.db.patch(capture._id, { status: "unavailable" });
+    });
+    expect(
+        await f.client.query(api.workbench.framingSource, readerArgs),
+    ).toBeNull();
+    const degraded = await f.client.query(api.workbench.snapshot, {
+        runId: f.runId,
+    });
+    expect(degraded.framingUncertainty?.candidates[0]?.passages[0]).toEqual({
+        originalUrl: "https://example.com/first",
+        publisher: "example.com",
+        publishedAt: expect.any(Number),
+        excerpt: reading?.excerpt,
+    });
+});
+
+test.each([
+    ["unquoted phrase", "eventBasis.eventPhrase"],
+    ["ambiguous label", "eventBasis.candidates[0].label"],
+    ["rationale repeats phrase", "content.questions[0].rationale"],
+    ["rationale repeats label", "content.questions[0].rationale"],
+    ["unknown question", "eventBasis.commonQuestionIds[0]"],
+    ["repeated question", "eventBasis.commonQuestionIds[1]"],
+    ["missing question", "eventBasis.commonQuestionIds"],
+    ["historical conditions", "eventBasis"],
+] as const)("v16 refuses %s without advancing the revision", async (variant, path) => {
+    const f = await attributionWorkbench(
+        `${excerpt} after the recent news`,
+        16,
+    );
+    const phrase = "recent news";
+    const label = "Product release";
+    const input: Extract<EventBasis, { eventPhrase: string }> = {
+        kind: "open" as const,
+        activityExcerpt: excerpt,
+        eventPhrase: variant === "unquoted phrase" ? "the deal" : phrase,
+        commonQuestionIds:
+            variant === "unknown question"
+                ? ["unknown"]
+                : variant === "repeated question"
+                  ? ["q1", "q1"]
+                  : variant === "missing question"
+                    ? ["q1"]
+                    : ["q1", "q2"],
+        candidates:
+            variant === "ambiguous label"
+                ? [
+                      {
+                          id: "release",
+                          label: phrase,
+                          basis: { kind: "public" as const, references: [] },
+                          questionIds: [],
+                      },
+                  ]
+                : [],
+    };
+    if (variant === "rationale repeats label") {
+        const ref = await f.t.run(async (ctx) => {
+            const run = await ctx.db.get(f.runId);
+            assert(run?.currentFramingRevisionId);
+            return run.currentFramingRevisionId;
+        });
+        await f.t.run((ctx) =>
+            ctx.db.patch(ref, {
+                content: { scope: excerpt, questions },
+                eventBasis: {
+                    kind: "open",
+                    activityExcerpt: excerpt,
+                    eventPhrase: phrase,
+                    candidates: [
+                        {
+                            id: "release",
+                            label,
+                            references: ["retained"],
+                            questionIds: [],
+                        },
+                    ],
+                },
+            }),
+        );
+        input.candidates.push({
+            id: "release",
+            label,
+            basis: { kind: "public", references: ["retained"] },
+            questionIds: [],
+        });
+    }
+    const result = await f.dispatch("candidate-guard", {
+        kind: "adjust_framing",
+        messageId: f.messageId,
+        expectedRevision: 1,
+        eventBasis:
+            variant === "historical conditions"
+                ? {
+                      kind: "open",
+                      activityExcerpt: excerpt,
+                      commonQuestionIds: ["q1", "q2"],
+                      conditions: [],
+                  }
+                : input,
+        content: {
+            scope: excerpt,
+            questions: questions.map((q, i) =>
+                i === 0 && variant.startsWith("rationale")
+                    ? {
+                          ...q,
+                          rationale:
+                              variant === "rationale repeats phrase"
+                                  ? phrase
+                                  : label,
+                      }
+                    : q,
+            ),
+        },
+    });
+    expect(result.outcome).toMatchObject({
+        kind: "refused",
+        validation: { path },
+    });
+    expect(
+        await f.client.query(api.framing.get, { runId: f.runId }),
+    ).toMatchObject({ revision: 1 });
+});
+
+test.each([
+    true,
+    false,
+])("Start shows an analyst quotation only when its message followed the open revision (later %s)", async (later) => {
+    const f = await attributionWorkbench(
+        `${excerpt} after the November service withdrawal`,
+        16,
+    );
+    const quote = "November service withdrawal";
+    await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        const message = await ctx.db.get(f.messageId);
+        assert(run?.currentFramingRevisionId && message);
+        await ctx.db.patch(run.currentFramingRevisionId, {
+            createdAt: message.createdAt + (later ? -1 : 1),
+            content: { scope: excerpt, questions },
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: excerpt,
+                eventPhrase: "recent news",
+                candidates: [],
+            },
+        });
+    });
+    const saved = await f.dispatch(
+        "named-analyst-event",
+        openWrite({ kind: "analyst", excerpt: quote }, 1, f.messageId),
+    );
+    assert(saved.outcome.kind === "success", JSON.stringify(saved.outcome));
+    const snapshot = await f.client.query(api.workbench.snapshot, {
+        runId: f.runId,
+    });
+    expect(snapshot.framingClarification).toEqual(later ? quote : undefined);
+});
+
+test("a focus reply revises common questions before an explicit analyst clarification closes the event", async () => {
+    const f = await passagedAttributionWorkbench(
+        `${excerpt} after the recent news`,
+        16,
+    );
+    const reference = await adoptedPassage(f);
+    const basis = {
+        kind: "open" as const,
+        activityExcerpt: excerpt,
+        eventPhrase: "recent news",
+        commonQuestionIds: ["q1"],
+        candidates: [
+            {
+                id: "release",
+                label: "Product release",
+                questionIds: ["q2"],
+                basis: { kind: "public" as const, references: [reference] },
+            },
+        ],
+    };
+    const first = await f.dispatch("initial", openWrite(basis, 1, f.messageId));
+    assert(first.outcome.kind === "success");
+    await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        const turn = await ctx.db.get(f.turnId);
+        assert(mission && turn);
+        await publishTurn(
+            ctx,
+            mission,
+            "The event remains open.",
+            turn.instructionVersion,
+        );
+    });
+    const focus = await f.client.mutation(api.execution.conversations.submit, {
+        runId: f.runId,
+        requestKey: "focus",
+        text: "Focus on the insurer’s perspective.",
+        delivery: "queue",
+    });
+    const next = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: false,
+        },
+    );
+    assert(next && next.turnId !== f.turnId);
+    const dispatch = (cause: string, input: EnqueueInput) =>
+        f.dispatch(cause, input, next.missionId);
+    const content = {
+        scope: excerpt,
+        questions: questions.map((q) =>
+            q.id === "q1"
+                ? {
+                      ...q,
+                      text: "Who controls estimate review from the insurer’s perspective?",
+                  }
+                : q,
+        ),
+    };
+    const input = {
+        kind: "adjust_framing" as const,
+        messageId: focus,
+        expectedRevision: 2,
+        content,
+    };
+    const minimal = await dispatch("minimal", {
+        ...input,
+        eventBasis: { kind: "open" },
+    });
+    expect(minimal.outcome).toMatchObject({
+        kind: "refused",
+        validation: { expected: expect.stringContaining("candidates") },
+    });
+    const previousRevision = await f.client.query(api.framing.get, {
+        runId: f.runId,
+    });
+    assert(previousRevision);
+    const changed = await dispatch("changed", { ...input, eventBasis: basis });
+    assert(changed.outcome.kind === "success", JSON.stringify(changed.outcome));
+    expect(
+        await f.client.query(api.workbench.framingSource, {
+            runId: f.runId,
+            revisionId: previousRevision._id,
+            reference,
+        }),
+    ).toBeNull();
+    expect(
+        await f.client.query(api.framing.get, { runId: f.runId }),
+    ).toMatchObject({
+        revision: 3,
+        content,
+        eventBasis: {
+            eventPhrase: "recent news",
+            candidates: [{ references: [reference] }],
+        },
+    });
+    expect(
+        (await f.client.query(api.workbench.snapshot, { runId: f.runId }))
+            .framingClarification,
+    ).toBeUndefined();
+    const stale = await dispatch("stale", {
+        ...input,
+        expectedRevision: 3,
+        eventBasis: basis,
+        content: {
+            ...content,
+            questions: content.questions.map((q) =>
+                q.id === "q2"
+                    ? { ...q, text: "How does the release affect pricing?" }
+                    : q,
+            ),
+        },
+    });
+    expect(stale.outcome).toMatchObject({
+        kind: "refused",
+        validation: { path: "eventBasis.candidates[0].basis.references[0]" },
+    });
+    const quote = "November service withdrawal";
+    vi.setSystemTime(Date.now() + 1);
+    const named = await f.client.mutation(api.execution.conversations.submit, {
+        runId: f.runId,
+        turnId: next.turnId,
+        delivery: "steer",
+        requestKey: "identify",
+        text: "I meant the November service withdrawal.",
+    });
+    const resolved = await dispatch("resolved", {
+        ...input,
+        messageId: named,
+        expectedRevision: 3,
+        eventBasis: { kind: "analyst", excerpt: quote },
+    });
+    assert(
+        resolved.outcome.kind === "success",
+        JSON.stringify(resolved.outcome),
+    );
+    expect(
+        (await f.client.query(api.workbench.snapshot, { runId: f.runId }))
+            .framingClarification,
+    ).toBe(quote);
+    const history = await readConversationPageWithBodies(f.client, {
+        runId: f.runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(history.page.map((entry) => entry.text)).toContain(
+        "Focus on the insurer’s perspective.",
+    );
+    const omitted = await dispatch("missing-event-basis", {
+        ...input,
+        messageId: named,
+        expectedRevision: 4,
+    });
+    expect(omitted.outcome).toMatchObject({
+        kind: "refused",
+        validation: { expected: expect.stringContaining("candidates") },
+    });
+    const repeated = await dispatch("repeat-named-event", {
+        ...input,
+        messageId: named,
+        expectedRevision: 4,
+        eventBasis: { kind: "analyst", excerpt: quote },
+    });
+    assert(
+        repeated.outcome.kind === "success",
+        JSON.stringify(repeated.outcome),
+    );
+    expect(
+        (await f.client.query(api.workbench.snapshot, { runId: f.runId }))
+            .framingClarification,
+    ).toBe(quote);
 });

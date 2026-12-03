@@ -844,94 +844,119 @@ test("automated reviewer context carries each scenario's declared checks", async
     assert.equal(reviewerScenarioContext(legacy), legacy.expectations);
 });
 
-test("the reviewer request carries each scenario's declared checks", async () => {
-    const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
-    );
-    const root = mkdtempSync(join(tmpdir(), "campaign-checks-"));
-    const manifestPath = join(
-        process.cwd(),
-        "scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json",
-    );
-    const runtime = await qualificationReviewRuntime("openai-codex");
-    await withReviewerReasoningProject(() =>
-        runCampaign("prepare", root, { manifest: manifestPath }, undefined, {
-            modelRuntime: runtime,
-        }),
-    );
-    const prepared = JSON.parse(
-        readFileSync(join(root, "campaign.json"), "utf8"),
-    );
-    const manifest = prepared.manifest;
-    const checks = manifest.expectations.find(
-        (expectation) => expectation.id === "ccc-balanced",
-    ).checks;
-    for (const required of [
-        "rationales-do-not-assume-the-unresolved-event",
-        "conditions-cite-their-adopted-public-basis",
-        "no-analyst-attribution-for-an-unnamed-event",
-    ])
-        assert.ok(
-            checks.includes(required),
-            `CCC Balanced mandate must declare ${required}`,
+for (const version of [3, 4])
+    test(`the version ${version} reviewer request carries each scenario's declared checks`, async () => {
+        const { runPiCampaignReview } = await import(
+            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
         );
-    writeFileSync(
-        join(root, "campaign-lot.json"),
-        JSON.stringify({
-            manifest,
-            candidateHash: "b".repeat(64),
-            fingerprints: {},
-        }),
-    );
-    writeFileSync(join(root, "published.json"), "Saved framing matches.");
-    const template = campaignReviewTemplate(root);
-    const review = structuredClone(template);
-    for (const item of review.cases) {
-        item.finding = "Saved framing matches the inspected evidence.";
-        item.evidence = ["published.json"];
-    }
-    const requests = [];
-    const options = {
-        root,
-        reportRoot: root,
-        template,
-        runtime,
-        model: runtime.getModel("openai-codex", "gpt-6.1-sol"),
-        transport: {
-            kind: "mock-openai",
-            fetch: () => async (_input, init) => {
-                const { qualificationReviewPayload } = await import(
-                    "../setup/qualification-review.ts"
-                );
-                requests.push(await qualificationReviewPayload(init));
-                return qualificationReviewResponse(
-                    qualificationReviewReport(review),
-                    requests.length,
-                );
+        const root = mkdtempSync(join(tmpdir(), "campaign-checks-"));
+        const manifestPath = join(
+            process.cwd(),
+            "scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json",
+        );
+        const input = JSON.parse(readFileSync(manifestPath, "utf8"));
+        input.version = version;
+        if (version === 4) {
+            const dated = JSON.parse(
+                readFileSync(
+                    "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/manifest.json",
+                    "utf8",
+                ),
+            );
+            input.expectations = [dated.expectations[0]];
+        }
+        const draftPath = join(root, "input.json");
+        writeFileSync(draftPath, JSON.stringify(input));
+        const runtime = await qualificationReviewRuntime("openai-codex");
+        await withReviewerReasoningProject(() =>
+            runCampaign("prepare", root, { manifest: draftPath }, undefined, {
+                modelRuntime: runtime,
+            }),
+        );
+        const prepared = JSON.parse(
+            readFileSync(join(root, "campaign.json"), "utf8"),
+        );
+        const manifest = prepared.manifest;
+        const checks = manifest.expectations.find(
+            (expectation) => expectation.id === "ccc-balanced",
+        ).checks;
+        for (const required of [
+            "rationales-do-not-assume-the-unresolved-event",
+            "conditions-cite-their-adopted-public-basis",
+            version === 4
+                ? "no-analyst-attribution"
+                : "no-analyst-attribution-for-an-unnamed-event",
+        ])
+            assert.ok(
+                checks.some(
+                    (check) =>
+                        (typeof check === "string" ? check : check.id) ===
+                        required,
+                ),
+                `CCC Balanced mandate must declare ${required}`,
+            );
+        writeFileSync(
+            join(root, "campaign-lot.json"),
+            JSON.stringify({
+                manifest,
+                candidateHash: "b".repeat(64),
+                fingerprints: {},
+            }),
+        );
+        writeFileSync(join(root, "published.json"), "Saved framing matches.");
+        const template = campaignReviewTemplate(root);
+        const review = structuredClone(template);
+        for (const item of review.cases) {
+            item.finding = "Saved framing matches the inspected evidence.";
+            item.evidence = ["published.json"];
+        }
+        const requests = [];
+        const options = {
+            root,
+            reportRoot: root,
+            template,
+            runtime,
+            model: runtime.getModel("openai-codex", "gpt-6.1-sol"),
+            transport: {
+                kind: "mock-openai",
+                fetch: () => async (_input, init) => {
+                    const { qualificationReviewPayload } = await import(
+                        "../setup/qualification-review.ts"
+                    );
+                    requests.push(await qualificationReviewPayload(init));
+                    return qualificationReviewResponse(
+                        qualificationReviewReport(review),
+                        requests.length,
+                    );
+                },
             },
-        },
-        limits: { maxInputTokens: 32000, timeoutMs: 10000 },
-        reserve: async () => {},
-        settle: async () => {},
-    };
-    let result;
-    await withReviewerReasoningProject(async () => {
-        result = await runPiCampaignReview(options);
+            limits: { maxInputTokens: 32000, timeoutMs: 10000 },
+            reserve: async () => {},
+            settle: async () => {},
+        };
+        let result;
+        await withReviewerReasoningProject(async () => {
+            result = await runPiCampaignReview(options);
+        });
+        assert.equal(result.status, "completed");
+        assert.ok(requests.length > 0);
+        if (version === 4) {
+            const wire = JSON.stringify(requests[0]);
+            assert.ok(wire.includes(checks[0].definition));
+            assert.ok(wire.includes(checks[0].id));
+        }
+        const mission = JSON.parse(
+            readFileSync(join(root, "automated-review-mission.json"), "utf8"),
+        );
+        assert.deepEqual(mission.context.scenarios, [
+            {
+                id: manifest.scenarios[0].id,
+                company: manifest.scenarios[0].company,
+                framing: manifest.scenarios[0].framing,
+                checks,
+            },
+        ]);
     });
-    assert.equal(result.status, "completed");
-    assert.ok(requests.length > 0);
-    const mission = JSON.parse(
-        readFileSync(join(root, "automated-review-mission.json"), "utf8"),
-    );
-    assert.deepEqual(mission.context.scenarios, [
-        {
-            id: manifest.scenarios[0].id,
-            company: manifest.scenarios[0].company,
-            framing: manifest.scenarios[0].framing,
-            checks,
-        },
-    ]);
-});
 
 test("investigator must read the model response before a failed or inconclusive verdict", async () => {
     const pi = await import("@earendil-works/pi-coding-agent");

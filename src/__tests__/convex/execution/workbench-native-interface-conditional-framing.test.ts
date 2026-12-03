@@ -741,7 +741,10 @@ test("provisional estimate review keeps the analyst's activity and saves explici
     const edited = await fixture.client.query(api.framing.get, {
         runId: fixture.runId,
     });
-    assert(edited?.eventBasis?.kind === "open");
+    assert(
+        edited?.eventBasis?.kind === "open" &&
+            !("eventPhrase" in edited.eventBasis),
+    );
     expect(
         edited.eventBasis.conditions?.map((condition) => condition.questionId),
     ).toEqual(["export"]);
@@ -939,7 +942,10 @@ test("independent read provenance inherits conditional A while adding B across t
                     const before = await fixture.client.query(api.framing.get, {
                         runId: fixture.runId,
                     });
-                    assert(before?.eventBasis?.kind === "open");
+                    assert(
+                        before?.eventBasis?.kind === "open" &&
+                            !("eventPhrase" in before.eventBasis),
+                    );
                     if (call === 1)
                         return toolReply("adjust_framing", {
                             content: {
@@ -1019,7 +1025,10 @@ test("independent read provenance inherits conditional A while adding B across t
                     const before = await fixture.client.query(api.framing.get, {
                         runId: fixture.runId,
                     });
-                    assert(before?.eventBasis?.kind === "open");
+                    assert(
+                        before?.eventBasis?.kind === "open" &&
+                            !("eventPhrase" in before.eventBasis),
+                    );
                     return toolReply("adjust_framing", {
                         content: {
                             scope,
