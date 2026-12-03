@@ -2111,3 +2111,103 @@ test("a confirmed event quote replaces the uncertainty on the connected Start ca
         screen.queryByRole("region", { name: "Unresolved event" }),
     ).toBeNull();
 });
+
+const openEventSnapshot = {
+    ...readySnapshot,
+    framing: {
+        ...readySnapshot.framing,
+        content: {
+            ...readySnapshot.framing.content,
+            questions: [
+                ...readySnapshot.framing.content.questions,
+                {
+                    id: "q2a",
+                    shortLabel: "Platform control",
+                    text: "Does the agreement change who controls the platform?",
+                    rationale: "Name the event.",
+                },
+                {
+                    id: "q2b",
+                    shortLabel: "Estimate review",
+                    text: "Can insurers override estimate review through the launch?",
+                    rationale: "Name the event.",
+                },
+            ],
+        },
+    },
+    framingUncertainty: {
+        eventPhrase: "the latest announcement",
+        sentence: "Your request mentions “the latest announcement”.",
+        candidates: [
+            {
+                id: "agreement",
+                label: "Acquisition agreement",
+                questions: [
+                    {
+                        id: "q2a",
+                        text: "Does the agreement change who controls the platform?",
+                    },
+                ],
+                passages: [],
+            },
+            {
+                id: "launch",
+                label: "Reinspection launch",
+                questions: [
+                    {
+                        id: "q2b",
+                        text: "Can insurers override estimate review through the launch?",
+                    },
+                ],
+                passages: [],
+            },
+        ],
+    },
+};
+
+test("an open event counts its alternative versions as one question everywhere the program is summarized", () => {
+    convexReactHarness.query(api.workbench.snapshot).returns(openEventSnapshot);
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const context = within(
+        screen.getByRole("region", { name: "Proposed research program" }),
+    );
+    expect(context.getByText("2 questions")).toBeTruthy();
+    expect(
+        context.getByText("Coordination · Platform control or Estimate review"),
+    ).toBeTruthy();
+});
+
+test("after launch with the event open, the stage and its framing group the versions under one question", async () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...openEventSnapshot,
+        run: {
+            ...openEventSnapshot.run,
+            fixedFramingRevisionId: "framing-1",
+            lifecycleState: "discovering_sources",
+            executionStatus: "running",
+        },
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const stage = screen.getByRole("region", { name: "Dossier stage" });
+    expect(within(stage).getByText("2 questions")).toBeTruthy();
+    fireEvent.click(
+        within(stage).getByRole("button", { name: "Read framing" }),
+    );
+    const framing = within(
+        await screen.findByRole("region", { name: "Research questions" }),
+    );
+    expect(framing.getByRole("heading", { name: "2 questions" })).toBeTruthy();
+    const items = [
+        ...screen
+            .getByRole("region", { name: "Research questions" })
+            .querySelectorAll(":scope > ol > li"),
+    ];
+    expect(
+        items.map((item) => item.querySelector("span")?.textContent),
+    ).toEqual(["Q1", "Q2"]);
+    expect(items[1]?.textContent).toContain(
+        "Depends on “the latest announcement”",
+    );
+    expect(items[1]?.textContent).toContain("Acquisition agreement");
+    expect(items[1]?.textContent).toContain("Reinspection launch");
+});

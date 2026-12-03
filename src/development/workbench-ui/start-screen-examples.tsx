@@ -49,6 +49,7 @@ import {
     FramingSourceDocument,
     type FramingUncertainty,
 } from "@/components/workspace/start/framing-citations";
+import { programLabels } from "@/components/workspace/start/program-slots";
 import {
     CompanyCandidateLabel,
     CompanyContextBadge,
@@ -201,6 +202,7 @@ function PreviewResearchContext({
     missions,
     scope,
     questions,
+    openEvent,
     hasReference,
     scopePending = false,
     onChangeScope,
@@ -212,6 +214,7 @@ function PreviewResearchContext({
     missions: readonly ConversationMissionSnapshot[];
     scope: string;
     questions: readonly StartFramingQuestion[];
+    openEvent?: FramingUncertainty;
     hasReference: boolean;
     scopePending?: boolean;
     onChangeScope?: () => void;
@@ -229,7 +232,11 @@ function PreviewResearchContext({
             missions={missions}
             onChangeScope={onChangeScope}
             scope={scopePending ? "Scope being clarified" : scope}
-            questions={questions.map((q) => q.shortLabel ?? q.label)}
+            questions={programLabels(
+                questions,
+                openEvent,
+                (q) => q.shortLabel ?? q.label,
+            )}
             scopeAction={
                 onInspectFraming && (
                     <Button
@@ -629,6 +636,7 @@ function FramingExample({
                                 : undefined
                         }
                         questions={questions}
+                        openEvent={chosen ? undefined : uncertainty}
                         hasReference={scenario === "specific"}
                     />
                 }

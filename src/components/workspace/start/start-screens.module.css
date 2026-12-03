@@ -478,6 +478,15 @@
     font-size: var(--condition-font-size);
     line-height: var(--condition-line-height);
 }
+.framingVersions {
+    @apply m-[0] mt-[4px] p-[0] list-none flex flex-col gap-[8px];
+}
+.framingVersions > li {
+    @apply flex flex-col gap-[2px];
+}
+.framingVersions > li > span {
+    @apply text-foreground;
+}
 .sourceDescription {
     @apply m-[0] max-w-[64ch] text-[14.5px] leading-[22px] text-muted-foreground;
 }

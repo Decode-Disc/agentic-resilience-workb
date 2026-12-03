@@ -84,6 +84,7 @@ import {
     peekWorkbenchDraft,
 } from "@/lib/workspace/workbench-draft";
 import { CitedSource, FramingCitationReader } from "./framing-citations";
+import { programLabels } from "./program-slots";
 import {
     FramingProposal,
     StageOverview,
@@ -700,6 +701,11 @@ function StartWorkspaceContent({
                 ...(condition ? { condition } : {}),
             };
         }) ?? [];
+    // Summaries count an unresolved event's versions as one question, as the program card does.
+    const openEvent =
+        framing?.eventChoice || snapshot.framingClarification
+            ? undefined
+            : snapshot.framingUncertainty;
     const stageResult = sourcesHandedOff(snapshot.sourcesPhase)
         ? sourcesResult
         : undefined;
@@ -1069,9 +1075,11 @@ function StartWorkspaceContent({
             )}
             onChangeScope={!launched ? () => beginEdit("scope") : undefined}
             scope={framing?.content.scope || "Scope being prepared"}
-            questions={
-                framing?.content.questions.map((q) => q.shortLabel) ?? []
-            }
+            questions={programLabels(
+                framing?.content.questions ?? [],
+                openEvent,
+                (q) => q.shortLabel,
+            )}
             programTitle={
                 launched
                     ? "Accepted research program"
@@ -1259,11 +1267,7 @@ function StartWorkspaceContent({
                         <StartResearchScreen
                             overview={
                                 <StageOverview
-                                    uncertainty={
-                                        framing?.eventChoice
-                                            ? undefined
-                                            : snapshot.framingUncertainty
-                                    }
+                                    uncertainty={openEvent}
                                     questions={programQuestions}
                                     question={
                                         run.researchAngle?.trim() ||

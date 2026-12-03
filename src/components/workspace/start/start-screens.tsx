@@ -96,6 +96,7 @@ import {
     type FramingUncertainty,
     UnresolvedEvent,
 } from "./framing-citations";
+import { programSlots } from "./program-slots";
 import styles from "./start-screens.module.css";
 
 export function StartRequestMessage({
@@ -867,14 +868,10 @@ export function FramingProposal({
             </details>
         </section>
     );
-    const logicalCount =
-        group && !chosenEvent
-            ? common.length +
-              Math.max(
-                  0,
-                  ...group.candidates.map((c) => c.questions?.length ?? 0),
-              )
-            : questions.length;
+    const logicalCount = programSlots(
+        questions,
+        group && !chosenEvent ? group : undefined,
+    ).count;
     const focusChoice = useRef(false);
     useEffect(() => {
         if (chosenEvent && focusChoice.current) {
@@ -1521,6 +1518,7 @@ export function StageOverview({
     stages: readonly DossierStage[];
 }) {
     const stepperRef = useRef<HTMLOListElement>(null);
+    const program = programSlots(questions, uncertainty);
     const current = stages.find((stage) => stage.state === "current")?.key;
     useEffect(() => {
         const list = stepperRef.current;
@@ -1536,8 +1534,8 @@ export function StageOverview({
             <h1 className={styles.stageQuestion}>{question}</h1>
             <div className={styles.stageMeta}>
                 <span className={styles.stageLinks}>
-                    {questions.length > 0 && (
-                        <span>{`${questions.length} ${questions.length === 1 ? "question" : "questions"}`}</span>
+                    {program.count > 0 && (
+                        <span>{`${program.count} ${program.count === 1 ? "question" : "questions"}`}</span>
                     )}
                     <FramingDialog
                         scope={question}
@@ -1592,6 +1590,7 @@ function FramingDialog({
     uncertainty?: FramingUncertainty;
     questions: readonly StartFramingQuestion[];
 }) {
+    const program = programSlots(questions, uncertainty);
     return (
         <LinearDialog>
             <LinearDialogTrigger className={styles.framingTrigger}>
@@ -1617,19 +1616,19 @@ function FramingDialog({
                         {uncertainty && (
                             <UnresolvedEvent uncertainty={uncertainty} />
                         )}
-                        {questions.length > 0 && (
+                        {program.count > 0 && (
                             <section aria-label="Research questions">
                                 <h3 className="wb-label">
-                                    {`${questions.length} ${questions.length === 1 ? "question" : "questions"}`}
+                                    {`${program.count} ${program.count === 1 ? "question" : "questions"}`}
                                 </h3>
                                 <ol className={styles.framingQuestions}>
-                                    {questions.map((item) => (
+                                    {program.common.map((item, index) => (
                                         <li key={item.id}>
                                             <span
                                                 className={
                                                     styles.framingQuestionLabel
                                                 }>
-                                                {item.label}
+                                                {`Q${index + 1}`}
                                             </span>
                                             <span>
                                                 {item.shortLabel && (
@@ -1644,6 +1643,42 @@ function FramingDialog({
                                                         {`Condition: ${item.condition}`}
                                                     </span>
                                                 )}
+                                            </span>
+                                        </li>
+                                    ))}
+                                    {program.slots.map((slot, index) => (
+                                        <li key={slot.versions[0]?.question.id}>
+                                            <span
+                                                className={
+                                                    styles.framingQuestionLabel
+                                                }>
+                                                {`Q${program.common.length + index + 1}`}
+                                            </span>
+                                            <span>
+                                                <span>{`Depends on “${slot.eventPhrase}”`}</span>
+                                                <ul
+                                                    className={
+                                                        styles.framingVersions
+                                                    }>
+                                                    {slot.versions.map(
+                                                        ({
+                                                            event,
+                                                            question,
+                                                        }) => (
+                                                            <li
+                                                                key={
+                                                                    question.id
+                                                                }>
+                                                                <b>{event}</b>
+                                                                <span>
+                                                                    {
+                                                                        question.text
+                                                                    }
+                                                                </span>
+                                                            </li>
+                                                        ),
+                                                    )}
+                                                </ul>
                                             </span>
                                         </li>
                                     ))}
