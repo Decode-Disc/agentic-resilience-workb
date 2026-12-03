@@ -4,8 +4,18 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 const project = process.cwd();
+const gallery = resolve(project, "src/development/workbench-ui");
 export default defineConfig({
-    root: resolve(project, "src/development/workbench-ui"),
+    root: gallery,
+    publicDir: resolve(project, "public"),
+    build: {
+        rolldownOptions: {
+            input: [
+                resolve(gallery, "index.html"),
+                resolve(gallery, "fixtures/smooth-dropdown.html"),
+            ],
+        },
+    },
     cacheDir: resolve(project, "node_modules/.vite-workbench-ui"),
     resolve: { tsconfigPaths: true },
     plugins: [react(), tailwindcss()],

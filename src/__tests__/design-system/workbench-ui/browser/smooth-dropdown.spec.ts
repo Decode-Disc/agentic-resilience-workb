@@ -1,11 +1,5 @@
-import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
-import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-
-const fixture = `/@fs${resolve(
-    process.cwd(),
-    "src/__tests__/design-system/workbench-ui/fixtures/smooth-dropdown.html",
-)}`;
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 
 for (const portal of [false, true]) {
     for (const align of ["start", "center", "end"] as const) {
@@ -14,7 +8,9 @@ for (const portal of [false, true]) {
         }) => {
             const errors = collectPageErrors(page);
             await page.setViewportSize({ width: 1440, height: 900 });
-            await page.goto(`${fixture}?align=${align}&portal=${portal}`);
+            await page.goto(
+                `/fixtures/smooth-dropdown.html?align=${align}&portal=${portal}`,
+            );
             await expect(
                 page.getByRole("option", { name: "First dossier" }),
             ).toBeVisible();

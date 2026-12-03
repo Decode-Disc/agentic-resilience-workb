@@ -1,4 +1,3 @@
-import { admittedModelAdmin } from "@/__tests__/setup/model-configuration";
 import { api, internal } from "@convex/_generated/api";
 import {
     INITIAL_MODEL_CATALOG,
@@ -7,6 +6,11 @@ import {
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
+import {
+    admittedModelAdmin,
+    fixtureModelDescriptor,
+    installModel,
+} from "@/__tests__/setup/model-configuration";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -771,18 +775,43 @@ test("response coherence policy has central defaults and administrator-versioned
     ).rejects.toThrow("response_control_policy_invalid");
 });
 
+import type { ModelRoute } from "@convex/integrations/modelRouting";
 import { assert } from "vitest";
-import { installModel } from "@/__tests__/setup/model-configuration";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 
-test("an administrator changes reasoning through immutable revisions while explicit low remains selectable", async () => {
-    const { t } = await setup();
-    const { admin, catalogId } = await installModel(
-        t,
-        { ...nativePiFixtureRoute, reasoningEffort: "low" },
-        "workbench",
-        { reasoningEfforts: ["none", "low", "medium", "high"] },
+async function setupReasoningPreference(
+    reasoningEfforts: NonNullable<ModelRoute["reasoningEffort"]>[],
+) {
+    const { t, admin } = await setup();
+    const { catalogId, revision } = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model: nativePiFixtureRoute.model,
+            label: "Reasoning preference",
+            requestKey: "prepare-preference",
+        },
     );
+    await admin.mutation(internal.modelConfiguration.finishPreparation, {
+        catalogId,
+        revision,
+        descriptor: {
+            ...fixtureModelDescriptor,
+            reasoning: true,
+            reasoningEfforts,
+        },
+        profileCatalog: NATIVE_PROFILE_CATALOG,
+        profiles: [{ key: "preference-profile", bytes: 1000 }],
+    });
+    return { t, admin, catalogId };
+}
+
+test("an administrator changes reasoning through immutable revisions while explicit low remains selectable", async () => {
+    const { t, admin, catalogId } = await setupReasoningPreference([
+        "none",
+        "low",
+        "medium",
+        "high",
+    ]);
     const before = await admin.query(api.modelConfiguration.list, {});
     const catalog = before.models.find((m) => m._id === catalogId);
     assert(catalog?.currentRevisionId);
@@ -831,13 +860,10 @@ test("an administrator changes reasoning through immutable revisions while expli
 });
 
 test("a failed preparation can change its preference before reprepare without enabling inference", async () => {
-    const { t } = await setup();
-    const { admin, catalogId } = await installModel(
-        t,
-        { ...nativePiFixtureRoute, reasoningEffort: "low" },
-        "workbench",
-        { reasoningEfforts: ["low", "medium"] },
-    );
+    const { t, admin, catalogId } = await setupReasoningPreference([
+        "low",
+        "medium",
+    ]);
     const before = (
         await admin.query(api.modelConfiguration.list, {})
     ).models.find((model) => model._id === catalogId);

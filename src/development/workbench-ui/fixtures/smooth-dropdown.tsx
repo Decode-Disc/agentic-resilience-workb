@@ -1,5 +1,3 @@
-// The /@fs fixture bypasses Vite's HTML transform.
-import "@vitejs/plugin-react/preamble";
 import { createRoot } from "react-dom/client";
 import { SmoothDropdwon } from "@/components/ui/smooth-dropdown";
 import "@/styles.css";
