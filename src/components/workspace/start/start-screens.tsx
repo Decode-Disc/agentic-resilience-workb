@@ -172,6 +172,7 @@ export function StartFramingScreen({
             aria-label="Research framing">
             <ConversationThread
                 runtime={runtime}
+                dockLayout="centered"
                 header={
                     (identity || context) && (
                         <ConversationHeader
@@ -275,6 +276,7 @@ function ResearchConversation({
             <ConversationThread
                 runtime={runtime}
                 variant="compact"
+                dockLayout="inset"
                 visible={visible}
                 header={header}
                 aria-label="Research conversation">

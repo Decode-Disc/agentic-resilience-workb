@@ -31,7 +31,7 @@ for (const width of [1440, 390])
                 })
                 .click();
             const input = page.getByRole("textbox", {
-                name: "Add research question",
+                name: "New research question",
                 exact: true,
             });
             await expect(input).toBeFocused();
@@ -44,7 +44,7 @@ for (const width of [1440, 390])
                     name: "Start research",
                     exact: true,
                 }),
-            ).toHaveCount(0);
+            ).toBeDisabled();
             await input.fill("Who can change the claims routing rules?");
             const add = page.getByRole("button", {
                 name: "Add question",

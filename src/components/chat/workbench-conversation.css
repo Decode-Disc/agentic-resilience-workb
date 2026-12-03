@@ -1,10 +1,10 @@
 [data-slot="conversation-header"] {
-    height: 54px;
+    height: var(--conversation-header-height, 54px);
     flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 9px;
-    padding: 0 18px;
+    padding: var(--conversation-header-padding-top, 0px) 18px 0;
     border-bottom: 1px solid var(--divider);
     font-size: 12px;
 }
@@ -1122,6 +1122,53 @@
         transition: none;
     }
 }
+[data-slot="conversation-thread"][data-dock-layout] {
+    > [data-slot="conversation-thread-body"] {
+        position: relative;
+    }
+    [data-slot="conversation-scroll"] {
+        padding-bottom: calc(
+            var(--conversation-dock-height, 0px) +
+            var(--conversation-dock-bottom, 0px) +
+            16px
+        );
+    }
+}
+[data-slot="conversation-thread"][data-dock-layout="inset"] {
+    > [data-slot="conversation-thread-body"] {
+        padding: 12px 16px 0;
+    }
+    [data-slot="conversation-thread-content"] {
+        padding-bottom: 12px;
+    }
+}
+[data-slot="conversation-thread"][data-dock-layout="centered"] {
+    [data-slot="conversation-thread-log"] {
+        padding: 0;
+        border-radius: 0;
+    }
+    [data-slot="conversation-scroll-content"] {
+        min-height: 100%;
+        padding-bottom: 12px;
+    }
+    [data-slot="conversation-thread-content"] {
+        width: var(--conversation-content-width, var(--chat-lane, 100%));
+        margin-inline: auto;
+        gap: var(--conversation-content-gap, 20px);
+        padding: var(--conversation-content-padding-top, 4px) 0 0;
+    }
+    @media (max-width: 760px) {
+        --conversation-jump-gap: 12px;
+
+        > [data-slot="conversation-header"] {
+            height: var(--conversation-header-height, 44px);
+        }
+        > [data-slot="conversation-thread-body"] {
+            container-type: size;
+        }
+    }
+}
+
 /* A useful reading lane remains beside the content-sized context card. */
 [data-slot="conversation-thread"]:has(
         [data-slot="conversation-context-trigger"][data-context-layout="side"][aria-expanded="true"]
@@ -1262,6 +1309,17 @@ summary:hover > .chat-pending-toggle {
     [data-slot="message-content"]
     > :last-child {
     margin-bottom: 0;
+}
+@media (max-width: 760px) {
+    [data-slot="conversation-thread"][data-dock-layout="centered"] {
+        [data-slot="message-content"] {
+            font-size: 13px;
+            line-height: 20px;
+        }
+        [data-role="user"] [data-slot="message-content"] {
+            padding: 8px 12px;
+        }
+    }
 }
 [data-slot="conversation-pending-body"][hidden] {
     display: none;
