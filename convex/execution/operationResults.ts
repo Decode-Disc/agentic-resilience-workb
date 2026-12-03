@@ -40,12 +40,31 @@ export function operationSuccess<S extends z.ZodType>(
     };
 }
 
+/** Persisted result fingerprints use draft-7 anyOf for primitive unions, including nested Convex fields. */
+function preserveResultUnions(schema: z.core.JSONSchema._JSONSchema): void {
+    if (typeof schema === "boolean") return;
+    if (Array.isArray(schema.type)) {
+        schema.anyOf = schema.type.map((type) => ({ type }));
+        delete schema.type;
+    }
+    for (const child of [
+        ...Object.values(schema.properties ?? {}),
+        ...Object.values(schema.$defs ?? {}),
+        ...(schema.anyOf ?? []),
+        ...(schema.oneOf ?? []),
+        ...(schema.allOf ?? []),
+        ...[schema.items ?? [], schema.additionalProperties ?? []].flat(),
+    ]) {
+        preserveResultUnions(child);
+    }
+}
+
 const schemas = new WeakMap<z.ZodType, object>();
 /** Prepared identities include result contracts without leaking runtime validators into model metadata. */
 export function operationResultSchema(validator: z.ZodType) {
     let schema = schemas.get(validator);
     if (!schema) {
-        schema = z.toJSONSchema(validator, {
+        const result = z.toJSONSchema(validator, {
             target: "draft-7",
             unrepresentable: "any",
             override: ({ zodSchema, jsonSchema }) => {
@@ -53,6 +72,8 @@ export function operationResultSchema(validator: z.ZodType) {
                     jsonSchema.type = "string";
             },
         });
+        preserveResultUnions(result);
+        schema = result;
         const canonical = canonicalValidators.get(validator);
         if (canonical)
             schema = {
