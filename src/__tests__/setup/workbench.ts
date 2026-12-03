@@ -129,3 +129,23 @@ export async function workbenchAdmissionInput(
         };
     });
 }
+
+export async function removeSeededOpeningMessage({
+    t,
+    client,
+    runId,
+}: Awaited<ReturnType<typeof seedWorkbench>>) {
+    const queued = await t.run((ctx) =>
+        ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_run_and_status", (q) =>
+                q.eq("runId", runId).eq("status", "queued"),
+            )
+            .first(),
+    );
+    assert(queued);
+    await client.mutation(api.execution.conversations.removeQueued, {
+        runId,
+        messageId: queued._id,
+    });
+}

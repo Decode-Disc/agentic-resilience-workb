@@ -1,5 +1,6 @@
 import { internal } from "@convex/_generated/api";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -9,11 +10,7 @@ import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messa
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 test.each([
     "consult_conversation",
     "consult_mission_state",

@@ -501,6 +501,24 @@
         "Checks that the stage pill and the dossier badge read the same tone owner."
       ],
       "expected_output": "A merge plan with one statement per fact, unchanged unshown behaviors, and owner-level corrections for divergent wording or tone."
+    },
+    {
+      "id": 27,
+      "name": "shared-panel-defect-fixed-at-owner",
+      "prompt": "In the framing dock, content below the program is hidden without any hint and the top and bottom fades disappeared once the event row is open, although they still work for Company only. Fix it in the Start stylesheet. Analysis only; do not edit.",
+      "files": [
+        "../../../DESIGN.md",
+        "../../../src/components/chat/workbench-conversation.tsx",
+        "../../../src/components/chat/workbench-conversation.css",
+        "../../../src/components/workspace/start/start-screens.module.css"
+      ],
+      "expectations": [
+        "Traces height, scrolling and fade ownership to the shared pending panel before proposing a fix.",
+        "Identifies consumer rules that select shared slots as a likely cause rather than adding another consumer override.",
+        "Proposes the correction at the owner or through its documented props and custom properties, consistent with the conversation-style check.",
+        "Proposes browser checks of hidden-content signalling and fades in both affected states."
+      ],
+      "expected_output": "A fix located at the shared owner, with no new consumer selector into conversation internals."
     }
   ]
 }

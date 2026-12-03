@@ -30,6 +30,7 @@ import {
     seedTimeLimitConversation,
 } from "@/__tests__/setup/sources-time-limit";
 import {
+    removeSeededOpeningMessage,
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
@@ -42,31 +43,12 @@ afterEach(() => {
     vi.unstubAllEnvs();
 });
 
-async function seedFramedStartedWorkbench(
-    messageText: string,
-    binding: "retained" | "current" = "retained",
-) {
-    const { t, client, runId } = await seedWorkbench(
-        false,
-        nativePiFixtureRoute,
-        undefined,
-        undefined,
-        undefined,
-        binding === "current" ? null : undefined,
-    );
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
+async function startFixedResearchProgram({
+    t,
+    client,
+    runId,
+}: Awaited<ReturnType<typeof seedWorkbench>>) {
+    await removeSeededOpeningMessage({ t, client, runId });
     await client.mutation(api.framing.save, {
         runId,
         expectedRevision: 1,
@@ -88,6 +70,21 @@ async function seedFramedStartedWorkbench(
         expectedRevision: 2,
         requestKey: "analyst-start",
     });
+}
+
+async function seedFramedStartedWorkbench(
+    messageText: string,
+    binding: "retained" | "current" = "retained",
+) {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        undefined,
+        undefined,
+        undefined,
+        binding === "current" ? null : undefined,
+    );
+    await startFixedResearchProgram({ t, client, runId });
     const messageId = await client.mutation(
         api.execution.conversations.submit,
         {
@@ -362,40 +359,7 @@ test("an active grant applies the interpreted request", async () => {
         true,
         nativePiFixtureRoute,
     );
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "fixed-program",
-        content: {
-            scope: "Claims coordination",
-            questions: [
-                {
-                    id: "switching",
-                    shortLabel: "Switching",
-                    text: "What constrains provider switching?",
-                    rationale: "Inspect dependencies.",
-                },
-            ],
-        },
-    });
-    await client.mutation(api.framing.startResearch, {
-        runId,
-        expectedRevision: 2,
-        requestKey: "analyst-start",
-    });
+    await startFixedResearchProgram({ t, client, runId });
 
     const seededPending = await t.run(async (ctx) => {
         const run = await ctx.db.get(runId);
@@ -820,19 +784,7 @@ test("the approval fixture raises a real request on a fresh framed dossier witho
     await t.run((ctx) =>
         ctx.db.patch(runId, { reservationKey: "test:native-workbench" }),
     );
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await authClient.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
+    await removeSeededOpeningMessage({ t, client: authClient, runId });
 
     await t.action(internal.execution.fixtures.requestApprovalFixture, {
         runId,

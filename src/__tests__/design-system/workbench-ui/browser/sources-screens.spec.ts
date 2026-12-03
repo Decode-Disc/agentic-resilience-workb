@@ -1,18 +1,13 @@
-import { expect, type Page, test } from "@playwright/test";
-
-const consoleErrors = (page: Page) => {
-    const errors: string[] = [];
-    page.on("console", (message) => {
-        if (message.type() === "error") errors.push(message.text());
-    });
-    page.on("pageerror", (error) => errors.push(error.message));
-    return errors;
-};
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
+import { expect, test } from "@playwright/test";
 
 test("the document matrix leads to a selected source in the reader and back", async ({
     page,
 }) => {
-    const errors = consoleErrors(page);
+    const errors = collectPageErrors(page, "console");
     await page.goto("/?layout=sources&screen=matrix&theme=light");
     await expect(
         page.getByRole("heading", {
@@ -64,7 +59,7 @@ test("the document matrix leads to a selected source in the reader and back", as
 test("the handed-off Sources result in Progress maps documentary needs to the questions they serve", async ({
     page,
 }) => {
-    const errors = consoleErrors(page);
+    const errors = collectPageErrors(page, "console");
     await page.goto("/?layout=start&screen=handoff&theme=light");
     const needs = page.getByRole("table", { name: "Documentary needs" });
     await expect(
@@ -123,11 +118,7 @@ test("the Sources result's needs stay readable on a phone", async ({
             .getByRole("status")
             .filter({ hasText: "Could an agent bypass it?" }),
     ).toBeVisible();
-    expect(
-        await page.evaluate(
-            () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-    ).toBe(true);
+    expect(await page.evaluate(documentFitsViewport)).toBe(true);
 });
 
 test("matrix filter menus, removable filters and the empty state stay coherent", async ({
@@ -385,7 +376,7 @@ test("the notebook steps through citations, opens their notes and narrows by que
 test("narrow reader lists sources and opens the document in a drawer", async ({
     page,
 }) => {
-    const errors = consoleErrors(page);
+    const errors = collectPageErrors(page, "console");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?layout=sources&screen=reader&theme=dark");
     const item = page
@@ -408,18 +399,14 @@ test("narrow reader lists sources and opens the document in a drawer", async ({
     await page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0);
     await expect(item).toBeFocused();
-    expect(
-        await page.evaluate(
-            () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-    ).toBe(true);
+    expect(await page.evaluate(documentFitsViewport)).toBe(true);
     expect(errors).toEqual([]);
 });
 
 test("medium reader keeps the list beside the document without a drawer, inside one viewport", async ({
     page,
 }) => {
-    const errors = consoleErrors(page);
+    const errors = collectPageErrors(page, "console");
     await page.setViewportSize({ width: 1024, height: 800 });
     await page.goto("/?layout=sources&screen=reader&theme=light");
     const list = page.getByRole("navigation", { name: "Sources", exact: true });
@@ -436,11 +423,7 @@ test("medium reader keeps the list beside the document without a drawer, inside 
     expect(readerBox.x).toBeGreaterThan(listBox.x + listBox.width);
     // The page does not grow with the document: both panes fit the viewport.
     expect(readerBox.y + readerBox.height).toBeLessThanOrEqual(800);
-    expect(
-        await page.evaluate(
-            () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-    ).toBe(true);
+    expect(await page.evaluate(documentFitsViewport)).toBe(true);
     expect(errors).toEqual([]);
 });
 

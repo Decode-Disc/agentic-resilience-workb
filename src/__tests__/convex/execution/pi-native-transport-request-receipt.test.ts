@@ -1,3 +1,4 @@
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { internal } from "@convex/_generated/api";
 import { visiblePiProgress } from "@convex/integrations/piModelAdapter";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
@@ -11,12 +12,11 @@ import { claimFixturePiLease } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import {
     fixture,
-    installTransportCleanup,
     inspectReplies,
     reply,
 } from "@/__tests__/setup/pi-native-transport";
 
-installTransportCleanup();
+restoreTestGlobalsAfterEach();
 
 test.each([
     false,

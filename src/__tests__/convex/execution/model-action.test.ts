@@ -1,6 +1,7 @@
 import { internal } from "@convex/_generated/api";
 import { sha256Hex } from "@convex/domain/sourcePassages";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     beginFixtureInvocation,
@@ -9,11 +10,7 @@ import {
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test.each([
     { disabled: true, code: "paid_work_disabled" },

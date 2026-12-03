@@ -1,11 +1,14 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 for (const width of [320, 390, 768]) {
     test(`mobile launched opens conversation from Ask AI and retains the reader at ${width}px`, async ({
         page,
     }) => {
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.setViewportSize({ width, height: 844 });
         await page.emulateMedia({
             reducedMotion: width === 390 ? "no-preference" : "reduce",
@@ -118,11 +121,7 @@ for (const width of [320, 390, 768]) {
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
         await expect(trigger).toBeFocused();
-        expect(
-            await page.evaluate(
-                () => document.documentElement.scrollWidth <= innerWidth,
-            ),
-        ).toBe(true);
+        expect(await page.evaluate(documentFitsViewport)).toBe(true);
         expect(errors).toEqual([]);
     });
 }
@@ -191,8 +190,7 @@ test("launched context starts closed and retains the analyst's choice during wor
 test("conversation stays on the left and retains its draft across resizing", async ({
     page,
 }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
+    const errors = collectPageErrors(page);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto("/?layout=start&screen=launched&theme=dark");
     const input = page.getByRole("textbox", {
@@ -268,8 +266,7 @@ for (const width of [1440, 1024, 390]) {
     test(`coverage gaps are visible with the summary before documents ${width}`, async ({
         page,
     }) => {
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.setViewportSize({
             width,
             height: width === 390 ? 844 : 900,

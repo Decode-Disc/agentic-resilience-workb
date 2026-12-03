@@ -5,7 +5,8 @@ import {
     modelOperationOutcome,
 } from "@convex/execution/agentDefinition";
 import { piToolMetadata } from "@convex/integrations/piModelAdapter";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { fromJSONSchema } from "zod";
 import {
     nativePiFixtureRoute,
@@ -14,11 +15,7 @@ import {
 } from "@/__tests__/setup/pi-native";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test("pinned v15 conversations expose initial requirements and refresh the schema after a saved draft", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");

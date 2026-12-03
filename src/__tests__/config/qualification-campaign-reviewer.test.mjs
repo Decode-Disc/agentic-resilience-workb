@@ -1,3 +1,4 @@
+import * as ai from "@earendil-works/pi-ai";
 // qualification-campaign-reviewer.test.mjs
 import {
     assert,
@@ -665,14 +666,7 @@ test("real Pi OpenAI transport does not retry a mocked HTTP 503 when retries are
 
 test("Pi reviewer does not continue after settlement fails", async () => {
     const pi = await import("@earendil-works/pi-coding-agent");
-    const { dirname } = await import("node:path");
-    const { fileURLToPath, pathToFileURL } = await import("node:url");
-    const sdkDir = dirname(
-        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
-    );
-    const ai = await import(
-        pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
-    );
+
     const { runPiCampaignReview } = await import(
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
     );
@@ -724,14 +718,7 @@ test("Pi reviewer does not continue after settlement fails", async () => {
 
 test("Pi reviewer fails closed when a later model reservation is denied", async () => {
     const pi = await import("@earendil-works/pi-coding-agent");
-    const { dirname } = await import("node:path");
-    const { fileURLToPath, pathToFileURL } = await import("node:url");
-    const sdkDir = dirname(
-        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
-    );
-    const ai = await import(
-        pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
-    );
+
     const { runPiCampaignReview } = await import(
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
     );
@@ -960,14 +947,7 @@ for (const version of [3, 4])
 
 test("investigator must read the model response before a failed or inconclusive verdict", async () => {
     const pi = await import("@earendil-works/pi-coding-agent");
-    const { dirname } = await import("node:path");
-    const { fileURLToPath, pathToFileURL } = await import("node:url");
-    const sdkDir = dirname(
-        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
-    );
-    const ai = await import(
-        pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
-    );
+
     const { runPiCampaignReview } = await import(
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
     );
@@ -1047,14 +1027,7 @@ test("investigator must read the model response before a failed or inconclusive 
 
 test("the runner owns review identity so a mistyped hash cannot abort the campaign", async () => {
     const pi = await import("@earendil-works/pi-coding-agent");
-    const { dirname } = await import("node:path");
-    const { fileURLToPath, pathToFileURL } = await import("node:url");
-    const sdkDir = dirname(
-        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
-    );
-    const ai = await import(
-        pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
-    );
+
     const { runPiCampaignReview } = await import(
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
     );

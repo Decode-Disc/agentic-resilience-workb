@@ -1,11 +1,11 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, type Locator, test } from "@playwright/test";
 
 for (const width of [1440, 390]) {
     test(`activity motion follows execution, visibility and reduced motion at ${width}px`, async ({
         page,
     }) => {
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.setViewportSize({ width, height: 600 });
         await page.emulateMedia({ reducedMotion: "no-preference" });
         await page.goto("/?component=AgentActivity&theme=dark");

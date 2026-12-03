@@ -8,6 +8,7 @@ import {
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import {
+    removeSeededOpeningMessage,
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
@@ -52,19 +53,7 @@ test("native documentary registration requires an explicit routing choice", () =
 
 test("native research actions use approval requests bound to active messages", async () => {
     const { t, client, runId } = await seedWorkbench(true);
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
+    await removeSeededOpeningMessage({ t, client, runId });
     await client.mutation(api.execution.conversations.submit, {
         runId,
         requestKey: "documentary",

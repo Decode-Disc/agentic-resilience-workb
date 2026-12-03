@@ -14,7 +14,8 @@ import { SOURCE_CONTEXT_PAGE_CHARACTERS } from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { acquireDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import {
@@ -40,11 +41,7 @@ vi.mock("@convex/integrations/documentaryControl", async (importOriginal) => ({
     examineDocumentaryContributions: vi.fn(),
 }));
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 async function documentaryTurn(
     definitionVersion: 7 | 10 | 11 | 14 | null = 7,

@@ -1,6 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { executionFailureCode } from "@convex/execution/errors";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
@@ -10,11 +11,7 @@ import {
     seedTimeLimitConversation,
 } from "@/__tests__/setup/sources-time-limit";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 async function failLikeNovember15(
     f: Awaited<ReturnType<typeof seedExpiredPreparation>>,

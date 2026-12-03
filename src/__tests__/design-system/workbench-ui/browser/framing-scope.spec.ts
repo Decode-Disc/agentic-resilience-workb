@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
     changeResearchScope,
+    addResearchQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -92,15 +93,7 @@ test("changing scope keeps an analyst-added question and the ordinary draft", as
     await page.goto("/?layout=start&screen=framing&theme=dark");
     await page.getByRole("textbox").fill("Keep my ordinary draft.");
     await reviewResearchProgram(page);
-    await page
-        .getByRole("button", { name: "Add research question", exact: true })
-        .click();
-    await page
-        .getByRole("textbox", { name: "New research question", exact: true })
-        .fill("Who can redirect the work?");
-    await page
-        .getByRole("button", { name: "Add question", exact: true })
-        .click();
+    await addResearchQuestion(page, "Who can redirect the work?");
     await changeResearchScope(page);
     await page
         .getByRole("radio", { name: "Repair network management", exact: true })

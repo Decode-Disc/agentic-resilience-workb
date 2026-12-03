@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 for (const screen of ["framing", "launched"] as const) {
@@ -11,8 +12,7 @@ for (const screen of ["framing", "launched"] as const) {
             test("waits until the reader leaves the end and cancels a brief departure", async ({
                 page,
             }) => {
-                const errors: string[] = [];
-                page.on("pageerror", (error) => errors.push(error.message));
+                const errors = collectPageErrors(page);
                 const time = new Date("2026-10-31T12:00:00Z");
                 await page.clock.install({ time });
                 await page.clock.pauseAt(new Date(time.getTime() + 60_000));

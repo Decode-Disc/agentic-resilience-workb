@@ -1,7 +1,8 @@
 import schema from "@convex/schema";
 import { workflow } from "@convex/workflow";
 import { convexTest } from "convex-test";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import {
@@ -9,11 +10,7 @@ import {
     seedHistoricalResearch,
 } from "@/__tests__/setup/research-launch";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test("a no-envelope research workflow refuses before company or source I/O", async () => {
     vi.useFakeTimers();

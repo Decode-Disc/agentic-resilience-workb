@@ -43,9 +43,9 @@ import {
 } from "./savedMaterialAgentOperations";
 import {
     documentaryReference,
+    FRAMING_PROJECTION_SOURCES_VERSION,
     REFERENCED_SOURCES_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
-    FRAMING_PROJECTION_SOURCES_VERSION,
     savedMaterialBinding,
     supportsScopedDocumentaryExamination,
 } from "./savedMaterialOperations";

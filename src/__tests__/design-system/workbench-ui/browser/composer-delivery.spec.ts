@@ -1,3 +1,7 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 // Two response lifecycles, queue controls and captures run in one scenario.
@@ -6,8 +10,7 @@ test.setTimeout(60000);
 for (const theme of ["light", "dark"])
     for (const width of [1440, 390])
         test(`composer delivery ${theme} ${width}`, async ({ page }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (e) => errors.push(e.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({
                 width,
                 height: width === 390 ? 844 : 1000,
@@ -147,10 +150,6 @@ for (const theme of ["light", "dark"])
             await expect(page.getByRole("log")).toContainText(
                 "Steering instruction received:",
             );
-            expect(
-                await page.evaluate(
-                    () => document.documentElement.scrollWidth <= innerWidth,
-                ),
-            ).toBe(true);
+            expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);
         });

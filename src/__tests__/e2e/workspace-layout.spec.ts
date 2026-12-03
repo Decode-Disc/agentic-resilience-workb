@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import type { internal } from "@convex/_generated/api";
 import { expect } from "@playwright/test";
 import type { FunctionReturnType } from "convex/server";
@@ -11,11 +12,7 @@ for (const width of [1440, 390]) {
     }) => {
         test.setTimeout(150000);
         await page.setViewportSize({ width, height: 1000 });
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        page.on("console", (message) => {
-            if (message.type() === "error") errors.push(message.text());
-        });
+        const errors = collectPageErrors(page, "console");
         try {
             await admitAnalyst(page);
             const fixtureKey = `workspace-layout-${width}`;

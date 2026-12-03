@@ -1,11 +1,11 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, type Locator, test } from "@playwright/test";
 
 for (const width of [1440, 1024, 768, 390, 320]) {
     test(`agent activity stays compact and preserves continuous reading at ${width}px`, async ({
         page,
     }) => {
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.setViewportSize({
             width,
             height: width === 390 ? 844 : 1000,

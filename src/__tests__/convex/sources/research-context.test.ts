@@ -1,13 +1,10 @@
 import { uncertaintySentence } from "@convex/domain/framingCondition";
 import { readResearchContext } from "@convex/domain/researchContext";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 const scope = "Claims coordination after the October 2026 acquisition.";
 const hypothesis = "The analyst means the October 15, 2026 announcement.";

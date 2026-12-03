@@ -1,3 +1,7 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 import {
     changeResearchScope,
@@ -43,8 +47,7 @@ for (const viewport of [
     test(`framing keeps the program and composer inside the conversation ${viewport.width}x${viewport.height}`, async ({
         page,
     }) => {
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.setViewportSize(viewport);
         await page.goto("/?layout=start&screen=framing&theme=light");
         const close = page.getByRole("button", {
@@ -72,13 +75,7 @@ for (const viewport of [
                 })
                 .toBe(true);
         };
-        await expect
-            .poll(() =>
-                page.evaluate(
-                    () => document.documentElement.scrollWidth <= innerWidth,
-                ),
-            )
-            .toBe(true);
+        await expect.poll(() => page.evaluate(documentFitsViewport)).toBe(true);
         await assertContained();
         const response = thread.getByText(
             "I can help frame this research before it starts.",
@@ -190,13 +187,7 @@ test("mobile question rows reveal only the requested question without a horizont
     await expect(
         page.getByRole("button", { name: "Start research", exact: true }),
     ).toBeInViewport();
-    await expect
-        .poll(() =>
-            page.evaluate(
-                () => document.documentElement.scrollWidth <= innerWidth,
-            ),
-        )
-        .toBe(true);
+    await expect.poll(() => page.evaluate(documentFitsViewport)).toBe(true);
 });
 
 test("event choices open over the program card and stay reachable on a short phone", async ({

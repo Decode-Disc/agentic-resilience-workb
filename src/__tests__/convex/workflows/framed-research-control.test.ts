@@ -1,18 +1,15 @@
 import { api, internal } from "@convex/_generated/api";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import workflowTest from "./workflow-test-register.js";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 test("the durable framed workflow drains SEC revalidation, waits for Resume, then continues into Sources preparation", async () => {
     vi.useFakeTimers();
     vi.stubEnv("SEC_USER_AGENT", "Workbench test@example.com");

@@ -1,3 +1,4 @@
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { runPiMission } from "@convex/integrations/piMission";
 import { type FunctionArgs, getFunctionName } from "convex/server";
@@ -7,13 +8,9 @@ import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { readMessageBodies } from "@/__tests__/setup/retained-messages";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
-import {
-    installTransportCleanup,
-    reply,
-    sseToolCalls,
-} from "@/__tests__/setup/pi-native-transport";
+import { reply, sseToolCalls } from "@/__tests__/setup/pi-native-transport";
 
-installTransportCleanup();
+restoreTestGlobalsAfterEach();
 
 test("native_tool completion exposes submit_completion, accepts sole call with surrounding prose once, and settles session", async () => {
     vi.useFakeTimers();

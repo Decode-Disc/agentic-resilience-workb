@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 
@@ -11,8 +12,7 @@ for (const portal of [false, true]) {
         test(`${portal ? "portalled" : "inline"} dropdown aligns ${align} and stays reachable on resize`, async ({
             page,
         }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (error) => errors.push(error.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({ width: 1440, height: 900 });
             await page.goto(`${fixture}?align=${align}&portal=${portal}`);
             await expect(

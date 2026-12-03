@@ -2,7 +2,8 @@ import { api, internal } from "@convex/_generated/api";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { preparePiReply } from "@convex/integrations/piInvocation";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -14,11 +15,7 @@ import {
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 async function begin(
     f: Awaited<ReturnType<typeof seedWorkbench>>,

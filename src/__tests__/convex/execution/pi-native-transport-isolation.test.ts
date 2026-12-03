@@ -1,7 +1,7 @@
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { expect, test, vi } from "vitest";
-import { installTransportCleanup } from "@/__tests__/setup/pi-native-transport";
 
-installTransportCleanup();
+restoreTestGlobalsAfterEach();
 
 const originalKey = process.env.OPENROUTER_API_KEY;
 

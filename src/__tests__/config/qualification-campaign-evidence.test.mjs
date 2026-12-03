@@ -1,3 +1,4 @@
+import * as ai from "@earendil-works/pi-ai";
 // qualification-campaign-evidence.test.mjs
 import {
     assert,
@@ -175,14 +176,7 @@ test("retained automated review rejects changed frozen snapshot evidence", async
 
 test("Pi review stage resumes its retained result and completes reconciled assessment", async () => {
     const pi = await import("@earendil-works/pi-coding-agent");
-    const { dirname } = await import("node:path");
-    const { fileURLToPath, pathToFileURL } = await import("node:url");
-    const sdkDir = dirname(
-        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
-    );
-    const ai = await import(
-        pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
-    );
+
     const { runPiCampaignReview } = await import(
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
     );
@@ -998,16 +992,7 @@ test("automated evidence reading rejects a symlinked evidence root", async () =>
 for (const changedEvidence of [false, true])
     test(`Pi reviewer reads frozen evidence and reports integrity failures (changed=${changedEvidence})`, async () => {
         const pi = await import("@earendil-works/pi-coding-agent");
-        const { dirname } = await import("node:path");
-        const { fileURLToPath, pathToFileURL } = await import("node:url");
-        const sdkDir = dirname(
-            fileURLToPath(
-                import.meta.resolve("@earendil-works/pi-coding-agent"),
-            ),
-        );
-        const ai = await import(
-            pathToFileURL(join(sdkDir, "../../pi-ai/dist/index.js")).href
-        );
+
         const { runPiCampaignReview } = await import(
             "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
         );
@@ -1492,15 +1477,9 @@ test("campaign review navigation classifies started and failure-artifact scenari
 });
 
 test("native report writes preserve revisions outside frozen evidence and refuse other paths", async (t) => {
-    const { basename, dirname } = await import("node:path");
-    const { fileURLToPath, pathToFileURL } = await import("node:url");
+    const { basename } = await import("node:path");
     const { mkdirSync, readdirSync, rmSync } = await import("node:fs");
-    const sdk = dirname(
-        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
-    );
-    const ai = await import(
-        pathToFileURL(join(sdk, "../../pi-ai/dist/index.js")).href
-    );
+
     const { runPiCampaignReview } = await import(
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
     );
@@ -1654,14 +1633,6 @@ test("retained investigator v1 keeps its read-only request contract and original
 });
 
 test("a length-limited diagnostic remains available without accepting assessment", async () => {
-    const { dirname } = await import("node:path");
-    const { fileURLToPath, pathToFileURL } = await import("node:url");
-    const sdk = dirname(
-        fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
-    );
-    const ai = await import(
-        pathToFileURL(join(sdk, "../../pi-ai/dist/index.js")).href
-    );
     const { runPiCampaignReview } = await import(
         "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
     );

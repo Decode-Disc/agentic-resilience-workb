@@ -12,7 +12,8 @@ import {
     SOURCES_QUALIFICATION_RESEARCH_WINDOW_MS,
 } from "@convex/resourcePolicy";
 import { type FunctionReturnType, makeFunctionReference } from "convex/server";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     authorizeFixtureDispatch,
@@ -24,11 +25,7 @@ import {
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test.each([
     "before",

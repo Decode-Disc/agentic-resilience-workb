@@ -1,3 +1,4 @@
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { executionError } from "@convex/execution/errors";
 import { runPiMission } from "@convex/integrations/piMission";
@@ -10,13 +11,9 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import { nativeToolReply } from "@/__tests__/setup/pi-native";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
-import {
-    fixture,
-    installTransportCleanup,
-    reply,
-} from "@/__tests__/setup/pi-native-transport";
+import { fixture, reply } from "@/__tests__/setup/pi-native-transport";
 
-installTransportCleanup();
+restoreTestGlobalsAfterEach();
 
 test("the compaction adoption owner refuses a retained blocked response", async () => {
     const f = await fixture();

@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import type { internal } from "@convex/_generated/api";
 import { expect } from "@playwright/test";
 import type { FunctionReturnType } from "convex/server";
@@ -14,11 +15,7 @@ for (const viewport of [
     }) => {
         test.setTimeout(180000);
         await page.setViewportSize(viewport);
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        page.on("console", (message) => {
-            if (message.type() === "error") errors.push(message.text());
-        });
+        const errors = collectPageErrors(page, "console");
         await admitAnalyst(page);
         const fixtureKey = `model-controls-${viewport.name}`;
         const runId = await runConvexJson<string>(

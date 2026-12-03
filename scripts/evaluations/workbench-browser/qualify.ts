@@ -261,7 +261,7 @@ export async function runWorkbenchQualification(
     if (publication.held || publication.hasActiveWorkers)
         throw new Error("A quiet unheld backend is required");
     const initialEnv = new Map(
-        cli(["env", "list"])
+        cli(["env", "list", "--include-values"])
             .split("\n")
             .map((line) => {
                 const at = line.indexOf("=");

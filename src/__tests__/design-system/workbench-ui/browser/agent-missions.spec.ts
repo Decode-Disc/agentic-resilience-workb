@@ -1,3 +1,7 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 for (const theme of ["dark", "light"] as const) {
@@ -5,8 +9,7 @@ for (const theme of ["dark", "light"] as const) {
         test(`independent agent missions preserve the conversation at ${width}px in ${theme}`, async ({
             page,
         }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (error) => errors.push(error.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({
                 width,
                 height: width === 390 ? 844 : 1000,
@@ -208,11 +211,7 @@ for (const theme of ["dark", "light"] as const) {
                 }),
             ).toBeDisabled();
             await page.keyboard.press("Escape");
-            expect(
-                await page.evaluate(
-                    () => document.documentElement.scrollWidth <= innerWidth,
-                ),
-            ).toBe(true);
+            expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);
         });
     }

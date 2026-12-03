@@ -5,18 +5,18 @@ import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { getFunctionName } from "convex/server";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     nativePiFixtureRoute,
     nativeTextReply,
 } from "@/__tests__/setup/pi-native";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    removeSeededOpeningMessage,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 async function savedProgram(nativeBinding?: "retained" | "current") {
     const fixture = await seedWorkbench(
@@ -163,19 +163,7 @@ test("a steer between Pi preparation and invocation admission is retained as a n
 
 test("a domain change before admission rebuilds the offered tools from the admitted state", async () => {
     const { t, client, runId } = await savedProgram();
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
+    await removeSeededOpeningMessage({ t, client, runId });
     await client.mutation(api.execution.conversations.submit, {
         runId,
         requestKey: "explicit-control",

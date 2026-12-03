@@ -4,7 +4,8 @@ import { sha256Hex } from "@convex/domain/sourcePassages";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import type { OperationOutcome } from "@convex/execution/agentDefinition";
 import { stageObservedBody } from "@convex/execution/observedReply";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
@@ -20,11 +21,7 @@ import {
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test.each([
     "resume",

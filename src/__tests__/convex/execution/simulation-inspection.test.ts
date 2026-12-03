@@ -1,14 +1,11 @@
 import { internal } from "@convex/_generated/api";
 import { readInContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedPiMission } from "@/__tests__/setup/pi-mission";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test.each([
     "retained",

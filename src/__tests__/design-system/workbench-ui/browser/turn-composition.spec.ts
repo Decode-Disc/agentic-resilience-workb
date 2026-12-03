@@ -1,11 +1,14 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
 
 for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
         test(`turn composition ${theme} ${width}`, async ({ page }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (e) => errors.push(e.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({ width, height: 1000 });
             await page.emulateMedia({
                 reducedMotion: width === 1440 ? "no-preference" : "reduce",
@@ -105,11 +108,7 @@ for (const width of [1440, 390])
                     { exact: true },
                 ),
             ).toBeVisible();
-            expect(
-                await page.evaluate(
-                    () => document.documentElement.scrollWidth <= innerWidth,
-                ),
-            ).toBe(true);
+            expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);
         });
     }

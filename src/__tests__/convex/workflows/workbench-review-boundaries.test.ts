@@ -1,14 +1,11 @@
 import { api, internal } from "@convex/_generated/api";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 async function framedDiscovery() {
     vi.useFakeTimers();

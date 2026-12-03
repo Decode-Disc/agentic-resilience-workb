@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 for (const width of [1440, 390]) {
@@ -5,8 +6,7 @@ for (const width of [1440, 390]) {
         test(`theme switch preserves the framing draft ${theme} ${width}`, async ({
             page,
         }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (error) => errors.push(error.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({ width, height: 1000 });
             await page.goto(
                 `/?layout=start&screen=framing&theme=${theme}&impeccable=0#program`,

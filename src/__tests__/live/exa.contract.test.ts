@@ -1,25 +1,10 @@
 import { createExaDiscoveryAdapter } from "@convex/integrations/exa";
-import Exa from "exa-js";
+import { observedExaSearch } from "./exa-search";
 import { expect, test } from "vitest";
 
 test("Exa metadata-only search remains bounded to two results", async () => {
-    const apiKey = process.env.EXA_API_KEY?.trim();
-    if (!apiKey) {
-        throw new Error("EXA_API_KEY is required for live provider tests");
-    }
-    const client = new Exa(apiKey);
-    let requests = 0;
-    let reportedCost: unknown;
-    let providerSearchTime: number | undefined;
-    const adapter = createExaDiscoveryAdapter({
-        search: async (query, options) => {
-            requests += 1;
-            const response = await client.search(query, options);
-            reportedCost = response.costDollars;
-            providerSearchTime = response.searchTime;
-            return response;
-        },
-    });
+    const client = observedExaSearch();
+    const adapter = createExaDiscoveryAdapter(client);
 
     const startedAt = Date.now();
     const batch = await adapter.search(
@@ -28,6 +13,7 @@ test("Exa metadata-only search remains bounded to two results", async () => {
     );
     const latencyMs = Date.now() - startedAt;
 
+    const { requests, reportedCost, providerSearchTime } = client.observation;
     expect(requests).toBe(1);
     expect(batch.candidates.length).toBeLessThanOrEqual(2);
     expect(

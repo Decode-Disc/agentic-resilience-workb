@@ -1,14 +1,17 @@
+import {
+    renderWithInvitationAccess,
+    submitWorkspaceAccessCode,
+} from "@/__tests__/helpers/workspace-access";
 import { api } from "@convex/_generated/api";
 import {
     act,
     fireEvent,
-    render,
     screen,
     waitFor,
     within,
 } from "@testing-library/react";
 import { ConvexError } from "convex/values";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -61,12 +64,6 @@ const resolvedCompany = {
     expiresAt: Date.now() + 60_000,
 };
 const companyCandidates = [resolvedCompany.company];
-
-function renderWithInvitationAccess(component: ReactNode) {
-    return render(
-        <InvitationAccessProvider>{component}</InvitationAccessProvider>,
-    );
-}
 
 async function searchAndSelectCompany(query = "CCC") {
     fireEvent.click(
@@ -685,13 +682,7 @@ describe("StartResearchPage", () => {
         );
         expect(confirmCompany).not.toHaveBeenCalled();
 
-        const accessCodeForm = screen.getByRole("form", {
-            name: /Workspace access/i,
-        });
-        fireEvent.change(within(accessCodeForm).getByRole("textbox"), {
-            target: { value: "4207" },
-        });
-        fireEvent.submit(accessCodeForm);
+        submitWorkspaceAccessCode("4207");
 
         await waitFor(() =>
             expect(claimInvitation).toHaveBeenCalledWith({

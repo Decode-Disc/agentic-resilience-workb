@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 test("a growing framing dock keeps the latest alert visible without pulling a history reader down", async ({
@@ -70,8 +71,7 @@ for (const theme of ["light", "dark"] as const) {
         test(`START ${theme} ${width} growing reply respects the reader and stationary dock`, async ({
             page,
         }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (error) => errors.push(error.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({
                 width,
                 height: width === 390 ? 844 : 1000,
@@ -460,8 +460,7 @@ for (const width of [390, 1440])
             width,
             height: width === 390 ? 844 : 1000,
         });
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.goto("/?layout=start&screen=framing&theme=dark");
         await page
             .getByRole("textbox", {

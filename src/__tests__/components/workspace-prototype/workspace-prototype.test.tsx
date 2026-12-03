@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ComponentProps, ReactNode } from "react";
+import { renderWithInvitationAccess } from "@/__tests__/helpers/workspace-access";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
@@ -43,13 +44,6 @@ vi.mock("@convex-dev/auth/react", async (importOriginal) => {
 });
 
 import { WorkspacePrototype } from "@/components/workspace-prototype/workspace-prototype";
-import { InvitationAccessProvider } from "@/components/workspace/invitation-access-context";
-
-function renderWithInvitationAccess(component: ReactNode) {
-    return render(
-        <InvitationAccessProvider>{component}</InvitationAccessProvider>,
-    );
-}
 
 class ResizeObserverMock {
     observe() {}

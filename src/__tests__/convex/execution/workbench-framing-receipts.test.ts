@@ -8,7 +8,8 @@ import {
 import type { FunctionArgs } from "convex/server";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -20,15 +21,12 @@ import {
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import {
+    removeSeededOpeningMessage,
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 async function activeWorkbench(
     text: string,
@@ -44,19 +42,7 @@ async function activeWorkbench(
         version,
     );
     const { t, client, runId } = fixture;
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
+    await removeSeededOpeningMessage({ t, client, runId });
     const messageId = await client.mutation(
         api.execution.conversations.submit,
         { runId, requestKey: "current-request", text, delivery: "queue" },

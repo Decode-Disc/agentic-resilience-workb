@@ -8,7 +8,8 @@ import { WORKBENCH_MODEL_ROUTE } from "@convex/integrations/modelRouting";
 import { revisionRoute } from "@convex/modelConfiguration";
 import { requireQualifiedBrowserMission } from "@convex/providerCalls";
 import { makeFunctionReference } from "convex/server";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     authorizeFixtureDispatch,
@@ -23,11 +24,7 @@ import {
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 async function fixture(capabilities: Parameters<typeof installModel>[3] = {}) {
     const f = await seedWorkbench(true);
     vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");

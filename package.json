@@ -22,6 +22,7 @@
         "workbench:qualify": "node --experimental-strip-types scripts/evaluations/workbench-browser/qualify.ts",
         "evaluation:archive": "node --experimental-strip-types scripts/archive-evaluation.ts",
         "test": "pnpm test:protocol && TMPDIR=/tmp TEMP=/tmp TMP=/tmp vitest run",
+        "test:duplication": "node scripts/review-test-duplication.mjs",
         "test:protocol": "node --experimental-strip-types --test src/__tests__/config/*.test.mjs",
         "test:watch": "TMPDIR=/tmp TEMP=/tmp TMP=/tmp vitest",
         "test:e2e": "node --experimental-strip-types scripts/local-dev.ts test:e2e",

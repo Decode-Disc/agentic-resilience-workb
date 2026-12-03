@@ -32,3 +32,15 @@ export async function inspectResearchProgram(page: Page) {
     if ((await context.getAttribute("aria-expanded")) !== "true")
         await context.click();
 }
+
+export async function addResearchQuestion(page: Page, question: string) {
+    await page
+        .getByRole("button", { name: "Add research question", exact: true })
+        .click();
+    await page
+        .getByRole("textbox", { name: "New research question", exact: true })
+        .fill(question);
+    await page
+        .getByRole("button", { name: "Add question", exact: true })
+        .click();
+}

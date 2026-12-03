@@ -1,3 +1,4 @@
+import { admittedModelAdmin } from "@/__tests__/setup/model-configuration";
 import { api, internal } from "@convex/_generated/api";
 import {
     INITIAL_MODEL_CATALOG,
@@ -11,27 +12,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 async function setup() {
     const t = convexTest(schema, import.meta.glob("/convex/**/*.ts"));
-    const userId = await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "admin",
-            role: "admin",
-            codeDigest: "model-admin",
-            status: "claimed",
-            createdAt: 1,
-        });
-        const visitorId = await ctx.db.insert("visitors", {
-            authUserId: userId,
-            invitationId,
-            role: "admin",
-            status: "active",
-            analysesReserved: 0,
-            admittedAt: 1,
-        });
-        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
-        return userId;
-    });
-    return { t, admin: t.withIdentity({ subject: userId }) };
+    return { t, admin: await admittedModelAdmin(t) };
 }
 
 test("only an admitted administrator can inspect the model catalogue", async () => {

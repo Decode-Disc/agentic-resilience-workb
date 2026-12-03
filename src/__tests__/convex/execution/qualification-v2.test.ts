@@ -16,7 +16,8 @@ import {
 } from "@convex/qualificationUsage";
 import { compactFramingReplayDocuments } from "@evaluations/workbench-browser/protocol";
 import { makeFunctionReference } from "convex/server";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     claimFixturePiLease,
     recordFixtureAttempt,
@@ -36,11 +37,7 @@ const admit = makeFunctionReference<
     },
     Id<"qualificationLots">
 >("qualificationCampaigns:admit");
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 const manifest = () =>
     campaignManifestSchema.parse({
         ...configurableCampaign(),

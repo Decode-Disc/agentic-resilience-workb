@@ -1,3 +1,7 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, type Page, test } from "@playwright/test";
 import {
     browserTestDossierRow,
@@ -17,11 +21,7 @@ import {
 const screenshots = process.env.ADMIN_SHOT_DIR;
 
 async function expectReadable(page: Page) {
-    expect(
-        await page.evaluate(
-            () => document.documentElement.scrollWidth > innerWidth,
-        ),
-    ).toBe(false);
+    expect(await page.evaluate(documentFitsViewport)).toBe(true);
     await expect(page.locator("main")).not.toContainText(
         /missing_authorized_route|model_not_compatible|stale_execution/,
     );
@@ -41,11 +41,7 @@ for (const viewport of [
             reducedMotion: "reduce",
         });
         const page = await context.newPage();
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        page.on("console", (message) => {
-            if (message.type() === "error") errors.push(message.text());
-        });
+        const errors = collectPageErrors(page, "console");
         const analystContext = await browser.newContext({
             baseURL: test.info().project.use.baseURL,
         });

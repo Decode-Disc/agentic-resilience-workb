@@ -12,7 +12,8 @@ import { publishTurn } from "@convex/execution/conversationCore";
 import type { FunctionArgs } from "convex/server";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -26,15 +27,12 @@ import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
 import {
+    removeSeededOpeningMessage,
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 /**
  * Workbench v14 framing attribution and conditional containment.
@@ -78,19 +76,7 @@ async function attributionWorkbench(message: string, version: 14 | 16 = 14) {
         version,
     );
     const { t, client, runId } = fixture;
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
+    await removeSeededOpeningMessage({ t, client, runId });
     const messageId = await client.mutation(
         api.execution.conversations.submit,
         {

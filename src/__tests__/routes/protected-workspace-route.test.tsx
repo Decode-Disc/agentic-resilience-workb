@@ -1,11 +1,6 @@
+import { submitWorkspaceAccessCode } from "@/__tests__/helpers/workspace-access";
 import { api } from "@convex/_generated/api";
-import {
-    fireEvent,
-    render,
-    screen,
-    waitFor,
-    within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const { claimInvitation, navigate, retrySession, useAnonymousSession } =
@@ -130,13 +125,7 @@ describe("ProtectedWorkspaceRoute", () => {
             </InvitationAccessProvider>,
         );
 
-        const accessCodeForm = screen.getByRole("form", {
-            name: /Workspace access/i,
-        });
-        fireEvent.change(within(accessCodeForm).getByRole("textbox"), {
-            target: { value: "4207" },
-        });
-        fireEvent.submit(accessCodeForm);
+        submitWorkspaceAccessCode("4207");
 
         await waitFor(() =>
             expect(navigate).toHaveBeenLastCalledWith({

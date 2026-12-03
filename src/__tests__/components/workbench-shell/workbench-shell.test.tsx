@@ -1,11 +1,6 @@
+import { submitWorkspaceAccessCode } from "@/__tests__/helpers/workspace-access";
 import { api } from "@convex/_generated/api";
-import {
-    fireEvent,
-    render,
-    screen,
-    waitFor,
-    within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "next-themes";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -199,11 +194,14 @@ describe("WorkbenchShell", () => {
         );
     });
 
-    it("sends an analyst to their dossiers after workspace access", async () => {
+    it.each([
+        ["analyst", "/workspace/dossiers"],
+        ["admin", "/workspace/admin"],
+    ] as const)("sends %s to %s after workspace access", async (role, destination) => {
         convexReactHarness.query(api.visitors.current).returns(null);
         claimInvitation.mockResolvedValue({
-            visitorId: "visitor-analyst",
-            role: "analyst",
+            visitorId: `visitor-${role}`,
+            role,
         });
 
         render(
@@ -218,45 +216,11 @@ describe("WorkbenchShell", () => {
         const accessCodeForm = await screen.findByRole("form", {
             name: /Workspace access/i,
         });
-        fireEvent.change(within(accessCodeForm).getByRole("textbox"), {
-            target: { value: "4207" },
-        });
-        fireEvent.submit(accessCodeForm);
+        submitWorkspaceAccessCode("4207", accessCodeForm);
 
         await waitFor(() =>
             expect(navigate).toHaveBeenCalledWith({
-                to: "/workspace/dossiers",
-            }),
-        );
-    });
-
-    it("sends an admin to administration after workspace access", async () => {
-        convexReactHarness.query(api.visitors.current).returns(null);
-        claimInvitation.mockResolvedValue({
-            visitorId: "visitor-admin",
-            role: "admin",
-        });
-
-        render(
-            <InvitationAccessProvider>
-                <WorkbenchShell>
-                    <div>Page content</div>
-                </WorkbenchShell>
-            </InvitationAccessProvider>,
-        );
-
-        fireEvent.click(screen.getByRole("button", { name: /Workspace/i }));
-        const accessCodeForm = await screen.findByRole("form", {
-            name: /Workspace access/i,
-        });
-        fireEvent.change(within(accessCodeForm).getByRole("textbox"), {
-            target: { value: "4207" },
-        });
-        fireEvent.submit(accessCodeForm);
-
-        await waitFor(() =>
-            expect(navigate).toHaveBeenCalledWith({
-                to: "/workspace/admin",
+                to: destination,
             }),
         );
     });

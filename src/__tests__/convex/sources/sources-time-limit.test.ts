@@ -8,7 +8,8 @@ import { sourcesSettlementNote } from "@convex/domain/sources";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { executionFailureCode } from "@convex/execution/errors";
 import { pinMissionModel } from "@convex/modelConfiguration";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { documentaryReply } from "@/__tests__/setup/model-stream";
 import { readWorkbenchPageWithBodies } from "@/__tests__/setup/retained-messages";
@@ -29,11 +30,7 @@ vi.mock("node:dns/promises", async (importOriginal) => {
     return { ...actual, default: { ...actual, lookup }, lookup };
 });
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test.each([
     "deadline",

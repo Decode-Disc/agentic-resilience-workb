@@ -238,71 +238,11 @@ test("an amended statement keeps the earlier wording and scoped objection in the
 });
 
 test("equivalent decisions and mismatched lineage produce no earlier decision", async () => {
-    const f = await documentaryControlFixture("context");
-    const [change] = f.input.changes;
-    assert(change);
-    const base = change.contribution;
-    const extra = {
-        ...base,
-        statement: "The filing reports revenue mix for the workflow platform.",
-        needIds: ["common-context"],
-        kind: "context" as const,
-    };
-
-    const first = await submitDocumentaryRevision(
-        f,
-        { expectedTaskId: null, changes: [{ contribution: base }] },
-        (contributions) => {
-            const [contribution] = contributions;
-            assert(contribution);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: contribution.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The passage describes the product.",
-                },
-            ]);
-        },
-    );
-    const firstContribution = await qualifiedContribution(f, first.taskId);
-    const second = await submitDocumentaryRevision(
-        f,
-        {
-            expectedTaskId: first.taskId,
-            changes: [
-                {
-                    contributionId: firstContribution.id,
-                    expectedVersion: firstContribution.version,
-                    contribution: base,
-                },
-                { contribution: extra },
-            ],
-        },
-        (contributions) => {
-            const target = contributions.find(
-                (item) => item.id === firstContribution.id,
-            );
-            const other = contributions.find(
-                (item) => item.id !== firstContribution.id,
-            );
-            assert(target && other);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: target.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The description stays within the passage.",
-                },
-                {
-                    contributionId: other.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The revenue mix is described in the passage.",
-                },
-            ]);
-        },
-    );
+    const f = await twoRevisionFixture({
+        revisedDiagnostic: "The description stays within the passage.",
+        revisedUse: "context_only",
+    });
+    const { first, second, firstContribution } = f;
     expect(second.taskId).not.toBe(first.taskId);
     expect(
         (await revisionReader(f)).contributions.find(
@@ -486,70 +426,9 @@ test("a targeted check reason stays with the checked version and separates from 
 });
 
 test("a budget-limited reader keeps the current evidence and marks the comparison unavailable", async () => {
-    const f = await documentaryControlFixture("context");
-    const [change] = f.input.changes;
-    assert(change);
-    const base = change.contribution;
-    const extra = {
-        ...base,
-        statement: "The filing reports revenue mix for the workflow platform.",
-        needIds: ["common-context"],
-        kind: "context" as const,
-    };
-    const first = await submitDocumentaryRevision(
-        f,
-        { expectedTaskId: null, changes: [{ contribution: base }] },
-        (contributions) => {
-            const [contribution] = contributions;
-            assert(contribution);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: contribution.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The passage describes the product.",
-                },
-            ]);
-        },
-    );
-    const firstContribution = await qualifiedContribution(f, first.taskId);
-    await submitDocumentaryRevision(
-        f,
-        {
-            expectedTaskId: first.taskId,
-            changes: [
-                {
-                    contributionId: firstContribution.id,
-                    expectedVersion: firstContribution.version,
-                    contribution: base,
-                },
-                { contribution: extra },
-            ],
-        },
-        (contributions) => {
-            const target = contributions.find(
-                (item) => item.id === firstContribution.id,
-            );
-            const other = contributions.find(
-                (item) => item.id !== firstContribution.id,
-            );
-            assert(target && other);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: target.id,
-                    conclusion: "supported",
-                    permittedUse: "attributed_argument_only",
-                    diagnostic: "The description stays within the passage.",
-                },
-                {
-                    contributionId: other.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The revenue mix is described in the passage.",
-                },
-            ]);
-        },
-    );
+    const f = await twoRevisionFixture({
+        revisedDiagnostic: "The description stays within the passage.",
+    });
     const baseline = await revisionReader(f);
     expect(baseline.historyStatus).toBe("available");
     expect(baseline.contributions[0]?.earlierDecision).toBeDefined();
@@ -631,70 +510,8 @@ test("an unauthorized caller receives no current or historical reader data", asy
 test("an attempt receipt without adoption contributes no effective earlier use", async () => {
     const statement =
         "The workflow platform supports enterprise teams and review processes.";
-    const f = await documentaryControlFixture("attributed_argument", statement);
-    const [change] = f.input.changes;
-    assert(change);
-    const base = { ...change.contribution, statement };
-    const extra = {
-        ...base,
-        statement: "The filing reports revenue mix for the workflow platform.",
-        needIds: ["common-context"],
-        kind: "context" as const,
-    };
-    const first = await submitDocumentaryRevision(
-        f,
-        { expectedTaskId: null, changes: [{ contribution: base }] },
-        (contributions) => {
-            const [contribution] = contributions;
-            assert(contribution);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: contribution.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The passage reports a claim without measures.",
-                },
-            ]);
-        },
-    );
-    const firstContribution = await qualifiedContribution(f, first.taskId);
-    await submitDocumentaryRevision(
-        f,
-        {
-            expectedTaskId: first.taskId,
-            changes: [
-                {
-                    contributionId: firstContribution.id,
-                    expectedVersion: firstContribution.version,
-                    contribution: base,
-                },
-                { contribution: extra },
-            ],
-        },
-        (contributions) => {
-            const target = contributions.find(
-                (item) => item.id === firstContribution.id,
-            );
-            const other = contributions.find(
-                (item) => item.id !== firstContribution.id,
-            );
-            assert(target && other);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: target.id,
-                    conclusion: "supported",
-                    permittedUse: "attributed_argument_only",
-                    diagnostic: "exact_support",
-                },
-                {
-                    contributionId: other.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The revenue mix is described in the passage.",
-                },
-            ]);
-        },
-    );
+    const f = await twoRevisionFixture({ attributedStatement: statement });
+    const { firstContribution } = f;
     expect(
         (await revisionReader(f)).contributions.find(
             (item) => item.id === firstContribution.id,
@@ -739,70 +556,8 @@ test("an attempt receipt without adoption contributes no effective earlier use",
 });
 
 test("an exhausted reader budget degrades history without failing getSource", async () => {
-    const f = await documentaryControlFixture("context");
-    const [change] = f.input.changes;
-    assert(change);
-    const base = change.contribution;
-    const extra = {
-        ...base,
-        statement: "The filing reports revenue mix for the workflow platform.",
-        needIds: ["common-context"],
-        kind: "context" as const,
-    };
-    const first = await submitDocumentaryRevision(
-        f,
-        { expectedTaskId: null, changes: [{ contribution: base }] },
-        (contributions) => {
-            const [contribution] = contributions;
-            assert(contribution);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: contribution.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The passage describes the product.",
-                },
-            ]);
-        },
-    );
-    const firstContribution = await qualifiedContribution(f, first.taskId);
-    const second = await submitDocumentaryRevision(
-        f,
-        {
-            expectedTaskId: first.taskId,
-            changes: [
-                {
-                    contributionId: firstContribution.id,
-                    expectedVersion: firstContribution.version,
-                    contribution: base,
-                },
-                { contribution: extra },
-            ],
-        },
-        (contributions) => {
-            const target = contributions.find(
-                (item) => item.id === firstContribution.id,
-            );
-            const other = contributions.find(
-                (item) => item.id !== firstContribution.id,
-            );
-            assert(target && other);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: target.id,
-                    conclusion: "supported",
-                    permittedUse: "attributed_argument_only",
-                    diagnostic: "exact_support",
-                },
-                {
-                    contributionId: other.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The revenue mix is described in the passage.",
-                },
-            ]);
-        },
-    );
+    const f = await twoRevisionFixture();
+    const { first, second } = f;
 
     const degraded = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
@@ -840,70 +595,8 @@ test("an exhausted reader budget degrades history without failing getSource", as
 test("a receipt pointing at another observation is not an adopted earlier use", async () => {
     const statement =
         "The workflow platform supports enterprise teams and review processes.";
-    const f = await documentaryControlFixture("attributed_argument", statement);
-    const [change] = f.input.changes;
-    assert(change);
-    const base = { ...change.contribution, statement };
-    const extra = {
-        ...base,
-        statement: "The filing reports revenue mix for the workflow platform.",
-        needIds: ["common-context"],
-        kind: "context" as const,
-    };
-    const first = await submitDocumentaryRevision(
-        f,
-        { expectedTaskId: null, changes: [{ contribution: base }] },
-        (contributions) => {
-            const [contribution] = contributions;
-            assert(contribution);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: contribution.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The passage reports a claim without measures.",
-                },
-            ]);
-        },
-    );
-    const firstContribution = await qualifiedContribution(f, first.taskId);
-    const second = await submitDocumentaryRevision(
-        f,
-        {
-            expectedTaskId: first.taskId,
-            changes: [
-                {
-                    contributionId: firstContribution.id,
-                    expectedVersion: firstContribution.version,
-                    contribution: base,
-                },
-                { contribution: extra },
-            ],
-        },
-        (contributions) => {
-            const target = contributions.find(
-                (item) => item.id === firstContribution.id,
-            );
-            const other = contributions.find(
-                (item) => item.id !== firstContribution.id,
-            );
-            assert(target && other);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: target.id,
-                    conclusion: "supported",
-                    permittedUse: "attributed_argument_only",
-                    diagnostic: "exact_support",
-                },
-                {
-                    contributionId: other.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The revenue mix is described in the passage.",
-                },
-            ]);
-        },
-    );
+    const f = await twoRevisionFixture({ attributedStatement: statement });
+    const { second, firstContribution } = f;
     expect(
         (await revisionReader(f)).contributions.find(
             (item) => item.id === firstContribution.id,
@@ -952,70 +645,8 @@ test("a receipt pointing at another observation is not an adopted earlier use", 
 });
 
 test("an unestablished earlier state reports unavailable without a comparison", async () => {
-    const f = await documentaryControlFixture("context");
-    const [change] = f.input.changes;
-    assert(change);
-    const base = change.contribution;
-    const extra = {
-        ...base,
-        statement: "The filing reports revenue mix for the workflow platform.",
-        needIds: ["common-context"],
-        kind: "context" as const,
-    };
-    const first = await submitDocumentaryRevision(
-        f,
-        { expectedTaskId: null, changes: [{ contribution: base }] },
-        (contributions) => {
-            const [contribution] = contributions;
-            assert(contribution);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: contribution.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The passage describes the product.",
-                },
-            ]);
-        },
-    );
-    const firstContribution = await qualifiedContribution(f, first.taskId);
-    await submitDocumentaryRevision(
-        f,
-        {
-            expectedTaskId: first.taskId,
-            changes: [
-                {
-                    contributionId: firstContribution.id,
-                    expectedVersion: firstContribution.version,
-                    contribution: base,
-                },
-                { contribution: extra },
-            ],
-        },
-        (contributions) => {
-            const target = contributions.find(
-                (item) => item.id === firstContribution.id,
-            );
-            const other = contributions.find(
-                (item) => item.id !== firstContribution.id,
-            );
-            assert(target && other);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: target.id,
-                    conclusion: "supported",
-                    permittedUse: "attributed_argument_only",
-                    diagnostic: "exact_support",
-                },
-                {
-                    contributionId: other.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The revenue mix is described in the passage.",
-                },
-            ]);
-        },
-    );
+    const f = await twoRevisionFixture();
+    const { first, firstContribution } = f;
     await f.t.run(async (ctx) => {
         const task = await ctx.db.get(first.taskId);
         assert(task?.output.kind === "documentary_qualification");
@@ -1172,70 +803,8 @@ test("a targeted check without a readable reason stays absent on both states", a
 });
 
 test("a source exclusion after the transition does not rewrite the earlier use", async () => {
-    const f = await documentaryControlFixture("context");
-    const [change] = f.input.changes;
-    assert(change);
-    const base = change.contribution;
-    const extra = {
-        ...base,
-        statement: "The filing reports revenue mix for the workflow platform.",
-        needIds: ["common-context"],
-        kind: "context" as const,
-    };
-    const first = await submitDocumentaryRevision(
-        f,
-        { expectedTaskId: null, changes: [{ contribution: base }] },
-        (contributions) => {
-            const [contribution] = contributions;
-            assert(contribution);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: contribution.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The passage describes the product.",
-                },
-            ]);
-        },
-    );
-    const firstContribution = await qualifiedContribution(f, first.taskId);
-    await submitDocumentaryRevision(
-        f,
-        {
-            expectedTaskId: first.taskId,
-            changes: [
-                {
-                    contributionId: firstContribution.id,
-                    expectedVersion: firstContribution.version,
-                    contribution: base,
-                },
-                { contribution: extra },
-            ],
-        },
-        (contributions) => {
-            const target = contributions.find(
-                (item) => item.id === firstContribution.id,
-            );
-            const other = contributions.find(
-                (item) => item.id !== firstContribution.id,
-            );
-            assert(target && other);
-            return scopedFixtureControl(contributions, [
-                {
-                    contributionId: target.id,
-                    conclusion: "supported",
-                    permittedUse: "attributed_argument_only",
-                    diagnostic: "exact_support",
-                },
-                {
-                    contributionId: other.id,
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "The revenue mix is described in the passage.",
-                },
-            ]);
-        },
-    );
+    const f = await twoRevisionFixture();
+    const { firstContribution } = f;
 
     await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);

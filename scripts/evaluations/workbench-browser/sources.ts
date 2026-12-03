@@ -132,7 +132,7 @@ export async function sourcesQualificationPhase(
             "Quiet, released local execution required",
         );
         const initialEnv = new Map(
-            command(["env", "list"])
+            command(["env", "list", "--include-values"])
                 .split("\n")
                 .map((line) => {
                     const at = line.indexOf("=");

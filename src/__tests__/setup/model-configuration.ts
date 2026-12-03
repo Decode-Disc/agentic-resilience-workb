@@ -58,35 +58,7 @@ export async function installModel(
             "SOURCES_PREPARATION_WINDOW_MINUTES",
             String(SOURCES_TEST_WINDOW_MINUTES),
         );
-    const userId = await t.run(async (ctx) => {
-        const existing = await ctx.db
-            .query("invitations")
-            .withIndex("by_slot_key", (q) => q.eq("slotKey", "admin"))
-            .unique();
-        if (existing?.claimedByVisitorId) {
-            const visitor = await ctx.db.get(existing.claimedByVisitorId);
-            if (visitor?.authUserId) return visitor.authUserId;
-        }
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "admin",
-            role: "admin",
-            codeDigest: "model-admin",
-            status: "claimed",
-            createdAt: 1,
-        });
-        const visitorId = await ctx.db.insert("visitors", {
-            authUserId: userId,
-            invitationId,
-            role: "admin",
-            status: "active",
-            analysesReserved: 0,
-            admittedAt: 1,
-        });
-        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
-        return userId;
-    });
-    const admin = t.withIdentity({ subject: userId });
+    const admin = await admittedModelAdmin(t);
     const descriptor = {
         ...fixtureModelDescriptor,
         reasoning: !!route.reasoningEffort,
@@ -154,4 +126,36 @@ export async function installModel(
         requestKey: `assign:${route.model}`,
     });
     return { admin, catalogId: ready.catalogId };
+}
+
+export async function admittedModelAdmin(t: TestConvex<typeof schema>) {
+    const userId = await t.run(async (ctx) => {
+        const existing = await ctx.db
+            .query("invitations")
+            .withIndex("by_slot_key", (q) => q.eq("slotKey", "admin"))
+            .unique();
+        if (existing?.claimedByVisitorId) {
+            const visitor = await ctx.db.get(existing.claimedByVisitorId);
+            if (visitor?.authUserId) return visitor.authUserId;
+        }
+        const userId = await ctx.db.insert("users", { isAnonymous: true });
+        const invitationId = await ctx.db.insert("invitations", {
+            slotKey: "admin",
+            role: "admin",
+            codeDigest: "model-admin",
+            status: "claimed",
+            createdAt: 1,
+        });
+        const visitorId = await ctx.db.insert("visitors", {
+            authUserId: userId,
+            invitationId,
+            role: "admin",
+            status: "active",
+            analysesReserved: 0,
+            admittedAt: 1,
+        });
+        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
+        return userId;
+    });
+    return t.withIdentity({ subject: userId });
 }

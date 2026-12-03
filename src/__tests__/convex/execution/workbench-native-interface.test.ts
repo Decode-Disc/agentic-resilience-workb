@@ -1,3 +1,4 @@
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { runPiMission } from "@convex/integrations/piMission";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
@@ -11,10 +12,7 @@ import {
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 import { seedWorkbenchMaterials } from "@/__tests__/setup/workbench-materials";
-import {
-    nvidia,
-    registerNativeInterfaceCleanup,
-} from "@/__tests__/setup/workbench-native-interface";
+import { nvidia } from "@/__tests__/setup/workbench-native-interface";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:dns/promises")>();
@@ -22,7 +20,7 @@ vi.mock("node:dns/promises", async (importOriginal) => {
     return { ...actual, default: { ...actual, lookup }, lookup };
 });
 
-registerNativeInterfaceCleanup();
+restoreTestGlobalsAfterEach();
 
 test("framing refusal guides a native correction of the scope without changing the questions", async () => {
     const excerpt =

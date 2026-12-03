@@ -1,7 +1,12 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 import {
     changeResearchScope,
     inspectResearchProgram,
+    addResearchQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -228,15 +233,7 @@ test("START optional corrections update the proposed research program", async ({
             exact: true,
         }),
     ).toBeVisible();
-    await page
-        .getByRole("button", { name: "Add research question", exact: true })
-        .click();
-    await page
-        .getByRole("textbox", { name: "New research question", exact: true })
-        .fill("Who owns the repairer relationship?");
-    await page
-        .getByRole("button", { name: "Add question", exact: true })
-        .click();
+    await addResearchQuestion(page, "Who owns the repairer relationship?");
     await expect(
         page.getByRole("heading", {
             name: "Who owns the repairer relationship?",
@@ -383,11 +380,7 @@ test("START useful context changes the scope and research program with mobile ke
     await expect(page.locator("output")).not.toContainText(
         "Illustrative callback: Start research",
     );
-    expect(
-        await page.evaluate(
-            () => document.documentElement.scrollWidth <= window.innerWidth,
-        ),
-    ).toBe(true);
+    expect(await page.evaluate(documentFitsViewport)).toBe(true);
 });
 
 test("an inventory use opens a themed inspection without closing its sheet on Escape", async ({
@@ -624,8 +617,7 @@ for (const theme of ["light", "dark"] as const) {
     test(`START ${theme} conversation keeps the composer visible and preserves the mobile draft`, async ({
         page,
     }) => {
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.emulateMedia({ reducedMotion: "no-preference" });
         await page.goto(`/?layout=start&screen=framing&theme=${theme}`);
         await reviewResearchProgram(page);
@@ -669,11 +661,7 @@ for (const theme of ["light", "dark"] as const) {
         expect(box && box.y + box.height <= 844).toBeTruthy();
         await page.getByRole("button", { name: "Send refinement" }).click();
         await expect(page.getByRole("log")).toContainText("Keep this draft");
-        expect(
-            await page.evaluate(
-                () => document.documentElement.scrollWidth <= window.innerWidth,
-            ),
-        ).toBe(true);
+        expect(await page.evaluate(documentFitsViewport)).toBe(true);
         expect(errors).toEqual([]);
     });
 }

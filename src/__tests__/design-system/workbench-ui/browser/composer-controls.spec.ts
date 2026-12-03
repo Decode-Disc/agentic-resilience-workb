@@ -1,10 +1,13 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 for (const theme of ["light", "dark"])
     for (const width of [1440, 390])
         test(`shared composer controls ${theme} ${width}`, async ({ page }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (e) => errors.push(e.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({
                 width,
                 height: width === 390 ? 844 : 1000,
@@ -100,10 +103,6 @@ for (const theme of ["light", "dark"])
             await page.screenshot({
                 path: `/tmp/composer-controls-${theme}-${width}.png`,
             });
-            expect(
-                await page.evaluate(
-                    () => document.documentElement.scrollWidth <= innerWidth,
-                ),
-            ).toBe(true);
+            expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);
         });

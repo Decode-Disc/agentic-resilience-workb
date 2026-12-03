@@ -501,6 +501,7 @@ test("campaign environment inspection targets the verified loopback origin witho
         "node_modules/convex/bin/main.js",
         "env",
         "list",
+        "--include-values",
         "--url",
         "http://127.0.0.1:3216",
     ]);

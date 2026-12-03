@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect } from "@playwright/test";
 import type { internal } from "@convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -11,11 +12,7 @@ test("simulated saved-material continuation remains persisted after page reload"
 }) => {
     test.setTimeout(150_000);
     await page.setViewportSize({ width: 1440, height: 900 });
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    page.on("console", (message) => {
-        if (message.type() === "error") errors.push(message.text());
-    });
+    const errors = collectPageErrors(page, "console");
     await admitAnalyst(page);
     const key = "pi-agent-harness-desktop";
     const missionId = await runConvexJson<string>("execution/fixtures:start", {

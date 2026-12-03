@@ -1,3 +1,4 @@
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { assert, expect, test, vi } from "vitest";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
@@ -7,7 +8,6 @@ import {
     nativeToolReply as toolReply,
 } from "@/__tests__/setup/pi-native";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
-import { registerNativeInterfaceCleanup } from "@/__tests__/setup/workbench-native-interface";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:dns/promises")>();
@@ -15,7 +15,7 @@ vi.mock("node:dns/promises", async (importOriginal) => {
     return { ...actual, default: { ...actual, lookup }, lookup };
 });
 
-registerNativeInterfaceCleanup();
+restoreTestGlobalsAfterEach();
 
 test("Workbench reads public context before Start and pins a dated passage to the saved scope", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");

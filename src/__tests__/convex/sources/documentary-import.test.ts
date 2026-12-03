@@ -8,7 +8,8 @@ import {
 } from "@convex/execution/retainedText";
 import { importRetainedDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     claimFixtureOperation,
     dispatchFixtureOperation,
@@ -27,11 +28,7 @@ const registeredImport =
         ): Promise<unknown>;
     };
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 async function seedHistoricalRead(transactionLimits = false, prefix = "") {
     const { t, client, runId } = await seedWorkbench(

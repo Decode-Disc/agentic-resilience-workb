@@ -1,6 +1,7 @@
 import { internal } from "@convex/_generated/api";
 import type { StorageWrite } from "@earendil-works/pi-durable";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     claimFixturePiLease,
     dispatchFixtureOperation,
@@ -14,11 +15,7 @@ import {
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test("Pi continues a mission when its domain requires refreshed completion context", async () => {
     const { savedMaterialInspectionDefinition } = await import(

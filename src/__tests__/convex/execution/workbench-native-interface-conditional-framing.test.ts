@@ -1,3 +1,4 @@
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { assert, expect, test, vi } from "vitest";
@@ -9,10 +10,7 @@ import {
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
-import {
-    nvidia,
-    registerNativeInterfaceCleanup,
-} from "@/__tests__/setup/workbench-native-interface";
+import { nvidia } from "@/__tests__/setup/workbench-native-interface";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:dns/promises")>();
@@ -20,7 +18,7 @@ vi.mock("node:dns/promises", async (importOriginal) => {
     return { ...actual, default: { ...actual, lookup }, lookup };
 });
 
-registerNativeInterfaceCleanup();
+restoreTestGlobalsAfterEach();
 
 test.each([
     5, 6,

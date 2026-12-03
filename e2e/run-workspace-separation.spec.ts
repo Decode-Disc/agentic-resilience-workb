@@ -1,3 +1,4 @@
+import { collectPageErrors, documentFitsViewport } from "@/__tests__/helpers/browser-observations";
 import {
     browserTestDossierRow,
     closeDossierDetail,
@@ -28,8 +29,7 @@ for (const viewport of [
         page,
     }) => {
         await page.setViewportSize(viewport);
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await admitAnalyst(page);
         const fixture = await seedSourceReview(
             `workspace-separation-${viewport.width}-${Date.now()}`,
@@ -228,7 +228,7 @@ test("protected administration separates and pages technical dossiers", async ({
         });
         expect(
             await page.evaluate(
-                () => document.documentElement.scrollWidth <= window.innerWidth,
+                documentFitsViewport,
             ),
         ).toBe(true);
     } finally {

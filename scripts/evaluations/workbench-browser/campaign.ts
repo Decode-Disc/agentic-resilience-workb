@@ -1052,7 +1052,7 @@ async function executeCampaign(
         "Quiet unheld local execution required",
     );
     const previousFlags = new Map(
-        command(["env", "list"])
+        command(["env", "list", "--include-values"])
             .split("\n")
             .map((line) => {
                 const i = line.indexOf("=");
@@ -1621,7 +1621,7 @@ async function executeCampaign(
         for (const flag of flags) {
             try {
                 const current = new Map(
-                    command(["env", "list"])
+                    command(["env", "list", "--include-values"])
                         .split("\n")
                         .map((line) => {
                             const i = line.indexOf("=");

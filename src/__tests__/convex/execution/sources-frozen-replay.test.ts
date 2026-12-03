@@ -9,16 +9,13 @@ import {
     type QualificationScenario,
     sourcesReplaySchema,
 } from "@convex/qualificationCampaignPolicy";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { methodComparisonManifest } from "@/__tests__/setup/qualification-method-comparison";
 import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 const documents = [
     {
         url: "https://issuer.example.org/release",

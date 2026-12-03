@@ -25,7 +25,8 @@ import schema from "@convex/schema";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { convexTest } from "convex-test";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     claimFixturePiLease,
     dispatchFixtureOperation,
@@ -35,11 +36,7 @@ import {
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test("native operation lookup skips a large historical completion that has no requests", async () => {
     const { t, missionId } = await seedPiMission(

@@ -1,27 +1,12 @@
 import { createExaWebsiteAdapter } from "@convex/integrations/exa";
 import { classifyIrAsWebsite } from "@convex/integrations/sec";
 import { resolveWebsiteUrl } from "@convex/integrations/websiteResolver";
-import Exa from "exa-js";
+import { observedExaSearch } from "./exa-search";
 import { expect, test } from "vitest";
 
 test("website resolver performs one bounded metadata-only Exa lookup", async () => {
-    const apiKey = process.env.EXA_API_KEY?.trim();
-    if (!apiKey) {
-        throw new Error("EXA_API_KEY is required for live provider tests");
-    }
-    const client = new Exa(apiKey);
-    let requests = 0;
-    let reportedCost: unknown;
-    let providerSearchTime: number | undefined;
-    const adapter = createExaWebsiteAdapter({
-        search: async (query, options) => {
-            requests += 1;
-            const response = await client.search(query, options);
-            reportedCost = response.costDollars;
-            providerSearchTime = response.searchTime;
-            return response;
-        },
-    });
+    const client = observedExaSearch();
+    const adapter = createExaWebsiteAdapter(client);
 
     const startedAt = Date.now();
     const result = await resolveWebsiteUrl(
@@ -38,6 +23,7 @@ test("website resolver performs one bounded metadata-only Exa lookup", async () 
     );
     const latencyMs = Date.now() - startedAt;
 
+    const { requests, reportedCost, providerSearchTime } = client.observation;
     expect(requests).toBe(1);
     expect(result, "no website resolved for ServiceNow, Inc.").not.toBeNull();
     const hostname = new URL(result?.url ?? "").hostname

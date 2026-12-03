@@ -2,7 +2,8 @@ import { internal } from "@convex/_generated/api";
 import type { QueryCtx } from "@convex/_generated/server";
 import { operation } from "@convex/execution/piControlReads";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -18,11 +19,7 @@ const registeredOperation = operation as typeof operation & {
     >;
 };
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test.each([
     false,

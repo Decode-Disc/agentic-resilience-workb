@@ -1,11 +1,14 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 for (const width of [1440, 390])
     for (const theme of ["light", "dark"])
         test(`dossier selection ${width} ${theme}`, async ({ page }) => {
             await page.setViewportSize({ width, height: 900 });
-            const errors: string[] = [];
-            page.on("pageerror", (e) => errors.push(e.message));
+            const errors = collectPageErrors(page);
             await page.goto(`/?component=DossierSwitcher&theme=${theme}`);
             const trigger = page.getByRole("button", {
                 name: "Switch research dossier",
@@ -34,10 +37,6 @@ for (const width of [1440, 390])
             await page.screenshot({
                 path: `/tmp/dossier-switcher-${width}-${theme}.png`,
             });
-            expect(
-                await page.evaluate(
-                    () => document.documentElement.scrollWidth <= innerWidth,
-                ),
-            ).toBe(true);
+            expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);
         });

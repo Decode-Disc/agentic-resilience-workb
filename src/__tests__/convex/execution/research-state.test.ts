@@ -11,7 +11,8 @@ import { currentRunStateResultValidator } from "@convex/execution/operationContr
 import type { FunctionReturnType } from "convex/server";
 import { getDocumentSize, type Value } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedResearchStateScenario } from "@/__tests__/setup/research-state";
@@ -25,11 +26,7 @@ const scenario = (blockCode: string | undefined = "invalid_output") =>
         retainedDocumentCount: 4,
         capturedDocumentCount: 5,
     });
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 async function facts(f: Awaited<ReturnType<typeof scenario>>) {
     return f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId),

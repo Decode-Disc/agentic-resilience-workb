@@ -306,11 +306,22 @@ export async function revisionReader(
     assert(reader);
     return reader;
 }
-export async function twoRevisionFixture() {
-    const f = await documentaryControlFixture("context");
+export async function twoRevisionFixture(
+    options: {
+        attributedStatement?: string;
+        revisedUse?: "context_only" | "attributed_argument_only";
+        revisedDiagnostic?: string;
+    } = {},
+) {
+    const f = await documentaryControlFixture(
+        options.attributedStatement ? "attributed_argument" : "context",
+        options.attributedStatement,
+    );
     const [change] = f.input.changes;
     assert(change);
-    const base = change.contribution;
+    const base = options.attributedStatement
+        ? { ...change.contribution, statement: options.attributedStatement }
+        : change.contribution;
     const extra = {
         ...base,
         statement: "The filing reports revenue mix for the workflow platform.",
@@ -328,7 +339,9 @@ export async function twoRevisionFixture() {
                     contributionId: contribution.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
-                    diagnostic: "The passage describes the product.",
+                    diagnostic: options.attributedStatement
+                        ? "The passage reports a claim without measures."
+                        : "The passage describes the product.",
                 },
             ]);
         },
@@ -359,8 +372,9 @@ export async function twoRevisionFixture() {
                 {
                     contributionId: target.id,
                     conclusion: "supported",
-                    permittedUse: "attributed_argument_only",
-                    diagnostic: "exact_support",
+                    permittedUse:
+                        options.revisedUse ?? "attributed_argument_only",
+                    diagnostic: options.revisedDiagnostic ?? "exact_support",
                 },
                 {
                     contributionId: other.id,

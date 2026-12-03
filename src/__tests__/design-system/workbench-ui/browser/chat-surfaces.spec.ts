@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
 
@@ -40,8 +41,7 @@ test("the framing dock receives pointer input beside conversation work in a shor
 test("context navigation stays usable while details scroll under the close action", async ({
     page,
 }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
+    const errors = collectPageErrors(page);
     await page.setViewportSize({ width: 390, height: 360 });
     await page.goto("/?layout=start&screen=framing&theme=light");
     const trigger = page.getByRole("button", {

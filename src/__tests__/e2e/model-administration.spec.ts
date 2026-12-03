@@ -1,3 +1,7 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 import {
     accessCodeField,
@@ -17,11 +21,7 @@ for (const viewport of [
     }) => {
         test.setTimeout(180000);
         await page.setViewportSize(viewport);
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        page.on("console", (message) => {
-            if (message.type() === "error") errors.push(message.text());
-        });
+        const errors = collectPageErrors(page, "console");
         await page.goto("/workspace/admin");
         await expect(accessCodeField(page)).toBeVisible({ timeout: 60000 });
         await submitAccessCode(page, localAccessCode({ role: "admin" }));
@@ -107,11 +107,7 @@ for (const viewport of [
             await expect(availability).not.toContainText("Off");
             await expect(availability).toHaveText(persisted.get(label) ?? "");
         }
-        expect(
-            await page.evaluate(
-                () => document.documentElement.scrollWidth > innerWidth,
-            ),
-        ).toBe(false);
+        expect(await page.evaluate(documentFitsViewport)).toBe(true);
         expect(errors).toEqual([]);
     });
 }

@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import {
     browserTestDossierRow,
     closeDossierDetail,
@@ -40,11 +41,7 @@ for (const { definition, viewport } of cases) {
     }) => {
         test.setTimeout(240_000);
         await page.setViewportSize(viewport);
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        page.on("console", (message) => {
-            if (message.type() === "error") errors.push(message.text());
-        });
+        const errors = collectPageErrors(page, "console");
         const analystContext = await browser.newContext({
             baseURL: test.info().project.use.baseURL,
             reducedMotion: "reduce",

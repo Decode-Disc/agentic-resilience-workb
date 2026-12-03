@@ -2,7 +2,7 @@ import { api, internal } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
 import type { ModelRoute } from "@convex/integrations/modelRouting";
 import type { FunctionReturnType } from "convex/server";
-import { afterEach, assert, expect, vi } from "vitest";
+import { assert, expect, vi } from "vitest";
 import { installModel } from "./model-configuration";
 import { dispatchFixtureOperation } from "./pi-mission";
 import { nativePiFixtureRoute } from "./pi-native";
@@ -10,19 +10,6 @@ import {
     seedInspectedEvidence,
     startRetainedInspection,
 } from "./source-preparation";
-
-/**
- * Registers the per-file cleanup for the native transport fixtures. Each split
- * suite calls this at module scope so it owns and resets the timers, env vars
- * and globals that its own tests install.
- */
-export function installTransportCleanup() {
-    afterEach(() => {
-        vi.useRealTimers();
-        vi.unstubAllEnvs();
-        vi.unstubAllGlobals();
-    });
-}
 
 export function reply(
     completion: object | string,
