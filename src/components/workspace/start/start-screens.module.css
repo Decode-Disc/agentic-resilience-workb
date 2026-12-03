@@ -838,56 +838,16 @@
     @apply z-[2];
 }
 
-/* The same mounted composer joins the program surface only during contextual input. */
-.pendingAction [data-slot="conversation-pending-panel"] {
-    @apply flex flex-col overflow-visible;
-    border: 0;
-    background: color-mix(in oklab, var(--foreground) 2%, var(--card));
-    border-radius: 14px 14px 0 0;
-}
-.pendingAction [data-slot="conversation-pending-details"] {
-    border: 1px solid var(--border);
-    border-bottom: 0;
-    border-radius: 14px 14px 0 0;
-    background: color-mix(in oklab, var(--foreground) 2%, var(--card));
-}
-.pendingAction [data-slot="conversation-pending-details"] > summary {
-    @apply min-h-[36px] py-[10px] px-[14px] text-[12.5px] gap-[12px];
-}
-.pendingAction [data-slot="conversation-pending-body"] {
-    max-height: min(38dvh, 340px);
-}
-.pendingAction [data-slot="conversation-pending-footer"] {
-    border-inline: 1px solid var(--border);
-    background: color-mix(in oklab, var(--foreground) 2%, var(--card));
-}
 .pendingAction [data-slot="conversation-composer"] {
     @apply -mx-[16px];
 }
 .pendingAction .framingLaunch {
-    @apply py-[10px] px-[14px] min-h-[52px] gap-[14px];
+    @apply gap-[14px];
+    min-height: var(--pending-folded-footer-min-height, 52px);
+    padding: var(--pending-folded-footer-padding, 10px 14px);
 }
 .pendingAction .framingLaunch > button {
     @apply ml-auto h-[36px] px-[18px] text-[13px] shrink-0;
-}
-.pendingAction
-    [data-slot="conversation-pending-panel"]:has([data-composer-action]) {
-    border: 1px solid var(--border);
-    @apply rounded-[14px];
-    background: color-mix(in oklab, var(--foreground) 2%, var(--card));
-}
-.pendingAction
-    [data-slot="conversation-pending-panel"]:has([data-composer-action])
-    > details {
-    border: 0;
-    @apply bg-transparent bg-none;
-}
-.pendingAction
-    [data-slot="conversation-pending-panel"]:has([data-composer-action])
-    > [data-slot="conversation-pending-footer"] {
-    @apply order-3;
-    border: 0;
-    @apply bg-transparent bg-none;
 }
 .pendingAction [data-composer-action] {
     --composer-field-min-height: 48px;
@@ -915,9 +875,7 @@
 .pendingAction [data-slot="agent-question-footer"] {
     @apply pt-[10px] px-0 pb-[4px];
 }
-.pendingAction
-    [data-slot="conversation-pending-panel"]:has([data-slot="agent-question"])
-    [data-composer-action] {
+.pendingAction:has([data-slot="agent-question"]) [data-composer-action] {
     @apply mb-[12px];
 }
 @media (max-width: 640px) {
@@ -941,48 +899,13 @@
         content: "";
         @apply absolute -inset-[5px];
     }
-    .pendingAction [data-slot="conversation-pending-details"] > summary {
-        @apply min-h-[32px] py-[8px] px-[12px] text-[12px] flex-nowrap;
-    }
-    /* The toggle never wraps onto its own line; the title gives way first. */
-    .pendingAction [data-slot="conversation-pending-details"]
-        > summary
-        > span:first-child {
-        @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-    }
-    .pendingAction
-        [data-slot="conversation-pending-details"]
-        > summary
-        > span:nth-child(2) {
-        @apply shrink-0;
-    }
-    .pendingAction [data-slot="conversation-pending-body"] {
-        @apply max-h-[40cqh];
-    }
-    .pendingAction
-        [data-slot="conversation-pending-panel"]:has(
-            [class~="chat-composer-mode"]
-        )
-        [data-slot="conversation-pending-body"] {
-        @apply max-h-[26cqh];
-    }
     .pendingAction .framingLaunch {
-        @apply flex-nowrap min-h-[46px] py-[6px] px-[10px] gap-[8px];
-    }
-    .pendingAction [class~="chat-question-actions"] {
-        @apply flex-nowrap gap-[12px];
-    }
-    .pendingAction [class~="chat-question-actions"] button {
-        @apply w-[32px] px-0;
+        @apply flex-nowrap gap-[8px];
+        min-height: var(--pending-folded-footer-min-height, 46px);
+        padding: var(--pending-folded-footer-padding, 6px 10px);
     }
     .pendingAction .framingLaunch[data-empty-program] {
         @apply flex-wrap;
-    }
-    .pendingAction
-        .framingLaunch[data-empty-program]
-        [class~="chat-question-actions"]
-        button {
-        @apply w-auto px-[8px];
     }
     .pendingAction [data-composer-action] {
         --composer-field-min-height: 44px;
@@ -1019,14 +942,6 @@
         --framing-dock-limit: calc(100cqh - min(180px, 50cqh));
         @apply max-h-(--framing-dock-limit) overflow-x-hidden overflow-y-auto overscroll-contain;
     }
-    .pendingAction [data-slot="conversation-pending-details"] {
-        @apply flex flex-col min-h-[0];
-    }
-    .pendingAction [data-slot="conversation-pending-details"]::details-content {
-        @apply min-h-[0] overflow-auto;
-    }
-    .pendingAction [data-slot="conversation-pending-details"] > summary,
-    .pendingAction [data-slot="conversation-pending-footer"],
     .pendingAction [data-slot="conversation-composer"] {
         @apply shrink-0;
     }
@@ -1044,13 +959,6 @@
     }
 }
 @media (max-width: 640px) {
-    .pendingAction
-        [data-slot="conversation-pending-panel"]:has(
-            [data-slot="agent-question"]
-        )
-        [data-slot="conversation-pending-body"] {
-        max-height: min(42dvh, 66cqh);
-    }
     .pendingAction .framingLaunch > button,
     .framingDock
         .pendingAction
@@ -1076,29 +984,8 @@
     }
 }
 
-.pendingAction [data-slot="conversation-pending-summary"] {
-    border: 1px solid var(--border);
-    border-bottom: 0;
-    border-radius: 14px 14px 0 0;
-    background: color-mix(in oklab, var(--foreground) 2%, var(--card));
-}
 .pendingAction [data-slot="conversation-composer"] {
     @apply relative z-[1] mt-[-2px];
-}
-@media (max-width: 640px) {
-    .pendingAction [data-slot="conversation-pending-summary"] {
-        @apply grid grid-cols-[minmax(0,_1fr)_auto] py-[8px] px-[10px] gap-y-[2px] gap-x-[8px] text-[12px];
-    }
-    .pendingAction
-        [data-slot="conversation-pending-summary"]
-        > span:nth-child(2) {
-        grid-column: 1;
-        grid-row: 2;
-    }
-    .pendingAction [data-slot="conversation-pending-summary"] > button {
-        grid-column: 2;
-        grid-row: 1 / 3;
-    }
 }
 
 .viewOrigin {
@@ -1107,77 +994,6 @@
 
 .compactHandle {
     @apply hidden;
-}
-
-/* Folded, the program is one row: its title and count on the left, Start on the right. A blocking reason keeps the stacked layout so it stays readable. */
-.pendingAction
-[data-slot="conversation-pending-panel"][data-expanded="false"]:not(
-    :has(.framingLimitNote)
-) {
-    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center;
-    border: 1px solid var(--border);
-    border-bottom: 0;
-}
-.pendingAction
-    [data-slot="conversation-pending-panel"][data-expanded="false"]:not(
-        :has(.framingLimitNote)
-    )
-    > :is(
-        [data-slot="conversation-pending-details"],
-        [data-slot="conversation-pending-footer"]
-    ) {
-    border: 0;
-    @apply bg-transparent;
-}
-.pendingAction
-    [data-slot="conversation-pending-panel"][data-expanded="false"]:not(
-        :has(.framingLimitNote)
-    )
-    > [data-slot="conversation-pending-details"]
-    > summary {
-    @apply flex-nowrap min-h-[52px];
-}
-.pendingAction
-    [data-slot="conversation-pending-panel"][data-expanded="false"]:not(
-        :has(.framingLimitNote)
-    )
-    > [data-slot="conversation-pending-details"]
-    > summary
-    > span {
-    @apply shrink-0 whitespace-nowrap;
-}
-.pendingAction
-    [data-slot="conversation-pending-panel"][data-expanded="false"]:not(
-        :has(.framingLimitNote)
-    )
-    > [data-slot="conversation-pending-details"]
-    > summary
-    > span:first-child {
-    @apply shrink min-w-0 overflow-hidden text-ellipsis;
-}
-.pendingAction
-    [data-slot="conversation-pending-panel"][data-expanded="false"]:not(
-        :has(.framingLimitNote)
-    )
-    .framingLaunch {
-    @apply min-h-0 py-[8px] pl-0 pr-[12px];
-}
-.pendingAction
-    [data-slot="conversation-pending-panel"][data-expanded="false"]
-    > [data-slot="conversation-composer"] {
-    @apply col-span-full;
-}
-/* Phones have room for the count or the title, not both; the count is what invites expanding. */
-@media (max-width: 640px) {
-    .pendingAction
-        [data-slot="conversation-pending-panel"][data-expanded="false"]:not(
-            :has(.framingLimitNote)
-        )
-        > [data-slot="conversation-pending-details"]
-        > summary
-        > span:first-child {
-        @apply sr-only;
-    }
 }
 
 .questionTitle {
@@ -1312,8 +1128,6 @@
 
 /* A question being added sits in the list at its future position. */
 .newQuestion {
+    --question-number-offset: 12px;
     @apply grid grid-cols-[22px_minmax(0,1fr)] items-start gap-[10px] px-[10px] pt-[6px] pb-[10px];
-}
-.newQuestion > [class~="chat-question-number"] {
-    @apply mt-[12px];
 }

@@ -1195,7 +1195,8 @@ export function FramingProposal({
                         actionActive ||
                         (collapsible && !reviewing && hasQuestions)
                     }
-                    className="chat-question-actions">
+                    className="chat-question-actions"
+                    data-labeled-actions={!hasQuestions || undefined}>
                     {onAddRequest && (
                         <Button
                             variant="ghost"
@@ -1235,7 +1236,10 @@ export function FramingProposal({
                     </p>
                 )}
                 {startUnavailableReason ? (
-                    <p id={limitNoteId} className={styles.framingLimitNote}>
+                    <p
+                        id={limitNoteId}
+                        className={styles.framingLimitNote}
+                        data-pending-footer-note>
                         {startUnavailableReason}
                     </p>
                 ) : (
