@@ -10,7 +10,14 @@ import { type Infer, v } from "convex/values";
 import { type ValidationError, validate } from "convex-helpers/validators";
 
 /** Shared observations cannot depend on a particular agent's business result schema. */
+export const advisoryValidator = v.object({
+    code: v.string(),
+    factsJson: v.string(),
+});
+export type OperationAdvisory = Infer<typeof advisoryValidator>;
+
 export const commonOperationSuccessValidator = v.object({
+    advisories: v.optional(v.array(advisoryValidator)),
     progressKeys: v.optional(v.array(v.string())),
     kind: v.literal("success"),
     valueJson: v.string(),

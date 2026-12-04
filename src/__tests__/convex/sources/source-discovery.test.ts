@@ -1,5 +1,9 @@
 import type { Id } from "@convex/_generated/dataModel";
 import schema from "@convex/schema";
+import {
+    secFilingCandidate,
+    selectSecFilingsForDiscovery,
+} from "@convex/sourceDiscoveryActions";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test } from "vitest";
@@ -504,3 +508,20 @@ function filing(form: string, filingDate: string, accessionNumber: string) {
         primaryDocument: `${accessionNumber}.htm`,
     };
 }
+
+test("a malformed filing day cannot displace a dated filing or appear in its title", () => {
+    const invalid = filing("8-K", "2026-02-30", "0000000001-26-000001");
+    const valid = filing("8-K", "2026-02-28", "0000000001-26-000002");
+    expect(
+        selectSecFilingsForDiscovery(
+            [invalid, valid],
+            1,
+            undefined,
+            "regulatory_material_event",
+        ),
+    ).toEqual([valid]);
+    expect(secFilingCandidate("1", invalid, 0)).toMatchObject({
+        title: "8-K · 0000000001-26-000001",
+        publishedAt: undefined,
+    });
+});

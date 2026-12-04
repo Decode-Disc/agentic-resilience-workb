@@ -2,8 +2,10 @@ import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
 import {
     type DocumentDates,
     documentDates,
+    documentDatesAtUrl,
     documentDatesValidator,
     recordedDocumentDate,
+    type SecReportSource,
     unambiguousDocumentTime,
 } from "@convex/domain/documentDates";
 import type { GenericDatabaseReader } from "convex/server";
@@ -24,78 +26,90 @@ export const sourceDocumentMetadataValidator = v.object({
     form: v.union(v.string(), v.null()),
 });
 
-/** Preserve recorded document dates without inferring them from titles or acquisition times. */
-export function sourceDocumentMetadata(
-    source: Pick<
-        Doc<"sources">,
-        "origin" | "publishedAt" | "secForm" | "title"
-    >,
-    dates?: DocumentDates,
-) {
-    return {
-        dates:
-            dates ??
-            documentDates({
-                metadata:
-                    source.publishedAt === undefined
-                        ? []
-                        : [
-                              recordedDocumentDate(
-                                  source.origin === "sec"
-                                      ? "filing"
-                                      : "publication",
-                                  source.publishedAt,
-                                  {
-                                      kind:
-                                          source.origin === "sec"
-                                              ? "sec_field"
-                                              : "metadata",
-                                      label:
-                                          source.origin === "sec"
-                                              ? "filingDate"
-                                              : "publishedAt",
-                                      raw: String(source.publishedAt),
-                                  },
-                              ),
-                          ],
-                text: "",
-            }),
-        title: source.title,
-        publishedAt: source.publishedAt ?? null,
-        date:
-            source.publishedAt === undefined
-                ? null
-                : new Date(source.publishedAt).toISOString(),
-        dateKind:
-            source.publishedAt === undefined
-                ? null
-                : source.origin === "sec"
-                  ? ("filing" as const)
-                  : ("publication" as const),
-        form: source.secForm ?? null,
-    };
-}
-
-/** Adds dates observed in verified capture bytes and projects legacy aliases only when unambiguous. */
-export function capturedDocumentMetadata(
-    document: ReturnType<typeof sourceDocumentMetadata>,
-    text: string,
-) {
-    const dates = documentDates({
-        metadata: [],
-        previous: document.dates,
-        text,
-    });
-    const kind = document.dateKind ?? "publication";
+function documentDateAliases(dates: DocumentDates) {
+    const kind = dates.filing.status === "unknown" ? "publication" : "filing";
     const timestamp = unambiguousDocumentTime(dates[kind]);
     return {
-        ...document,
-        dates,
         publishedAt: timestamp ?? null,
         date:
             timestamp === undefined ? null : new Date(timestamp).toISOString(),
         dateKind: timestamp === undefined ? null : kind,
+    } as const;
+}
+
+/** A framing candidate's URL identifies the document, not the authority for its date. */
+export function sourceDocumentMetadata(
+    source: Pick<
+        Doc<"sources">,
+        | "origin"
+        | "category"
+        | "publishedDate"
+        | "publishedAt"
+        | "secForm"
+        | "title"
+    >,
+    dates?: DocumentDates,
+) {
+    if (!dates) {
+        let evidence = source.publishedDate;
+        const legacySec = source.origin === "sec";
+        if (
+            !evidence &&
+            source.publishedAt !== undefined &&
+            !(legacySec && source.category === "public_context")
+        ) {
+            evidence = recordedDocumentDate(
+                legacySec ? "filing" : "publication",
+                source.publishedAt,
+                {
+                    kind: legacySec ? "sec_field" : "metadata",
+                    label: legacySec ? "filingDate" : "publishedAt",
+                    raw: String(source.publishedAt),
+                },
+            );
+        }
+        dates = documentDates({
+            metadata: evidence ? [evidence] : [],
+            text: "",
+        });
+    }
+    return {
+        dates,
+        title: source.title,
+        ...documentDateAliases(dates),
+        form: source.secForm ?? null,
     };
+}
+
+/** Read-time projection for stored captures predating source-bound report fields. */
+export function storedCaptureDocument(
+    capture: Pick<
+        Doc<"sourceCaptures">,
+        "document" | "requestedUrl" | "resolvedUrl"
+    >,
+) {
+    const document = capture.document;
+    if (!document?.dates) return document;
+    const dates = documentDatesAtUrl(
+        document.dates,
+        capture.resolvedUrl ?? capture.requestedUrl,
+    );
+    return dates === document.dates ? document : { ...document, dates };
+}
+
+/** Adds evidence from the captured text and derives compatibility fields from the reconciled dates. */
+export function capturedDocumentMetadata(
+    document: ReturnType<typeof sourceDocumentMetadata>,
+    text: string,
+    secReportSource?: SecReportSource,
+) {
+    const dates = documentDates({
+        secReportSource,
+        metadata: [],
+        previous: document.dates,
+        text,
+    });
+    return { ...document, dates, ...documentDateAliases(dates) };
 }
 
 export type SourcePassageRankIdentity = {

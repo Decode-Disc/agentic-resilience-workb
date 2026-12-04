@@ -1,3 +1,4 @@
+import { parseProviderDate } from "@convex/domain/documentDates";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
@@ -22,8 +23,9 @@ function normalizedBaseForm(form: string | undefined): string {
     return (form ?? "").trim().toUpperCase().replace(/\/A$/, "");
 }
 
-function newestFirst(left: SecFiling, right: SecFiling): number {
-    return (right.filingDate ?? "").localeCompare(left.filingDate ?? "", "en");
+function filingDay(filing: SecFiling) {
+    const date = parseProviderDate(filing.filingDate ?? "");
+    return date?.precision === "day" ? date.value : undefined;
 }
 
 /** Keeps SEC document identity and provenance identical across initial and targeted discovery. */
@@ -33,15 +35,13 @@ export function secFilingCandidate(
     providerResultPosition: number,
 ) {
     const accession = filing.accessionNumber.replaceAll("-", "");
-    const publishedAt = filing.filingDate
-        ? Date.parse(filing.filingDate)
-        : undefined;
+    const day = filingDay(filing);
     return {
         canonicalUrl: `https://www.sec.gov/Archives/edgar/data/${cik}/${accession}/${filing.primaryDocument ?? ""}`,
-        title: `${filing.form ?? "SEC filing"} · ${filing.filingDate ?? filing.accessionNumber}`,
+        title: `${filing.form ?? "SEC filing"} · ${day ?? filing.accessionNumber}`,
         origin: "sec" as const,
         category: "regulatory",
-        publishedAt: Number.isFinite(publishedAt) ? publishedAt : undefined,
+        publishedAt: day ? Date.parse(day) : undefined,
         providerReference: filing.accessionNumber,
         secForm: filing.form,
         secAccessionNumber: filing.accessionNumber,
@@ -56,7 +56,10 @@ export function selectSecFilingsForDiscovery(
     researchAngle?: string,
     role?: SourceCoverageRole,
 ): Array<SecFiling> {
-    const sorted = [...filings].sort(newestFirst);
+    const sorted = filings
+        .map((filing) => ({ filing, day: filingDay(filing) ?? "" }))
+        .sort((a, b) => b.day.localeCompare(a.day))
+        .map((item) => item.filing);
     const forms =
         role === "regulatory_annual"
             ? ANNUAL_FORMS

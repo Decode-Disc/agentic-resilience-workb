@@ -27,10 +27,13 @@ import {
 import {
     framingWriteState,
     hasFramingProgram,
+    WORKBENCH_CHRONOLOGY_ADVISORY_VERSION,
+    WORKBENCH_CLARIFICATION_METHOD_VERSION,
+    WORKBENCH_CONDITIONAL_CLARIFICATION_VERSION,
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
-    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
-    WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
+    WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
+    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
 } from "./framingContracts";
 import { readResearchState } from "./researchState";
 import {
@@ -60,6 +63,7 @@ import {
     initialAttributedNativeAdjustFramingInput,
     initialDocumentaryNativeAdjustFramingInput,
     initialNativeAdjustFramingInput,
+    initialUncertainNativeAdjustFramingInput,
     legacyNativeAdjustFramingInput,
     modernSourceRequestInput,
     publicContextInput,
@@ -67,11 +71,10 @@ import {
     workbenchSchemas as schemas,
     supportsDirectedFraming,
     supportsFramingAttribution,
-    supportsFramingUncertainty,
-    initialUncertainNativeAdjustFramingInput,
-    uncertainNativeAdjustFramingInput,
     supportsFramingContractCorrections,
+    supportsFramingUncertainty,
     supportsStatefulFramingSchema,
+    uncertainNativeAdjustFramingInput,
     type WorkbenchOperationAdmission,
 } from "./workbenchContracts";
 import { prepareResponseReviewDraft } from "./workbenchResponseControlContracts";
@@ -1284,6 +1287,52 @@ export const workbenchV16Definition: AgentDefinition & { id: "workbench_v1" } =
                 )[2]!,
                 "Keep evidence for each candidate event separate from the analyst's intent.",
             );
+        },
+    };
+
+export const workbenchV17Definition: AgentDefinition & { id: "workbench_v1" } =
+    {
+        ...workbenchV16Definition,
+        version: WORKBENCH_CHRONOLOGY_ADVISORY_VERSION,
+        skills: {
+            packageId: "research-methods-v8",
+            skillName: "workbench-framing",
+        },
+        advisoryMethods: {
+            unread_competing_leads: "references/event-chronology.md",
+        },
+    };
+
+export const workbenchV18Definition: AgentDefinition & { id: "workbench_v1" } =
+    {
+        ...workbenchV17Definition,
+        version: WORKBENCH_CLARIFICATION_METHOD_VERSION,
+        skills: {
+            packageId: "research-methods-v9",
+            skillName: "workbench-framing",
+        },
+    };
+
+export const workbenchV19Definition: AgentDefinition & { id: "workbench_v1" } =
+    {
+        ...workbenchV18Definition,
+        version: WORKBENCH_CONDITIONAL_CLARIFICATION_VERSION,
+        skills: {
+            packageId: "research-methods-v10",
+            skillName: "workbench-framing",
+        },
+        method(run) {
+            const retained = workbenchV18Definition.method?.(run) ?? "";
+            return run.fixedFramingRevisionId
+                ? retained
+                : replaceRetained(
+                      retained,
+                      uncertaintyMethod,
+                      uncertaintyMethod.replace(
+                          "Ask one focused clarification.",
+                          "Ask one focused clarification only if the available evidence leaves alternatives that materially change the program.",
+                      ),
+                  );
         },
     };
 

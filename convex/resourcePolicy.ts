@@ -465,7 +465,6 @@ export const QUALIFICATION_TOOLING_POLICY = {
     relayGateTimeoutMs: 20_000,
     relayGatePollMs: 25,
     relayRefusalCooldownMs: 15_000,
-    relayRequestMaxBytes: 131_072,
     observationIntervalsMs: [500, 1_000],
     legacyObservationIntervalsMs: [1_000, 2_000],
     gateObservationIntervalsMs: [100, 500],
@@ -642,3 +641,35 @@ export function resolvePreparationModelLimits(
 /** Written justification required for administrative and recovery actions recorded in the audit log. */
 export const MIN_AUDIT_REASON_CHARS = 12;
 export const MAX_AUDIT_REASON_CHARS = 500;
+
+/** Leave the observed cost of the enclosing save and one maximum-sized crossing row for settlement. */
+export function framingAdvisoryReadLimits(
+    metrics: import("convex/server").TransactionMetrics,
+) {
+    // Settlement still writes the request, retained receipt and journal after this query.
+    // If even a full-size document cannot fit beyond work already done, keep the base save.
+    if (
+        metrics.bytesWritten.remaining - metrics.bytesWritten.used <=
+            CONVEX_MAX_DOCUMENT_BYTES ||
+        metrics.documentsWritten.remaining <= metrics.documentsWritten.used
+    )
+        return { documentsRead: 0, bytesRead: 0, databaseQueries: 0 };
+    return {
+        documentsRead: Math.max(
+            0,
+            metrics.documentsRead.remaining - metrics.documentsRead.used - 1,
+        ),
+        bytesRead: Math.max(
+            0,
+            metrics.bytesRead.remaining -
+                metrics.bytesRead.used -
+                CONVEX_MAX_DOCUMENT_BYTES,
+        ),
+        databaseQueries: Math.max(
+            0,
+            metrics.databaseQueries.remaining -
+                metrics.databaseQueries.used -
+                1,
+        ),
+    };
+}

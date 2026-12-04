@@ -1,4 +1,7 @@
-import type { DateEvidence } from "@convex/domain/documentDates";
+import {
+    type DateEvidence,
+    providerDateEvidence,
+} from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { MAX_NORMALIZED_ARTIFACT_BYTES } from "@convex/resourcePolicy";
 
@@ -52,29 +55,12 @@ export function extractHtmlPublicationEvidence(html: string): DateEvidence[] {
                 )
                     break;
                 const value = attributes.get("content")?.trim() ?? "";
-                const date =
-                    /^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-][0-2]\d:[0-5]\d))?$/u.exec(
-                        value,
-                    )?.[1];
-                if (!date) break;
-                const day = Date.parse(date);
-                const timestamp = Date.parse(value);
-                if (
-                    !Number.isFinite(timestamp) ||
-                    !Number.isFinite(day) ||
-                    !new Date(day).toISOString().startsWith(`${date}T`)
-                )
-                    break;
-                evidence.push({
-                    kind: "publication",
-                    value,
-                    precision: value.includes("T") ? "instant" : "day",
-                    origin: {
-                        kind: "metadata",
-                        label: "article:published_time",
-                        raw: value,
-                    },
+                const date = providerDateEvidence(value, "publication", {
+                    kind: "metadata",
+                    label: "article:published_time",
+                    raw: value,
                 });
+                if (date) evidence.push(date);
                 break;
             }
         }

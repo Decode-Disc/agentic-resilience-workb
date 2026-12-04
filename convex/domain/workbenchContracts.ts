@@ -1,6 +1,12 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
-import { documentDatesValidator } from "@convex/domain/documentDates";
+import {
+    dateEvidenceValidator,
+    documentDatesAtUrl,
+    documentDatesValidator,
+    unambiguousDocumentTime,
+} from "@convex/domain/documentDates";
 import { approvalActionValidator } from "@convex/execution/approvalContracts";
+import { commonOperationSuccessValidator } from "@convex/execution/operationContracts";
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import {
@@ -14,14 +20,14 @@ import {
     framingContentValidator,
     framingEventBasisInput,
     initialAttributedFramingEventBasisInput,
-    uncertaintyBasisInput,
-    initialUncertaintyBasisInput,
     initialDocumentaryFramingEventBasisInput,
+    initialUncertaintyBasisInput,
+    supportsFramingUncertainty,
+    uncertaintyBasisInput,
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
-    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
-    WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
     WORKBENCH_FRAMING_METHOD_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
+    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
     WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
 } from "./framingContracts";
 import { savedMaterialBinding } from "./savedMaterialOperations";
@@ -341,7 +347,29 @@ export const datedPublicSearchResultValidator =
             }),
         ),
     });
+export const sourcedPublicSearchResultValidator =
+    datedPublicSearchResultValidator.extend({
+        candidates: v.array(
+            publicSearchCandidate.extend({
+                publishedDate: v.optional(dateEvidenceValidator),
+                publishedAt: v.union(v.string(), v.null()),
+                reference: v.string(),
+            }),
+        ),
+    });
+/** Readers can encounter evidence retained during the transition to versioned search results. */
+export const storedPublicSearchResultValidator =
+    publicSearchResultValidator.extend({
+        candidates: v.array(
+            publicSearchCandidate.extend({
+                publishedDate: v.optional(dateEvidenceValidator),
+                publishedAt: v.optional(v.union(v.string(), v.null())),
+                reference: v.optional(v.string()),
+            }),
+        ),
+    });
 export const publicSearchOutcomeValidator = v.union(
+    sourcedPublicSearchResultValidator,
     datedPublicSearchResultValidator,
     referencedPublicSearchResultValidator,
     publicSearchResultValidator,
@@ -417,7 +445,15 @@ export function observedPublicContext(
     )
         return undefined;
     const result: unknown = JSON.parse(request.outcome.valueJson);
-    return validate(publicContextResultValidator, result) ? result : undefined;
+    if (!validate(publicContextResultValidator, result)) return undefined;
+    for (const reference of result.references) {
+        const dates = documentDatesAtUrl(reference.dates, reference.url);
+        if (dates && reference.dates !== dates) {
+            reference.dates = dates;
+            reference.eventAt = unambiguousDocumentTime(dates.event);
+        }
+    }
+    return result;
 }
 
 export function adoptedPublicRead(
@@ -432,10 +468,24 @@ export function adoptedPublicRead(
     )
         return undefined;
     const value: unknown = JSON.parse(request.outcome.valueJson);
-    return validate(publicReadResultValidator, value) &&
-        value.readId === request._id
-        ? value
-        : undefined;
+    if (
+        !validate(publicReadResultValidator, value) ||
+        value.readId !== request._id
+    )
+        return undefined;
+    const reference = value.reference;
+    if (reference) {
+        const dates = documentDatesAtUrl(reference.dates, reference.url);
+        if (dates && dates !== reference.dates) {
+            reference.dates = dates;
+            const eventAt = unambiguousDocumentTime(dates.event);
+            reference.eventAt =
+                eventAt === undefined
+                    ? undefined
+                    : new Date(eventAt).toISOString();
+        }
+    }
+    return value;
 }
 
 /** Only an adopted, nonblank reading can support a public framing association. */
@@ -528,7 +578,11 @@ export const workbenchSchemas = {
             framingId: v.id("framingRevisions"),
         }),
     ),
-    success: v.object({ kind: v.literal("success"), valueJson: v.string() }),
+    success: commonOperationSuccessValidator.extend({
+        searchDateEvidence: v.optional(
+            v.array(v.object({ url: v.string(), date: dateEvidenceValidator })),
+        ),
+    }),
 };
 
 /** Transmission is a persisted receipt; later treatment is projected separately. */
@@ -553,9 +607,7 @@ export function supportsDirectedFraming(version: number): boolean {
     );
 }
 
-export function supportsFramingUncertainty(version: number): boolean {
-    return version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION;
-}
+export { supportsFramingUncertainty };
 
 /** v14 and v15 classify every open-event question as common or public-conditioned on input. */
 export function supportsFramingAttribution(version: number): boolean {
@@ -592,7 +644,7 @@ export function supportsFramingWriteReceipt(
         version === WORKBENCH_FRAMING_METHOD_VERSION ||
         version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
         version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
-        version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION ||
+        supportsFramingUncertainty(version) ||
         version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION
     );
 }

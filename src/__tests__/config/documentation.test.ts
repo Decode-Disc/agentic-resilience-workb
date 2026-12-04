@@ -62,15 +62,11 @@ function put(root: string, path: string, contents: string) {
     writeFileSync(target, contents);
 }
 
-function fixture() {
+function fixture(policy: unknown = { formatVersion: 2, rules }) {
     const root = mkdtempSync(join(tmpdir(), "documentation-test-"));
     roots.push(root);
     put(root, "AGENTS.md", "# Agent instructions");
-    put(
-        root,
-        "documentation-policy.json",
-        JSON.stringify({ formatVersion: 2, rules }),
-    );
+    put(root, "documentation-policy.json", JSON.stringify(policy));
     put(root, "context/TECH.md", "# Technical contract\n");
     return root;
 }
@@ -98,6 +94,17 @@ function check(root: string) {
     if (result.error) throw result.error;
     expect(result.signal).toBeNull();
     return { status: result.status, output: readFileSync(log, "utf8") };
+}
+
+function expectPolicyDiagnostic(
+    result: ReturnType<typeof check>,
+    field: string,
+) {
+    expect(result.status).toBe(1);
+    expect(result.output.trim()).toMatch(
+        /^documentation-policy\.json: [^\n]+$/,
+    );
+    expect(result.output).toContain(field);
 }
 
 function contents(root: string): Record<string, string> {
@@ -235,6 +242,13 @@ Setext heading
         expect(result.status).toBe(1);
         expect(result.output).toContain("sample/README.md:1");
         expect(result.output).not.toContain("capture.md:");
+        put(
+            root,
+            "documentation-policy.json",
+            JSON.stringify({ formatVersion: 2, rules: [...rules].reverse() }),
+        );
+        const reversed = check(root);
+        expect(reversed.status, reversed.output).toBe(0);
     });
 
     it("reports word counts and keeps size limits advisory", () => {
@@ -254,58 +268,89 @@ Setext heading
         expect(missing.output).toContain("required reference is missing");
     });
 
+    it("preserves empty responsibilities and large integer warnings", () => {
+        const root = fixture({
+            formatVersion: 2,
+            rules: rules.map((rule) => ({
+                ...rule,
+                responsibility: "",
+                wordWarning: 2 ** 53,
+            })),
+        });
+        const result = check(root);
+        expect(result.status, result.output).toBe(0);
+    });
+
     it.each([
-        ["invalid JSON", "{"],
-        ["formatVersion", JSON.stringify({ formatVersion: 1, rules })],
-        [
-            "invalid rule",
-            JSON.stringify({
-                formatVersion: 2,
-                rules: [
-                    ...rules,
-                    { ...rules[0], path: "new", role: "invented" },
-                ],
-            }),
-        ],
-        [
-            "duplicate",
-            JSON.stringify({ formatVersion: 2, rules: [...rules, rules[0]] }),
-        ],
-        [
-            "invalid rule",
-            JSON.stringify({
-                formatVersion: 2,
-                rules: [...rules, { ...rules[0], path: "docs/*" }],
-            }),
-        ],
-        [
-            "AGENTS.md",
-            JSON.stringify({ formatVersion: 2, rules: rules.slice(1) }),
-        ],
-        [
-            "invalid rule",
-            JSON.stringify({
-                formatVersion: 2,
-                rules: [...rules, { ...rules[0], path: "../outside" }],
-            }),
-        ],
-        [
-            "invalid rule",
-            JSON.stringify({
-                formatVersion: 2,
-                rules: [
-                    ...rules,
-                    { ...rules[0], path: "new", wordWarning: 0.5 },
-                ],
-            }),
-        ],
-    ])("rejects malformed registry (%s)", (reason, input) => {
+        "absent",
+        "symlink",
+        "directory",
+    ])("rejects a registry that is %s", (kind) => {
         const root = fixture();
-        put(root, "documentation-policy.json", input);
+        const file = join(root, "documentation-policy.json");
+        rmSync(file);
+        if (kind === "symlink") {
+            put(
+                root,
+                "target.json",
+                JSON.stringify({ formatVersion: 2, rules }),
+            );
+            symlinkSync("target.json", file);
+        }
+        if (kind === "directory") mkdirSync(file);
         const result = check(root);
         expect(result.status).toBe(1);
-        expect(result.output).toContain("documentation-policy.json:");
-        expect(result.output).toContain(reason);
+        expect(result.output).toMatch(/^documentation-policy\.json:/);
+    });
+
+    it("reports invalid JSON", () => {
+        const root = fixture();
+        put(root, "documentation-policy.json", "{");
+        expect(check(root)).toMatchObject({
+            status: 1,
+            output: expect.stringContaining(
+                "documentation-policy.json: invalid JSON",
+            ),
+        });
+    });
+
+    it.each([
+        ["formatVersion", { formatVersion: 1, rules }],
+        ["rules", { formatVersion: 2, rules: {} }],
+        [
+            "unexpectedHeader",
+            { formatVersion: 2, rules, unexpectedHeader: true },
+        ],
+    ])("identifies the invalid registry field %s", (field, policy) => {
+        const result = check(fixture(policy));
+        expectPolicyDiagnostic(result, field);
+    });
+
+    it.each([
+        ["role", { role: "invented" }],
+        ["unexpectedField", { unexpectedField: true }],
+        ["responsibility", { responsibility: undefined }],
+        ["wordWarning", { wordWarning: 0.5 }],
+        ["wordWarning", { wordWarning: 0 }],
+        ["invalid rule path", { path: "docs/*" }],
+        ["invalid rule path", { path: "../outside" }],
+        ["duplicate", { path: "AGENTS.md" }],
+    ])("identifies the invalid rule (%s)", (field, changes) => {
+        const result = check(
+            fixture({
+                formatVersion: 2,
+                rules: [...rules, { ...rules[0], path: "new", ...changes }],
+            }),
+        );
+        expectPolicyDiagnostic(result, field);
+    });
+
+    it("requires the agent instructions as a reference", () => {
+        const result = check(
+            fixture({ formatVersion: 2, rules: rules.slice(1) }),
+        );
+        expect(result.status).toBe(1);
+        expect(result.output).toContain("documentation-policy.json: AGENTS.md");
     });
 
     it("rejects links targeting gitignored paths inside a git repository", () => {

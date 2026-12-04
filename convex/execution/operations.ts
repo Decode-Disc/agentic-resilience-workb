@@ -423,6 +423,7 @@ export async function prepareOperationEffect(
     ctx: MutationCtx,
     request: Doc<"agentOperationRequests">,
     value: unknown,
+    advisories?: import("./operationContracts").OperationAdvisory[],
 ) {
     const operation = operationFor(
         request.input,
@@ -435,7 +436,7 @@ export async function prepareOperationEffect(
     );
     const outcome = await operation.validateOutcome(
         request,
-        { kind: "success", valueJson },
+        { kind: "success", valueJson, ...(advisories ? { advisories } : {}) },
         ctx,
     );
     if (
@@ -453,11 +454,14 @@ export async function retainOperationEffect(
     request: Doc<"agentOperationRequests">,
     pin: import("./agentDefinition").OperationPin,
     value: unknown,
+    advisories?: import("./operationContracts").OperationAdvisory[],
+    diagnostic?: Doc<"agentExecutionEvents">["protectedDiagnostic"],
 ) {
     const { valueJson, outcome } = await prepareOperationEffect(
         ctx,
         request,
         value,
+        advisories,
     );
     const effect = { pin, outcome };
     if (request.effect) {
@@ -468,7 +472,14 @@ export async function retainOperationEffect(
     if (!operationHasStarted(request))
         throw executionError("operation_not_dispatched");
     await ctx.db.patch(request._id, { effect });
-    await recordEvent(ctx, { ...request, effect }, "operation_effect_applied");
+    await recordEvent(
+        ctx,
+        { ...request, effect },
+        "operation_effect_applied",
+        undefined,
+        undefined,
+        { diagnostic },
+    );
     return valueJson;
 }
 

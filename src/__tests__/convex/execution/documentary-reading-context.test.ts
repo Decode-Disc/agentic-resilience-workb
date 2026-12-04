@@ -408,3 +408,30 @@ test("Sources 7 can reserve an observed link before its destination is a candida
             ?.acquisitions,
     ).toBe(1);
 });
+
+test("Sources leaves a historical framing candidate's undocumented SEC date unverified", async () => {
+    const f = await seedCapturedSources();
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.sourceId, {
+            origin: "sec",
+            category: "public_context",
+            publishedAt: Date.UTC(2025, 4, 7),
+        }),
+    );
+    const context = await f.t.query(internal.execution.context.build, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+    });
+    assert(context.kind === "ready");
+    expect(JSON.parse(context.inputJson).activeWork.candidates).toContainEqual(
+        expect.objectContaining({
+            sourceId: f.sourceId,
+            dateKind: null,
+            publishedAt: null,
+            date: null,
+            dates: expect.objectContaining({
+                filing: { status: "unknown", evidence: [] },
+            }),
+        }),
+    );
+});

@@ -443,6 +443,7 @@ export const reserveFramingUpload = internalMutation({
                 title: target.title,
                 category: "public_context",
                 publishedAt: target.reference.publishedAt,
+                publishedDate: target.reference.publishedDate,
                 secAccessionNumber: target.reference.confirmedSec?.accession,
                 createdAt: now,
             }));

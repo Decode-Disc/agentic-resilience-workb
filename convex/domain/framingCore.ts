@@ -1,4 +1,4 @@
-import { isCandidateOpenEvent } from "./framingCondition";
+import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
 import {
@@ -18,8 +18,8 @@ import {
     companyProvisionalProgram,
     framingBasisAfterEdit,
     prepareAttributedFraming,
-    prepareUncertainFraming,
     prepareProvisionalFraming,
+    prepareUncertainFraming,
     requireFramingDocumentaryFields,
     savedFramingReceipt,
     validateFramingPublicBasis,
@@ -29,9 +29,11 @@ import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
     supportsDirectedFraming,
     supportsFramingAttribution,
-    supportsFramingUncertainty,
     supportsFramingContractCorrections,
+    supportsFramingUncertainty,
 } from "@convex/domain/workbenchContracts";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
+import { renderedOutcomeFits } from "@convex/execution/agentDefinition";
 import {
     requireDossierAuthority,
     requireMissionAuthority,
@@ -40,15 +42,18 @@ import {
     conversationInstructions,
     requireInstructionVersion,
 } from "@convex/execution/conversationCore";
-import { executionError } from "@convex/execution/errors";
+import { executionError, protectedDiagnostic } from "@convex/execution/errors";
 import { recordContextObservation } from "@convex/execution/journal";
+import type { OperationAdvisory } from "@convex/execution/operationContracts";
 import {
     prepareOperationEffect,
     retainOperationEffect,
 } from "@convex/execution/operations";
 import { turnFramingCitationPolicy } from "@convex/framingCitationPolicyCore";
+import { framingAdvisoryReadLimits } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
+import { isCandidateOpenEvent } from "./framingCondition";
 
 export function validateFramingRequestKey(key: string) {
     if (!/^[a-zA-Z0-9._:-]{1,120}$/.test(key))
@@ -258,8 +263,16 @@ export async function prepareWorkbenchFraming(
         request.operationVersion === FRAMING_RECEIPT_OPERATION_VERSION;
     if (request.effect?.outcome.kind === "success") {
         const { valueJson } = request.effect.outcome;
-        if (reportsCitations)
-            return { kind: "retained" as const, result: valueJson };
+        if (reportsCitations) {
+            const retained = request.effect.outcome;
+            return {
+                kind: "retained" as const,
+                result:
+                    "advisories" in retained && retained.advisories
+                        ? { valueJson, advisories: retained.advisories }
+                        : valueJson,
+            };
+        }
         const retained: unknown = JSON.parse(valueJson);
         if (!validate(framingRevisionResult, retained))
             throw executionError("operation_result_conflict");
@@ -553,25 +566,69 @@ export async function prepareWorkbenchFraming(
         request,
         value,
         reportsCitations,
+        definitionVersion: mission.definitionVersion,
     };
 }
 
 export async function persistWorkbenchFraming(
     ctx: MutationCtx,
     state: Awaited<ReturnType<typeof prepareWorkbenchFraming>>,
-): Promise<number | string> {
+): Promise<
+    number | string | { valueJson: string; advisories: OperationAdvisory[] }
+> {
     if (state.kind === "retained") return state.result;
     const { prepared, missionId, request, value, reportsCitations } = state;
     const revisionId = await persistFramingSave(ctx, prepared, "workbench", {
         type: "agent",
         missionId,
     });
+    let advisories: OperationAdvisory[] | undefined;
+    let diagnostic: ReturnType<typeof protectedDiagnostic> | undefined;
+    const definition = getAgentDefinition(
+        "workbench_v1",
+        state.definitionVersion,
+    );
+    const basis = prepared.draft.eventBasis;
+    if (
+        basis?.kind === "open" &&
+        definition.advisoryMethods?.unread_competing_leads
+    ) {
+        try {
+            const limits = framingAdvisoryReadLimits(
+                await ctx.meta.getTransactionMetrics(),
+            );
+            const advisory: OperationAdvisory | null = Object.values(
+                limits,
+            ).every((limit) => limit > 0)
+                ? await ctx.runQuery(
+                      internal.framingAdvisories.competingLeadAdvisory,
+                      { requestId: request._id, basis },
+                      { transactionLimits: limits },
+                  )
+                : null;
+            if (
+                advisory &&
+                renderedOutcomeFits(definition, {
+                    kind: "success",
+                    valueJson: JSON.stringify(value),
+                    advisories: [advisory],
+                })
+            ) {
+                advisories = [advisory];
+            }
+        } catch (error) {
+            diagnostic = protectedDiagnostic(error, "effect_callback");
+        }
+    }
     const valueJson = await retainOperationEffect(
         ctx,
         request,
         { kind: "framing_revision", revisionId },
         value,
+        advisories,
+        diagnostic,
     );
+    if (advisories) return { valueJson, advisories };
     return reportsCitations ? valueJson : prepared.draft.revision;
 }
 

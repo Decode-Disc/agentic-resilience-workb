@@ -1798,7 +1798,10 @@ export const inspectWorkbench = internalQuery({
 /** Rechecks the active local grant at the actual transport boundary. */
 export const workbenchRelay = internalQuery({
     args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
-    returns: v.union(v.string(), v.null()),
+    returns: v.union(
+        v.object({ origin: v.string(), fixtureKey: v.string() }),
+        v.null(),
+    ),
     handler: async (ctx, args) => {
         const mission = await ctx.db.get(args.missionId);
         if (!mission?.runId) return null;
@@ -1811,7 +1814,10 @@ export const workbenchRelay = internalQuery({
         );
         const grant = await requireQualifiedBrowserMission(ctx, run, mission);
         if (!grant) throw new Error("evaluation_dossier_not_authorized");
-        return grant.relayOrigin ?? null;
+        if (!grant.relayOrigin) return null;
+        const fixtureKey = run.reservationKey?.split(":").at(-1);
+        if (!fixtureKey) throw new Error("evaluation_dossier_not_authorized");
+        return { origin: grant.relayOrigin, fixtureKey };
     },
 });
 

@@ -31,6 +31,7 @@ export function operationSuccess<S extends z.ZodType>(
         captureId?: import("@convex/_generated/dataModel").Id<"sourceCaptures">;
         progressKey?: string;
         progressKeys?: string[];
+        advisories?: import("./operationContracts").OperationAdvisory[];
     } = {},
 ): Extract<OperationOutcome, { kind: "success" }> {
     return {

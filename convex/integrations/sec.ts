@@ -2,6 +2,7 @@ import type {
     SecCompanyMatch,
     SecCompanyResolver,
 } from "@convex/companyResolution";
+import { parseProviderDate } from "@convex/domain/documentDates";
 import { providerRetryAfterAt } from "@convex/domain/sourcePreparationAuthority";
 import { companySearchResultLimit } from "@convex/resourceLimits";
 import {
@@ -386,11 +387,9 @@ export function secFilingPublicationTime(
         ({ accessionNumber }) =>
             accessionNumber.replaceAll("-", "") === identity.accession,
     )?.filingDate;
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/u.test(date)) return undefined;
-    const timestamp = Date.parse(date);
-    return Number.isFinite(timestamp) &&
-        new Date(timestamp).toISOString().startsWith(`${date}T`)
-        ? timestamp
+    const parsed = date && parseProviderDate(date);
+    return parsed && parsed.precision === "day"
+        ? Date.parse(parsed.value)
         : undefined;
 }
 

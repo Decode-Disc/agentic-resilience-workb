@@ -24,6 +24,16 @@ test("requests metadata-only Exa results", async () => {
                 canonicalUrl: "https://example.com/analysis",
                 title: "Independent analysis",
                 publishedAt: Date.parse("2026-06-01T00:00:00.000Z"),
+                publishedDate: {
+                    value: "2026-06-01T00:00:00.000Z",
+                    precision: "instant",
+                    kind: "publication",
+                    origin: {
+                        kind: "metadata",
+                        label: "Exa search publishedDate",
+                        raw: "2026-06-01T00:00:00.000Z",
+                    },
+                },
                 providerReference: "exa-1",
                 providerResultPosition: 0,
             },
@@ -100,4 +110,26 @@ test("rejects provider URLs resolving to a private network", async () => {
             async () => ["10.0.0.1"],
         ),
     ).resolves.toEqual({ candidates: [], rejected: 1 });
+});
+
+test.each([
+    "2026-02-30",
+    "2026-01-01T00:00:00",
+])("an invalid search date leaves the lead undated: %s", async (publishedDate) => {
+    const adapter = createExaDiscoveryAdapter({
+        search: async () => ({
+            results: [
+                {
+                    id: "lead",
+                    url: "https://example.com/article",
+                    title: "Article",
+                    publishedDate,
+                },
+            ],
+        }),
+    });
+    const { candidates } = await adapter.search("Article", 1);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]?.publishedAt).toBeUndefined();
+    expect(candidates[0]?.publishedDate).toBeUndefined();
 });

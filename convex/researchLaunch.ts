@@ -144,6 +144,7 @@ export const createFramingDossier = internalMutation({
 
         const runId = await ctx.db.insert("researchRuns", {
             purpose: "research",
+            framingSecReads: "within_mission",
             ownerVisitorId: visitor._id,
             reservationKey: idempotencyKey,
             startMode: "framed",

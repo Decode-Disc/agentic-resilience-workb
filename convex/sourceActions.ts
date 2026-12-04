@@ -527,6 +527,11 @@ export function requestPinnedPublicSource(
                         headers.set(name, String(value));
                     }
                 }
+                if (response.statusCode === 429) {
+                    safeResolve(new Response(null, { status: 429, headers }));
+                    response.destroy();
+                    return;
+                }
                 const encoding =
                     headers.get("content-encoding")?.toLowerCase() ??
                     "identity";

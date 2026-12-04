@@ -2,6 +2,10 @@ import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import schema from "@convex/schema";
+import {
+    framingProviderInputHash,
+    framingSecReadInput,
+} from "@convex/workbenchPublicContext";
 import { execute as executePublicContext } from "@convex/workbenchPublicContextActions";
 import {
     type FunctionArgs,
@@ -11,9 +15,15 @@ import {
 import { convexTest } from "convex-test";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
+    enqueueLookup,
+    providerReceipts,
+} from "@/__tests__/setup/framing-lookup";
+import { secFiling } from "@/__tests__/setup/framing-publisher";
+import {
     claimFixtureOperation,
     claimFixturePiLease,
     dispatchFixtureOperation,
+    recordFixtureAttempt,
 } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
@@ -1342,4 +1352,40 @@ test.each([
                 .collect(),
         ),
     ).toEqual(receipts);
+});
+
+test.each([
+    ["exa", "sec_submissions"],
+    ["sec", "unrecognized"],
+] as const)("SEC filing read admission refuses %s / %s", async (service, stepKey) => {
+    const f = await enqueueLookup(secFiling);
+    await f.t.run((ctx) => ctx.db.patch(f.requestId, { status: "running" }));
+    const authority = await f.t.query(
+        internal.workbenchPublicContext.forExecution,
+        { requestId: f.requestId, expectedGeneration: 1 },
+    );
+    await expect(
+        recordFixtureAttempt(f.t, {
+            service,
+            stepKey,
+            operation: "framing_context_read",
+            operationKey: `workbench:${f.requestId}:${stepKey}`,
+            status: "started",
+            attempt: 1,
+            executionGeneration: 1,
+            operationRequestId: f.requestId,
+            missionId: f.missionId,
+            runId: f.runId,
+            inputHash: framingProviderInputHash(
+                framingSecReadInput(
+                    authority.suppliedReference,
+                    "sec_submissions",
+                ),
+                authority.acquisitionInputHash,
+            ),
+            workflowVersion: authority.workflowVersion,
+            corpusRevisionId: authority.corpusRevisionId,
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(await providerReceipts(f)).toEqual([]);
 });

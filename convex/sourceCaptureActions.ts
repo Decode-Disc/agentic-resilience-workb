@@ -2,8 +2,16 @@
 
 import { lookup } from "node:dns/promises";
 import { addAbortListener } from "node:events";
-import { PINNED_PUBLIC_RETRIEVAL_VERSION } from "@convex/domain/documentaryAccess";
-import { type DateEvidence, documentDates } from "@convex/domain/documentDates";
+import {
+    confirmedFramingFiling,
+    PINNED_PUBLIC_RETRIEVAL_VERSION,
+} from "@convex/domain/documentaryAccess";
+import {
+    type DateEvidence,
+    documentDates,
+    providerDateEvidence,
+    recordedDocumentDate,
+} from "@convex/domain/documentDates";
 import { SEC_RETRIEVAL_VERSION } from "@convex/domain/evidenceArtifacts";
 import { ManualSourceIntakeError } from "@convex/domain/manualSourceIntake";
 import {
@@ -45,6 +53,7 @@ import {
 import {
     createExaContentsAdapter,
     ExaContentsError,
+    exaPublicationDate,
 } from "@convex/integrations/exa";
 import { configuredExaContentsClient } from "@convex/integrations/exaContentsClient";
 import {
@@ -430,6 +439,16 @@ export async function inspectSourceDocument(
                 document: capturedDocumentMetadata(
                     sourceDocumentMetadata(source),
                     normalized.normalizedText,
+                    retrieval.retrievalVersion === SEC_RETRIEVAL_VERSION
+                        ? "sec"
+                        : replay &&
+                            source.origin === "sec" &&
+                            confirmedFramingFiling(
+                                retrieval.canonicalUrl,
+                                company.cik,
+                            )
+                          ? "replay"
+                          : undefined,
                 ),
                 observedDestinations: extractObservedDestinations(
                     retrieval.rawContent ?? retrieval.normalizedText,
@@ -791,6 +810,9 @@ export const acquireDocument = internalAction({
                         ? ("sec" as const)
                         : source.origin,
                     publishedAt,
+                    publishedDate: reference.confirmedSec
+                        ? undefined
+                        : reference.publishedDate,
                 };
                 const initial = sourceDocumentMetadata(documentSource);
                 const document = capturedDocumentMetadata(
@@ -799,10 +821,18 @@ export const acquireDocument = internalAction({
                         dates: documentDates({
                             metadata: dateEvidence,
                             text: "",
-                            previous: initial.dates,
+                            previous:
+                                reference.confirmedSec || authority.replay
+                                    ? undefined
+                                    : initial.dates,
                         }),
                     },
                     normalized.normalizedText,
+                    reference.confirmedSec
+                        ? authority.replay
+                            ? "replay"
+                            : "sec"
+                        : undefined,
                 );
                 const representationCompleteness =
                     fromExa && !authority.replay
@@ -960,10 +990,23 @@ export async function observeWorkbenchDocumentaryProvider<T>(
             : {}),
         operationKey: `workbench:${request.requestId}:${stepKey}`,
     };
-    const admitted = await ctx.runMutation(
-        internal.providerCalls.recordAttempt,
-        { ...attempt, status: "started", piLease },
-    );
+    let admitted: { shouldExecute: boolean };
+    try {
+        admitted = await ctx.runMutation(internal.providerCalls.recordAttempt, {
+            ...attempt,
+            status: "started",
+            piLease,
+        });
+    } catch (error) {
+        // Admission happens before transport. A refused grant cannot have dispatched this attempt.
+        const code = executionFailureCode(error);
+        if (
+            code === "public_context_allowance_exhausted" ||
+            code === "qualification_budget_exhausted"
+        )
+            return { kind: "unavailable" as const, code };
+        throw error;
+    }
     if (!admitted.shouldExecute)
         return {
             kind: "unavailable" as const,
@@ -1098,6 +1141,10 @@ async function readPinnedPublisher(
                     : {}),
             },
         );
+        if (confirmedSec && response.status === 429) {
+            await response.body?.cancel();
+            throw executionFailure("sec_rate_limit");
+        }
         if ([301, 302, 303, 307, 308].includes(response.status)) {
             const location = response.headers.get("location");
             await response.body?.cancel();
@@ -1140,7 +1187,18 @@ export async function acquireWorkbenchSuppliedReference(
 ) {
     const filingInput = framingSecReadInput(supplied, "sec_filing");
     if (filingInput) {
-        let publishedAt = supplied.publishedAt;
+        let publishedAt: number | undefined;
+        const dateEvidence: DateEvidence[] = supplied.publishedDate
+            ? [supplied.publishedDate]
+            : supplied.publishedAt === undefined
+              ? []
+              : [
+                    recordedDocumentDate("publication", supplied.publishedAt, {
+                        kind: "metadata",
+                        label: "publishedAt",
+                        raw: String(supplied.publishedAt),
+                    }),
+                ];
         const submissions = framingSecReadInput(supplied, "sec_submissions");
         if (submissions) {
             const metadata = await observeWorkbenchDocumentaryProvider(
@@ -1170,8 +1228,34 @@ export async function acquireWorkbenchSuppliedReference(
                 "sec",
                 "sec_submissions",
             );
-            if (metadata.kind === "unavailable") return metadata;
-            publishedAt = metadata.value;
+            if (metadata.kind === "observed") {
+                publishedAt = metadata.value;
+                if (publishedAt !== undefined) {
+                    const raw = new Date(publishedAt)
+                        .toISOString()
+                        .slice(0, 10);
+                    dateEvidence.push({
+                        kind: "filing",
+                        precision: "day",
+                        value: raw,
+                        origin: { kind: "sec_field", label: "filingDate", raw },
+                    });
+                }
+            } else if (
+                ![
+                    "operation_outcome_unknown",
+                    "source_url_unavailable",
+                    "source_url_not_public",
+                    "source_read_unavailable",
+                    "framing_provider_failed",
+                    "sec_filing_identity_changed",
+                    "response_too_large",
+                    "request_timeout",
+                    "connection_failed",
+                    "upstream_unavailable",
+                ].includes(metadata.code)
+            )
+                return metadata;
         }
         return observeWorkbenchDocumentaryProvider(
             ctx,
@@ -1199,7 +1283,7 @@ export async function acquireWorkbenchSuppliedReference(
                     value: {
                         url: filing.canonicalUrl,
                         text: filing.normalizedText,
-                        dateEvidence: [] as DateEvidence[],
+                        dateEvidence,
                         publishedAt,
                     },
                 };
@@ -1263,10 +1347,15 @@ export async function acquireWorkbenchPublicDocument(
         text = reference.confirmedSec
             ? normalizeSecHtml(doc.text).normalizedText
             : doc.text;
-        publishedAt =
-            doc.publishedAt === undefined
-                ? undefined
-                : Date.parse(doc.publishedAt);
+        const publication =
+            doc.publishedAt &&
+            providerDateEvidence(doc.publishedAt, "publication", {
+                kind: "metadata",
+                label: "Frozen corpus publishedAt",
+                raw: doc.publishedAt,
+            });
+        if (publication) dateEvidence.push(publication);
+        publishedAt = publication ? Date.parse(publication.value) : undefined;
     } else if (authority.selectedCandidate && !reference.confirmedSec) {
         if (!read)
             return {
@@ -1308,6 +1397,12 @@ export async function acquireWorkbenchPublicDocument(
         );
         if (result.kind === "unavailable") return result;
         const matching = result.value.filter((item) => item.url === url);
+        const contentsDate =
+            matching.length === 1
+                ? exaPublicationDate(matching[0]?.publishedDate, "contents")
+                : undefined;
+        if (reference.publishedDate) dateEvidence.push(reference.publishedDate);
+        if (contentsDate) dateEvidence.push(contentsDate);
         text = matching.length === 1 ? (matching[0]?.text ?? "") : "";
     } else {
         const result = await acquireWorkbenchSuppliedReference(

@@ -7,9 +7,14 @@ import {
     observedFramingCandidate,
     requireFramingAcquisitionRequest,
 } from "@convex/domain/documentaryAccess";
+import {
+    type DateEvidence,
+    dateEvidenceValidator,
+} from "@convex/domain/documentDates";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { authorizeDocumentaryDiscovery } from "@convex/domain/sources";
 import {
+    adoptedPublicRead,
     explicitFramingPreservation,
     explicitResearchCommand,
     framingObservationRefusal,
@@ -51,6 +56,7 @@ import { validate } from "convex-helpers/validators";
 type SuppliedReference = {
     url: string;
     publishedAt?: number;
+    publishedDate?: DateEvidence;
     confirmedSec?: { cik: string; accession: string };
 };
 
@@ -62,7 +68,7 @@ export function framingSecReadInput(
     if (!reference?.confirmedSec) return undefined;
     const identity = reference.confirmedSec;
     if (stepKey === "sec_filing") return { ...identity, url: reference.url };
-    if (stepKey === "sec_submissions" && reference.publishedAt === undefined)
+    if (stepKey === "sec_submissions")
         return { ...identity, url: secSubmissionsUrl(identity.cik) };
     return undefined;
 }
@@ -182,7 +188,13 @@ export async function requirePublicContextRequest(
             ))
     )
         throw executionError("instruction_not_authorized");
-    let selectedCandidate: { url: string; publishedAt?: string } | undefined;
+    let selectedCandidate:
+        | {
+              url: string;
+              publishedAt?: string | null;
+              publishedDate?: DateEvidence;
+          }
+        | undefined;
     if (
         request.input.kind === "read_public_context" &&
         request.input.target.kind === "candidate"
@@ -278,8 +290,6 @@ export async function requirePublicContextRequest(
             qualificationDeadline = qualification.deadlineAt;
         }
     }
-    if (!allowance)
-        throw executionError("public_context_allowance_unavailable");
     let suppliedReference: SuppliedReference | undefined =
         acquisition?.reference;
     if (
@@ -307,12 +317,18 @@ export async function requirePublicContextRequest(
             throw executionError("source_reference_not_observed");
         suppliedReference = {
             url: canonicalUrl,
+            publishedDate:
+                selectedCandidate?.publishedDate ?? source?.publishedDate,
             publishedAt: selectedCandidate?.publishedAt
                 ? Date.parse(selectedCandidate.publishedAt)
                 : source?.publishedAt,
             confirmedSec: confirmedFramingFiling(canonicalUrl, company.cik),
         };
     }
+    const secWithinMission =
+        run.purpose === "research" && run.framingSecReads === "within_mission";
+    if (!allowance && !(secWithinMission && suppliedReference?.confirmedSec))
+        throw executionError("public_context_allowance_unavailable");
     let retainedRead: Infer<typeof publicReadResultValidator> | undefined;
     if (
         request.input.kind === "read_public_context" &&
@@ -334,9 +350,9 @@ export async function requirePublicContextRequest(
             stableStringify(request.input.target)
         )
             throw executionError("source_continuation_invalid");
-        const value: unknown = JSON.parse(previous.outcome.valueJson);
+        const value = adoptedPublicRead(previous);
         if (
-            !validate(publicReadResultValidator, value) ||
+            !value ||
             value.continuation !== previous._id ||
             !value.document ||
             !value.range ||
@@ -349,8 +365,10 @@ export async function requirePublicContextRequest(
         mission,
         run,
         operation: request.input.kind,
-        allowance,
+        allowance: allowance ?? { searches: 0, readings: 0 },
+        secWithinMission,
         qualificationDeadline,
+        companyCik: company.cik,
         query: `${company.legalName}: ${query}`,
         suppliedReference,
         selectedCandidate:
@@ -381,11 +399,13 @@ export const forExecution = internalQuery({
         deadlineAt: v.number(),
         acquisitionInputHash: v.optional(v.string()),
         query: v.string(),
+        companyCik: v.string(),
         selectedCandidate: v.boolean(),
         retainedRead: v.optional(publicReadResultValidator),
         suppliedReference: v.optional(
             v.object({
                 url: v.string(),
+                publishedDate: v.optional(dateEvidenceValidator),
                 publishedAt: v.optional(v.number()),
                 confirmedSec: v.optional(
                     v.object({ cik: v.string(), accession: v.string() }),
@@ -398,6 +418,7 @@ export const forExecution = internalQuery({
             mission,
             run,
             operation,
+            companyCik,
             selectedCandidate,
             retainedRead,
             query,
@@ -421,6 +442,7 @@ export const forExecution = internalQuery({
                 | "search_public_context"
                 | "read_public_context"
                 | "acquire_document",
+            companyCik,
             selectedCandidate,
             ...(retainedRead ? { retainedRead } : {}),
             deadlineAt: Math.min(

@@ -348,8 +348,35 @@ test("repeated state reads can complete beyond the former stop without context-c
     ).toBe(true);
 }, 30000);
 
-test("a reopened worker completes a retained read before preparing its first provider request", async () => {
-    const f = await seedWorkbench(false, nativePiFixtureRoute);
+test.each([
+    5, 16,
+] as const)("a reopened v%i worker completes a retained read with its admitted model profile", async (version) => {
+    const f = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        60000,
+        version === 16
+            ? "Investigate claims coordination after the recent announcement."
+            : undefined,
+        undefined,
+        version,
+    );
+    if (version === 16)
+        await f.t.run(async (ctx) => {
+            // The configured profile selected by the v16 serializer at commit b197014f.
+            const admittedKeys = new Set([
+                "a5612657129f62160a2d3c25d397711492d39633942a2ced8a772dec1ddc887d",
+                "00173bf8c3e77313afe674370092f4c831dfc03a499766ee93cc0d5758c18725",
+            ]);
+            const profiles = await ctx.db
+                .query("nativeInputProfiles")
+                .collect();
+            expect(
+                profiles.filter((row) => admittedKeys.has(row.key)),
+            ).toHaveLength(2);
+            for (const row of profiles)
+                if (!admittedKeys.has(row.key)) await ctx.db.delete(row._id);
+        });
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -393,9 +420,36 @@ test("a reopened worker completes a retained read before preparing its first pro
                 { status: "completed", outcome: { kind: "success" } },
             );
             requests.push(JSON.parse(String(init?.body)));
-            return response(
-                "The saved research program is ready for your review.",
-            );
+            if (version === 16 && requests.length === 1)
+                return toolResponse(
+                    "adjust_framing",
+                    {
+                        eventBasis: {
+                            kind: "open",
+                            activityExcerpt: "claims coordination",
+                            eventPhrase: "recent announcement",
+                            commonQuestionIds: ["question-0"],
+                            candidates: [],
+                        },
+                        content: {
+                            ...program(1),
+                            scope: "claims coordination",
+                        },
+                    },
+                    "save-program",
+                );
+            if (requests.length > 2)
+                throw new Error(
+                    "Unexpected generation after framing save: " +
+                        JSON.stringify(requests.at(-1)?.messages.at(-1)),
+                );
+            return version === 16
+                ? nativeTextReply(
+                      "The saved research program is ready for your review.",
+                  )
+                : response(
+                      "The saved research program is ready for your review.",
+                  );
         }),
     );
     await f.t.action((ctx) =>
@@ -406,7 +460,7 @@ test("a reopened worker completes a retained read before preparing its first pro
             nodeActionGenerationDeadline(Date.now()),
         ),
     );
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(version === 16 ? 2 : 1);
     expect(
         requests[0]?.messages.filter(
             (message) =>
@@ -423,7 +477,7 @@ test("a reopened worker completes a retained read before preparing its first pro
         await f.t.run((ctx) =>
             ctx.db.query("agentOperationRequests").collect(),
         ),
-    ).toHaveLength(1);
+    ).toHaveLength(version === 16 ? 2 : 1);
 }, 30000);
 
 test("an analyst edit during read continuation is delivered before the next provider request", async () => {

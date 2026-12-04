@@ -98,6 +98,7 @@ export type OperationObservationOutcome =
           captureId?: Id<"sourceCaptures">;
           progressKey?: string;
           progressKeys?: string[];
+          advisories?: import("./operationContracts").OperationAdvisory[];
       };
 export type OperationExecutionResult = {
     outcome: OperationObservationOutcome;

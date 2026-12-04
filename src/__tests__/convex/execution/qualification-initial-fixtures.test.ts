@@ -1,3 +1,4 @@
+import "@/__tests__/setup/public-dns";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,12 +53,6 @@ import {
     sourcesTestEnvelope,
 } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
-
-vi.mock("node:dns/promises", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("node:dns/promises")>();
-    const lookup = vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]);
-    return { ...actual, default: { ...actual, lookup }, lookup };
-});
 
 afterEach(() => {
     vi.useRealTimers();
@@ -1147,9 +1142,10 @@ test.each(
             ["insufficientDatedSupport", "balanced"],
         ] as const
     ).flatMap(([replayCase, preset]) =>
-        (["retained_control", "native_skills"] as const).map(
-            (methods) => [replayCase, preset, methods] as const,
-        ),
+        (replayCase === "nvidia"
+            ? (["retained_control", "native_skills", "current"] as const)
+            : (["retained_control", "native_skills"] as const)
+        ).map((methods) => [replayCase, preset, methods] as const),
     ),
 )("bound campaign replay supplies actual framing operations without network (%s, %s, %s)", async (replayCase, preset, methods) => {
     const path = resolve(
@@ -1181,7 +1177,7 @@ test.each(
             receivedAt: "2026-11-18T09:00:00.000Z",
         },
         replay,
-        methods,
+        methods === "current" ? undefined : methods,
     );
     if (sharedCase) {
         const stored = await f.t.run((ctx) => ctx.db.get(f.campaignId));
@@ -1265,6 +1261,51 @@ test.each(
                 ),
             ).toEqual(replay.documents.map((doc) => doc.publishedAt ?? null));
         expect(result.candidates[0]).not.toHaveProperty("text");
+        if (methods === "current") {
+            const first = result.candidates[0];
+            const id = await f.t.mutation(
+                internal.execution.operations.enqueue,
+                {
+                    missionId: active.missionId,
+                    expectedGeneration: 1,
+                    cause: "acquire-frozen-filing",
+                    input: {
+                        kind: "acquire_document",
+                        reference: first.reference,
+                    },
+                },
+            );
+            const pending = await dispatchFixtureOperation(f.t, {
+                requestId: id,
+                expectedGeneration: 1,
+            });
+            assert(pending.kind === "waiting", JSON.stringify(pending));
+            const acquired = await f.t.action(
+                internal.sourceCaptureActions.acquireDocument,
+                { requestId: id, expectedGeneration: 1, epoch: 1 },
+            );
+            assert(acquired?.kind === "success", JSON.stringify(acquired));
+            expect(JSON.parse(acquired.valueJson).document.dates).toMatchObject(
+                {
+                    publication: {
+                        status: "known",
+                        evidence: [
+                            {
+                                kind: "publication",
+                                origin: {
+                                    kind: "metadata",
+                                    label: "Frozen corpus publishedAt",
+                                    raw: replay.documents[0]?.publishedAt,
+                                },
+                            },
+                        ],
+                    },
+                    filing: { status: "unknown", evidence: [] },
+                },
+            );
+            expect(network).not.toHaveBeenCalled();
+            return;
+        }
         const readId = await f.t.mutation(
             internal.execution.operations.enqueue,
             {
@@ -1286,6 +1327,25 @@ test.each(
         expect(JSON.parse(read.valueJson)).toMatchObject({
             replayCorpusHash: replay.materialHash,
         });
+        if (replayCase === "nvidia") {
+            const raw = replay.documents[0]?.publishedAt;
+            expect(JSON.parse(read.valueJson).reference.dates).toMatchObject({
+                publication: {
+                    status: "known",
+                    evidence: [
+                        {
+                            kind: "publication",
+                            origin: {
+                                kind: "metadata",
+                                label: "Frozen corpus publishedAt",
+                                raw,
+                            },
+                        },
+                    ],
+                },
+                filing: { status: "unknown", evidence: [] },
+            });
+        }
         if (replayCase === "nvidia")
             expect(JSON.parse(read.valueJson).reference).toMatchObject({
                 excerpt: expect.stringContaining("resignation"),

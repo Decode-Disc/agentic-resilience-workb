@@ -1,3 +1,4 @@
+import "@/__tests__/setup/public-dns";
 import { readFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
@@ -17,12 +18,15 @@ import {
 import { compactFramingReplayDocuments } from "@evaluations/workbench-browser/protocol";
 import { makeFunctionReference } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
+import { secFiling, simulateSec } from "@/__tests__/setup/framing-publisher";
 import {
     claimFixturePiLease,
+    dispatchFixtureOperation,
     recordFixtureAttempt,
 } from "@/__tests__/setup/pi-mission";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 const admit = makeFunctionReference<
@@ -37,6 +41,11 @@ const admit = makeFunctionReference<
     },
     Id<"qualificationLots">
 >("qualificationCampaigns:admit");
+
+vi.mock("@convex/sourceActions", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@convex/sourceActions")>()),
+    requestPinnedPublicSource: vi.fn(),
+}));
 restoreTestGlobalsAfterEach();
 const manifest = () =>
     campaignManifestSchema.parse({
@@ -226,11 +235,13 @@ async function liveFixture(
     costAccountingPolicy?: "known_final_v1" | "conservative_v1",
     researchDurationMs?: number,
     grantCostUsd = 3,
+    acquisition?: 1 | 2,
 ) {
     const f = await seedWorkbench(
         true,
         undefined,
         researchDurationMs === undefined ? 60000 : 50 * 60_000,
+        acquisition ? `Inspect ${secFiling}` : undefined,
     );
     const raw = configurableCampaign();
     raw.configurations = raw.configurations.slice(0, 1);
@@ -281,10 +292,23 @@ async function liveFixture(
             ? {}
             : { researchDurationMs, contextDurationMs: 50 * 60_000 }),
         scenarios: raw.scenarios.map((s, index) =>
-            index === 0 ? { ...s, limits: { model: cap } } : s,
+            index === 0
+                ? {
+                      ...s,
+                      ...(acquisition && {
+                          framingPublicContext: true,
+                          company: { ...s.company, cik: "1818201" },
+                      }),
+                      limits: {
+                          model: cap,
+                          ...(acquisition && { acquisition }),
+                      },
+                  }
+                : s,
         ),
         batteryHash: "a".repeat(64),
     });
+    assert(m.version !== 1);
     const campaignId = await f.t.mutation(
         internal.qualificationCampaigns.authorize,
         { manifest: m },
@@ -322,7 +346,7 @@ async function liveFixture(
             _creationTime: _companyTime,
             ...companyFields
         } = company;
-        for (const [index, scenario] of raw.scenarios.entries()) {
+        for (const [index, scenario] of m.scenarios.entries()) {
             const fixtureKey = `qualification-${scenario.id}`;
             const companyId = await ctx.db.insert("companies", {
                 ...companyFields,
@@ -410,7 +434,9 @@ async function liveFixture(
         await f.client.mutation(api.execution.conversations.submit, {
             runId: binding.runId,
             requestKey: "counter-mission",
-            text: "Inspect the declared documentary workflow",
+            text: acquisition
+                ? `Inspect ${secFiling}`
+                : "Inspect the declared documentary workflow",
             delivery: "queue",
         });
         await f.t.mutation(internal.execution.conversations.startTurn, {
@@ -462,7 +488,7 @@ async function liveFixture(
             status: "started" as const,
         };
     };
-    return { ...f, contextId, lotId, campaignId, bindings, attempt };
+    return { ...f, contextId, lotId, campaignId, bindings, attempt, missions };
 }
 async function startQualifiedSources(
     f: Awaited<ReturnType<typeof liveFixture>>,
@@ -2289,4 +2315,120 @@ test("cost-bounded configurable qualifications allow omitting the numeric model 
             0.05,
         ),
     ).rejects.toThrow("qualification_budget_exhausted");
+});
+
+test("late SEC receipt updates preserve acquisition counts for both authorized steps", async () => {
+    const f = await liveFixture(23, false, "known_final_v1");
+    await f.t.run(async (ctx) => {
+        for (const [stepKey, attached] of [
+            ["sec_submissions", true],
+            ["sec_filing", true],
+            ["unattached", false],
+        ] as const) {
+            const id = await ctx.db.insert("providerCalls", {
+                runId: f.runId,
+                qualificationContextId: attached ? f.contextId : undefined,
+                service: "sec",
+                operation: "framing_context_read",
+                operationKey: stepKey,
+                attempt: 1,
+                status: "started",
+                createdAt: Date.now(),
+            });
+            const before = await ctx.db.get(id);
+            assert(before);
+            await updateQualificationUsage(ctx, null, before);
+            await ctx.db.patch(id, {
+                status: "succeeded",
+                dispatchOutcome: "response_received",
+            });
+            const after = await ctx.db.get(id);
+            assert(after);
+            await updateQualificationUsage(ctx, before, after);
+        }
+        for (const run of [f.runId, undefined]) {
+            expect(
+                await readQualificationUsage(ctx, f.contextId, run),
+            ).toMatchObject({
+                usage: { acquisition: 2, search: 0, model: 0, costUsd: 0 },
+                technical: 0,
+                pending: 0,
+            });
+        }
+    });
+});
+
+test.each([
+    1, 2,
+] as const)("the admitted qualification charges each dispatched SEC step against its %i-call grant", async (acquisition) => {
+    const f = await liveFixture(
+        23,
+        false,
+        "known_final_v1",
+        undefined,
+        3,
+        acquisition,
+    );
+    rateLimiterTest.register(f.t);
+    simulateSec();
+    const mission = f.missions.get(f.runId);
+    const turnId = mission?.conversationTurnId;
+    assert(mission && turnId);
+    const messages = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_turn", (q) => q.eq("turnId", turnId))
+            .collect(),
+    );
+    const message = messages[0];
+    assert(message);
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: mission._id,
+            expectedGeneration: 1,
+            cause: "verify SEC filing",
+            input: {
+                kind: "read_public_context",
+                messageId: message._id,
+                target: { kind: "supplied", url: secFiling },
+            },
+        },
+    );
+    const outcome = await dispatchFixtureOperation(f.t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    expect(outcome, JSON.stringify(outcome)).toMatchObject(
+        acquisition === 1
+            ? {
+                  kind: "unavailable",
+                  code: "public_context_allowance_exhausted",
+              }
+            : { kind: "success" },
+    );
+    await f.t.run(async (ctx) => {
+        const receipts = await ctx.db
+            .query("providerCalls")
+            .withIndex("by_run", (q) => q.eq("runId", f.runId))
+            .collect();
+        expect(receipts.map((row) => row.stepKey)).toEqual(
+            acquisition === 1
+                ? ["sec_submissions"]
+                : ["sec_submissions", "sec_filing"],
+        );
+        for (const row of receipts) {
+            expect(row).toMatchObject({
+                service: "sec",
+                operationRequestId: requestId,
+                qualificationContextId: f.contextId,
+                status: "succeeded",
+            });
+            expect(row.reportedCost ?? 0).toBe(0);
+        }
+        for (const runId of [f.runId, undefined])
+            expect(
+                (await readQualificationUsage(ctx, f.contextId, runId))?.usage,
+            ).toMatchObject({ acquisition, costUsd: 0 });
+    });
 });

@@ -1,4 +1,3 @@
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { assert, expect, test, vi } from "vitest";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
@@ -7,6 +6,7 @@ import {
     nativeTextReply as reply,
     nativeToolReply as toolReply,
 } from "@/__tests__/setup/pi-native";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
@@ -108,8 +108,8 @@ test("Workbench reads public context before Start and pins a dated passage to th
                                     status: "known",
                                     evidence: [
                                         {
-                                            value: "2025-04-16",
-                                            precision: "day",
+                                            value: publishedDate,
+                                            precision: "instant",
                                         },
                                     ],
                                 },

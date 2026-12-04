@@ -9,29 +9,24 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as WorkspaceRouteRouteImport } from './routes/workspace/route'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as WorkspaceStartRouteImport } from './routes/workspace/start'
+import { Route as WorkspaceRouteRouteImport } from './routes/workspace/route'
 import { Route as PrototypeWorkspaceRouteImport } from './routes/prototype.workspace'
 import { Route as WorkspaceProtectedRouteRouteImport } from './routes/workspace/_protected/route'
-import { Route as WorkspaceProtectedDossiersRouteImport } from './routes/workspace/_protected/dossiers'
-import { Route as WorkspaceProtectedAdminRouteImport } from './routes/workspace/_protected/admin'
+import { Route as WorkspaceStartRouteImport } from './routes/workspace/start'
 import { Route as WorkspaceProtectedRunIdRouteImport } from './routes/workspace/_protected/$runId'
+import { Route as WorkspaceProtectedAdminRouteImport } from './routes/workspace/_protected/admin'
+import { Route as WorkspaceProtectedDossiersRouteImport } from './routes/workspace/_protected/dossiers'
 
-const WorkspaceRouteRoute = WorkspaceRouteRouteImport.update({
-  id: '/workspace',
-  path: '/workspace',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const WorkspaceStartRoute = WorkspaceStartRouteImport.update({
-  id: '/start',
-  path: '/start',
-  getParentRoute: () => WorkspaceRouteRoute,
+const WorkspaceRouteRoute = WorkspaceRouteRouteImport.update({
+  id: '/workspace',
+  path: '/workspace',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const PrototypeWorkspaceRoute = PrototypeWorkspaceRouteImport.update({
   id: '/prototype/workspace',
@@ -42,22 +37,27 @@ const WorkspaceProtectedRouteRoute = WorkspaceProtectedRouteRouteImport.update({
   id: '/_protected',
   getParentRoute: () => WorkspaceRouteRoute,
 } as any)
-const WorkspaceProtectedDossiersRoute =
-  WorkspaceProtectedDossiersRouteImport.update({
-    id: '/dossiers',
-    path: '/dossiers',
-    getParentRoute: () => WorkspaceProtectedRouteRoute,
-  } as any)
-const WorkspaceProtectedAdminRoute = WorkspaceProtectedAdminRouteImport.update({
-  id: '/admin',
-  path: '/admin',
-  getParentRoute: () => WorkspaceProtectedRouteRoute,
+const WorkspaceStartRoute = WorkspaceStartRouteImport.update({
+  id: '/start',
+  path: '/start',
+  getParentRoute: () => WorkspaceRouteRoute,
 } as any)
 const WorkspaceProtectedRunIdRoute = WorkspaceProtectedRunIdRouteImport.update({
   id: '/$runId',
   path: '/$runId',
   getParentRoute: () => WorkspaceProtectedRouteRoute,
 } as any)
+const WorkspaceProtectedAdminRoute = WorkspaceProtectedAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => WorkspaceProtectedRouteRoute,
+} as any)
+const WorkspaceProtectedDossiersRoute =
+  WorkspaceProtectedDossiersRouteImport.update({
+    id: '/dossiers',
+    path: '/dossiers',
+    getParentRoute: () => WorkspaceProtectedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -127,13 +127,6 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/workspace': {
-      id: '/workspace'
-      path: '/workspace'
-      fullPath: '/workspace'
-      preLoaderRoute: typeof WorkspaceRouteRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/': {
       id: '/'
       path: '/'
@@ -141,12 +134,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/workspace/start': {
-      id: '/workspace/start'
-      path: '/start'
-      fullPath: '/workspace/start'
-      preLoaderRoute: typeof WorkspaceStartRouteImport
-      parentRoute: typeof WorkspaceRouteRoute
+    '/workspace': {
+      id: '/workspace'
+      path: '/workspace'
+      fullPath: '/workspace'
+      preLoaderRoute: typeof WorkspaceRouteRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/prototype/workspace': {
       id: '/prototype/workspace'
@@ -162,11 +155,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceProtectedRouteRouteImport
       parentRoute: typeof WorkspaceRouteRoute
     }
-    '/workspace/_protected/dossiers': {
-      id: '/workspace/_protected/dossiers'
-      path: '/dossiers'
-      fullPath: '/workspace/dossiers'
-      preLoaderRoute: typeof WorkspaceProtectedDossiersRouteImport
+    '/workspace/start': {
+      id: '/workspace/start'
+      path: '/start'
+      fullPath: '/workspace/start'
+      preLoaderRoute: typeof WorkspaceStartRouteImport
+      parentRoute: typeof WorkspaceRouteRoute
+    }
+    '/workspace/_protected/$runId': {
+      id: '/workspace/_protected/$runId'
+      path: '/$runId'
+      fullPath: '/workspace/$runId'
+      preLoaderRoute: typeof WorkspaceProtectedRunIdRouteImport
       parentRoute: typeof WorkspaceProtectedRouteRoute
     }
     '/workspace/_protected/admin': {
@@ -176,11 +176,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspaceProtectedAdminRouteImport
       parentRoute: typeof WorkspaceProtectedRouteRoute
     }
-    '/workspace/_protected/$runId': {
-      id: '/workspace/_protected/$runId'
-      path: '/$runId'
-      fullPath: '/workspace/$runId'
-      preLoaderRoute: typeof WorkspaceProtectedRunIdRouteImport
+    '/workspace/_protected/dossiers': {
+      id: '/workspace/_protected/dossiers'
+      path: '/dossiers'
+      fullPath: '/workspace/dossiers'
+      preLoaderRoute: typeof WorkspaceProtectedDossiersRouteImport
       parentRoute: typeof WorkspaceProtectedRouteRoute
     }
   }

@@ -22,10 +22,11 @@ import type { AgentGenerationBackend } from "@convex/execution/executionProtocol
 import { invokeControlledGeneration } from "@convex/execution/invokeAgentModel";
 import { generationInterruption } from "@convex/execution/missionData";
 import { revisionRoute } from "@convex/execution/modelConfigurationCore";
+import { retainProviderReasoning } from "@convex/execution/observedReply";
 import {
     piRequiredContextTokens,
-    visiblePiProgress,
     piToolMetadata,
+    visiblePiProgress,
 } from "@convex/integrations/piModelAdapter";
 import {
     NATIVE_WORKER_POLICY,
@@ -111,10 +112,9 @@ import {
 import { configuredNativeModel } from "./piModelProfiles";
 import { createNativeInputDelivery } from "./piNativeInput";
 import { openMissionPiStorage } from "./piStorage";
-import { retainProviderReasoning } from "@convex/execution/observedReply";
 import {
-    piReasoningDelta,
     createPiToolArgumentsCapture,
+    piReasoningDelta,
 } from "./piToolArguments";
 
 export { piToolMetadata } from "./piModelAdapter";
@@ -1252,11 +1252,11 @@ export async function runPiMission(
                     const nativeFetch = createBoundedModelFetch(
                         {
                             fetch: async (input, init) => {
-                                const origin = await ctx.runQuery(
+                                const relay = await ctx.runQuery(
                                     internal.execution.fixtures.workbenchRelay,
                                     args,
                                 );
-                                if (!origin) return fetch(input, init);
+                                if (!relay) return fetch(input, init);
                                 const request = new Request(input, init);
                                 if (
                                     request.url !==
@@ -1266,6 +1266,10 @@ export async function runPiMission(
                                         "evaluation_dossier_not_authorized",
                                     );
                                 request.headers.delete("authorization");
+                                request.headers.set(
+                                    "x-workbench-fixture",
+                                    relay.fixtureKey,
+                                );
                                 const body = await request.text();
                                 const correlation = JSON.stringify({
                                     invocationId: retained._id,
@@ -1277,7 +1281,7 @@ export async function runPiMission(
                                     correlation,
                                 );
                                 const response = await fetch(
-                                    `${origin}/chat/completions`,
+                                    `${relay.origin}/chat/completions`,
                                     {
                                         method: request.method,
                                         headers: Object.fromEntries(

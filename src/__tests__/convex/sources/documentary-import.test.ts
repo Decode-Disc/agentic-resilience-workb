@@ -9,13 +9,14 @@ import {
 import { importRetainedDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import { secFiling } from "@/__tests__/setup/framing-publisher";
 import {
     claimFixtureOperation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 const registeredImport =
@@ -30,7 +31,12 @@ const registeredImport =
 
 restoreTestGlobalsAfterEach();
 
-async function seedHistoricalRead(transactionLimits = false, prefix = "") {
+async function seedHistoricalRead(
+    transactionLimits = false,
+    prefix = "",
+    legacyPublishedAt?: string,
+    url = "https://example.com/historical-publication",
+) {
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
@@ -51,7 +57,7 @@ async function seedHistoricalRead(transactionLimits = false, prefix = "") {
         },
     );
     assert(active);
-    const url = "https://example.com/historical-publication";
+
     const text =
         prefix +
         "  The insurer kept review rights. 🚗\n\nCaptured before Start.  ";
@@ -91,25 +97,33 @@ async function seedHistoricalRead(transactionLimits = false, prefix = "") {
             status: "observed",
             reference: {
                 url,
-                publisher: "example.com",
+                publisher: new URL(url).hostname,
                 excerpt: text,
-                dates: {
-                    publication: {
-                        status: "conflict",
-                        evidence: ["2024-04-01", "2024-04-03"].map((value) => ({
-                            kind: "publication",
-                            value,
-                            precision: "day",
-                            origin: {
-                                kind: "metadata",
-                                label: "publication",
-                                raw: value,
-                            },
-                        })),
-                    },
-                    filing: { status: "unknown", evidence: [] },
-                    event: { status: "unknown", evidence: [] },
-                },
+                ...(legacyPublishedAt
+                    ? { publishedAt: legacyPublishedAt }
+                    : {
+                          dates: {
+                              publication: {
+                                  status:
+                                      url === secFiling ? "known" : "conflict",
+                                  evidence: (url === secFiling
+                                      ? ["2024-04-01"]
+                                      : ["2024-04-01", "2024-04-03"]
+                                  ).map((value) => ({
+                                      kind: "publication",
+                                      value,
+                                      precision: "day",
+                                      origin: {
+                                          kind: "metadata",
+                                          label: "publication",
+                                          raw: value,
+                                      },
+                                  })),
+                              },
+                              filing: { status: "unknown", evidence: [] },
+                              event: { status: "unknown", evidence: [] },
+                          },
+                      }),
             },
             document: {
                 readId: requestId,
@@ -610,4 +624,36 @@ test("Workbench inventory skips historical continuation bodies within the transa
             contentHash: f.contentHash,
         }),
     ]);
+});
+
+test.each([
+    "legacy alias",
+    "SEC publication",
+] as const)("imports the known documentary day from a historical %s", async (source) => {
+    const { t, active, reference } = await seedHistoricalRead(
+        false,
+        "",
+        source === "legacy alias" ? "2024-04-01T00:00:00.000Z" : undefined,
+        source === "SEC publication" ? secFiling : undefined,
+    );
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId: active.missionId,
+        expectedGeneration: 1,
+        cause: "legacy-date",
+        input: { kind: "read_in_context", reference },
+    });
+    const result = await dispatchFixtureOperation(t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    assert(result.kind === "success");
+    expect(JSON.parse(result.valueJson).document).toMatchObject({
+        publishedAt: Date.UTC(2024, 3, 1),
+        dates: {
+            publication: {
+                status: "known",
+                evidence: [{ value: "2024-04-01", precision: "day" }],
+            },
+        },
+    });
 });

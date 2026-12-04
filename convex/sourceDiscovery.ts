@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { dateEvidenceValidator } from "@convex/domain/documentDates";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import {
     readSourcesReplay,
@@ -29,6 +30,7 @@ const candidateValidator = v.object({
     origin: v.union(v.literal("sec"), v.literal("exa")),
     category: v.string(),
     publishedAt: v.optional(v.number()),
+    publishedDate: v.optional(dateEvidenceValidator),
     providerReference: v.optional(v.string()),
     secForm: v.optional(v.string()),
     secAccessionNumber: v.optional(v.string()),

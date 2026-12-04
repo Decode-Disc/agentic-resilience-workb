@@ -23,6 +23,7 @@ import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
 import { requireDossierAuthority } from "@convex/execution/authority";
 import { submitAuthorizedMessage } from "@convex/execution/conversations";
 import { executionError } from "@convex/execution/errors";
+import { advisoryValidator } from "@convex/execution/operationContracts";
 import { recordResearchObservation } from "@convex/execution/researchControlCore";
 import { initialModelSelection } from "@convex/modelConfigurationSchema";
 import { sourcePreparationEnabled } from "@convex/resourceLimits";
@@ -303,6 +304,13 @@ export const applyFromWorkbench = internalMutation({
         requestId: v.id("agentOperationRequests"),
         expectedGeneration: v.number(),
     },
-    returns: v.union(v.number(), v.string()),
+    returns: v.union(
+        v.number(),
+        v.string(),
+        v.object({
+            valueJson: v.string(),
+            advisories: v.array(advisoryValidator),
+        }),
+    ),
     handler: applyFromWorkbenchInTx,
 });

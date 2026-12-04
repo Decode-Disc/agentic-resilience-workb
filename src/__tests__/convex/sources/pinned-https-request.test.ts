@@ -222,3 +222,28 @@ describe("requestPinnedPublicSource", () => {
         expect(response.destroy).not.toHaveBeenCalled();
     });
 });
+
+test("a rate-limit header is returned even when the body never ends", async () => {
+    const response = Object.assign(new EventEmitter(), {
+        socket: { remoteAddress: "93.184.216.34" },
+        headers: { "retry-after": "8" },
+        statusCode: 429,
+        destroy: vi.fn(),
+    });
+    mockHttpsRequest.mockImplementationOnce((_url, _options, receive) =>
+        Object.assign(new EventEmitter(), {
+            destroy: vi.fn(),
+            end() {
+                receive(response);
+            },
+        }),
+    );
+    const limited = await requestPinnedPublicSource(
+        "https://data.sec.gov/submissions/CIK0000320193.json",
+        "93.184.216.34",
+        { timeoutMs: 100 },
+    );
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("8");
+    expect(response.destroy).toHaveBeenCalledOnce();
+});

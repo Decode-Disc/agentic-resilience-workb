@@ -1022,7 +1022,10 @@ export const recordAttempt = internalMutation({
                 return existingProviderAttempt(ctx, args, existing, now);
             }
 
-            if (framingAuthority) {
+            if (
+                framingAuthority &&
+                !(framingAuthority.secWithinMission && framingSecStep)
+            ) {
                 const limit =
                     args.operation === "framing_context_search"
                         ? framingAuthority.allowance.searches
@@ -1033,11 +1036,14 @@ export const recordAttempt = internalMutation({
                     );
                 const admitted = await ctx.db
                     .query("providerCalls")
-                    .withIndex("by_run_operation_input_and_attempt", (q) =>
-                        q
+                    .withIndex("by_run_operation_step", (q) => {
+                        const range = q
                             .eq("runId", framingAuthority.run._id)
-                            .eq("operation", args.operation),
-                    )
+                            .eq("operation", args.operation);
+                        return framingAuthority.secWithinMission
+                            ? range.eq("stepKey", args.operation)
+                            : range;
+                    })
                     .take(limit);
                 if (admitted.length >= limit)
                     throw sourcePreparationError(

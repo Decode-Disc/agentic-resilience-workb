@@ -9,7 +9,6 @@ import { revisionRoute } from "@convex/modelConfiguration";
 import { requireQualifiedBrowserMission } from "@convex/providerCalls";
 import { makeFunctionReference } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     authorizeFixtureDispatch,
@@ -19,6 +18,7 @@ import {
     recordFixtureAttempt,
     retainFixtureRequest,
 } from "@/__tests__/setup/pi-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     seedWorkbench,
     workbenchAdmissionInput,
@@ -733,7 +733,10 @@ test("the relay lookup checks mission generation and revokes transport when the 
     };
     expect(
         await f.t.query(internal.execution.fixtures.workbenchRelay, input),
-    ).toBe("http://127.0.0.1:49176");
+    ).toEqual({
+        origin: "http://127.0.0.1:49176",
+        fixtureKey: "qualification",
+    });
     await expect(
         f.t.query(internal.execution.fixtures.workbenchRelay, {
             ...input,

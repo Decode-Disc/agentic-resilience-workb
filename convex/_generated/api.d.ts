@@ -43,6 +43,7 @@ import type * as domain_executionClaim from "../domain/executionClaim.js";
 import type * as domain_executionValidationAgent from "../domain/executionValidationAgent.js";
 import type * as domain_executionValidationContracts from "../domain/executionValidationContracts.js";
 import type * as domain_executionValidationOperations from "../domain/executionValidationOperations.js";
+import type * as domain_framingAdvisories from "../domain/framingAdvisories.js";
 import type * as domain_framingBasisContracts from "../domain/framingBasisContracts.js";
 import type * as domain_framingCondition from "../domain/framingCondition.js";
 import type * as domain_framingContracts from "../domain/framingContracts.js";
@@ -186,6 +187,7 @@ import type * as fixtures_browserModelMetadata from "../fixtures/browserModelMet
 import type * as fixtures_cccShowcase from "../fixtures/cccShowcase.js";
 import type * as fixtures_researchState from "../fixtures/researchState.js";
 import type * as framing from "../framing.js";
+import type * as framingAdvisories from "../framingAdvisories.js";
 import type * as framingCitationPolicy from "../framingCitationPolicy.js";
 import type * as framingCitationPolicyCore from "../framingCitationPolicyCore.js";
 import type * as http from "../http.js";
@@ -324,6 +326,7 @@ declare const fullApi: ApiFromModules<{
   "domain/executionValidationAgent": typeof domain_executionValidationAgent;
   "domain/executionValidationContracts": typeof domain_executionValidationContracts;
   "domain/executionValidationOperations": typeof domain_executionValidationOperations;
+  "domain/framingAdvisories": typeof domain_framingAdvisories;
   "domain/framingBasisContracts": typeof domain_framingBasisContracts;
   "domain/framingCondition": typeof domain_framingCondition;
   "domain/framingContracts": typeof domain_framingContracts;
@@ -467,6 +470,7 @@ declare const fullApi: ApiFromModules<{
   "fixtures/cccShowcase": typeof fixtures_cccShowcase;
   "fixtures/researchState": typeof fixtures_researchState;
   framing: typeof framing;
+  framingAdvisories: typeof framingAdvisories;
   framingCitationPolicy: typeof framingCitationPolicy;
   framingCitationPolicyCore: typeof framingCitationPolicyCore;
   http: typeof http;

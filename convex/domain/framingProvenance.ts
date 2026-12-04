@@ -4,7 +4,7 @@ import { conversationInstructions } from "@convex/execution/conversationCore";
 import { executionError } from "@convex/execution/errors";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import { unambiguousDocumentTime } from "./documentDates";
+import { documentDatesAtUrl, unambiguousDocumentTime } from "./documentDates";
 import { provisionalOpenEvent } from "./framingBasisContracts";
 import { isCandidateOpenEvent, uncertaintySentence } from "./framingCondition";
 import type {
@@ -23,7 +23,10 @@ import {
 import { containsDocumentaryReference } from "./savedMaterialOperations";
 import { stableStringify } from "./sourcePassages";
 import { hasSourcesLibrary } from "./sourcePreparationAuthority";
-import { findCaptureIndex } from "./sourceRetrievalPolicy";
+import {
+    findCaptureIndex,
+    storedCaptureDocument,
+} from "./sourceRetrievalPolicy";
 import {
     framingObservationRefusal,
     observedPublicContext,
@@ -145,6 +148,7 @@ type DisplayedPassage = NonNullable<
 
 function documentaryAssociation(reference: string, passage: DisplayedPassage) {
     const { value, issuer, excerpt, range } = passage;
+    const dates = documentDatesAtUrl(value.document.dates, value.canonicalUrl);
     return {
         reference,
         readId: issuer._id,
@@ -155,11 +159,9 @@ function documentaryAssociation(reference: string, passage: DisplayedPassage) {
         publisher: new URL(value.canonicalUrl).hostname,
         excerpt,
         range,
-        dates: value.document.dates,
+        dates,
         publishedAt: value.document.publishedAt ?? undefined,
-        eventAt: value.document.dates
-            ? unambiguousDocumentTime(value.document.dates.event)
-            : undefined,
+        eventAt: dates ? unambiguousDocumentTime(dates.event) : undefined,
     };
 }
 
@@ -217,8 +219,10 @@ async function requireFreshDocumentaryReferences(
             capture._id !== passage.value.captureId ||
             capture.sourceId !== passage.value.sourceId ||
             capture.contentHash !== passage.value.contentHash ||
-            stableStringify(capture.document) !==
-                stableStringify(passage.value.document)
+            (stableStringify(capture.document) !==
+                stableStringify(passage.value.document) &&
+                stableStringify(storedCaptureDocument(capture)) !==
+                    stableStringify(passage.value.document))
         )
             throw executionError("framing_public_lookup_invalid", [
                 {

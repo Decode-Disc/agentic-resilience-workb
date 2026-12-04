@@ -757,12 +757,16 @@ test("Sources 7 controls the capture cited before a newer capture was registered
     });
 });
 
-test("Sources control uses publication metadata retained only on the capture", async () => {
+test.each([
+    "day",
+    "instant",
+] as const)("Sources control retains %s precision from capture-only publication metadata", async (precision) => {
     const f = await fixture();
     const { sourceDocumentMetadata } = await import(
         "@convex/domain/sourceRetrievalPolicy"
     );
     const publishedAt = Date.parse("2020-01-11T00:00:00.000Z");
+    const raw = precision === "day" ? "2020-01-11" : "2020-01-11T00:00:00.000Z";
     await f.t.run(async (ctx) => {
         const source = await ctx.db.get(f.sourceId);
         assert(source);
@@ -775,6 +779,12 @@ test("Sources control uses publication metadata retained only on the capture", a
                 ...source,
                 origin: "exa",
                 publishedAt,
+                publishedDate: {
+                    kind: "publication",
+                    value: raw,
+                    precision,
+                    origin: { kind: "metadata", label: "publishedDate", raw },
+                },
             }),
         });
     });
@@ -790,7 +800,12 @@ test("Sources control uses publication metadata retained only on the capture", a
         expectedGeneration: 4,
     });
     assert(outcome.kind === "success", JSON.stringify(outcome));
-    expect(received).toEqual([expect.objectContaining({ publishedAt })]);
+    expect(received).toMatchObject([
+        {
+            publishedAt,
+            dates: { publication: { evidence: [{ value: raw, precision }] } },
+        },
+    ]);
 });
 
 test("documentary control retains provider reasoning only in the protected invocation journal", async () => {

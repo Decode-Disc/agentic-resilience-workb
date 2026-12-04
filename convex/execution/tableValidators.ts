@@ -529,6 +529,13 @@ export const executionTables = {
         .index("by_mission_and_actor", ["missionId", "actor"])
         .index("by_mission_and_status", ["missionId", "status"])
         .index("by_mission_and_input_kind", ["missionId", "input.kind"])
+        .index("by_advisory_evidence", [
+            "missionId",
+            "input.kind",
+            "status",
+            "instructionVersion",
+            "adoptedAt",
+        ])
         .index("by_run_and_input_kind", [
             "runId",
             "input.kind",

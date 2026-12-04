@@ -19,6 +19,10 @@ const contentsResponseSchema = z.looseObject({
             id: z.string(),
             url: z.string(),
             title: z.string().nullable().optional(),
+            publishedDate: z
+                .string()
+                .nullish()
+                .transform((value) => value ?? undefined),
             text: z.string().optional(),
         }),
     ),

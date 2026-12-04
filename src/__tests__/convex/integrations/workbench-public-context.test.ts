@@ -6,14 +6,24 @@ import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { getFunctionName } from "convex/server";
 import type { Infer } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
+import {
+    adoptLookup,
+    dispatchLookup,
+    enqueueLookup,
+    type Lookup,
+    providerReceipts,
+} from "@/__tests__/setup/framing-lookup";
+import {
+    secFiling,
+    secSubmissions,
+    simulatePublisher,
+    simulateSec,
+} from "@/__tests__/setup/framing-publisher";
 import {
     claimFixturePiLease,
     dispatchFixtureOperation,
     recordFixtureAttempt,
 } from "@/__tests__/setup/pi-mission";
-import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 const dnsLookup = vi.hoisted(() =>
     vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]),
@@ -27,212 +37,54 @@ vi.mock("@convex/sourceActions", () => ({
     requestPinnedPublicSource: vi.fn(),
 }));
 
-const secSubmissions = "https://data.sec.gov/submissions/CIK0001818201.json";
-const secFiling =
-    "https://www.sec.gov/Archives/edgar/data/1818201/000095017025000001/filing.htm";
-
-function simulatePublisher(responseFor: (url: string) => Response) {
-    vi.mocked(requestPinnedPublicSource).mockImplementation(
-        async (url, _address, options) => {
-            options?.observeDispatch?.("unknown");
-            const response = responseFor(url);
-            options?.observeDispatch?.("response_received");
-            return response;
-        },
-    );
-}
-
-function simulateSec(filingStatus = 200) {
-    simulatePublisher((url) => {
-        if (url === secSubmissions)
-            return Response.json({
-                cik: "1818201",
-                name: "Fixture issuer",
-                tickers: ["FIX"],
-                exchanges: ["NYSE"],
-                filings: {
-                    recent: {
-                        accessionNumber: [
-                            "0000950170-25-000002",
-                            "0000950170-25-000001",
-                        ],
-                        filingDate: ["2025-05-01", "2025-04-15"],
-                        primaryDocument: ["filing.htm", "filing.htm"],
-                    },
-                },
-            });
-        expect(url).toBe(secFiling);
-        return new Response(
-            "<html><body><p>Date of Report (Date of earliest event reported): April 9, 2025</p><p>On April 9, 2025, the issuer was notified that its export license was required.</p></body></html>",
-            {
-                status: filingStatus,
-                headers: {
-                    "content-type": "text/html",
-                    ...(filingStatus === 302 ? { location: secFiling } : {}),
-                },
-            },
-        );
-    });
-}
-
 afterEach(() => {
     vi.mocked(requestPinnedPublicSource).mockReset();
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
 });
-async function enqueueLookup(
-    query: string,
-    readings = 1,
-    kind:
-        | "verify_public_context"
-        | "search_public_context"
-        | "read_public_context" = "verify_public_context",
-    originalText?: string,
-    version?: 4 | 5 | 6 | 7 | 15 | 16,
-    preset:
-        | "balanced"
-        | "first_party_depth"
-        | "independent_scrutiny" = "balanced",
-    focus?: "mixed" | "official" | "independent",
-) {
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({
-            searches: kind === "search_public_context" ? 5 : 1,
-            readings,
+test("an existing one-call grant cannot dispatch a filing body after its SEC lookup", async () => {
+    simulateSec();
+    const f = await enqueueLookup(secFiling, 1);
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            framingSecReads: undefined,
+            publicContextAllowance: { searches: 1, readings: 1 },
         }),
     );
-    const fixture = await seedWorkbench(
-        false,
-        nativePiFixtureRoute,
-        undefined,
-        originalText ?? `Read ${query}`,
-        undefined,
-        version ?? (kind !== "verify_public_context" ? 5 : 4),
-        preset,
-    );
-    rateLimiterTest.register(fixture.t);
-    const active = await fixture.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: fixture.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
-    const message = await fixture.t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_turn", (q) => q.eq("turnId", active.turnId))
-            .first(),
-    );
-    assert(message);
-    const requestId = await fixture.t.mutation(
-        internal.execution.operations.enqueue,
-        {
-            missionId: active.missionId,
-            expectedGeneration: 1,
-            cause: "public-context-lookup",
-            input:
-                kind === "read_public_context"
-                    ? {
-                          kind,
-                          messageId: message._id,
-                          target: { kind: "supplied", url: query },
-                      }
-                    : {
-                          kind,
-                          messageId: message._id,
-                          query,
-                          ...(kind === "search_public_context" && focus
-                              ? { focus }
-                              : {}),
-                      },
-        },
-    );
-    return {
-        ...fixture,
-        missionId: active.missionId,
-        messageId: message._id,
-        requestId,
-    };
-}
-
-type Lookup = Awaited<ReturnType<typeof enqueueLookup>>;
-
-function dispatchLookup(f: Lookup) {
-    return dispatchFixtureOperation(f.t, {
-        requestId: f.requestId,
-        expectedGeneration: 1,
-    });
-}
-
-function providerReceipts(f: Lookup) {
-    return f.t.run((ctx) =>
-        ctx.db
-            .query("providerCalls")
-            .withIndex("by_run", (q) => q.eq("runId", f.runId))
-            .collect(),
-    );
-}
-
-async function adoptLookup(f: Lookup) {
-    const lookupRequestId = f.requestId;
-    const before = await f.client.query(api.framing.get, { runId: f.runId });
-    assert(before);
-    const requestId = await f.t.mutation(
-        internal.execution.operations.enqueue,
-        {
-            missionId: f.missionId,
-            expectedGeneration: 1,
-            cause: "save-supplied-sec-event",
-            input: {
-                kind: "adjust_framing",
-                expectedRevision: before.revision,
-                messageId: f.messageId,
-                eventBasisRequired: true,
-                content: { scope: "April 2025 licensing event", questions: [] },
-                eventBasis: {
-                    kind: "public",
-                    label: "April 2025 licensing event",
-                    lookupRequestId,
-                    referenceIndexes: [0],
-                },
-            },
-        },
-    );
-    return dispatchFixtureOperation(f.t, {
-        requestId,
-        expectedGeneration: 1,
-    });
-}
-
-test("a fresh SEC filing with one reading admits submissions and explicitly blocks the filing", async () => {
-    simulateSec();
-    const f = await enqueueLookup(secFiling);
-    const result = await dispatchLookup(f);
-    expect(
-        vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
-    ).toEqual([secSubmissions]);
-    expect(result).toEqual({
+    expect(await dispatchLookup(f)).toMatchObject({
         kind: "unavailable",
         code: "public_context_allowance_exhausted",
     });
+    expect(
+        vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
+    ).toEqual([secSubmissions]);
     expect(await providerReceipts(f)).toMatchObject([
-        {
-            service: "sec",
-            status: "succeeded",
-            dispatchOutcome: "response_received",
-        },
+        { operation: "framing_context_read", stepKey: "sec_submissions" },
     ]);
 });
 
-test("two readings account for both SEC requests and supply adoptable dated provenance", async () => {
+test("a confirmed SEC filing remains readable without an ordinary reading grant", async () => {
     simulateSec();
-    const f = await enqueueLookup(secFiling, 2);
+    const f = await enqueueLookup(secFiling);
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, { publicContextAllowance: undefined }),
+    );
+    expect(await dispatchLookup(f)).toMatchObject({ kind: "success" });
+    expect(
+        vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
+    ).toEqual([secSubmissions, secFiling]);
+});
+
+test("a new dossier reads a SEC filing without spending its ordinary reading allowance", async () => {
+    simulateSec();
+    const article = "https://example.com/issuer";
+    const f = await enqueueLookup(
+        secFiling,
+        1,
+        "verify_public_context",
+        `Read ${secFiling} and ${article}`,
+    );
     const observation = await dispatchLookup(f);
     assert(observation.kind === "success", JSON.stringify(observation));
     expect(JSON.parse(observation.valueJson)).toMatchObject({
@@ -252,6 +104,7 @@ test("two readings account for both SEC requests and supply adoptable dated prov
         {
             service: "sec",
             operation: "framing_context_read",
+            stepKey: "sec_submissions",
             status: "succeeded",
             dispatchOutcome: "response_received",
         },
@@ -272,12 +125,132 @@ test("two readings account for both SEC requests and supply adoptable dated prov
         vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
     ).toEqual([secSubmissions, secFiling]);
     expect(await providerReceipts(f)).toHaveLength(2);
+    simulatePublisher(
+        () =>
+            new Response("<p>Issuer report</p>", {
+                headers: { "content-type": "text/html" },
+            }),
+    );
+    const next = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.missionId,
+        expectedGeneration: 1,
+        cause: "another-read",
+        input: {
+            kind: "verify_public_context",
+            messageId: f.messageId,
+            query: article,
+        },
+    });
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId: next,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject({
+        kind: "success",
+    });
+    expect(
+        vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
+    ).toEqual([secSubmissions, secFiling, article]);
     expect(await adoptLookup(f)).toMatchObject({ kind: "success" });
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),
     ).toMatchObject({
         eventBasis: { kind: "public", lookupRequestId: f.requestId },
     });
+});
+
+test("a retained SEC submissions receipt cannot dispatch again", async () => {
+    simulateSec();
+    const f = await enqueueLookup(secFiling, 2);
+    await f.t.run(async (ctx) => {
+        const request = await ctx.db.get(f.requestId);
+        assert(request);
+        await ctx.db.insert("providerCalls", {
+            operation: "framing_context_read",
+            stepKey: "sec_submissions",
+            operationKey: `workbench:${f.requestId}:sec_submissions`,
+            service: "sec",
+            runId: f.runId,
+            missionId: f.missionId,
+            operationRequestId: f.requestId,
+            attempt: 1,
+            status: "started",
+            createdAt: Date.now(),
+            inputHash: sha256Hex(
+                stableStringify({
+                    url: secSubmissions,
+                    cik: "1818201",
+                    accession: "000095017025000001",
+                }),
+            ),
+        });
+    });
+    const result = await dispatchLookup(f);
+    assert(result.kind === "success", JSON.stringify(result));
+    expect(
+        JSON.parse(result.valueJson).references[0].dates.filing.status,
+    ).toEqual("unknown");
+    expect(
+        vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
+    ).toEqual([secFiling]);
+});
+
+test.each([
+    "missing accession",
+    "invalid JSON",
+    "unavailable",
+    "rate limited",
+])("SEC metadata %s preserves the permitted outcome", async (scenario) => {
+    simulatePublisher((url) => {
+        if (url === secFiling)
+            return new Response("<p>Issuer filing.</p>", {
+                headers: { "content-type": "text/html" },
+            });
+        const body =
+            scenario === "missing accession"
+                ? JSON.stringify({
+                      cik: "1818201",
+                      name: "Fixture",
+                      tickers: ["FIX"],
+                      exchanges: ["NYSE"],
+                      filings: { recent: { accessionNumber: [] } },
+                  })
+                : "{";
+        return new Response(body, {
+            status:
+                scenario === "rate limited"
+                    ? 429
+                    : scenario === "unavailable"
+                      ? 503
+                      : 200,
+            headers: { "content-type": "application/json" },
+        });
+    });
+    const f = await enqueueLookup(secFiling, 2);
+    const result = await dispatchLookup(f);
+    if (scenario === "rate limited") {
+        expect(result).toMatchObject({
+            kind: "unavailable",
+            code: "sec_rate_limit",
+        });
+        expect(await providerReceipts(f)).toHaveLength(1);
+    } else {
+        assert(result.kind === "success");
+        expect(JSON.parse(result.valueJson).references[0]).toMatchObject({
+            excerpt: expect.stringContaining("Issuer filing"),
+            dates: { filing: { status: "unknown", evidence: [] } },
+        });
+        expect(await providerReceipts(f)).toMatchObject([
+            {
+                operation: "framing_context_read",
+                stepKey: "sec_submissions",
+                status:
+                    scenario === "missing accession" ? "succeeded" : "failed",
+            },
+            { operation: "framing_context_read", status: "succeeded" },
+        ]);
+    }
 });
 
 test.each([
@@ -602,7 +575,11 @@ test.each([
     ).toEqual([]);
 });
 
-test("selected publication opens only the chosen retained discovery destination", async () => {
+test.each([
+    "2026-11-17T00:00:00Z",
+    "2026-02-30",
+    "2026-11-17T00:00:00",
+])("selected publication reconciles the matched Contents date %s with the search day", async (contentsDate) => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const contentRequests: unknown[] = [];
     vi.stubGlobal(
@@ -631,6 +608,7 @@ test("selected publication opens only the chosen retained discovery destination"
                     {
                         id: "two",
                         url: "https://example.org/two",
+                        publishedDate: contentsDate,
                         text: "The second publication describes the changed validation rights.",
                     },
                 ],
@@ -668,6 +646,24 @@ test("selected publication opens only the chosen retained discovery destination"
             excerpt:
                 "The second publication describes the changed validation rights.",
             publishedAt: "2026-11-17T00:00:00.000Z",
+            dates: {
+                publication: {
+                    status: "known",
+                    evidence: [
+                        expect.objectContaining({ precision: "day" }),
+                        ...(contentsDate.endsWith("Z")
+                            ? [
+                                  expect.objectContaining({
+                                      precision: "instant",
+                                      origin: expect.objectContaining({
+                                          label: "Exa contents publishedDate",
+                                      }),
+                                  }),
+                              ]
+                            : []),
+                    ],
+                },
+            },
         },
     });
     expect(contentRequests).toEqual([
@@ -815,12 +811,11 @@ test.each([
         document: { acquisitionCompleteness: "complete" },
     });
     const receipts = await providerReceipts(f);
-    expect(
-        receipts.every(
-            (receipt) => receipt.operation === "framing_context_read",
-        ),
-    ).toBe(true);
-    expect(receipts).toHaveLength(kind === "SEC" ? 2 : 1);
+    expect(receipts.map((receipt) => receipt.operation)).toEqual(
+        kind === "SEC"
+            ? ["framing_context_read", "framing_context_read"]
+            : ["framing_context_read"],
+    );
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.missionId)))?.progressKeys,
     ).toHaveLength(1);
@@ -1520,7 +1515,7 @@ test.each([
         });
 });
 
-test("selected publication reuses the known SEC filing date without fetching submissions", async () => {
+test("selected publication retains the search date separately from the verified SEC filing date", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     simulateSec();
     vi.stubGlobal(
@@ -1532,13 +1527,13 @@ test("selected publication reuses the known SEC filing date without fetching sub
                         id: "filing",
                         url: secFiling,
                         title: "Material event",
-                        publishedDate: "2025-04-15",
+                        publishedDate: "2025-04-17",
                     },
                 ],
             }),
         ),
     );
-    const f = await enqueueLookup("filing", 1, "search_public_context");
+    const f = await enqueueLookup("filing", 2, "search_public_context");
     assert((await dispatchLookup(f)).kind === "success");
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
@@ -1561,13 +1556,28 @@ test("selected publication reuses the known SEC filing date without fetching sub
     expect(JSON.parse(result.valueJson)).toMatchObject({
         reference: {
             publishedAt: "2025-04-15T00:00:00.000Z",
+            dates: {
+                publication: {
+                    evidence: [
+                        expect.objectContaining({
+                            value: "2025-04-17",
+                            precision: "day",
+                        }),
+                    ],
+                },
+                filing: {
+                    evidence: [
+                        expect.objectContaining({ value: "2025-04-15" }),
+                    ],
+                },
+            },
             eventAt: "2025-04-09T00:00:00.000Z",
         },
     });
     expect(
         vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
-    ).toEqual([secFiling]);
-    expect(await providerReceipts(f)).toHaveLength(2);
+    ).toEqual([secSubmissions, secFiling]);
+    expect(await providerReceipts(f)).toHaveLength(3);
 });
 
 test("selected publication exhausts the reading grant without losing an earlier passage", async () => {
@@ -2219,7 +2229,7 @@ test("a dateline split across public read pages remains dated without reacquisit
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const text =
         "X".repeat(8170) +
-        "\nBOSTON, October 29, 2026 (GLOBE NEWSWIRE) -- Routing control remains manual.";
+        "\nBOSTON, October 29, 2026 (GLOBE NEWSWIRE) -- Routing control remains manual.\nBOSTON, October 1, 2024 (GLOBE NEWSWIRE) -- Quoted earlier release.";
     const request = vi.fn(async (url: Parameters<typeof fetch>[0]) =>
         Response.json({
             results: String(url).endsWith("/search")
@@ -2324,6 +2334,7 @@ test.each([
     if (historical) {
         delete retained.reference.dates;
         retained.reference.eventAt = "2025-04-09T00:00:00.000Z";
+        retained.reference.publishedAt = retained.reference.eventAt;
         await f.t.run((ctx) =>
             ctx.db.patch(f.requestId, {
                 outcome: {
@@ -2350,6 +2361,8 @@ test.each([
     });
     assert(second.kind === "success", JSON.stringify(second));
     const reading = JSON.parse(second.valueJson).reference;
+    if (historical)
+        expect(reading.publishedAt).toBe("2025-04-09T00:00:00.000Z");
     expect(reading.dates.event.status).toBe("conflict");
     expect(
         reading.dates.event.evidence.map(

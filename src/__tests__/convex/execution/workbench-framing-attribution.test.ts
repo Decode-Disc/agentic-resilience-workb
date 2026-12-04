@@ -9,13 +9,16 @@ import { framingBasisAfterEdit } from "@convex/domain/framingProvenance";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { publishTurn } from "@convex/execution/conversationCore";
-import type { FunctionArgs } from "convex/server";
+import { executionError } from "@convex/execution/errors";
+import { runPiMission } from "@convex/integrations/piMission";
+import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
+import { type FunctionArgs, getFunctionName } from "convex/server";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     beginFixtureInvocation,
+    claimFixturePiLease,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import {
@@ -26,6 +29,7 @@ import {
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     removeSeededOpeningMessage,
     seedWorkbench,
@@ -66,7 +70,10 @@ type EnqueueInput = FunctionArgs<
     typeof internal.execution.operations.enqueue
 >["input"];
 
-async function attributionWorkbench(message: string, version: 14 | 16 = 14) {
+async function attributionWorkbench(
+    message: string,
+    version: 14 | 16 | 17 | 18 = 14,
+) {
     const fixture = await seedWorkbench(
         true,
         undefined,
@@ -511,7 +518,8 @@ test("an all-common v14 program carries its activity anchor and publishes its co
 
 async function passagedAttributionWorkbench(
     message = excerpt,
-    version: 14 | 16 = 14,
+    version: 14 | 16 | 17 | 18 = 14,
+    limits: Parameters<typeof seedWorkbench>[7] = true,
 ) {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     vi.stubEnv(
@@ -530,6 +538,12 @@ async function passagedAttributionWorkbench(
                             url: "https://example.com/first",
                             title: "First announcement",
                             publishedDate: "2026-11-17",
+                        },
+                        {
+                            id: "later",
+                            url: "https://example.com/quarter",
+                            title: "Quarterly results",
+                            publishedDate: "2026-12-01",
                         },
                     ],
                 });
@@ -558,6 +572,8 @@ async function passagedAttributionWorkbench(
         message,
         undefined,
         version,
+        "balanced",
+        limits,
     );
     const { t, runId } = fixture;
     const active = await t.mutation(
@@ -1453,18 +1469,101 @@ test("an unchanged open repeat retains the candidate event and its adopted passa
     });
 });
 
-test("v16 saves a named candidate with its citation and returns the candidate receipt", async () => {
+test.each([
+    { version: 16, limit: "none" },
+    { version: 18, limit: "native" },
+    { version: 17, limit: "none" },
+    { version: 17, limit: "documents" },
+    { version: 17, limit: "bytes" },
+    { version: 17, limit: "oversize" },
+    { version: 17, limit: "malformed" },
+    { version: 17, limit: "exact" },
+    { version: 17, limit: "write" },
+] as const)("v$version saves a cited candidate under the $limit limit", async ({
+    version,
+    limit,
+}) => {
     const f = await passagedAttributionWorkbench(
         `${excerpt} after the recent news`,
-        16,
+        version,
+        limit === "documents"
+            ? { documentsRead: 200 }
+            : limit === "bytes"
+              ? { bytesRead: 2 * 1024 * 1024 }
+              : true,
     );
     const reference = await adoptedPassage(f);
+    await f.t.run(async (ctx) => {
+        const row = await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission_and_input_kind", (q) =>
+                q
+                    .eq("missionId", f.missionId)
+                    .eq("input.kind", "search_public_context"),
+            )
+            .first();
+        assert(
+            row?.input.kind === "search_public_context" &&
+                row.outcome?.kind === "success",
+        );
+        const { _id, _creationTime, ...copy } = row;
+        const count =
+            limit === "native" || limit === "exact" || limit === "write"
+                ? 0
+                : limit === "documents"
+                  ? 200
+                  : 2;
+        for (let index = 0; index < count; index++) {
+            const url = `https://example.com/other-${index}`;
+            const id = await ctx.db.insert("agentOperationRequests", {
+                ...copy,
+                instructionVersion:
+                    limit === "none" && index === 1
+                        ? 0
+                        : copy.instructionVersion,
+                adoptedAt:
+                    limit === "none" && index === 0
+                        ? undefined
+                        : copy.adoptedAt,
+                input: {
+                    ...row.input,
+                    query:
+                        limit === "bytes"
+                            ? "x".repeat(750_000)
+                            : "another lead",
+                },
+            });
+            if (limit === "documents" || limit === "bytes") continue;
+            const value = {
+                searchId: id,
+                candidates: [
+                    {
+                        title:
+                            limit === "oversize"
+                                ? "long title ".repeat(3600)
+                                : "Distinct lead",
+                        url,
+                        publisher: "example.com",
+                        reference: url,
+                        publishedAt: null,
+                    },
+                ],
+            };
+            await ctx.db.patch(id, {
+                outcome: {
+                    kind: "success",
+                    valueJson:
+                        limit === "malformed" ? "{" : JSON.stringify(value),
+                },
+            });
+        }
+    });
     const candidate = {
         id: "release",
         label: "Product release",
         questionIds: ["q2"],
     };
-    const saved = await f.dispatch("save-candidates", {
+    const input = {
         kind: "adjust_framing",
         messageId: f.messageId,
         expectedRevision: 1,
@@ -1481,12 +1580,191 @@ test("v16 saves a named candidate with its citation and returns the candidate re
                 },
             ],
         },
-    });
+    } as const satisfies EnqueueInput;
+    if (limit === "native") {
+        vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
+        const requests: string[] = [];
+        vi.stubGlobal("fetch", async (_target: unknown, init: RequestInit) => {
+            requests.push(String(init.body));
+            if (requests.length === 1)
+                return nativeToolReply("adjust_framing", {
+                    eventBasis: input.eventBasis,
+                    content: input.content,
+                });
+            if (requests.length === 2)
+                return nativeToolReply("read", {
+                    path: "/agent-skills/research-methods-v9/workbench-framing/references/event-chronology.md",
+                });
+            if (requests.length === 3)
+                return nativeTextReply("The provisional program is saved.");
+            throw new Error("Unexpected additional generation");
+        });
+        let retained = false;
+        let yielded = false;
+        await f.t.action((ctx) =>
+            runPiMission(
+                {
+                    ...ctx,
+                    runMutation: async (fn, ...args) => {
+                        const name = getFunctionName(fn);
+                        if (
+                            retained &&
+                            !yielded &&
+                            name === "execution/invocations:begin"
+                        ) {
+                            yielded = true;
+                            throw executionError("pi_slice_complete");
+                        }
+                        const result = await ctx.runMutation(fn, ...args);
+                        if (name === "execution/operations:executeLocal")
+                            retained = true;
+                        return result;
+                    },
+                },
+                { missionId: f.missionId, expectedGeneration: 1 },
+                "save-before-worker-yield",
+                nodeActionGenerationDeadline(Date.now()),
+            ),
+        );
+        expect(yielded).toBe(true);
+        expect(requests).toHaveLength(1);
+        const wake = await f.t.run(
+            async (ctx) => (await ctx.db.get(f.missionId))?.piWakeAt,
+        );
+        assert(wake !== undefined);
+        vi.advanceTimersByTime(Math.max(0, wake - Date.now()));
+        await f.t.finishAllScheduledFunctions(
+            () => vi.advanceTimersByTime(10),
+            120,
+        );
+        expect(requests).toHaveLength(3);
+        expect(requests[1]).toContain("unread_competing_leads");
+        expect(requests[1]).toContain("https://example.com/quarter");
+        const resumed = requests[2];
+        assert(resumed);
+        const messages: { role: string; content: string }[] =
+            JSON.parse(resumed).messages;
+        const methodRead = messages
+            .filter((message) => message.role === "tool")
+            .at(-1);
+        assert(methodRead);
+        expect(JSON.parse(methodRead.content).value).toMatchObject({
+            packageId: "research-methods-v9",
+            text: expect.stringContaining("Compare competing events"),
+        });
+        const row = await f.t.run((ctx) =>
+            ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission_and_input_kind", (q) =>
+                    q
+                        .eq("missionId", f.missionId)
+                        .eq("input.kind", "adjust_framing"),
+                )
+                .unique(),
+        );
+        expect(row?.effect?.outcome).toEqual(row?.outcome);
+        expect(row?.outcome).toMatchObject({
+            kind: "success",
+            advisories: [{ code: "unread_competing_leads" }],
+        });
+        return;
+    }
+    let saved: Awaited<ReturnType<typeof f.dispatch>>;
+    if (limit === "exact" || limit === "write") {
+        const id = await f.t.mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: "save-candidates",
+            input,
+        });
+        const piLease = await claimFixturePiLease(f.t, f.missionId, 1);
+        const args = { requestId: id, expectedGeneration: 1, piLease };
+        let baseline: import("convex/server").TransactionLimits = {};
+        // Measure the same save without advice and roll back the probe before the real dispatch.
+        await expect(
+            f.t.run(async (ctx) => {
+                const bare = await ctx.runMutation(
+                    internal.execution.operations.executeLocal,
+                    args,
+                    { transactionLimits: { bytesRead: 1024 * 1024 } },
+                );
+                expect(bare).toMatchObject({ kind: "success" });
+                expect(bare).not.toHaveProperty("advisories");
+                const metrics = await ctx.meta.getTransactionMetrics();
+                baseline =
+                    limit === "write"
+                        ? { bytesWritten: metrics.bytesWritten.used }
+                        : {
+                              documentsRead: metrics.documentsRead.used,
+                              bytesRead: metrics.bytesRead.used,
+                              databaseQueries: metrics.databaseQueries.used,
+                              bytesWritten: metrics.bytesWritten.used,
+                              documentsWritten: metrics.documentsWritten.used,
+                          };
+                throw new Error("rollback measurement");
+            }),
+        ).rejects.toThrow("rollback measurement");
+        const outcome = await f.t.run((ctx) =>
+            ctx.runMutation(internal.execution.operations.executeLocal, args, {
+                transactionLimits: baseline,
+            }),
+        );
+        saved = { outcome, id };
+    } else saved = await f.dispatch("save-candidates", input);
     assert(saved.outcome.kind === "success", JSON.stringify(saved.outcome));
     expect(JSON.parse(saved.outcome.valueJson).publicCitations).toEqual({
         event: [],
         candidates: [{ candidateId: "release", references: [reference] }],
     });
+    const definition = getAgentDefinition("workbench_v1", version);
+    const rendered = JSON.parse(
+        modelOperationOutcome(definition, saved.outcome),
+    );
+    if (version === 17 && limit === "none") {
+        expect(rendered.advisories).toMatchObject([
+            {
+                code: "unread_competing_leads",
+                facts: { leads: [{ url: "https://example.com/quarter" }] },
+                method: expect.stringContaining("Compare competing events"),
+            },
+        ]);
+        const replay = await dispatchFixtureOperation(f.t, {
+            requestId: saved.id,
+            expectedGeneration: 1,
+        });
+        expect(replay).toEqual(saved.outcome);
+        // A steer can advance the instruction version within the same mission.
+        await f.t.run(async (ctx) => {
+            const earlier = await ctx.db.get(saved.id);
+            assert(earlier?.instructionVersion !== undefined);
+            await ctx.db.patch(saved.id, {
+                instructionVersion: earlier.instructionVersion - 1,
+            });
+        });
+        const repeated = await f.dispatch("save-candidates-again", {
+            ...input,
+            expectedRevision: 2,
+        });
+        expect(repeated.outcome).toMatchObject({ kind: "success" });
+        expect(repeated.outcome).not.toHaveProperty("advisories");
+    } else expect(rendered).not.toHaveProperty("advisories");
+    if (limit === "oversize" || limit === "malformed") {
+        const row = await f.t.run((ctx) => ctx.db.get(saved.id));
+        expect(row?.effect?.outcome).toEqual(saved.outcome);
+        expect(saved.outcome).not.toHaveProperty("advisories");
+        if (limit === "malformed") {
+            const events = await f.t.run((ctx) =>
+                ctx.db.query("agentExecutionEvents").collect(),
+            );
+            expect(
+                events.find(
+                    (event) =>
+                        event.requestId === saved.id &&
+                        event.kind === "operation_effect_applied",
+                )?.protectedDiagnostic,
+            ).toMatchObject({ phase: "effect_callback" });
+        }
+    }
     const snapshot = await f.client.query(api.workbench.snapshot, {
         runId: f.runId,
     });
@@ -1516,6 +1794,7 @@ test("v16 saves a named candidate with its citation and returns the candidate re
             },
         ],
     });
+    if (version === 17) return;
     assert(snapshot.framing);
     const readerArgs = {
         runId: f.runId,

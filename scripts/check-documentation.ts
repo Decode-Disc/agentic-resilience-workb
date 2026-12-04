@@ -1,6 +1,10 @@
 import { spawnSync } from "node:child_process";
 import {
+    closeSync,
+    constants,
     existsSync,
+    fstatSync,
+    openSync,
     readdirSync,
     readFileSync,
     realpathSync,
@@ -20,8 +24,12 @@ const policyRule = z.strictObject({
         "excluded",
         "retired",
     ]),
-    wordWarning: z.number().int().positive().nullable(),
-    responsibility: z.string().trim().min(1),
+    wordWarning: z
+        .number()
+        .positive()
+        .refine(Number.isInteger, "Expected an integer")
+        .nullable(),
+    responsibility: z.string(),
 });
 type Rule = {
     path: string;
@@ -55,29 +63,45 @@ function patternFor(path: string) {
 
 function readPolicy(): Rule[] {
     const file = "documentation-policy.json";
-    const content = readFileSync(resolve(root, file), "utf8");
+    let content: string;
+    try {
+        const descriptor = openSync(
+            resolve(root, file),
+            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+        );
+        try {
+            if (!fstatSync(descriptor).isFile())
+                throw new Error("expected a regular file");
+            content = readFileSync(descriptor, "utf8");
+        } finally {
+            closeSync(descriptor);
+        }
+    } catch (error) {
+        throw new Error(
+            `${file}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+    }
     let registry: unknown;
     try {
         registry = JSON.parse(content);
     } catch {
         throw new Error(`${file}: invalid JSON`);
     }
-    const header = z
+    const policy = z
         .strictObject({
             formatVersion: z.literal(2),
-            rules: z.array(z.unknown()),
+            rules: z.array(policyRule),
         })
         .safeParse(registry);
-    if (!header.success)
-        throw new Error(`${file}: expected formatVersion 2 and a rules array`);
+    if (!policy.success) {
+        const details = policy.error.issues.map(
+            (issue) =>
+                `${issue.path.join(".") || "registry"}: ${issue.message}`,
+        );
+        throw new Error(`${file}: ${details.join("; ")}`);
+    }
     const rules: Rule[] = [];
-    for (const [index, row] of header.data.rules.entries()) {
-        const parsed = policyRule.safeParse(row);
-        if (!parsed.success)
-            throw new Error(
-                `${file}: invalid rule at index ${index}: ${parsed.error.message}`,
-            );
-        const { path, role, wordWarning } = parsed.data;
+    for (const { path, role, wordWarning } of policy.data.rules) {
         if (
             isAbsolute(path) ||
             path.includes("\\") ||

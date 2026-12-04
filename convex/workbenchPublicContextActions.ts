@@ -1,13 +1,14 @@
 "use node";
 
-import { supportsFramingUncertainty } from "@convex/domain/workbenchContracts";
 import { internal } from "@convex/_generated/api";
 import { internalAction } from "@convex/_generated/server";
+import { confirmedFramingFiling } from "@convex/domain/documentaryAccess";
 import {
     type DateEvidence,
     type DocumentDates,
     documentDates,
     recordedDocumentDate,
+    type SecReportSource,
     unambiguousDocumentTime,
 } from "@convex/domain/documentDates";
 import {
@@ -19,6 +20,8 @@ import type {
     publicContextResultValidator,
     publicReadResultValidator,
 } from "@convex/domain/workbenchContracts";
+import { supportsFramingUncertainty } from "@convex/domain/workbenchContracts";
+import { exposesSearchDateEvidence } from "@convex/domain/workbenchOperationResults";
 import {
     executionFailureCode,
     executionFailureValidation,
@@ -26,6 +29,7 @@ import {
 import { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { piDispatchLeaseValidator } from "@convex/execution/piSession";
 import { retainedTextParts } from "@convex/execution/retainedText";
+import { exaPublicationDate } from "@convex/integrations/exa";
 import { validateExaCandidates } from "@convex/integrations/exaCandidateValidation";
 import { configuredExaContentsClient } from "@convex/integrations/exaContentsClient";
 import { configuredExaHttpDiscovery } from "@convex/integrations/exaSearchClient";
@@ -60,32 +64,29 @@ function framingReading(
     publishedAt?: number,
     previous?: DocumentDates,
     metadata: readonly DateEvidence[] = [],
+    secReportSource?: SecReportSource,
 ): Readings[number] {
     const dates = documentDates({
         metadata: [
             ...metadata,
-            ...(publishedAt === undefined
+            ...(publishedAt === undefined ||
+            metadata.some(
+                (item) =>
+                    item.kind !== "event" &&
+                    Date.parse(item.value) === publishedAt,
+            )
                 ? []
                 : [
-                      recordedDocumentDate(
-                          resolveDirectFilingUrl(url)
-                              ? "filing"
-                              : "publication",
-                          publishedAt,
-                          {
-                              kind: resolveDirectFilingUrl(url)
-                                  ? "sec_field"
-                                  : "metadata",
-                              label: resolveDirectFilingUrl(url)
-                                  ? "filingDate"
-                                  : "publishedAt",
-                              raw: String(publishedAt),
-                          },
-                      ),
+                      recordedDocumentDate("publication", publishedAt, {
+                          kind: "metadata",
+                          label: "publishedAt",
+                          raw: String(publishedAt),
+                      }),
                   ]),
         ],
         text: excerpt,
         previous,
+        secReportSource,
     });
     return {
         url,
@@ -93,7 +94,9 @@ function framingReading(
         excerpt,
         dates,
         publishedAt: unambiguousDocumentTime(
-            resolveDirectFilingUrl(url) ? dates.filing : dates.publication,
+            resolveDirectFilingUrl(url) && dates.filing.status !== "unknown"
+                ? dates.filing
+                : dates.publication,
         ),
         eventAt: unambiguousDocumentTime(dates.event),
     };
@@ -172,18 +175,23 @@ function publicReadPageOutcome(
 
 function publicSearchOutcome(
     searchId: Request["requestId"],
-    candidates: Infer<
+    candidates: (Infer<
         typeof import("@convex/domain/workbenchContracts").publicSearchResultValidator
-    >["candidates"],
+    >["candidates"][number] & { publishedDate?: DateEvidence })[],
     definitionVersion: number,
     replayCorpusHash?: string,
 ) {
-    const leads = supportsFramingUncertainty(definitionVersion)
-        ? candidates.map((candidate) => ({
-              ...candidate,
-              publishedAt: candidate.publishedAt ?? null,
-          }))
-        : candidates;
+    const exposeEvidence = exposesSearchDateEvidence(definitionVersion);
+    const searchDateEvidence = candidates.flatMap(({ url, publishedDate }) =>
+        publishedDate && !exposeEvidence ? [{ url, date: publishedDate }] : [],
+    );
+    const leads = candidates.map(({ publishedDate, ...candidate }) => ({
+        ...candidate,
+        ...(supportsFramingUncertainty(definitionVersion)
+            ? { publishedAt: candidate.publishedAt ?? null }
+            : {}),
+        ...(exposeEvidence && publishedDate ? { publishedDate } : {}),
+    }));
     return {
         kind: "success" as const,
         valueJson: JSON.stringify({
@@ -203,6 +211,7 @@ function publicSearchOutcome(
                     : leads,
             ...(replayCorpusHash ? { replayCorpusHash } : {}),
         }),
+        ...(searchDateEvidence.length ? { searchDateEvidence } : {}),
         progressKeys: leads.map((lead) =>
             sha256Hex(stableStringify({ kind: "public_lead", ...lead })),
         ),
@@ -267,6 +276,11 @@ export const execute = internalAction({
                         kind: "unavailable",
                         code: "source_reference_not_observed",
                     };
+                const secReportSource = reference.confirmedSec
+                    ? authority.replay
+                        ? "replay"
+                        : "sec"
+                    : undefined;
                 if (authority.retainedRead) {
                     const continued = await ctx.runAction(
                         internal.sourceRetrievalActions
@@ -306,17 +320,20 @@ export const execute = internalAction({
                                           },
                                       ),
                                   ],
+                            secReportSource,
                         ).dates;
                     const reading = framingReading(
                         previous.reference.url,
-                        page.excerpt,
+                        previous.reference.dates ? "" : page.excerpt,
                         undefined,
                         retainedDates,
+                        [],
+                        secReportSource,
                     );
                     return publicReadPageOutcome(
                         args.requestId,
                         page,
-                        reading,
+                        { ...reading, excerpt: page.excerpt },
                         previous.document.acquisitionCompleteness,
                         authority.replay?.materialHash,
                     );
@@ -354,6 +371,7 @@ export const execute = internalAction({
                             publishedAt,
                             undefined,
                             dateEvidence,
+                            secReportSource,
                         ),
                         excerpt: page.excerpt,
                     },
@@ -389,6 +407,7 @@ export const execute = internalAction({
                                   publishedAt,
                                   undefined,
                                   result.value.dateEvidence,
+                                  supplied.confirmedSec ? "sec" : undefined,
                               ),
                           ]
                         : [],
@@ -443,6 +462,9 @@ export const execute = internalAction({
                         url: candidate.canonicalUrl,
                         title: candidate.title,
                         publisher: new URL(candidate.canonicalUrl).hostname,
+                        ...(candidate.publishedDate && {
+                            publishedDate: candidate.publishedDate,
+                        }),
                         ...(candidate.publishedAt === undefined
                             ? {}
                             : {
@@ -494,7 +516,27 @@ export const execute = internalAction({
                             : undefined;
                     if (excerpt && candidate)
                         references.push(
-                            framingReading(url, excerpt, candidate.publishedAt),
+                            framingReading(
+                                url,
+                                excerpt,
+                                candidate.publishedAt,
+                                undefined,
+                                [
+                                    candidate.publishedDate,
+                                    exaPublicationDate(
+                                        matching[0]?.publishedDate,
+                                        "contents",
+                                    ),
+                                ].filter(
+                                    (item): item is DateEvidence => !!item,
+                                ),
+                                confirmedFramingFiling(
+                                    url,
+                                    authority.companyCik,
+                                )
+                                    ? "exa"
+                                    : undefined,
+                            ),
                         );
                 }
             }

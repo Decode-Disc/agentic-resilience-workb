@@ -1,4 +1,8 @@
-import { canonicalFramingUrl, messageSuppliesFramingUrl } from "./framingUrls";
+import {
+    canonicalFramingUrl,
+    messageSuppliesFramingUrl,
+    secArchiveFiling,
+} from "./framingUrls";
 
 export {
     canonicalFramingUrl,
@@ -40,7 +44,7 @@ import {
     explicitFramingPreservation,
     explicitResearchCommand,
     framingObservationRefusal,
-    publicSearchOutcomeValidator,
+    storedPublicSearchResultValidator,
 } from "./workbenchContracts";
 
 export const PINNED_PUBLIC_RETRIEVAL_VERSION = "pinned-public-document-v1";
@@ -342,18 +346,8 @@ export async function reusableFramingCaptureIds(
 }
 
 export function confirmedFramingFiling(canonicalUrl: string, cik: string) {
-    const url = new URL(canonicalUrl);
-    const cleanCik = cik.replace(/^0+/u, "");
-    const filing =
-        /^\/Archives\/edgar\/data\/(\d+)\/(\d{18})\/[^/]+\.(?:htm|html|txt)$/u.exec(
-            url.pathname,
-        );
-    return url.hostname === "www.sec.gov" &&
-        filing?.[1] === cleanCik &&
-        filing[2] &&
-        !url.search
-        ? { cik: cleanCik, accession: filing[2] }
-        : undefined;
+    const filing = secArchiveFiling(canonicalUrl);
+    return filing?.cik === cik.replace(/^0+/u, "") ? filing : undefined;
 }
 
 /** Resolve only a lead actually returned by the selected, adopted discovery. */
@@ -373,13 +367,21 @@ export async function observedFramingCandidate(
         throw executionError("source_reference_not_observed");
     const result: unknown = JSON.parse(search.outcome.valueJson);
     if (
-        !validate(publicSearchOutcomeValidator, result) ||
+        !validate(storedPublicSearchResultValidator, result) ||
         result.searchId !== search._id
     )
         throw executionError("source_reference_not_observed");
     if (!Number.isSafeInteger(index) || index < 0 || !result.candidates[index])
         throw executionError("source_candidate_invalid");
-    return result.candidates[index];
+    const candidate = result.candidates[index];
+    const publishedDate =
+        ("publishedDate" in candidate ? candidate.publishedDate : undefined) ??
+        ("searchDateEvidence" in search.outcome
+            ? search.outcome.searchDateEvidence?.find(
+                  (item) => item.url === candidate.url,
+              )?.date
+            : undefined);
+    return { ...candidate, publishedDate };
 }
 
 type CompleteTurnInstructions = NonNullable<
@@ -729,6 +731,7 @@ export async function resolveFramingAcquisition(
         } as const,
         reference: {
             url: canonicalUrl,
+            publishedDate: candidate?.publishedDate,
             publishedAt:
                 candidate?.publishedAt == null
                     ? undefined

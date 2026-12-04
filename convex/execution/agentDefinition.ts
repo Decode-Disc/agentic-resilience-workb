@@ -18,6 +18,7 @@ import type {
     agentStateValidator,
     operationPinValidator,
 } from "./agentSchemas";
+import { skillResource } from "./agentSkills";
 import { executionError } from "./errors";
 import type {
     AgentGenerationInput,
@@ -80,6 +81,7 @@ type AgentToolProjection = Pick<
 
 /** Definitions supply business rules; only the executor can change lifecycle or accounting. */
 export type AgentDefinition = {
+    advisoryMethods?: Readonly<Record<string, string>>;
     skills?: import("./agentSkillContracts").AgentSkillBinding;
     id: AgentScope["kind"];
     identity: AgentIdentityId;
@@ -368,7 +370,7 @@ export function renderCompletionToolRefusal(
 }
 
 /** Keep the canonical outcome intact in Convex while giving the native model readable result data. */
-export function modelOperationOutcome(
+function serializeModelOperationOutcome(
     definition: AgentDefinition,
     outcome: OperationOutcome,
 ): string {
@@ -377,6 +379,29 @@ export function modelOperationOutcome(
             ? JSON.stringify({
                   kind: "success",
                   value: JSON.parse(outcome.valueJson),
+                  ...("advisories" in outcome && outcome.advisories?.length
+                      ? {
+                            advisories: outcome.advisories.map(
+                                ({ code, factsJson }) => {
+                                    const binding = definition.skills;
+                                    const path =
+                                        definition.advisoryMethods?.[code];
+                                    if (!binding || !path)
+                                        throw executionError(
+                                            "skill_resource_not_allowed",
+                                        );
+                                    return {
+                                        code,
+                                        facts: JSON.parse(factsJson),
+                                        method: skillResource(
+                                            binding,
+                                            `/agent-skills/${binding.packageId}/${binding.skillName}/${path}`,
+                                        ).resource.content,
+                                    };
+                                },
+                            ),
+                        }
+                      : {}),
               })
             : JSON.stringify({
                   ...outcome,
@@ -406,7 +431,27 @@ export function modelOperationOutcome(
                         }
                       : {}),
               });
-    return assertModelToolOutputCapacity(rendered);
+    return rendered;
+}
+
+export function renderedOutcomeFits(
+    definition: AgentDefinition,
+    outcome: OperationOutcome,
+): boolean {
+    return (
+        new TextEncoder().encode(
+            serializeModelOperationOutcome(definition, outcome),
+        ).length <= MAX_MODEL_OPERATION_OUTPUT_BYTES
+    );
+}
+
+export function modelOperationOutcome(
+    definition: AgentDefinition,
+    outcome: OperationOutcome,
+): string {
+    return assertModelToolOutputCapacity(
+        serializeModelOperationOutcome(definition, outcome),
+    );
 }
 
 /** Reads versioned domain data without allowing it to replace executor-owned state. */

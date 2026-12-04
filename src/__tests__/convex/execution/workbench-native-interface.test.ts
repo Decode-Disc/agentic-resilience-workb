@@ -1,4 +1,3 @@
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { runPiMission } from "@convex/integrations/piMission";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
@@ -10,6 +9,7 @@ import {
     nativeToolReply as toolReply,
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 import { seedWorkbenchMaterials } from "@/__tests__/setup/workbench-materials";
 import { nvidia } from "@/__tests__/setup/workbench-native-interface";
@@ -2384,9 +2384,21 @@ test.each([
             if (!proposed) {
                 proposed = true;
                 const { references } = JSON.parse(lookup.outcome.valueJson);
-                expect
-                    .soft(references[0])
-                    .toMatchObject({ eventAt: Date.UTC(2025, 3, 9) });
+                expect.soft(references[0]).toMatchObject({
+                    eventAt: Date.UTC(2025, 3, 9),
+                    dates: {
+                        event: {
+                            evidence: [
+                                {
+                                    origin: {
+                                        kind: "metadata",
+                                        label: expect.stringContaining("exa"),
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                });
                 expect.soft(references[0]).not.toHaveProperty("publishedAt");
                 expect
                     .soft(references[2])

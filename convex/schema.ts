@@ -1,3 +1,4 @@
+import { dateEvidenceValidator } from "@convex/domain/documentDates";
 import { providerCallsTable } from "./execution/providerReceiptValidators";
 
 export { providerStreamTerminationValidator } from "./execution/providerReceiptValidators";
@@ -375,6 +376,7 @@ export default defineSchema({
         sourcesProtocol: v.optional(v.literal("sources_mission_v1")),
         sourcesEnvelope: v.optional(sourcesEnvelopeValidator),
         currentFramingRevisionId: v.optional(v.id("framingRevisions")),
+        framingSecReads: v.optional(v.literal("within_mission")),
         publicContextAllowance: v.optional(publicContextAllowanceValidator),
         fixedFramingRevisionId: v.optional(v.id("framingRevisions")),
         researchStartRequestKey: v.optional(v.string()),
@@ -499,6 +501,7 @@ export default defineSchema({
         ),
         category: v.string(),
         publishedAt: v.optional(v.number()),
+        publishedDate: v.optional(dateEvidenceValidator),
         providerReference: v.optional(v.string()),
         secForm: v.optional(v.string()),
         secAccessionNumber: v.optional(v.string()),

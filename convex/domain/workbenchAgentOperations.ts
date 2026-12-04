@@ -98,14 +98,18 @@ function recoverableWorkbenchRefusal(
         : undefined;
 }
 
-function framingOperationResult(result: number | string) {
+function framingOperationResult(
+    result: Awaited<ReturnType<typeof persistWorkbenchFraming>>,
+) {
     return {
         outcome:
             typeof result === "number"
                 ? { kind: "success" as const, value: { revision: result } }
                 : observeOperationOutcome({
                       kind: "success",
-                      valueJson: result,
+                      ...(typeof result === "string"
+                          ? { valueJson: result }
+                          : result),
                   }),
     };
 }

@@ -1,6 +1,8 @@
 import { type Infer, v } from "convex/values";
 
-const dateEvidenceValidator = v.object({
+import { secArchiveFiling } from "./framingUrls";
+
+export const dateEvidenceValidator = v.object({
     kind: v.union(
         v.literal("publication"),
         v.literal("filing"),
@@ -33,6 +35,7 @@ export const documentDatesValidator = v.object({
 });
 export type DateEvidence = Infer<typeof dateEvidenceValidator>;
 export type DocumentDates = Infer<typeof documentDatesValidator>;
+export type SecReportSource = "sec" | "exa" | "replay";
 const months = [
     "january",
     "february",
@@ -48,16 +51,46 @@ const months = [
     "december",
 ];
 
-function validDate(value: string) {
+export function parseProviderDate(
+    value: string,
+): Pick<DateEvidence, "value" | "precision"> | undefined {
+    if (
+        !/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/.test(
+            value,
+        )
+    )
+        return undefined;
     const day = value.slice(0, 10);
-    const time = Date.parse(value);
-    const calendar = Date.parse(day);
-    return (
-        /^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(value) &&
-        Number.isFinite(time) &&
-        Number.isFinite(calendar) &&
-        new Date(calendar).toISOString().slice(0, 10) === day
-    );
+    if (
+        !Number.isFinite(Date.parse(day)) ||
+        !Number.isFinite(Date.parse(value)) ||
+        new Date(Date.parse(day)).toISOString().slice(0, 10) !== day
+    )
+        return undefined;
+    return { value, precision: value === day ? "day" : "instant" };
+}
+
+export function providerDateEvidence(
+    raw: string,
+    kind: DateEvidence["kind"],
+    origin: DateEvidence["origin"],
+): DateEvidence | undefined {
+    const date = parseProviderDate(raw);
+    return date && { ...date, kind, origin };
+}
+
+export function newer(
+    a: Pick<DateEvidence, "value" | "precision">,
+    b: Pick<DateEvidence, "value" | "precision">,
+): boolean {
+    const left = Date.parse(a.value);
+    const right = Date.parse(b.value);
+    const hour = 3_600_000;
+    if (a.precision === b.precision) return left > right;
+    // A day starts earliest in UTC+14 and ends latest in UTC-12.
+    return a.precision === "day"
+        ? left - 14 * hour > right
+        : left >= right + 36 * hour;
 }
 
 /** Reconciles explicit documentary indications without promoting narrative dates or acquisition time. */
@@ -65,10 +98,12 @@ export function documentDates({
     metadata,
     text,
     previous,
+    secReportSource,
 }: {
     metadata: readonly DateEvidence[];
     text: string;
     previous?: DocumentDates;
+    secReportSource?: SecReportSource;
 }): DocumentDates {
     const evidence = [
         ...metadata,
@@ -79,13 +114,13 @@ export function documentDates({
             kind: "publication" as const,
             label: "GLOBE NEWSWIRE",
             pattern:
-                /^[^\n]*?(?:,|\s[-–—])\s*([a-z]+)\.?\s+(\d{1,2}),\s*(\d{4})\s*\(GLOBE NEWSWIRE\)\s*[-–—]+/gimu,
+                /^[^\n]*?(?:,|\s[-–—])\s*([a-z]+)\.?\s+(\d{1,2}),\s*(\d{4})\s*\(GLOBE\s+NEWSWIRE\)\s*[-–—]+/gimu,
         },
         {
             kind: "publication" as const,
             label: "BUSINESS WIRE",
             pattern:
-                /^[^\n]*?[-–—]\(BUSINESS WIRE\)[-–—]+\s*([a-z]+)\.?\s+(\d{1,2}),\s*(\d{4})[-–—]+/gimu,
+                /^[^\n]*?[-–—]\s*\(BUSINESS\s+WIRE\)\s*[-–—]+\s*([a-z]+)\.?\s+(\d{1,2}),\s*(\d{4})\s*[-–—]+/gimu,
         },
         {
             kind: "event" as const,
@@ -94,27 +129,48 @@ export function documentDates({
                 /Date of Report\s*\(Date of earliest event reported\)\s*:\s*([a-z]+)\.?\s+(\d{1,2}),\s*(\d{4})\b/giu,
         },
     ];
-    for (const form of forms)
+    let firstWire: { index: number; item: DateEvidence } | undefined;
+    for (const form of forms) {
+        if (form.kind === "event" && !secReportSource) continue;
         for (const match of text.matchAll(form.pattern)) {
             const month = months.findIndex(
                 (name) =>
                     name === match[1]?.toLowerCase() ||
-                    name.slice(0, 3) === match[1]?.toLowerCase(),
+                    name.slice(0, 3) === match[1]?.toLowerCase() ||
+                    (name === "september" &&
+                        match[1]?.toLowerCase() === "sept"),
             );
             if (month < 0) continue;
             const value = `${match[3]}-${String(month + 1).padStart(2, "0")}-${match[2]?.padStart(2, "0")}`;
-            if (validDate(value))
-                evidence.push({
+            if (parseProviderDate(value)) {
+                const item: DateEvidence = {
                     kind: form.kind,
                     value,
                     precision: "day",
                     origin: {
-                        kind: form.kind === "event" ? "sec_field" : "dateline",
-                        label: form.label,
+                        kind:
+                            form.kind === "publication"
+                                ? "dateline"
+                                : secReportSource === "sec"
+                                  ? "sec_field"
+                                  : "metadata",
+                        label:
+                            form.kind === "event" && secReportSource !== "sec"
+                                ? `${secReportSource} document: ${form.label}`
+                                : form.label,
                         raw: match[0].trimStart(),
                     },
-                });
+                };
+                if (form.kind === "event") evidence.push(item);
+                else {
+                    if (!firstWire || match.index < firstWire.index)
+                        firstWire = { index: match.index, item };
+                    break;
+                }
+            }
         }
+    }
+    if (firstWire) evidence.push(firstWire.item);
     const group = (
         kind: DateEvidence["kind"],
     ): DocumentDates["publication"] => {
@@ -122,20 +178,26 @@ export function documentDates({
             ...new Map(
                 evidence
                     .filter(
-                        (item) => item.kind === kind && validDate(item.value),
+                        (item) =>
+                            item.kind === kind &&
+                            parseProviderDate(item.value)?.precision ===
+                                item.precision,
                     )
                     .map((item) => [JSON.stringify(item), item]),
             ).values(),
         ];
-        const days = new Set(items.map((item) => item.value.slice(0, 10)));
-        const instants = new Set(
-            items
-                .filter((item) => item.precision === "instant")
-                .map((item) => Date.parse(item.value)),
-        );
+        const day = items.find((item) => item.precision === "day");
+        const instant = items.find((item) => item.precision === "instant");
         const conflict =
-            instants.size > 1 ||
-            (items.some((item) => item.precision === "day") && days.size > 1);
+            items.some((item) => {
+                const first = item.precision === "day" ? day : instant;
+                return (
+                    first && Date.parse(first.value) !== Date.parse(item.value)
+                );
+            }) ||
+            Boolean(
+                day && instant && (newer(day, instant) || newer(instant, day)),
+            );
         return {
             status: !items.length ? "unknown" : conflict ? "conflict" : "known",
             evidence: items,
@@ -173,4 +235,22 @@ export function recordedDocumentDate(
         precision: dayOnly ? "day" : "instant",
         origin,
     };
+}
+
+/** Older captures could tag an SEC field solely because its label appeared in third-party text. */
+export function documentDatesAtUrl(
+    dates: DocumentDates | undefined,
+    url: string,
+) {
+    if (
+        !dates?.event.evidence.some(
+            (item) => item.origin.kind === "sec_field",
+        ) ||
+        secArchiveFiling(url)
+    )
+        return dates;
+    const metadata = dates.event.evidence.filter(
+        (item) => item.origin.kind !== "sec_field",
+    );
+    return { ...dates, event: documentDates({ metadata, text: "" }).event };
 }

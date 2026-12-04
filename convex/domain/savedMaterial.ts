@@ -33,6 +33,7 @@ import {
     capturedDocumentMetadata,
     readCaptureIndexState,
     sourceDocumentMetadata,
+    storedCaptureDocument,
 } from "@convex/domain/sourceRetrievalPolicy";
 import type { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
@@ -130,6 +131,7 @@ export async function retainedDocumentRoot(
     const metadata = sourceDocumentMetadata({
         title: access.source?.title ?? result.reference.publisher,
         origin,
+        category: "public_context",
         publishedAt:
             reported !== undefined && Number.isFinite(reported)
                 ? reported
@@ -318,7 +320,9 @@ export async function documentaryInventory(
             captureId: capture._id,
             contentHash: capture.contentHash,
             canonicalUrl: capture.resolvedUrl ?? capture.requestedUrl,
-            document: capture.document ?? sourceDocumentMetadata(source),
+            document:
+                storedCaptureDocument(capture) ??
+                sourceDocumentMetadata(source),
             retrievedAt: capture.retrievedAt ?? null,
             representationCompleteness:
                 capture.representationCompleteness ??
@@ -523,7 +527,9 @@ async function documentaryCaptureSelection(
         capture: {
             ...capture,
             contentHash: capture.contentHash,
-            document: capture.document ?? sourceDocumentMetadata(source),
+            document:
+                storedCaptureDocument(capture) ??
+                sourceDocumentMetadata(source),
             representationCompleteness:
                 capture.representationCompleteness ??
                 capture.readingCompleteness ??
@@ -644,7 +650,8 @@ export async function resolveDocumentaryMaterialReference(
                 ? {
                       ...existing,
                       contentHash: existing.contentHash,
-                      document: existing.document,
+                      document:
+                          storedCaptureDocument(existing) ?? root.document,
                       representationCompleteness:
                           existing.representationCompleteness,
                   }

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import {
     appendFileSync,
@@ -266,12 +266,27 @@ export function createQualificationRelay(
         try {
             if (req.method !== "POST" || req.url !== "/chat/completions")
                 throw new Error("Relay endpoint refused");
+            control = JSON.parse(readFileSync(`${root}/control.json`, "utf8"));
+            const prepared = JSON.parse(
+                readFileSync(`${root}/prepared.json`, "utf8"),
+            );
+            const dossier = (prepared.cases ?? [prepared]).find(
+                (item) => item.runId === control.runId,
+            );
+            const presented = req.headers["x-workbench-fixture"];
+            if (
+                !dossier?.fixtureKey ||
+                typeof presented !== "string" ||
+                !timingSafeEqual(
+                    Buffer.from(digest(presented)),
+                    Buffer.from(digest(dossier.fixtureKey)),
+                )
+            ) {
+                throw new Error("Only the authorized dossier may dispatch");
+            }
+            const admittedRun = control.runId;
             const input = [];
-            let inputBytes = 0;
             for await (const part of req) {
-                inputBytes += part.length;
-                if (inputBytes > TOOLING_POLICY.relayRequestMaxBytes)
-                    throw new Error("Input byte bound");
                 input.push(part);
             }
             const text = Buffer.concat(input).toString("utf8");
@@ -339,6 +354,7 @@ export function createQualificationRelay(
                     );
             if (
                 states.length !== 1 ||
+                admittedRun !== control.runId ||
                 states[0].mission.runId !== control.runId
             )
                 throw new Error("Only the authorized dossier may dispatch");

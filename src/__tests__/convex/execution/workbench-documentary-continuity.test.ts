@@ -1,3 +1,4 @@
+import "@/__tests__/setup/public-dns";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { api, internal } from "@convex/_generated/api";
@@ -15,20 +16,20 @@ import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { acquireDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
+import {
+    secFiling,
+    secSubmissions,
+    simulateSec,
+} from "@/__tests__/setup/framing-publisher";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import {
     dispatchSourcesOperation,
     sourcesTestEnvelope,
 } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
-
-vi.mock("node:dns/promises", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("node:dns/promises")>();
-    const lookup = vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]);
-    return { ...actual, default: { ...actual, lookup }, lookup };
-});
 
 vi.mock("@convex/sourceActions", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@convex/sourceActions")>()),
@@ -47,11 +48,18 @@ async function documentaryTurn(
     definitionVersion: 7 | 10 | 11 | 14 | null = 7,
     excerpt = "Investigate insurer estimate review after the latest announcement.",
     requireContextRead = false,
+    additionalLeads: {
+        id: string;
+        url: string;
+        title: string;
+        publishedDate: string;
+    }[] = [],
+    readings = 3,
 ) {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     vi.stubEnv(
         "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({ searches: 3, readings: 3 }),
+        JSON.stringify({ searches: 3, readings }),
     );
     const calls: string[] = [];
     vi.stubGlobal(
@@ -74,6 +82,7 @@ async function documentaryTurn(
                             title: "Second announcement",
                             publishedDate: "2026-11-17",
                         },
+                        ...additionalLeads,
                     ],
                 });
             if (endpoint.endsWith("/contents"))
@@ -165,6 +174,118 @@ async function documentaryTurn(
         excerpt,
     };
 }
+
+test.each([
+    "new",
+    "historical",
+] as const)("a copied SEC report label in a %s capture cannot supply dated evidence for a framing write", async (captureAge) => {
+    const { t, dispatch, message, excerpt, client, runId } =
+        await documentaryTurn(null);
+    const url = "https://example.com/commentary";
+    const quoted =
+        "Date of Report (Date of earliest event reported): April 9, 2025";
+    vi.stubGlobal("fetch", async (target: string) =>
+        Response.json({
+            results: [
+                {
+                    id: url,
+                    url,
+                    title: "Market commentary",
+                    ...(String(target).endsWith("/contents")
+                        ? { text: quoted }
+                        : {}),
+                },
+            ],
+        }),
+    );
+    const search = await dispatch("find-commentary", {
+        kind: "search_public_context",
+        messageId: message._id,
+        query: "Market commentary",
+    });
+    assert(search.outcome.kind === "success");
+    const acquisition = await dispatch("acquire-commentary", {
+        kind: "acquire_document",
+        reference: JSON.parse(search.outcome.valueJson).candidates[0].reference,
+    });
+    const acquired = await t.action(
+        internal.sourceCaptureActions.acquireDocument,
+        { epoch: 1, requestId: acquisition.id, expectedGeneration: 1 },
+    );
+    assert(acquired?.kind === "success", JSON.stringify(acquired));
+    const document = JSON.parse(acquired.valueJson);
+    expect
+        .soft(document.document.dates.event)
+        .toEqual({ status: "unknown", evidence: [] });
+    if (captureAge === "historical") {
+        await t.run(async (ctx) => {
+            const capture = await ctx.db.query("sourceCaptures").unique();
+            assert(capture?.document?.dates);
+            await ctx.db.patch(capture._id, {
+                document: {
+                    ...capture.document,
+                    dates: {
+                        ...capture.document.dates,
+                        event: {
+                            status: "known",
+                            evidence: [
+                                {
+                                    kind: "event",
+                                    value: "2025-04-09",
+                                    precision: "day",
+                                    origin: {
+                                        kind: "sec_field",
+                                        label: "Date of Report (Date of earliest event reported)",
+                                        raw: quoted,
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                },
+            });
+        });
+    }
+    const read = await dispatch("read-commentary", {
+        kind: "read_in_context",
+        reference: document.readingReference,
+    });
+    assert(read.outcome.kind === "success", JSON.stringify(read.outcome));
+    const opened = JSON.parse(read.outcome.valueJson);
+    expect(opened.text).toContain(quoted);
+    expect(opened.document.dates.event).toEqual({
+        status: "unknown",
+        evidence: [],
+    });
+    const write = await dispatch("cite-commentary", {
+        kind: "adjust_framing",
+        expectedRevision: 1,
+        messageId: message._id,
+        content: {
+            scope: excerpt,
+            questions: [
+                {
+                    id: "impact",
+                    shortLabel: "Impact",
+                    text: "How did the change affect the workflow?",
+                    rationale: "Assess the change.",
+                },
+            ],
+        },
+        eventBasis: {
+            kind: "public",
+            label: "Reported event",
+            references: [opened.reference],
+        },
+    });
+    expect(write.outcome).toMatchObject({
+        kind: "refused",
+        code: "framing_public_reference_undated",
+    });
+    expect(await client.query(api.framing.get, { runId })).toMatchObject({
+        revision: 1,
+    });
+});
 
 test.each([
     { basis: "event", requireContextRead: true, definitionVersion: 11 },
@@ -881,8 +1002,19 @@ test.each([
 ])("$binding Workbench hands committed captures to Sources after Start and preserves paused reading authority", async ({
     version,
 }) => {
+    const discoveryDate =
+        version === null ? "2025-05-07" : "2025-05-07T00:00:00.000Z";
     const { t, client, runId, active, message, dispatch, calls } =
-        await documentaryTurn(version);
+        await documentaryTurn(version, undefined, false, [
+            {
+                id: "filing",
+                url: secFiling,
+                title: "Issuer filing",
+                publishedDate: discoveryDate,
+            },
+        ]);
+    rateLimiterTest.register(t);
+    simulateSec();
     const search = await dispatch("research-search", {
         kind: "search_public_context",
         messageId: message._id,
@@ -1120,6 +1252,51 @@ test.each([
     const uncitedCaptureId = JSON.parse(uncitedResult.valueJson).captureId;
     expect(uncitedCaptureId).not.toBe(capture._id);
 
+    const filingLead = JSON.parse(search.outcome.valueJson).candidates.find(
+        (item: { url: string }) => item.url === secFiling,
+    );
+    assert(filingLead?.reference);
+    const acquireFiling = await dispatch("acquire-filing", {
+        kind: "acquire_document",
+        reference: filingLead.reference,
+    });
+    assert(acquireFiling.outcome.kind === "waiting");
+    const filingResult = await t.action(
+        internal.sourceCaptureActions.acquireDocument,
+        {
+            epoch: 1,
+            requestId: acquireFiling.id,
+            expectedGeneration: 1,
+        },
+    );
+    assert(filingResult?.kind === "success", JSON.stringify(filingResult));
+    const discoveredDate = {
+        value: discoveryDate,
+        precision: version === null ? "day" : "instant",
+        origin: { kind: "metadata", label: "Exa search publishedDate" },
+    };
+    expect(JSON.parse(filingResult.valueJson).document).toMatchObject({
+        dateKind: "filing",
+        publishedAt: Date.UTC(2025, 3, 15),
+        dates: {
+            filing: {
+                status: "known",
+                evidence: [
+                    {
+                        value: "2025-04-15",
+                        origin: { kind: "sec_field", label: "filingDate" },
+                    },
+                ],
+            },
+            event: {
+                status: "known",
+                evidence: [
+                    { value: "2025-04-09", origin: { kind: "sec_field" } },
+                ],
+            },
+            publication: { status: "known", evidence: [discoveredDate] },
+        },
+    });
     const paidBeforeStart = [...calls];
     vi.stubEnv("SOURCES_MISSION_ENABLED", "true");
     vi.stubEnv("SOURCES_MISSION_ENVELOPE", JSON.stringify(sourcesTestEnvelope));
@@ -1202,6 +1379,19 @@ test.each([
         buildMissionContext(ctx, sourcesMission, started.executionGeneration),
     );
     assert(sourcesContext.kind === "ready");
+    const filingCandidate = JSON.parse(
+        sourcesContext.inputJson,
+    ).activeWork.candidates.find(
+        (item: { canonicalUrl: string }) => item.canonicalUrl === secFiling,
+    );
+    expect(filingCandidate).toMatchObject({
+        dateKind: "publication",
+        publishedAt: Date.UTC(2025, 4, 7),
+        dates: {
+            publication: { status: "known", evidence: [discoveredDate] },
+            filing: { status: "unknown", evidence: [] },
+        },
+    });
     const sourcesMaterial = JSON.parse(
         sourcesContext.inputJson,
     ).activeWork.captures.find(
@@ -1859,4 +2049,181 @@ test.each([
     expect(getAgentDefinition("workbench_v1", 9).instructions).toContain(
         "passageOrder",
     );
+});
+
+test("a new ordinary dossier acquires a direct SEC filing and retains its separate Exa reading", async () => {
+    const f = await documentaryTurn(null, `Check ${secFiling}`, false, [], 1);
+    rateLimiterTest.register(f.t);
+    simulateSec();
+    async function acquire(reference: string) {
+        const request = await f.dispatch(`acquire-${reference}`, {
+            kind: "acquire_document",
+            reference,
+        });
+        if (request.outcome.kind !== "waiting") return request.outcome;
+        return f.t.action(internal.sourceCaptureActions.acquireDocument, {
+            epoch: 1,
+            requestId: request.id,
+            expectedGeneration: 1,
+        });
+    }
+    const filing = await acquire(secFiling);
+    assert(filing?.kind === "success", JSON.stringify(filing));
+    expect(JSON.parse(filing.valueJson).document).toMatchObject({
+        dates: { filing: { status: "known" } },
+    });
+    expect(f.calls).toEqual([]);
+    const search = await f.dispatch("other-sources", {
+        kind: "search_public_context",
+        messageId: f.message._id,
+        query: "company statement",
+    });
+    assert(search.outcome.kind === "success");
+    const [first, second] = JSON.parse(search.outcome.valueJson).candidates;
+    expect(await acquire(first.reference)).toMatchObject({ kind: "success" });
+    expect(await acquire(second.reference)).toMatchObject({
+        code: "public_context_allowance_exhausted",
+    });
+    expect(f.calls.filter((url) => url.endsWith("/contents"))).toHaveLength(1);
+    const receipts = await f.t.run((ctx) =>
+        ctx.db
+            .query("providerCalls")
+            .withIndex("by_run", (q) => q.eq("runId", f.runId))
+            .collect(),
+    );
+    expect(
+        receipts
+            .filter((row) => row.service === "sec")
+            .map((row) => [row.stepKey, row.status]),
+    ).toEqual([
+        ["sec_submissions", "succeeded"],
+        ["sec_filing", "succeeded"],
+    ]);
+});
+
+test.each([
+    "one match",
+    "foreign URL",
+    "duplicate URL",
+] as const)("capture adoption uses only unambiguous Contents evidence: %s", async (mode) => {
+    const f = await documentaryTurn(null);
+    const url = "https://example.com/issuer";
+    const item = { id: url, url, title: "Issuer publication" };
+    vi.stubGlobal("fetch", async (target: string) => {
+        const contents = {
+            ...item,
+            text: "The company disclosed its new policy.",
+            publishedDate: "2026-09-01",
+        };
+        return Response.json({
+            results: String(target).endsWith("/search")
+                ? [item]
+                : mode === "duplicate URL"
+                  ? [contents, contents]
+                  : [
+                        {
+                            ...contents,
+                            url:
+                                mode === "foreign URL"
+                                    ? "https://example.com/other"
+                                    : url,
+                        },
+                    ],
+        });
+    });
+    const search = await f.dispatch("search", {
+        kind: "search_public_context",
+        messageId: f.message._id,
+        query: "issuer publication",
+    });
+    assert(search.outcome.kind === "success");
+    const acquisition = await f.dispatch("read", {
+        kind: "acquire_document",
+        reference: JSON.parse(search.outcome.valueJson).candidates[0].reference,
+    });
+    const outcome = await f.t.action(
+        internal.sourceCaptureActions.acquireDocument,
+        { epoch: 1, requestId: acquisition.id, expectedGeneration: 1 },
+    );
+    const state = await f.t.run(async (ctx) => ({
+        op: await ctx.db.get(acquisition.id),
+        captures: await ctx.db.query("sourceCaptures").collect(),
+    }));
+    if (mode === "one match") {
+        assert(outcome?.kind === "success", JSON.stringify(outcome));
+        expect(state.op?.adoptedAt).toBeTypeOf("number");
+        expect(state.captures[0]?.document?.dates?.publication).toMatchObject({
+            status: "known",
+            evidence: [
+                {
+                    value: "2026-09-01",
+                    origin: {
+                        kind: "metadata",
+                        label: "Exa contents publishedDate",
+                    },
+                },
+            ],
+        });
+        expect(
+            JSON.parse(outcome.valueJson).document.dates.publication,
+        ).toEqual(state.captures[0]?.document?.dates?.publication);
+    } else {
+        expect(outcome).toMatchObject({ kind: "unavailable" });
+        expect(
+            state.captures.filter((row) => row.status === "committed"),
+        ).toEqual([]);
+    }
+});
+
+test.each([
+    "rate limit",
+    "cancel",
+] as const)("current SEC acquisition stops before the filing on %s", async (reason) => {
+    const f = await documentaryTurn(null, `Inspect ${secFiling}`, false, [], 1);
+    rateLimiterTest.register(f.t);
+    const urls: string[] = [];
+    vi.mocked(requestPinnedPublicSource).mockImplementation(
+        async (url, _address, options) => {
+            urls.push(url);
+            if (url !== secSubmissions)
+                throw new Error("Unexpected filing request");
+            options?.observeDispatch?.("response_received");
+            if (reason === "rate limit")
+                return new Response(null, {
+                    status: 429,
+                    headers: { "retry-after": "60" },
+                });
+            await f.client.mutation(api.execution.conversations.stopResponse, {
+                runId: f.runId,
+                turnId: f.active.turnId,
+            });
+            return Response.json({
+                cik: "1818201",
+                name: "Fixture",
+                tickers: ["FIX"],
+                exchanges: ["NYSE"],
+                filings: { recent: { accessionNumber: [] } },
+            });
+        },
+    );
+    const { id } = await f.dispatch("read-filing", {
+        kind: "acquire_document",
+        reference: secFiling,
+    });
+    const result = await f.t.action(
+        internal.sourceCaptureActions.acquireDocument,
+        { epoch: 1, requestId: id, expectedGeneration: 1 },
+    );
+    if (reason === "rate limit")
+        expect(result).toMatchObject({
+            kind: "unavailable",
+            code: "sec_rate_limit",
+        });
+    else expect(result?.kind).not.toBe("success");
+    expect(urls).toEqual([secSubmissions]);
+    expect(f.calls).toEqual([]);
+    const captures = await f.t.run((ctx) =>
+        ctx.db.query("sourceCaptures").collect(),
+    );
+    expect(captures.filter((row) => row.status === "committed")).toEqual([]);
 });

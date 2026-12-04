@@ -4,7 +4,9 @@ import {
     getAgentDefinition,
     registeredAgentDefinitions,
 } from "@convex/execution/agentCatalog";
+import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { skillPackage, skillResource } from "@convex/execution/agentSkills";
+import { operationResultKey } from "@convex/execution/operationResults";
 import packages from "@convex/integrations/agentSkillPackages.json";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
@@ -30,6 +32,28 @@ vi.mock("node:dns/promises", async (importOriginal) => {
 
 const originalPackages = [...packages.packages];
 
+function addNewerPackage(
+    originalPackage: (typeof packages.packages)[number],
+    id: string,
+) {
+    const newer: typeof originalPackage = JSON.parse(
+        JSON.stringify(originalPackage).replaceAll(originalPackage.id, id),
+    );
+    for (const resource of newer.resources) {
+        resource.content +=
+            "\nNEWER PACKAGE CONTENT MUST NOT REPLACE PINNED BYTES\n";
+        resource.hash = sha256Hex(resource.content);
+    }
+    newer.hash = sha256Hex(
+        JSON.stringify({
+            id: newer.id,
+            skills: newer.skills,
+            resources: newer.resources,
+        }),
+    );
+    packages.packages.unshift(newer);
+}
+
 afterEach(() => {
     packages.packages.splice(0, packages.packages.length, ...originalPackages);
     vi.useRealTimers();
@@ -39,7 +63,7 @@ afterEach(() => {
 
 test("current bindings expose only their native mission catalogue and preserve retained bindings", () => {
     for (const [id, version, retainedVersion, name] of [
-        ["workbench_v1", 16, 6, "workbench-framing"],
+        ["workbench_v1", 19, 6, "workbench-framing"],
         ["sources_v1", 10, 4, "source-preparation"],
     ] as const) {
         const current = getAgentDefinition(id);
@@ -72,10 +96,16 @@ test("the current framing method leaves launch readiness to the research status 
         };
     };
     const current = method();
+    expect(current.skill).toMatch(
+        /event chronology method[^\n]*before[^.]*asking the analyst to choose/i,
+    );
     expect(current).toMatchObject({
-        version: 16,
-        packageId: "research-methods-v7",
+        version: 19,
+        packageId: "research-methods-v10",
     });
+    expect(current.skill).not.toContain(
+        "declare the common questions, and ask one focused clarification",
+    );
     // Start availability is owned by the research status; the method must not promise a launch.
     expect(current.skill).not.toMatch(/launchable/i);
     expect(current.skill).toContain(
@@ -119,6 +149,10 @@ test.each([
     const request = requests[0];
     assert(request);
     const prompt = String(JSON.parse(request).messages[0].content);
+    if (!retained)
+        expect(prompt).not.toContain(
+            "Explain what its answer would distinguish in the rationale. Ask one focused clarification.",
+        );
     // An unconditional authority sentence was paraphrased as "only you can launch it" while Start was unavailable.
     for (const sentence of [
         "Only the analyst can click Start research.",
@@ -139,6 +173,42 @@ test("every resumable definition binds a package carried by the committed catalo
     // Resolving through the production consumer proves the catalogue still
     // carries each package that a stored or new binding can name.
     expect(bound.length).toBeGreaterThan(0);
+});
+
+test("a retained advisory resolves its method and result contract through its pinned definition", () => {
+    const definition = getAgentDefinition("workbench_v1", 17);
+    const binding = definition.skills;
+    assert(binding);
+    const pkg = skillPackage(binding).pkg;
+    const path = definition.advisoryMethods?.unread_competing_leads;
+    assert(path);
+    const method = skillResource(
+        binding,
+        `/agent-skills/${pkg.id}/${binding.skillName}/${path}`,
+    ).resource.content;
+    const stored = {
+        kind: "success" as const,
+        valueJson: '{"revision":2}',
+        advisories: [
+            { code: "unread_competing_leads", factsJson: '{"leads":[]}' },
+        ],
+    };
+    const rendered = modelOperationOutcome(definition, stored);
+    expect(JSON.parse(rendered).advisories).toEqual([
+        { code: "unread_competing_leads", facts: { leads: [] }, method },
+    ]);
+    addNewerPackage(pkg, "later-qualification-package");
+    expect(
+        modelOperationOutcome(getAgentDefinition("workbench_v1", 17), stored),
+    ).toBe(rendered);
+    const previous = getAgentDefinition("workbench_v1", 16);
+    expect(previous.skills?.packageId).toBe("research-methods-v7");
+    const save = definition.operations.adjust_framing;
+    const previousSave = previous.operations.adjust_framing;
+    assert(save && previousSave);
+    expect(operationResultKey(save.resultValidator)).toBe(
+        operationResultKey(previousSave.resultValidator),
+    );
 });
 
 test("native read runs through scheduled settlement and retains its exact package identity", async () => {
@@ -168,7 +238,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "consult-method",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v7/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v10/workbench-framing/SKILL.md",
             },
         },
     );
@@ -186,8 +256,8 @@ test("native read runs through scheduled settlement and retains its exact packag
     assert(request?.outcome?.kind === "success", JSON.stringify(request));
     const value = JSON.parse(request.outcome.valueJson);
     expect(value).toMatchObject({
-        packageId: "research-methods-v7",
-        path: "/agent-skills/research-methods-v7/workbench-framing/SKILL.md",
+        packageId: "research-methods-v10",
+        path: "/agent-skills/research-methods-v10/workbench-framing/SKILL.md",
         text: expect.stringContaining("# Framing an economic inquiry"),
     });
     expect(value.resourceHash).toMatch(/^[a-f0-9]{64}$/);
@@ -228,7 +298,7 @@ test("native read runs through scheduled settlement and retains its exact packag
     const binding = getAgentDefinition("workbench_v1").skills;
     assert(binding);
     const native = createReadTool(
-        "/agent-skills/research-methods-v7/workbench-framing/",
+        "/agent-skills/research-methods-v10/workbench-framing/",
         {
             operations: {
                 access: async (path) => {
@@ -257,7 +327,7 @@ test("native read runs through scheduled settlement and retains its exact packag
         "/etc/passwd",
         "../source-preparation/SKILL.md",
         "../../../../etc/passwd",
-        "/agent-skills/research-methods-v7/source-preparation/SKILL.md",
+        "/agent-skills/research-methods-v10/source-preparation/SKILL.md",
     ]) {
         const deniedId = await f.t.mutation(
             internal.execution.operations.enqueue,
@@ -286,7 +356,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "invalid-native-offset",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v7/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v10/workbench-framing/SKILL.md",
                 offset: 0,
             },
         },
@@ -414,6 +484,24 @@ test("native provider requests retain consulted method and annex text", async ()
 test.each([
     {
         selected: null,
+        version: 19,
+        packageId: "research-methods-v10",
+        candidate: true,
+    },
+    {
+        selected: 18 as const,
+        version: 18,
+        packageId: "research-methods-v9",
+        candidate: true,
+    },
+    {
+        selected: 17 as const,
+        version: 17,
+        packageId: "research-methods-v8",
+        candidate: true,
+    },
+    {
+        selected: 16 as const,
         version: 16,
         packageId: "research-methods-v7",
         candidate: true,
@@ -452,7 +540,7 @@ test.each([
         false,
         nativePiFixtureRoute,
         undefined,
-        version === 16 ? `${activity} after the recent announcement` : activity,
+        version >= 16 ? `${activity} after the recent announcement` : activity,
         undefined,
         selected,
     );
@@ -478,7 +566,7 @@ test.each([
                                   kind: "open",
                                   activityExcerpt: activity,
                                   commonQuestionIds: ["authority"],
-                                  ...(version === 16
+                                  ...(version >= 16
                                       ? {
                                             eventPhrase: "recent announcement",
                                             candidates: [],
@@ -535,7 +623,7 @@ test.each([
         revision: 2,
         eventBasis: "open",
         publicCitations:
-            version === 16
+            version >= 16
                 ? { event: [], candidates: [] }
                 : { event: [], conditions: [] },
     });
@@ -801,25 +889,7 @@ test("Sources provider input receives its native method and annex through the mi
     assert(originalAnnex?.outcome?.kind === "success");
     const originalPackage = packages.packages[0];
     assert(originalPackage);
-    const newer: typeof originalPackage = JSON.parse(
-        JSON.stringify(originalPackage).replaceAll(
-            "research-methods-v1",
-            "research-methods-v2",
-        ),
-    );
-    for (const resource of newer.resources) {
-        resource.content +=
-            "\nNEWER PACKAGE CONTENT MUST NOT REPLACE PINNED BYTES\n";
-        resource.hash = sha256Hex(resource.content);
-    }
-    newer.hash = sha256Hex(
-        JSON.stringify({
-            id: newer.id,
-            skills: newer.skills,
-            resources: newer.resources,
-        }),
-    );
-    packages.packages.unshift(newer);
+    addNewerPackage(originalPackage, "research-methods-v2");
     expect(
         skillResource(
             {

@@ -1,3 +1,7 @@
+import {
+    type DateEvidence,
+    providerDateEvidence,
+} from "@convex/domain/documentDates";
 import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
@@ -5,6 +9,19 @@ import {
     MAX_EXA_CONTENTS_ATTEMPTS,
     MAX_EXA_TEXT_CHARACTERS,
 } from "@convex/resourcePolicy";
+
+export function exaPublicationDate(
+    raw: string | undefined,
+    operation: "search" | "contents",
+) {
+    return raw
+        ? providerDateEvidence(raw, "publication", {
+              kind: "metadata",
+              label: `Exa ${operation} publishedDate`,
+              raw,
+          })
+        : undefined;
+}
 
 export type ExaSearchResult = {
     id: string;
@@ -30,6 +47,7 @@ export type ExaContentsClient = {
             id: string;
             url: string;
             title?: string | null;
+            publishedDate?: string;
             text?: string;
         }>;
         searchTime?: number;
@@ -408,6 +426,7 @@ export type DiscoveredSourceCandidate = {
     canonicalUrl: string;
     title: string;
     publishedAt?: number;
+    publishedDate?: DateEvidence;
     providerReference: string;
     providerResultPosition: number;
 };
@@ -550,15 +569,16 @@ export function createExaDiscoveryAdapter(client: ExaSearchClient): {
                     }
                     url.port = "";
                     url.hash = "";
-                    const publishedAt = result.publishedDate
-                        ? Date.parse(result.publishedDate)
-                        : Number.NaN;
+                    const publishedDate = exaPublicationDate(
+                        result.publishedDate,
+                        "search",
+                    );
                     candidates.push({
                         canonicalUrl: url.toString(),
                         title: result.title?.trim() || url.hostname,
-                        publishedAt: Number.isFinite(publishedAt)
-                            ? publishedAt
-                            : undefined,
+                        publishedAt:
+                            publishedDate && Date.parse(publishedDate.value),
+                        ...(publishedDate && { publishedDate }),
                         providerReference: result.id,
                         providerResultPosition,
                     });

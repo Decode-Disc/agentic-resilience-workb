@@ -20,6 +20,12 @@
             "responsibility": "Runtime Workbench framing method."
         },
         {
+            "path": "agent-skills/workbench-framing/references/event-chronology.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Runtime method for comparing competing event dates."
+        },
+        {
             "path": "agent-skills/source-preparation/SKILL.md",
             "role": "reference",
             "wordWarning": null,

@@ -1,4 +1,5 @@
 import {
+    FRAMING_PROJECTION_SOURCES_VERSION,
     NATIVE_COMPLETION_INSPECTION_VERSION,
     NATIVE_COMPLETION_SOURCES_VERSION,
     REFERENCED_INSPECTION_VERSION,
@@ -6,13 +7,13 @@ import {
     SAVED_MATERIAL_DEFINITION_ID,
     SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
-    FRAMING_PROJECTION_SOURCES_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
     WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
 } from "./savedMaterialScope";
 
 export {
+    FRAMING_PROJECTION_SOURCES_VERSION,
     NATIVE_COMPLETION_INSPECTION_VERSION,
     NATIVE_COMPLETION_SOURCES_VERSION,
     REFERENCED_INSPECTION_VERSION,
@@ -21,7 +22,6 @@ export {
     SAVED_MATERIAL_DEFINITION_VERSION,
     SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
-    FRAMING_PROJECTION_SOURCES_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
     WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
@@ -30,11 +30,11 @@ export {
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import {
+    supportsFramingUncertainty,
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
-    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
-    WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
     WORKBENCH_FRAMING_METHOD_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
+    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
     WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
 } from "./framingContracts";
 import {
@@ -319,7 +319,7 @@ export function savedMaterialBinding(
                 version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
                 version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
                 version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION ||
-                version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION)) ||
+                supportsFramingUncertainty(version))) ||
         (definitionId === "sources_v1" &&
             (version === REFERENCED_SOURCES_VERSION ||
                 version === NATIVE_COMPLETION_SOURCES_VERSION ||
@@ -343,7 +343,7 @@ export function supportsScopedDocumentaryExamination(
             (version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
                 version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
                 version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION ||
-                version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION)) ||
+                supportsFramingUncertainty(version))) ||
         (definitionId === "sources_v1" &&
             (version === SCOPED_DOCUMENTARY_SOURCES_VERSION ||
                 version === FRAMING_PROJECTION_SOURCES_VERSION)) ||

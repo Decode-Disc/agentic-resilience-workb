@@ -139,6 +139,7 @@ export const providerCallsTable = defineTable({
         "leaseExpiresAt",
     ])
     .index("by_qualification_context", ["qualificationContextId"])
+    .index("by_run_operation_step", ["runId", "operation", "stepKey"])
     .index("by_run_operation_input_and_attempt", [
         "runId",
         "operation",

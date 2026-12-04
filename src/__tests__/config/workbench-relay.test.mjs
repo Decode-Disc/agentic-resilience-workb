@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -22,7 +23,15 @@ function relayMissionState(id) {
         })
     );
 }
+const relayHeaders = { "x-workbench-fixture": "fixture-admission" };
 function authorizeRelayFixture(root, maximumRequests = 20) {
+    writeFileSync(
+        join(root, "prepared.json"),
+        JSON.stringify({
+            runId: "unpaid-fixture",
+            fixtureKey: "fixture-admission",
+        }),
+    );
     writeFileSync(
         join(root, "protocol.json"),
         JSON.stringify({
@@ -102,8 +111,12 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
     const relay = createQualificationRelay(
         root,
         "test-key",
-        async () =>
-            new Response(
+        async (_target, options) => {
+            assert.equal(
+                new Headers(options.headers).has("x-workbench-fixture"),
+                false,
+            );
+            return new Response(
                 new ReadableStream({
                     start(controller) {
                         upstream = controller;
@@ -111,7 +124,8 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
                     },
                 }),
                 { headers: { "content-type": "text/event-stream" } },
-            ),
+            );
+        },
     );
     relay.listen(0, "127.0.0.1");
     await once(relay, "listening");
@@ -138,6 +152,7 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
             {
                 method: "POST",
                 body: JSON.stringify(request),
+                headers: relayHeaders,
                 signal: AbortSignal.any([
                     abort.signal,
                     AbortSignal.timeout(1000),
@@ -234,6 +249,7 @@ async function withRelay(providerFetch, check, maximumRequests) {
             {
                 method: "POST",
                 headers: {
+                    ...relayHeaders,
                     "x-workbench-relay-dispatch": JSON.stringify({
                         invocationId: "fixture-invocation",
                         generation: 1,
@@ -262,6 +278,7 @@ async function withRelay(providerFetch, check, maximumRequests) {
             send,
             request,
             restart,
+            address: relay.address(),
             ledger: () =>
                 readFileSync(join(root, "ledger.jsonl"), "utf8")
                     .trim()
@@ -748,6 +765,17 @@ test("a versioned qualification refuses inference before a passing validation of
 for (const version of [2, 3])
     test(`a v${version} campaign relay accepts its frozen route and allowance above legacy samples`, async () => {
         const root = mkdtempSync(join(tmpdir(), "relay-v2-"));
+        writeFileSync(
+            join(root, "prepared.json"),
+            JSON.stringify({
+                cases: [
+                    {
+                        runId: "unpaid-fixture",
+                        fixtureKey: "fixture-admission",
+                    },
+                ],
+            }),
+        );
         const fixture = join(root, "frozen.txt");
         writeFileSync(fixture, "retained");
         const fingerprints = {
@@ -831,7 +859,11 @@ for (const version of [2, 3])
             for (let i = 0; i < 24; i++) {
                 const r = await fetch(
                     `http://127.0.0.1:${relay.address().port}/chat/completions`,
-                    { method: "POST", body: JSON.stringify(request) },
+                    {
+                        method: "POST",
+                        body: JSON.stringify(request),
+                        headers: relayHeaders,
+                    },
                 );
                 assert.equal(r.status, 200);
                 await r.text();
@@ -839,7 +871,11 @@ for (const version of [2, 3])
             assert.equal(dispatches, 24);
             const over = await fetch(
                 `http://127.0.0.1:${relay.address().port}/chat/completions`,
-                { method: "POST", body: JSON.stringify(request) },
+                {
+                    method: "POST",
+                    body: JSON.stringify(request),
+                    headers: relayHeaders,
+                },
             );
             await over.text();
             assert.equal(over.status, 400);
@@ -1023,6 +1059,69 @@ test("relay rejects an oversized non-streaming upstream body above the non-strea
                 uncertain?.reason ?? "",
                 /Non-streaming response byte bound/,
             );
+        },
+    );
+});
+
+for (const status of [200, 422]) {
+    test(`relay forwards large requests and preserves upstream status ${status}`, async () => {
+        const messages = [
+            { role: "system", content: relayMissionState("large-input") },
+            { role: "user", content: "x".repeat(131_073) },
+        ];
+        let calls = 0;
+        await withRelay(
+            async (_url, init) => {
+                calls++;
+                assert.deepEqual(JSON.parse(init.body).messages, messages);
+                return status === 200
+                    ? complete()
+                    : new Response("provider rejected input", { status });
+            },
+            async ({ send, root }) => {
+                const result = await send("large-input", { messages });
+                assert.equal(result.status, status);
+                assert.equal(calls, 1);
+                if (status === 200)
+                    assert.equal(readRelayContinuation(root).safe, true);
+                else assert.match(result.body, /provider rejected input/);
+            },
+        );
+    });
+}
+
+test("an unadmitted fixture is refused as soon as its headers arrive", async () => {
+    await withRelay(
+        () => assert.fail("provider called"),
+        async ({ root, address }) => {
+            writeFileSync(
+                join(root, "control.json"),
+                JSON.stringify({
+                    runId: "unpaid-fixture",
+                    mode: "live",
+                    scenario: "admission",
+                }),
+            );
+            const request = httpRequest({
+                hostname: "127.0.0.1",
+                port: address.port,
+                method: "POST",
+                path: "/chat/completions",
+                headers: {
+                    "transfer-encoding": "chunked",
+                    "x-workbench-fixture": "another-fixture",
+                },
+                signal: AbortSignal.timeout(1500),
+            });
+            try {
+                const response = once(request, "response");
+                request.flushHeaders();
+                const [received] = await response;
+                assert.equal(received.statusCode, 400);
+                received.resume();
+            } finally {
+                request.destroy();
+            }
         },
     );
 });
