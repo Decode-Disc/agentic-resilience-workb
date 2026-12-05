@@ -2,6 +2,7 @@ import type { Doc } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import { executionError } from "@convex/execution/errors";
 import {
+    candidateQuestionLabel,
     formatConditionalQuestion,
     framingQuestionCondition,
     uncertaintySentence,
@@ -24,13 +25,18 @@ export async function readResearchContext(
     if (!framing || framing.runId !== run._id)
         throw executionError("fixed_framing_unavailable");
     const scope = framing.content.scope;
-    const questions = framing.content.questions.map((question) =>
-        formatConditionalQuestion(
+    const questions = framing.content.questions.map((question) => {
+        const basis = framing.eventBasis;
+        const label =
+            basis?.kind === "unresolved_event"
+                ? candidateQuestionLabel(basis, question)
+                : undefined;
+        if (label) return `${label}: ${question.text}`;
+        return formatConditionalQuestion(
             question.text,
-            framingQuestionCondition(framing.eventBasis, question.id)
-                ?.hypothesis,
-        ),
-    );
+            framingQuestionCondition(basis, question.id)?.hypothesis,
+        );
+    });
     const uncertainty = uncertaintySentence(framing.eventBasis, "agents");
     return {
         framing,

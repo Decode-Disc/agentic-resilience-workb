@@ -4,10 +4,12 @@ import type { QueryCtx } from "@convex/_generated/server";
 import { publicSearchWireResult } from "@convex/domain/workbenchOperationResults";
 import type { OperationOutcome } from "@convex/execution/agentDefinition";
 import { readOperationCause } from "@convex/execution/authority";
+import { selectedEventRevision } from "@convex/execution/conversationBodies";
 import {
+    buildOperationRefusal,
     executionError,
     executionFailureCode,
-    executionFailureValidation,
+    executionFailureIssues,
 } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import { operationReuseIdentity } from "@convex/execution/missionData";
@@ -18,10 +20,12 @@ import {
 } from "@convex/execution/operationResults";
 import { v } from "convex/values";
 import { validate } from "convex-helpers/validators";
+import { isUnresolvedEvent } from "./framingCondition";
 import {
     FRAMING_RECEIPT_OPERATION_VERSION,
     framingRevisionResult,
     framingWriteReceipt,
+    legacyFramingWriteReceipt,
 } from "./framingContracts";
 import {
     persistWorkbenchFraming,
@@ -62,7 +66,7 @@ function recoverableWorkbenchRefusal(
     error: unknown,
 ): Extract<OperationOutcome, { kind: "refused" }> | undefined {
     const code = executionFailureCode(error);
-    const validation = executionFailureValidation(error);
+    const issues = executionFailureIssues(error);
     return code &&
         [
             "stale_instructions",
@@ -90,11 +94,7 @@ function recoverableWorkbenchRefusal(
             "human_prerequisite_required",
             "action_not_applicable",
         ].includes(code)
-        ? {
-              kind: "refused",
-              code,
-              ...(validation ? { validation } : {}),
-          }
+        ? buildOperationRefusal("refused", code, issues)
         : undefined;
 }
 
@@ -208,6 +208,7 @@ const instructionBehavior: Pick<
             !run?.fixedFramingRevisionId ||
             message?.runId !== run._id ||
             message.role !== "user" ||
+            (await selectedEventRevision(ctx, message)) ||
             message.turnId !== mission.conversationTurnId
         )
             return { kind: "unavailable", code: "instruction_not_authorized" };
@@ -525,7 +526,7 @@ export const nativeWorkbenchOperations: Record<
 export const adjustFramingWithReceipt: AgentOperationDefinition = {
     ...nativeAdjustFraming,
     version: FRAMING_RECEIPT_OPERATION_VERSION,
-    resultValidator: operationResultValidator(framingWriteReceipt),
+    resultValidator: operationResultValidator(legacyFramingWriteReceipt),
     description:
         "Save the proposed activity and research questions before Start. The result reports the saved event basis and public citations for the event and individual questions.",
 };
@@ -656,7 +657,7 @@ export async function framingTurnReceipt(
     const citationsUnavailable =
         basis?.kind === "public"
             ? (await framingPublicReferences(ctx, basis)).length < event.length
-            : basis?.kind === "open" &&
+            : isUnresolvedEvent(basis) &&
               conditionReferences.size > 0 &&
               (await framingConditionalReferences(ctx, basis)).length <
                   conditionReferences.size;
@@ -664,7 +665,8 @@ export async function framingTurnReceipt(
         failed
             ? "The latest proposed framing change was not saved. An earlier change was saved."
             : "Framing saved.",
-        ...(saved.eventBasis === "open"
+        ...(saved.eventBasis === "open" ||
+        saved.eventBasis === "unresolved_event"
             ? [
                   current
                       ? "The event remains open."

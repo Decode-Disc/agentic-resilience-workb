@@ -38,9 +38,10 @@ test("a completion using another definition's schema receives field feedback bef
             code: "invalid_completion",
             issues: [
                 expect.objectContaining({
-                    path: expect.stringContaining("needs"),
+                    path: "needs",
                     expected: "array",
                 }),
+                { path: "text", expected: "nothing" },
             ],
         },
     });

@@ -17,6 +17,7 @@ import { conversationInstructions } from "@convex/execution/conversationCore";
 import { executionError } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import { operationProgressKeys } from "@convex/execution/missionData";
+import { operationResultValidator } from "@convex/execution/operationResults";
 import { researchControlConfirmation } from "@convex/execution/researchControlCore";
 import { MAX_WORKBENCH_TURN_OPERATIONS } from "@convex/resourcePolicy";
 import {
@@ -24,7 +25,10 @@ import {
     readResponseFacts,
     responseControlContext,
 } from "@convex/responseControlCore";
+import { readFramingChronology } from "./framingChronology";
+import { supportsUnresolvedEventContract } from "./framingCondition";
 import {
+    framingWriteReceipt,
     framingWriteState,
     hasFramingProgram,
     WORKBENCH_CHRONOLOGY_ADVISORY_VERSION,
@@ -34,7 +38,9 @@ import {
     WORKBENCH_FRAMING_RECEIPT_VERSION,
     WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
     WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
+    WORKBENCH_UNRESOLVED_EVENT_VERSION,
 } from "./framingContracts";
+import { framingModelInputs } from "./framingModelSchema";
 import { readResearchState } from "./researchState";
 import {
     acquireDocumentOperation,
@@ -237,19 +243,28 @@ function nativeWorkbenchOperation(
             resultValidator: publicSearchWireResult(version),
         };
     }
-    if (name === "adjust_framing")
+    if (name === "adjust_framing") {
+        const description = supportsFramingUncertainty(version)
+            ? "Save the proposed program. Each rationale explains what its answer would distinguish for the economic question. Keep company and event claims out of the rationale. The receipt identifies citations recorded for the event or named candidates."
+            : operation.description.replace(
+                  "Supply the currently observed revision; stale edits are refused.",
+                  "The harness binds the observed revision; stale edits are refused.",
+              );
+        if (supportsUnresolvedEventContract(version))
+            return {
+                description,
+                ...framingModelInputs[
+                    framingState === "initial" ? "initial" : "established"
+                ][single ? "single" : "multiple"],
+            };
         return {
             ...operation,
-            description: supportsFramingUncertainty(version)
-                ? "Save the proposed program. Each rationale explains what its answer would distinguish for the economic question. Keep company and event claims out of the rationale. The receipt identifies citations recorded for the event or named candidates."
-                : operation.description.replace(
-                      "Supply the currently observed revision; stale edits are refused.",
-                      "The harness binds the observed revision; stale edits are refused.",
-                  ),
+            description,
             inputValidator: single
                 ? framingInput.omit("expectedRevision", "messageId")
                 : framingInput.omit("expectedRevision"),
         };
+    }
     if (
         (name === "request_approval" ||
             name === "transmit_source_request" ||
@@ -358,16 +373,15 @@ async function readWorkbenchReplyState(
     const confirmationOnly = commands.length === instructions.messages.length;
     const run = await ctx.db.get(mission.runId);
     if (!run) throw executionError("run_unavailable");
-    if (
-        supportsFramingContractCorrections(version) &&
+    const editable =
         !run.fixedFramingRevisionId &&
+        !confirmationOnly &&
         !instructions.messages.some((message) =>
             "preservesFraming" in message
                 ? message.preservesFraming
                 : explicitFramingPreservation(message.text),
-        ) &&
-        !confirmationOnly
-    ) {
+        );
+    if (supportsFramingContractCorrections(version) && editable) {
         const deliveries = await Promise.all(
             instructions.messages.map((message) =>
                 ctx.db.get(message.messageId),
@@ -444,6 +458,17 @@ async function readWorkbenchReplyState(
         run,
         version,
     );
+    const chronology =
+        editable &&
+        supportsUnresolvedEventContract(version) &&
+        framingReceipt?.current
+            ? await readFramingChronology(ctx, run, requests, instructions)
+            : undefined;
+    if (chronology?.requiresReview)
+        return {
+            kind: "correct" as const,
+            feedback: chronology.requiresReview,
+        };
     if (framingReceipt) confirmations.push(framingReceipt.confirmation);
     for (const request of requests) {
         if (
@@ -466,6 +491,7 @@ async function readWorkbenchReplyState(
         review: {
             run,
             confirmationOnly,
+            chronology: chronology?.summary,
             requests,
             framingReceipt,
         },
@@ -732,7 +758,9 @@ export const workbenchDefinition: AgentDefinition & {
                 code === "framing_event_basis_invalid"
             )
                 return supportsFramingUncertainty(this.version)
-                    ? uncertaintyMethod
+                    ? supportsUnresolvedEventContract(this.version)
+                        ? v20UncertaintyMethod
+                        : uncertaintyMethod
                     : supportsFramingAttribution(this.version)
                       ? "Classify every question exactly once across commonQuestionIds and one conditions group per hypothesis, citing displayed public passage references for each condition. Keep question text free of an If clause. Never attribute a generic phrase to the analyst when they did not name the event; leave it open and ask one focused clarification."
                       : "Choose none for ordinary framing, open for an unresolved event, an exact analyst excerpt, or a public label with displayed passage references.";
@@ -755,7 +783,7 @@ export const workbenchDefinition: AgentDefinition & {
             code === "invalid_operation_input" &&
             supportsDirectedFraming(this.version)
         )
-            return "Repair the reported validation.path to match validation.expected without dropping valid public readIds associations or switching to an analyst basis unless the analyst named that event.";
+            return "Repair each reported issue at its path to match its expected input without dropping valid public readIds associations or switching to an analyst basis unless the analyst named that event.";
         if (code === "framing_public_reference_undated")
             return supportsDirectedFraming(this.version)
                 ? "The readIds identify adopted passages, but the event requires dated support. Include an applicable dated read or leave the event open."
@@ -765,7 +793,9 @@ export const workbenchDefinition: AgentDefinition & {
             code === "framing_event_basis_invalid"
         )
             return supportsFramingUncertainty(this.version)
-                ? uncertaintyMethod
+                ? supportsUnresolvedEventContract(this.version)
+                    ? v20UncertaintyMethod
+                    : uncertaintyMethod
                 : supportsFramingAttribution(this.version)
                   ? "Classify every question exactly once across commonQuestionIds and one conditions group per hypothesis, citing displayed public passage references for each condition. Keep question text free of an If clause. Never attribute a generic phrase to the analyst when they did not name the event; leave it open and ask one focused clarification."
                   : supportsDirectedFraming(this.version)
@@ -1109,7 +1139,7 @@ function framingContractCorrections(
         `A conditional question distinguishes a possible event or interpretation of the request from the economic effect to investigate. ${conditionalExample}Do not make the hypothesized condition the answer to the question itself. Use an analyst basis only for an event explicitly named in that verbatim excerpt, never for an event found only in search results. A condition hypothesis citing ${citedReadings} may state only actors, dates and mechanisms present in those adopted passages. Keep questions common to all plausible events unconditional; attach conditions only to event-specific inquiries. An authentic passage identifier proves provenance, not relevance.`,
         "Preserve the original message date and distinguish event dates from publication dates. Never substitute the latest dated announcement merely because clarification is absent, and never describe an announcement as the latest found in content.scope when search leads show newer dated announcements. Keep unresolved intent open and ask a focused clarification when its answer would change the program.",
         "Public search applies the dossier coverage priority by default. Use the optional focus only for a specific documentary purpose, such as an official filing under independent scrutiny, and explain that purpose. A query orientation does not establish source independence or documentary support.",
-    ];
+    ] as const;
 }
 
 const retainedConditionalExample =
@@ -1284,7 +1314,7 @@ export const workbenchV16Definition: AgentDefinition & { id: "workbench_v1" } =
                 framingContractCorrections(
                     "",
                     "displayed passage references",
-                )[2]!,
+                )[2],
                 "Keep evidence for each candidate event separate from the analyst's intent.",
             );
         },
@@ -1332,6 +1362,36 @@ export const workbenchV19Definition: AgentDefinition & { id: "workbench_v1" } =
                           "Ask one focused clarification.",
                           "Ask one focused clarification only if the available evidence leaves alternatives that materially change the program.",
                       ),
+                  );
+        },
+    };
+
+const v20UncertaintyMethod =
+    "Copy the unresolved event phrase verbatim without surrounding quotation marks. Identify each plausible workflow event with displayed passage references. Omit candidateIds on common questions. List every applicable candidate ID on narrower questions. Request a choice only when the alternatives materially change the program.";
+
+export const workbenchV20Definition: AgentDefinition & { id: "workbench_v1" } =
+    {
+        ...workbenchV19Definition,
+        version: WORKBENCH_UNRESOLVED_EVENT_VERSION,
+        skills: {
+            packageId: "research-methods-v11",
+            skillName: "workbench-framing",
+        },
+        operations: {
+            ...workbenchV19Definition.operations,
+            adjust_framing: {
+                ...adjustFramingWithReceipt,
+                resultValidator: operationResultValidator(framingWriteReceipt),
+            },
+        },
+        method(run) {
+            const retained = workbenchV16Definition.method?.(run) ?? "";
+            return run.fixedFramingRevisionId
+                ? retained
+                : replaceRetained(
+                      retained,
+                      uncertaintyMethod,
+                      v20UncertaintyMethod,
                   );
         },
     };

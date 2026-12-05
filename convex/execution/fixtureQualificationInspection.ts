@@ -19,8 +19,10 @@ import {
     paginationResultValidator,
 } from "convex/server";
 import { v } from "convex/values";
+import { retainedDeliveryBody } from "./conversationBodies";
 import { readLocalFixtureRun, requireLocalFixtureRun } from "./fixtureRunScope";
 import { hasReceivedResponse } from "./journal";
+import { visibleCompletionFeedback } from "./operationContracts";
 import {
     completeRetainedText,
     retainedDiagnosticText,
@@ -76,6 +78,12 @@ export const qualificationSnapshotReturns = v.object({
     conversation: v.union(schema.doc("agentConversations"), v.null()),
     mission: v.union(schema.doc("agentMissions"), v.null()),
     sourcesMission: v.union(schema.doc("agentMissions"), v.null()),
+    publishedReply: v.optional(
+        v.object({
+            messageId: v.id("agentMessageDeliveries"),
+            contentHash: v.string(),
+        }),
+    ),
     lastMessage: v.union(schema.doc("agentMessageDeliveries"), v.null()),
     preparation: v.union(
         schema.doc("sourceSelectionProposalRebuilds"),
@@ -243,7 +251,13 @@ export async function inspectSourcesInvocationsHandler(
         )
     ).flat();
     const invocations = await Promise.all(
-        page.page.map(async (invocation) => {
+        page.page.map(async (row) => {
+            const invocation = row.correction
+                ? {
+                      ...row,
+                      correction: visibleCompletionFeedback(row.correction),
+                  }
+                : row;
             if (!invocation.visibleOutput) return invocation;
             const text = await retainedDiagnosticText(
                 ctx,
@@ -359,15 +373,63 @@ async function readScenarioExecution(ctx: QueryCtx, run: Doc<"researchRuns">) {
     return { conversation, session, mission, sourcesMission };
 }
 
+export async function publishedReplyFragments(
+    ctx: QueryCtx,
+    args: {
+        runId: Id<"researchRuns">;
+        fixtureKey: string;
+        messageId: Id<"agentMessageDeliveries">;
+        paginationOpts: PaginationOptions;
+    },
+) {
+    const { run } = await readLocalFixtureRun(ctx, args);
+    const delivery = await ctx.db.get(args.messageId);
+    if (
+        delivery?.runId !== run._id ||
+        delivery.role !== "assistant" ||
+        !delivery.turnId ||
+        delivery.delivery !== "reply"
+    )
+        throw new Error("Published reply unavailable");
+    const turn = await ctx.db.get(delivery.turnId);
+    if (
+        turn?.status !== "published" ||
+        turn.publicationHash !== delivery.contentHash
+    )
+        throw new Error("Published reply unavailable");
+    return retainedTextPage(
+        ctx,
+        await retainedDeliveryBody(ctx, delivery),
+        args.paginationOpts,
+    );
+}
+
 export async function qualificationSnapshotHandler(
     ctx: QueryCtx,
-    args: { runId: Id<"researchRuns">; fixtureKey: string },
+    args: {
+        runId: Id<"researchRuns">;
+        fixtureKey: string;
+        includePublishedReply?: boolean;
+    },
 ) {
     const { run, context } = await readLocalFixtureRun(ctx, args);
     const { conversation, session, mission, sourcesMission } =
         await readScenarioExecution(ctx, run);
     const first = sourcesMission?.firstProviderInput;
     const firstReceipt = first ? await ctx.db.get(first.providerCallId) : null;
+    const lastMessage = await ctx.db
+        .query("agentMessageDeliveries")
+        .withIndex("by_run", (q) => q.eq("runId", run._id))
+        .order("desc")
+        .first();
+    const publishedTurn = args.includePublishedReply
+        ? await ctx.db
+              .query("agentConversationTurns")
+              .withIndex("by_run", (q) => q.eq("runId", run._id))
+              .order("desc")
+              .filter((q) => q.eq(q.field("status"), "published"))
+              .first()
+        : null;
     return {
         firstSourcesInput:
             first && sourcesMission && run.sourcePreparationId
@@ -403,11 +465,15 @@ export async function qualificationSnapshotHandler(
         conversation,
         mission,
         sourcesMission,
-        lastMessage: await ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run", (q) => q.eq("runId", run._id))
-            .order("desc")
-            .first(),
+        lastMessage,
+        ...(publishedTurn?.publishedMessageId && publishedTurn.publicationHash
+            ? {
+                  publishedReply: {
+                      messageId: publishedTurn.publishedMessageId,
+                      contentHash: publishedTurn.publicationHash,
+                  },
+              }
+            : {}),
         preparation: run.sourcePreparationId
             ? await ctx.db.get(run.sourcePreparationId)
             : null,

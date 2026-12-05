@@ -26,11 +26,9 @@ Selection: the May 2 release speaks directly to routing authority. The May 10 ar
 
 Use `acquire_document` with the observed reference to the May 2 release. Search its returned reading reference for dispatch approval with `search_available_material`, then open the match reference with `read_in_context`. Use the displayed passage reference to support the event. If the surrounding discussion continues after a provisional save, use the issued continuation to read the next extent of the same capture.
 
-Resulting program: examine who receives routing intent, owns operational context and authorizes execution; investigate substitution and value capture. Add a question about cross-platform routing, conditional on the January integration being the relevant event. Ask: “Do you mean the dispatcher assistant or the January integration?” Explain that the proposed common program remains useful under either interpretation.
+Resulting program: examine who receives routing intent, owns operational context and authorizes execution; investigate substitution and value capture. Use a public basis citing the dispatcher release. The article describes an older integration and supplies no second recent workflow event.
 
-Limits: the assistant's commercial adoption and cross-platform execution rights remain research questions. The event remains open until supported or clarified.
-
-If the saved program contains common questions and a cited conditional question about the integration, describe that association specifically: “The common program applies to either announcement; the integration condition has a recorded reference.” Reading both releases does not make every question individually cited.
+Limits: the assistant's commercial adoption and cross-platform execution rights remain research questions.
 
 ## The analyst's phrase does not establish a workflow change
 
@@ -48,7 +46,7 @@ Request: on August 20, 2026, an analyst asks whether clinics can book appointmen
 
 Selection: read each lead that could be the recent news before ranking them or asking. The letter states that the scheduling API opened to partners on August 6, later than the pricing release. Both events remain plausible meanings of "recent"; the phrase alone identifies neither.
 
-Keep “the recent news” as the event phrase. Record the pricing release and the opening of the scheduling API as separate candidates with their displayed passages. “Who controls appointment booking?” is common. “Does the August opening of the scheduling API let clinics book outside the platform?” belongs to the API candidate. Its rationale is “Distinguish buyer access from platform control.” Ask which event the analyst meant.
+Keep “the recent news” as the event phrase. If the pricing release changes who can book outside the platform, record both events as candidates under `unresolved_event`. If it only comments on valuation, keep it as economic context and use the public API opening as the event. For two supported candidates, record each with their displayed passages. “Who controls appointment booking?” is common. “Does the August opening of the scheduling API let clinics book outside the platform?” carries only the API candidate’s ID in `candidateIds`. Its rationale is “Distinguish buyer access from platform control.” Ask which event the analyst meant.
 
 ## An analyst-named rumor stays an explicit, unconfirmed event
 

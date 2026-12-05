@@ -529,7 +529,8 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
             instructions: "Changed required instructions",
         }),
     ).rejects.toThrow("model_input_profile_unavailable");
-}, 30000);
+    // Exhaustive SDK serialization across retained versions and four v20 projections.
+}, 120000);
 
 test("native FIFO admission uses model context rather than the former 128 KiB envelope cap", async () => {
     const network = vi.fn(() => {
@@ -648,7 +649,7 @@ test("preparing every advertised effort retains all calibrated versioned profile
             .sort((a, b) => a.key.localeCompare(b.key)),
     ).toEqual([...profiles].sort((a, b) => a.key.localeCompare(b.key)));
     expect(network).not.toHaveBeenCalled();
-}, 60000);
+}, 120000);
 
 test.each([
     "max_tokens",

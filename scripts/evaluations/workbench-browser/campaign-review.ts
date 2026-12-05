@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { SseDecoder } from "@earendil-works/pi-ai/utils/sse";
 import {
     createAgentSession,
     createExtensionRuntime,
@@ -26,13 +27,17 @@ import { z } from "zod";
 import { internal } from "../../../convex/_generated/api.js";
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
+    type AnalysisFailure,
     analysisPricingAuthority,
+    analysisProviderErrorCode,
     analysisReceiptSchema,
     type CampaignManifest,
     campaignManifestSchema,
+    newAnalysisFailureSchema,
 } from "../../../convex/qualificationCampaignPolicy.ts";
 import {
     GIT_METADATA_TIMEOUT_MS,
+    MODEL_NON_STREAMING_RESPONSE_MAX_BYTES,
     RESOURCE_POLICY_VERSION,
     REVIEW_EVIDENCE_POLICY,
     REVIEW_REPORT_MAX_BYTES,
@@ -58,6 +63,11 @@ import {
     openQualificationJournal,
 } from "./journal.ts";
 import { sha256 } from "./protocol.ts";
+import {
+    classifyProviderReviewError,
+    type ReviewDispatchDiagnostic,
+    retainedDiagnostic,
+} from "./review-dispatch-diagnostic.ts";
 
 type Template = ReturnType<typeof campaignReviewTemplate>;
 type Model = NonNullable<ReturnType<ModelRuntime["getModel"]>>;
@@ -88,44 +98,18 @@ export type CampaignReviewTransport = {
     ) => ReturnType<typeof globalThis.fetch>;
 };
 
-export type ReviewDispatchPhase =
-    | "request_dispatch"
-    | "response_headers"
-    | "stream_read"
-    | "response_decode"
-    | "response_persist"
-    | "provider_stream";
+export {
+    classifyProviderReviewError,
+    type ReviewDispatchDiagnostic,
+    type ReviewDispatchPhase,
+} from "./review-dispatch-diagnostic.ts";
 
-export type ReviewDispatchDiagnostic = {
-    attempt: number;
-    purpose: AnalysisCallPurpose;
-    phase: ReviewDispatchPhase;
-    httpStatus?: number;
-    contentType?: string;
-    requestId?: string;
-    bytesRead: number;
-    chunksRead: number;
-    stopReason?: "error" | "aborted";
-    providerMessage?: string;
-    transportError?: {
-        name: string;
-        code?: string;
-        causeCode?: string;
-        message: string;
-        causeHash: string;
-    };
-    sseSummary?: {
-        lastEventType?: string;
-        responseId?: string;
-        responseStatus?: string;
-        completedUsageSeen: boolean;
-        providerError?: {
-            type?: string;
-            code?: string;
-            message?: string;
-        };
-    };
-};
+function failureReason(diagnostic: AnalysisFailure) {
+    if (diagnostic.code === "mandate_expired") return "execution_deadline";
+    if (diagnostic.httpStatus === 401) return "provider_authentication_failed";
+    if (diagnostic.code === "rate_limited") return "provider_rate_limited";
+    return diagnostic.code;
+}
 
 function sanitizeDiagnosticText(
     value: string,
@@ -352,7 +336,11 @@ function verifiedPricingHash(
 const apiTokenCounter = z.number().int().nonnegative().safe();
 // Validate provider counters before Pi normalizes absent/negative values; Pi still calculates cost.
 const apiUsageEventSchema = z.object({
-    type: z.enum(["response.completed", "response.incomplete"]),
+    type: z.enum([
+        "response.completed",
+        "response.done",
+        "response.incomplete",
+    ]),
     response: z.object({
         service_tier: z.string().optional(),
         usage: z
@@ -407,6 +395,23 @@ const responseRecord = z
     })
     .strict();
 
+function isReviewerEventStream(status: number, contentType: string) {
+    return (
+        status === 200 &&
+        contentType.split(";", 1)[0]?.trim().toLowerCase() ===
+            "text/event-stream"
+    );
+}
+
+function readRetainedReviewerResponse(path: string) {
+    const record = readReviewJson(path, responseRecord);
+    assert(
+        isReviewerEventStream(record.status, record.contentType),
+        "Retained analysis response has an invalid status or media type",
+    );
+    return record;
+}
+
 function createSseStreamObserver(
     secrets: readonly string[],
     requireVerifiedUsage: boolean,
@@ -420,10 +425,10 @@ function createSseStreamObserver(
         | undefined;
     let utf8Invalid = false;
     let terminalReached = false;
-    let lastAcceptedLineBlank = false;
+    let terminalFrame = false;
     let pendingLineParts: Uint8Array[] = [];
     const acceptedLines: Uint8Array[] = [];
-    const deferredPostTerminalLines: Uint8Array[] = [];
+    const decoder = new SseDecoder();
 
     const extractError = (candidate: unknown) => {
         if (
@@ -446,7 +451,7 @@ function createSseStreamObserver(
                 ? sanitizeDiagnosticText(record.message, secrets, 512)
                 : undefined;
         if (!type && !code && !message) return false;
-        providerError = {
+        providerError ??= {
             ...(type ? { type } : {}),
             ...(code ? { code } : {}),
             ...(message ? { message } : {}),
@@ -454,35 +459,30 @@ function createSseStreamObserver(
         return true;
     };
 
-    const inspectLineText = (rawLine: string) => {
-        const line = rawLine.trimEnd();
-        if (line.startsWith("event: ")) {
-            const eventName = line.slice(7).trim();
-            if (eventName)
-                lastEventType = sanitizeDiagnosticText(eventName, secrets, 80);
-            return { isBlank: false, isDone: false, isValidTerminal: false };
-        }
-        if (line === "")
-            return { isBlank: true, isDone: false, isValidTerminal: false };
-        if (!line.startsWith("data: "))
-            return { isBlank: false, isDone: false, isValidTerminal: false };
-        const data = line.slice(6).trim();
+    const inspectFrame = (data: string) => {
         if (data === "[DONE]") {
             lastEventType = "DONE";
-            return { isBlank: false, isDone: true, isValidTerminal: false };
+            return false;
         }
         let frame: unknown;
         try {
             frame = JSON.parse(data);
         } catch {
-            return { isBlank: false, isDone: false, isValidTerminal: false };
+            return false;
         }
         if (!frame || typeof frame !== "object" || Array.isArray(frame))
-            return { isBlank: false, isDone: false, isValidTerminal: false };
+            return false;
         const record = frame as Record<string, unknown>;
         if (typeof record.type === "string")
             lastEventType = sanitizeDiagnosticText(record.type, secrets, 80);
         let sawError = extractError(record.error);
+        if (record.type === "error" && !sawError)
+            sawError = extractError(record);
+        const isTerminalType = apiUsageEventSchema.shape.type.safeParse(
+            record.type,
+        ).success;
+        if (requireVerifiedUsage && record.type === "response.done")
+            sawError = extractError({ code: "invalid_request_error" });
         let hasResponseObject = false;
         if (
             record.response &&
@@ -499,18 +499,33 @@ function createSseStreamObserver(
                     secrets,
                     80,
                 );
-            if (
-                (record.type === "response.completed" ||
-                    record.type === "response.incomplete") &&
-                resp.usage &&
-                typeof resp.usage === "object"
-            )
+            if (isTerminalType && resp.usage && typeof resp.usage === "object")
                 completedUsageSeen = true;
             if (extractError(resp.error)) sawError = true;
+            if (
+                !sawError &&
+                (resp.status === "failed" ||
+                    resp.status === "cancelled" ||
+                    (resp.incomplete_details &&
+                        typeof resp.incomplete_details === "object" &&
+                        "reason" in resp.incomplete_details &&
+                        resp.incomplete_details.reason !== "max_output_tokens"))
+            ) {
+                sawError = extractError({
+                    code:
+                        resp.incomplete_details &&
+                        typeof resp.incomplete_details === "object" &&
+                        "reason" in resp.incomplete_details &&
+                        resp.incomplete_details.reason === "content_filter"
+                            ? "content_filter"
+                            : "response_failed",
+                });
+            }
         }
-        const isTerminalType =
-            record.type === "response.completed" ||
-            record.type === "response.incomplete";
+        if (record.type === "response.failed" && !sawError)
+            sawError = extractError({ code: "response_failed" });
+        if (isTerminalType && hasResponseObject && !sawError)
+            terminalFrame = true;
         const isValidTerminal =
             isTerminalType &&
             !sawError &&
@@ -518,10 +533,16 @@ function createSseStreamObserver(
             (requireVerifiedUsage
                 ? apiUsageEventSchema.safeParse(frame).success
                 : hasResponseObject);
-        return { isBlank: false, isDone: false, isValidTerminal };
+        return isValidTerminal;
     };
 
     return {
+        get hasError() {
+            return Boolean(providerError);
+        },
+        get complete() {
+            return terminalFrame && !utf8Invalid && !providerError;
+        },
         pushChunk(chunk: Uint8Array, filterForSse200: boolean): Uint8Array[] {
             if (!filterForSse200) {
                 acceptedLines.push(chunk);
@@ -530,7 +551,7 @@ function createSseStreamObserver(
             const toEmit: Uint8Array[] = [];
             let lineStart = 0;
             for (let i = 0; i < chunk.byteLength; i++) {
-                if (chunk[i] !== 0x0a) continue;
+                if (chunk[i] !== 0x0a && chunk[i] !== 0x0d) continue;
                 const slice = chunk.subarray(lineStart, i + 1);
                 const lineBytes =
                     pendingLineParts.length === 0
@@ -540,32 +561,22 @@ function createSseStreamObserver(
                           );
                 pendingLineParts = [];
                 lineStart = i + 1;
-                let decodedLine = "";
+                if (terminalReached) continue;
                 try {
-                    decodedLine = new TextDecoder("utf-8", {
-                        fatal: true,
-                    }).decode(lineBytes);
+                    new TextDecoder("utf-8", { fatal: true }).decode(lineBytes);
                 } catch {
                     utf8Invalid = true;
-                    terminalReached = false;
                 }
-                const info = utf8Invalid
-                    ? { isBlank: false, isDone: false, isValidTerminal: false }
-                    : inspectLineText(decodedLine);
-                if (!terminalReached) {
-                    acceptedLines.push(lineBytes);
-                    toEmit.push(lineBytes);
-                    lastAcceptedLineBlank = info.isBlank;
-                    if (info.isValidTerminal) terminalReached = true;
-                } else if (
-                    (info.isBlank || info.isDone) &&
-                    deferredPostTerminalLines.length === 0
-                ) {
-                    acceptedLines.push(lineBytes);
-                    toEmit.push(lineBytes);
-                    lastAcceptedLineBlank = info.isBlank;
-                } else {
-                    deferredPostTerminalLines.push(lineBytes);
+                acceptedLines.push(lineBytes);
+                toEmit.push(lineBytes);
+                for (const event of decoder.push(lineBytes)) {
+                    if (event.event)
+                        lastEventType = sanitizeDiagnosticText(
+                            event.event,
+                            secrets,
+                            80,
+                        );
+                    if (inspectFrame(event.data)) terminalReached = true;
                 }
             }
             if (lineStart < chunk.byteLength)
@@ -574,25 +585,16 @@ function createSseStreamObserver(
         },
         flushNormalEnd(): Uint8Array[] {
             const flushed: Uint8Array[] = [];
-            for (const line of deferredPostTerminalLines) {
-                acceptedLines.push(line);
-                flushed.push(line);
-            }
-            deferredPostTerminalLines.length = 0;
-            if (pendingLineParts.length > 0) {
-                const tail = new Uint8Array(Buffer.concat(pendingLineParts));
+            if (pendingLineParts.length && !terminalReached) {
+                const tail = Buffer.concat(pendingLineParts);
                 pendingLineParts = [];
-                try {
-                    const text = new TextDecoder("utf-8", {
-                        fatal: true,
-                    }).decode(tail);
-                    inspectLineText(text);
-                } catch {
-                    utf8Invalid = true;
-                }
+                for (const event of decoder.push(tail))
+                    inspectFrame(event.data);
                 acceptedLines.push(tail);
                 flushed.push(tail);
             }
+            for (const event of decoder.end())
+                if (inspectFrame(event.data)) terminalReached = true;
             return flushed;
         },
         canRecoverPostTerminal(isSse200: boolean, aborted: boolean) {
@@ -604,12 +606,12 @@ function createSseStreamObserver(
                 !providerError
             );
         },
-        finalizePostTerminalRecovery(): Uint8Array[] {
-            if (lastAcceptedLineBlank) return [];
-            const newline = new Uint8Array([0x0a]);
-            acceptedLines.push(newline);
-            lastAcceptedLineBlank = true;
-            return [newline];
+        observeHttpError(body: string) {
+            try {
+                extractError(JSON.parse(body)?.error);
+            } catch {
+                /* Some providers return plain text. HTTP status still applies. */
+            }
         },
         decodeAcceptedBody(): string {
             return new TextDecoder("utf-8", { fatal: true }).decode(
@@ -617,12 +619,6 @@ function createSseStreamObserver(
             );
         },
         summary(): ReviewDispatchDiagnostic["sseSummary"] {
-            if (pendingLineParts.length > 0) {
-                const tail = new TextDecoder("utf-8", { fatal: false }).decode(
-                    Buffer.concat(pendingLineParts),
-                );
-                inspectLineText(tail);
-            }
             if (
                 !lastEventType &&
                 !responseId &&
@@ -650,7 +646,7 @@ export async function runAccountableCampaignReview(options: {
     manifest: CampaignManifest;
     campaignId: Id<"qualificationCampaigns">;
     lotId: Id<"qualificationLots">;
-    client: Pick<ConvexHttpClient, "mutation">;
+    client: Pick<ConvexHttpClient, "query" | "mutation">;
     modelRuntime?: ModelRuntime;
     transport?: CampaignReviewTransport;
 }) {
@@ -692,6 +688,20 @@ export async function runAccountableCampaignReview(options: {
             root,
             `automated-review-response-${identity(attempt).attemptKey}.json`,
         );
+    const inspectAttempt = makeFunctionReference<
+        "query",
+        FunctionArgs<
+            typeof internal.qualificationCampaigns.inspectAnalysisAttempt
+        >,
+        { status: string; failureDiagnostic?: AnalysisFailure } | null
+    >(getFunctionName(internal.qualificationCampaigns.inspectAnalysisAttempt));
+    const failAttempt = makeFunctionReference<
+        "mutation",
+        FunctionArgs<
+            typeof internal.qualificationCampaigns.recordAnalysisFailure
+        >,
+        null
+    >(getFunctionName(internal.qualificationCampaigns.recordAnalysisFailure));
     const settleRef = makeFunctionReference<
         "mutation",
         FunctionArgs<typeof internal.qualificationCampaigns.settleAnalysis>,
@@ -732,6 +742,33 @@ export async function runAccountableCampaignReview(options: {
             bound,
             "Analysis attempt identity changed",
         );
+        if (entry.status === "unknown") {
+            const row = await client.query(inspectAttempt, {
+                lotId: options.lotId,
+                attemptKey: bound.attemptKey,
+            });
+            if (row?.status === "failed_reserved" && row.failureDiagnostic) {
+                // Older settlements can contain free-form diagnostics. Reconcile their classified outcome only.
+                const {
+                    providerMessage: _message,
+                    requestId,
+                    errorCode,
+                    ...fields
+                } = row.failureDiagnostic;
+                const safeCode = analysisProviderErrorCode.safeParse(errorCode);
+                journal.recordAnalysisFailure(bound, {
+                    ...fields,
+                    ...(requestId
+                        ? {
+                              requestId: /^[a-f0-9]{64}$/.test(requestId)
+                                  ? requestId
+                                  : sha256(requestId),
+                          }
+                        : {}),
+                    ...(safeCode.success ? { errorCode: safeCode.data } : {}),
+                });
+            }
+        }
         if (entry.status !== "completed" || entry.settled) continue;
         const receipt = analysisReceiptSchema.parse(entry.receipt);
         assert.equal(
@@ -745,7 +782,7 @@ export async function runAccountableCampaignReview(options: {
             receipt.observationHash,
             "Retained analysis observation changed",
         );
-        readReviewJson(path, responseRecord);
+        readRetainedReviewerResponse(path);
         completed.push({ bound, receipt });
     }
     for (const entry of completed)
@@ -830,6 +867,7 @@ export async function runAccountableCampaignReview(options: {
         FunctionArgs<typeof internal.qualificationCampaigns.reserveAnalysis>,
         null
     >(getFunctionName(internal.qualificationCampaigns.reserveAnalysis));
+    let pendingResponse: { attempt: number; persist: () => void } | undefined;
     let latestTransport: ReviewDispatchDiagnostic | undefined;
     const usageEvidence = new Map<
         number,
@@ -882,6 +920,7 @@ export async function runAccountableCampaignReview(options: {
                     chunksRead: 0,
                 };
                 latestTransport = transportState;
+                pendingResponse = undefined;
                 const observer = createSseStreamObserver(
                     diagnosticSecrets,
                     apiCost,
@@ -893,7 +932,7 @@ export async function runAccountableCampaignReview(options: {
                     const path = responsePath(attempt);
                     if (existsSync(path)) {
                         transportState.phase = "response_persist";
-                        const record = readReviewJson(path, responseRecord);
+                        const record = readRetainedReviewerResponse(path);
                         assert.equal(
                             record.requestHash,
                             requestHash,
@@ -926,6 +965,14 @@ export async function runAccountableCampaignReview(options: {
                         : await transport.fetch(request.url, requestOptions);
                     transportState.phase = "response_headers";
                     transportState.httpStatus = response.status;
+                    const retryAfter = response.headers.get("retry-after");
+                    if (retryAfter && response.status === 429) {
+                        const delay = /^\d+$/.test(retryAfter)
+                            ? Number(retryAfter) * 1000
+                            : Date.parse(retryAfter) - Date.now();
+                        if (Number.isSafeInteger(delay))
+                            transportState.retryAfterMs = Math.max(0, delay);
+                    }
                     const rawContentType =
                         response.headers.get("content-type") ?? "";
                     transportState.contentType =
@@ -939,30 +986,62 @@ export async function runAccountableCampaignReview(options: {
                             diagnosticSecrets,
                             128,
                         );
-                    const isSse200 =
-                        response.status === 200 &&
-                        rawContentType
-                            .toLowerCase()
-                            .includes("text/event-stream");
-                    const persistAcceptedResponse = () => {
+                    const isSse200 = isReviewerEventStream(
+                        response.status,
+                        rawContentType,
+                    );
+                    if (response.ok && !isSse200) {
+                        transportState.unexpectedResponseType = true;
+                        void response.body?.cancel().catch(() => {});
+                        return new Response(null, {
+                            status: response.status,
+                            headers: { "content-type": rawContentType },
+                        });
+                    }
+                    const stageAcceptedResponse = () => {
+                        transportState.sseSummary = observer.summary();
+                        if (isSse200 && !observer.complete) {
+                            if (!transportState.sseSummary?.providerError) {
+                                // Preserve local decode errors separately from a verified pre-terminal EOF.
+                                transportState.phase = "response_decode";
+                                observer.decodeAcceptedBody();
+                                transportState.phase = "stream_read";
+                                transportState.incompleteStream = true;
+                            }
+                            return;
+                        }
                         transportState.phase = "response_decode";
+                        const body = observer.decodeAcceptedBody();
+                        if (!isSse200) observer.observeHttpError(body);
+                        transportState.sseSummary = observer.summary();
+                        if (
+                            !isSse200 ||
+                            transportState.sseSummary?.providerError
+                        )
+                            return;
+
                         const record = responseRecord.parse({
                             purpose,
                             requestHash,
                             status: response.status,
                             contentType: rawContentType,
-                            body: observer.decodeAcceptedBody(),
+                            body,
                         });
-                        transportState.phase = "response_persist";
-                        writeFileSync(path, `${JSON.stringify(record)}\n`, {
-                            flag: "wx",
-                            mode: 0o600,
-                            flush: true,
-                        });
+                        pendingResponse = {
+                            attempt,
+                            persist() {
+                                transportState.phase = "response_persist";
+                                writeFileSync(
+                                    path,
+                                    `${JSON.stringify(record)}\n`,
+                                    { flag: "wx", mode: 0o600, flush: true },
+                                );
+                            },
+                        };
                     };
                     if (!response.body) {
-                        persistAcceptedResponse();
-                        return new Response("", {
+                        stageAcceptedResponse();
+                        return new Response(null, {
                             status: response.status,
                             headers: { "content-type": rawContentType },
                         });
@@ -977,7 +1056,7 @@ export async function runAccountableCampaignReview(options: {
                                     if (next.done) {
                                         for (const part of observer.flushNormalEnd())
                                             controller.enqueue(part);
-                                        persistAcceptedResponse();
+                                        stageAcceptedResponse();
                                         await reader.cancel().catch(() => {});
                                         controller.close();
                                         return;
@@ -985,10 +1064,36 @@ export async function runAccountableCampaignReview(options: {
                                     transportState.chunksRead++;
                                     transportState.bytesRead +=
                                         next.value.byteLength;
+                                    if (
+                                        !isSse200 &&
+                                        transportState.bytesRead >
+                                            MODEL_NON_STREAMING_RESPONSE_MAX_BYTES
+                                    ) {
+                                        transportState.nonStreamingBodyExceeded = true;
+                                        throw new Error(
+                                            "Non-streaming reviewer response exceeded its byte allowance",
+                                        );
+                                    }
                                     const emitted = observer.pushChunk(
                                         next.value,
                                         isSse200,
                                     );
+                                    if (observer.hasError)
+                                        transportState.sseSummary =
+                                            observer.summary();
+                                    if (
+                                        observer.canRecoverPostTerminal(
+                                            isSse200,
+                                            Boolean(request.signal?.aborted),
+                                        )
+                                    ) {
+                                        stageAcceptedResponse();
+                                        for (const part of emitted)
+                                            controller.enqueue(part);
+                                        controller.close();
+                                        void reader.cancel().catch(() => {});
+                                        return;
+                                    }
                                     if (emitted.length > 0) {
                                         for (const part of emitted)
                                             controller.enqueue(part);
@@ -996,24 +1101,8 @@ export async function runAccountableCampaignReview(options: {
                                     }
                                 }
                             } catch (error) {
-                                let streamError: unknown = error;
+                                const streamError: unknown = error;
                                 await reader.cancel().catch(() => {});
-                                if (
-                                    observer.canRecoverPostTerminal(
-                                        isSse200,
-                                        Boolean(request.signal?.aborted),
-                                    )
-                                ) {
-                                    try {
-                                        for (const part of observer.finalizePostTerminalRecovery())
-                                            controller.enqueue(part);
-                                        persistAcceptedResponse();
-                                        controller.close();
-                                        return;
-                                    } catch (persistError) {
-                                        streamError = persistError;
-                                    }
-                                }
                                 transportState.transportError =
                                     sanitizeTransportError(
                                         streamError,
@@ -1043,6 +1132,32 @@ export async function runAccountableCampaignReview(options: {
                     throw error;
                 }
             },
+        },
+        retainedFailure: (attempt, purpose) => {
+            const previous = journal
+                .analysisAttempts()
+                .find(
+                    (entry) =>
+                        entry.identity.attemptKey ===
+                        identity(attempt).attemptKey,
+                );
+            if (previous?.failureDiagnostic && previous.purpose !== undefined)
+                assert.equal(
+                    previous.purpose,
+                    purpose,
+                    "Retained analysis purpose changed",
+                );
+            return previous?.failureDiagnostic;
+        },
+        recordFailure: async (attempt, failureDiagnostic) => {
+            const bound = identity(attempt);
+            await client.mutation(failAttempt, {
+                lotId: options.lotId,
+                attemptKey: bound.attemptKey,
+                failureDiagnostic:
+                    newAnalysisFailureSchema.parse(failureDiagnostic),
+            });
+            journal.recordAnalysisFailure(bound, failureDiagnostic);
         },
         reserve: async (attempt, purpose) => {
             if (apiCost)
@@ -1099,6 +1214,11 @@ export async function runAccountableCampaignReview(options: {
             });
         },
         settle: async (attempt, usage) => {
+            // Pi has accepted the terminal frame. Failed responses never reach this persistence boundary.
+            if (pendingResponse?.attempt === attempt) {
+                pendingResponse.persist();
+                pendingResponse = undefined;
+            }
             assert(
                 Number.isSafeInteger(usage.input) &&
                     usage.input >= 0 &&
@@ -1206,6 +1326,14 @@ export async function runPiCampaignReview(options: {
         attempt: number,
         purpose: AnalysisCallPurpose,
     ) => Promise<unknown>;
+    recordFailure?: (
+        attempt: number,
+        diagnostic: AnalysisFailure,
+    ) => Promise<unknown>;
+    retainedFailure?: (
+        attempt: number,
+        purpose: AnalysisCallPurpose,
+    ) => AnalysisFailure | undefined;
     serviceTier?: "default";
     onProviderStreamEvent?: (
         attempt: number,
@@ -1357,6 +1485,7 @@ export async function runPiCampaignReview(options: {
               captured.manifest.version === 1
                   ? []
                   : captured.manifest.scenarios.map(({ id }) => id),
+              !retained || Object.hasOwn(retained.context, "scenarioDigests"),
           );
     // Pins retained before model-exchange navigation keep their original context and replay unchanged.
     const exchangeNavigation =
@@ -1364,7 +1493,16 @@ export async function runPiCampaignReview(options: {
         (!retained || Object.hasOwn(retained.context, "modelExchanges"));
     const context = navigation
         ? exchangeNavigation
-            ? { ...baseContext, ...navigation }
+            ? {
+                  ...baseContext,
+                  observationPrefixes: navigation.observationPrefixes,
+                  scenarioStatuses: navigation.scenarioStatuses,
+                  modelExchanges: navigation.modelExchanges,
+                  ...(!retained ||
+                  Object.hasOwn(retained.context, "scenarioDigests")
+                      ? { scenarioDigests: navigation.scenarioDigests }
+                      : {}),
+              }
             : {
                   ...baseContext,
                   observationPrefixes: navigation.observationPrefixes,
@@ -1729,227 +1867,276 @@ export async function runPiCampaignReview(options: {
         const purpose: AnalysisCallPurpose = compacting
             ? "compaction"
             : "investigation";
-        const attempt = ++calls;
-        activeAttempt = attempt;
-        lastAttemptDiagnostic = undefined;
-        try {
-            await options.reserve(attempt, purpose);
-        } catch (error) {
-            failure = "analysis_reservation_unavailable";
-            throw error;
-        }
-        const dispatchAuthority = resolveGenerationAuthority(
-            { resourcePolicy: RESOURCE_POLICY_VERSION, deadlineAt },
-            Date.now(),
-        );
-        if (dispatchAuthority.kind === "blocked") {
-            failure = dispatchAuthority.code;
-            throw new Error(failure);
-        }
-        const requestLimit =
-            "analysis" in captured.manifest
-                ? captured.manifest.analysis.perLot.requests
-                : undefined;
-        const requestContext =
-            protocol === "investigator_v2" && purpose === "investigation"
-                ? {
-                      ...context,
-                      messages: [
-                          ...context.messages,
-                          {
-                              role:
-                                  legacyMission ||
-                                  (selected.compat &&
-                                      "supportsMidConvoSystemMessages" in
-                                          selected.compat &&
-                                      selected.compat
-                                          .supportsMidConvoSystemMessages ===
-                                          true)
-                                      ? ("system" as const)
-                                      : ("user" as const),
-                              content: `Review request ${attempt}. ${
-                                  requestLimit === undefined
-                                      ? "No request ceiling was supplied in the captured mandate."
-                                      : `Remaining calls under the original lot ceiling: ${Math.max(0, requestLimit - attempt)}.`
-                              } Absolute analysis deadline: ${new Date(deadlineAt).toISOString()}. Cumulative campaign accounting can refuse earlier; this information never grants more authority. Publish useful provisional findings before further investigation rather than waiting for assessment completion.`,
-                              // The original pin and ordinal replay without a changing wall-clock value.
-                              timestamp: 0,
-                          },
-                      ],
-                  }
-                : context;
-        const response = await original(selected, requestContext, {
-            ...streamOptions,
-            // Pi1.5.0 SimpleStreamOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
-            ...(options.serviceTier
-                ? {
-                      onPayload: async (payload: unknown, model: Model) => {
-                          const prepared =
-                              (await streamOptions?.onPayload?.(
-                                  payload,
-                                  model,
-                              )) ?? payload;
-                          assert(
-                              prepared &&
-                                  typeof prepared === "object" &&
-                                  !Array.isArray(prepared),
-                              "Invalid native review payload",
-                          );
-                          return {
-                              ...prepared,
-                              service_tier: options.serviceTier,
-                          };
-                      },
-                  }
-                : {}),
-            ...(options.onProviderStreamEvent
-                ? {
-                      onProviderStreamEvent: async (
-                          event: unknown,
-                          model: Model,
-                      ) => {
-                          await streamOptions?.onProviderStreamEvent?.(
-                              event,
-                              model,
-                          );
-                          await options.onProviderStreamEvent?.(attempt, event);
-                      },
-                  }
-                : {}),
-            ...(limits.maxOutputTokens === undefined
-                ? {}
-                : {
-                      maxTokens: Math.min(
-                          limits.maxOutputTokens,
-                          streamOptions?.maxTokens ?? selected.maxTokens,
-                      ),
-                  }),
-            maxRetries: 0,
-            timeoutMs: dispatchAuthority.timeoutMs,
-            ...(options.transport === "mock"
-                ? {}
-                : {
-                      fetch: options.transport.fetch(attempt, purpose),
-                      // Pi gives one-off compactions a fresh routing ID. Putting it in the
-                      // body would change the request hash when replaying a retained response.
-                      cacheRetention:
-                          legacyMission || purpose === "compaction"
-                              ? "none"
-                              : "short",
-                      transport: "sse",
-                  }),
-        });
-        // Native compaction consumes result() without iteration; settle both paths exactly once.
-        const rawResult = response.result.bind(response);
-        let observed: ReturnType<typeof rawResult> | undefined;
-        response.result = () =>
-            (observed ??= (async () => {
-                const message = await rawResult();
-                if (
-                    message.stopReason === "error" ||
-                    message.stopReason === "aborted"
-                ) {
-                    failure ??= "unknown_dispatch_outcome";
-                    const transportDiagnostic =
-                        options.getAttemptDiagnostic?.(attempt);
-                    const providerMessage =
-                        "errorMessage" in message &&
-                        typeof message.errorMessage === "string" &&
-                        message.errorMessage.trim()
-                            ? sanitizeDiagnosticText(
-                                  message.errorMessage,
-                                  diagnosticSecrets,
-                                  512,
-                              )
-                            : undefined;
-                    lastAttemptDiagnostic = {
-                        attempt,
-                        purpose,
-                        phase: transportDiagnostic?.phase ?? "provider_stream",
-                        ...(transportDiagnostic?.httpStatus !== undefined
-                            ? { httpStatus: transportDiagnostic.httpStatus }
-                            : {}),
-                        ...(transportDiagnostic?.contentType
-                            ? { contentType: transportDiagnostic.contentType }
-                            : {}),
-                        ...(transportDiagnostic?.requestId
-                            ? { requestId: transportDiagnostic.requestId }
-                            : {}),
-                        bytesRead: transportDiagnostic?.bytesRead ?? 0,
-                        chunksRead: transportDiagnostic?.chunksRead ?? 0,
-                        stopReason: message.stopReason,
-                        ...(providerMessage ? { providerMessage } : {}),
-                        ...(transportDiagnostic?.transportError
-                            ? {
-                                  transportError:
-                                      transportDiagnostic.transportError,
-                              }
-                            : {}),
-                        ...(transportDiagnostic?.sseSummary
-                            ? { sseSummary: transportDiagnostic.sseSummary }
-                            : {}),
-                    };
-                } else {
-                    try {
-                        if (
-                            purpose === "investigation" &&
-                            (message.stopReason === "stop" ||
-                                message.stopReason === "length") &&
-                            options.reportRoot
-                        ) {
-                            const text = message.content
-                                .filter((part) => part.type === "text")
-                                .map((part) => part.text)
-                                .join("");
-                            if (
-                                text &&
-                                Buffer.byteLength(text) <=
-                                    REVIEW_REPORT_MAX_BYTES
-                            )
-                                retainCampaignReviewReport(
-                                    options.reportRoot,
-                                    template,
-                                    text,
-                                    attempt,
-                                    { complete: message.stopReason === "stop" },
-                                );
-                        }
-                    } catch (error) {
-                        reportError =
-                            error instanceof Error
-                                ? error
-                                : new Error(
-                                      "Diagnostic report persistence failed",
-                                      { cause: error },
-                                  );
-                    }
-                    const publishBeforeSettlement =
-                        protocol === "investigator_v2" &&
-                        purpose === "investigation" &&
-                        message.stopReason === "toolUse";
-                    const settlement = (async () => {
-                        try {
-                            await options.settle(attempt, message.usage);
-                        } catch (error) {
-                            failure = "analysis_settlement_unconfirmed";
-                            if (!publishBeforeSettlement) throw error;
-                        }
-                    })();
-                    // Local evidence reads/report publication can finish; no next model call escapes settlement.
-                    if (publishBeforeSettlement) pendingSettlement = settlement;
-                    else await settlement;
-                }
-                return message;
-            })());
-        const iterator = response[Symbol.asyncIterator].bind(response);
-        response[Symbol.asyncIterator] = async function* () {
-            for await (const event of { [Symbol.asyncIterator]: iterator }) {
-                if (event.type === "done" || event.type === "error")
-                    await response.result();
-                yield event;
+        const waitForRetry = async (diagnostic: AnalysisFailure) => {
+            if (
+                diagnostic.disposition === "terminal" ||
+                diagnostic.consecutiveRetryCount >=
+                    TOOLING_POLICY.reviewerRetryDelaysMs.length ||
+                (diagnostic.retryAt ?? deadlineAt) >= deadlineAt
+            ) {
+                failure = failureReason(diagnostic);
+                throw new Error(failure);
             }
+            const remainingDelay =
+                (diagnostic.retryAt ?? deadlineAt) - Date.now();
+            if (remainingDelay > 0)
+                await new Promise<void>((resolve) =>
+                    setTimeout(resolve, remainingDelay),
+                );
         };
-        return response;
+        for (let retry = 0; ; retry++) {
+            const attempt = ++calls;
+            if (Date.now() >= deadlineAt || streamOptions?.signal?.aborted) {
+                failure = "execution_deadline";
+                throw new Error(failure);
+            }
+            const previousFailure = options.retainedFailure?.(attempt, purpose);
+            if (previousFailure) {
+                assert.equal(
+                    previousFailure.consecutiveRetryCount,
+                    retry,
+                    "Retained analysis retry sequence changed",
+                );
+                await waitForRetry(previousFailure);
+                continue;
+            }
+            activeAttempt = attempt;
+            lastAttemptDiagnostic = undefined;
+            try {
+                await options.reserve(attempt, purpose);
+            } catch (error) {
+                failure = "analysis_reservation_unavailable";
+                throw error;
+            }
+            const dispatchAuthority = resolveGenerationAuthority(
+                { resourcePolicy: RESOURCE_POLICY_VERSION, deadlineAt },
+                Date.now(),
+            );
+            if (dispatchAuthority.kind === "blocked") {
+                failure = dispatchAuthority.code;
+                throw new Error(failure);
+            }
+            const requestLimit =
+                "analysis" in captured.manifest
+                    ? captured.manifest.analysis.perLot.requests
+                    : undefined;
+            const requestContext =
+                protocol === "investigator_v2" && purpose === "investigation"
+                    ? {
+                          ...context,
+                          messages: [
+                              ...context.messages,
+                              {
+                                  role:
+                                      legacyMission ||
+                                      (selected.compat &&
+                                          "supportsMidConvoSystemMessages" in
+                                              selected.compat &&
+                                          selected.compat
+                                              .supportsMidConvoSystemMessages ===
+                                              true)
+                                          ? ("system" as const)
+                                          : ("user" as const),
+                                  content: `Review request ${attempt}. ${
+                                      requestLimit === undefined
+                                          ? "No request ceiling was supplied in the captured mandate."
+                                          : `Remaining calls under the original lot ceiling: ${Math.max(0, requestLimit - attempt)}.`
+                                  } Absolute analysis deadline: ${new Date(deadlineAt).toISOString()}. Cumulative campaign accounting can refuse earlier; this information never grants more authority. Publish useful provisional findings before further investigation rather than waiting for assessment completion.`,
+                                  // The original pin and ordinal replay without a changing wall-clock value.
+                                  timestamp: 0,
+                              },
+                          ],
+                      }
+                    : context;
+            const response = await original(selected, requestContext, {
+                ...streamOptions,
+                // Pi1.5.0 SimpleStreamOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
+                ...(options.serviceTier
+                    ? {
+                          onPayload: async (payload: unknown, model: Model) => {
+                              const prepared =
+                                  (await streamOptions?.onPayload?.(
+                                      payload,
+                                      model,
+                                  )) ?? payload;
+                              assert(
+                                  prepared &&
+                                      typeof prepared === "object" &&
+                                      !Array.isArray(prepared),
+                                  "Invalid native review payload",
+                              );
+                              return {
+                                  ...prepared,
+                                  service_tier: options.serviceTier,
+                              };
+                          },
+                      }
+                    : {}),
+                ...(options.onProviderStreamEvent
+                    ? {
+                          onProviderStreamEvent: async (
+                              event: unknown,
+                              model: Model,
+                          ) => {
+                              await streamOptions?.onProviderStreamEvent?.(
+                                  event,
+                                  model,
+                              );
+                              await options.onProviderStreamEvent?.(
+                                  attempt,
+                                  event,
+                              );
+                          },
+                      }
+                    : {}),
+                ...(limits.maxOutputTokens === undefined
+                    ? {}
+                    : {
+                          maxTokens: Math.min(
+                              limits.maxOutputTokens,
+                              streamOptions?.maxTokens ?? selected.maxTokens,
+                          ),
+                      }),
+                maxRetries: 0,
+                timeoutMs: dispatchAuthority.timeoutMs,
+                ...(options.transport === "mock"
+                    ? {}
+                    : {
+                          fetch: options.transport.fetch(attempt, purpose),
+                          // Pi gives one-off compactions a fresh routing ID. Putting it in the
+                          // body would change the request hash when replaying a retained response.
+                          cacheRetention:
+                              legacyMission || purpose === "compaction"
+                                  ? "none"
+                                  : "short",
+                          transport: "sse",
+                      }),
+            });
+            // Pi queues events until iteration. Waiting on its terminal message keeps failed deltas out of both consumers.
+            const message = await response.result();
+            if (
+                message.stopReason === "error" ||
+                message.stopReason === "aborted"
+            ) {
+                const transportDiagnostic =
+                    options.getAttemptDiagnostic?.(attempt);
+                const providerMessage =
+                    "errorMessage" in message &&
+                    typeof message.errorMessage === "string" &&
+                    message.errorMessage.trim()
+                        ? sanitizeDiagnosticText(
+                              message.errorMessage,
+                              diagnosticSecrets,
+                              512,
+                          )
+                        : undefined;
+                lastAttemptDiagnostic = {
+                    attempt,
+                    purpose,
+                    phase: transportDiagnostic?.phase ?? "provider_stream",
+                    ...(transportDiagnostic?.httpStatus !== undefined
+                        ? { httpStatus: transportDiagnostic.httpStatus }
+                        : {}),
+                    ...(transportDiagnostic?.contentType
+                        ? { contentType: transportDiagnostic.contentType }
+                        : {}),
+                    ...(transportDiagnostic?.requestId
+                        ? { requestId: transportDiagnostic.requestId }
+                        : {}),
+                    bytesRead: transportDiagnostic?.bytesRead ?? 0,
+                    chunksRead: transportDiagnostic?.chunksRead ?? 0,
+                    stopReason: message.stopReason,
+                    ...(providerMessage ? { providerMessage } : {}),
+                    ...(transportDiagnostic?.transportError
+                        ? {
+                              transportError:
+                                  transportDiagnostic.transportError,
+                          }
+                        : {}),
+                    ...(transportDiagnostic?.sseSummary
+                        ? { sseSummary: transportDiagnostic.sseSummary }
+                        : {}),
+                };
+                const diagnostic = classifyProviderReviewError(
+                    { ...transportDiagnostic, ...lastAttemptDiagnostic },
+                    retry,
+                    Date.now() >= deadlineAt ||
+                        !!streamOptions?.signal?.aborted,
+                );
+                delete lastAttemptDiagnostic.providerMessage;
+                if (lastAttemptDiagnostic.sseSummary?.providerError)
+                    delete lastAttemptDiagnostic.sseSummary.providerError
+                        .message;
+                if (lastAttemptDiagnostic.transportError)
+                    lastAttemptDiagnostic.transportError.message = "[redacted]";
+                if (!diagnostic || !options.recordFailure) {
+                    failure ??= "unknown_dispatch_outcome";
+                    throw new Error(failure);
+                }
+                const backoff = TOOLING_POLICY.reviewerRetryDelaysMs[retry];
+                if (
+                    diagnostic.disposition === "transient" &&
+                    backoff !== undefined
+                )
+                    diagnostic.retryAt =
+                        Date.now() + (diagnostic.retryAfterMs ?? backoff);
+                try {
+                    await options.recordFailure(attempt, diagnostic);
+                } catch (error) {
+                    failure = "analysis_failure_unconfirmed";
+                    throw error;
+                }
+                await waitForRetry(diagnostic);
+                continue;
+            }
+            try {
+                if (
+                    purpose === "investigation" &&
+                    (message.stopReason === "stop" ||
+                        message.stopReason === "length") &&
+                    options.reportRoot
+                ) {
+                    const text = message.content
+                        .filter((part) => part.type === "text")
+                        .map((part) => part.text)
+                        .join("");
+                    if (
+                        text &&
+                        Buffer.byteLength(text) <= REVIEW_REPORT_MAX_BYTES
+                    )
+                        retainCampaignReviewReport(
+                            options.reportRoot,
+                            template,
+                            text,
+                            attempt,
+                            { complete: message.stopReason === "stop" },
+                        );
+                }
+            } catch (error) {
+                reportError =
+                    error instanceof Error
+                        ? error
+                        : new Error("Diagnostic report persistence failed", {
+                              cause: error,
+                          });
+            }
+            const publishBeforeSettlement =
+                protocol === "investigator_v2" &&
+                purpose === "investigation" &&
+                message.stopReason === "toolUse";
+            const settlement = (async () => {
+                try {
+                    await options.settle(attempt, message.usage);
+                } catch (error) {
+                    failure = "analysis_settlement_unconfirmed";
+                    if (!publishBeforeSettlement) throw error;
+                }
+            })();
+            // Local evidence reads/report publication can finish; no next model call escapes settlement.
+            if (publishBeforeSettlement) pendingSettlement = settlement;
+            else await settlement;
+            return response;
+        }
     };
     session.subscribe((event) => {
         if (event.type === "compaction_start") compacting = true;
@@ -1997,7 +2184,9 @@ export async function runPiCampaignReview(options: {
                     reason:
                         failure ??
                         (invalid ? "invalid_review" : "review_unavailable"),
-                    ...(diagnostic ? { diagnostic } : {}),
+                    ...(diagnostic
+                        ? { diagnostic: retainedDiagnostic(diagnostic) }
+                        : {}),
                 };
             }
             const text = session.getLastAssistantText();

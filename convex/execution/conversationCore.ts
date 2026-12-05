@@ -22,6 +22,8 @@ import {
     retainedDeliveryBody,
     retainedDeliveryKey,
     retainedReplyKey,
+    selectedEventRevision,
+    selectionInstruction,
 } from "./conversationBodies";
 import { executionError } from "./errors";
 import { nextNativeInputSequence } from "./journal";
@@ -185,7 +187,23 @@ export async function readPreparedTurnWording(
             return null;
         bytes += manifest.sizeBytes;
         seen.add(expected.messageId);
-        return expected;
+        const eventSelectionRevisionId = await selectedEventRevision(
+            ctx,
+            delivery,
+        );
+        return eventSelectionRevisionId
+            ? {
+                  ...expected,
+                  command: undefined,
+                  urls: [],
+                  preservesFraming: false,
+                  text:
+                      expected.text === undefined
+                          ? undefined
+                          : selectionInstruction,
+                  eventSelectionRevisionId,
+              }
+            : expected;
     };
     const messages: AnalystTurnWording["messages"] = [];
     for await (const delivery of analystTurnDeliveries(ctx, turn._id)) {
@@ -236,6 +254,7 @@ export async function readTurnInstructions(
             messageId: Id<"agentMessageDeliveries">;
             delivery: Doc<"agentMessageDeliveries">["delivery"];
             receivedAt: string;
+            eventSelectionRevisionId?: Id<"framingRevisions">;
             text: string;
         }>,
     };
@@ -256,11 +275,18 @@ export async function readTurnInstructions(
             const text = texts[index];
             if (text === undefined)
                 throw executionError("conversation_message_unavailable");
+            const eventSelectionRevisionId = await selectedEventRevision(
+                ctx,
+                message,
+            );
             const entry = {
                 messageId: message._id,
                 delivery: message.delivery,
                 receivedAt: new Date(message.createdAt).toISOString(),
-                text,
+                ...(eventSelectionRevisionId
+                    ? { eventSelectionRevisionId }
+                    : {}),
+                text: eventSelectionRevisionId ? selectionInstruction : text,
             };
             bytes +=
                 new TextEncoder().encode(JSON.stringify(entry)).length +
@@ -285,10 +311,21 @@ export async function requireInstructionVersion(
     instructionVersion: number | undefined,
 ) {
     if (!mission.conversationTurnId) return;
-    const turn = await ctx.db.get(mission.conversationTurnId);
+    checkTurnInstructions(
+        await ctx.db.get(mission.conversationTurnId),
+        mission._id,
+        instructionVersion,
+    );
+}
+
+function checkTurnInstructions(
+    turn: Doc<"agentConversationTurns"> | null,
+    missionId: Id<"agentMissions">,
+    instructionVersion: number | undefined,
+) {
     if (
         !turn ||
-        turn.missionId !== mission._id ||
+        turn.missionId !== missionId ||
         turn.status !== "active" ||
         turn.instructionVersion !== instructionVersion
     )
@@ -318,7 +355,7 @@ export async function publishTurn(
         if (!existing) throw executionError("publication_conflict");
         return { bodyTextId: existing.bodyTextId, contentHash: hash };
     }
-    await requireInstructionVersion(ctx, mission, instructionVersion);
+    checkTurnInstructions(turn, mission._id, instructionVersion);
     if (text !== undefined && !text.trim())
         throw executionError("response_capacity");
     const conversation = await ctx.db.get(turn.conversationId);

@@ -23,8 +23,9 @@ import type {
 import { supportsFramingUncertainty } from "@convex/domain/workbenchContracts";
 import { exposesSearchDateEvidence } from "@convex/domain/workbenchOperationResults";
 import {
+    buildOperationRefusal,
     executionFailureCode,
-    executionFailureValidation,
+    executionFailureIssues,
 } from "@convex/execution/errors";
 import { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { piDispatchLeaseValidator } from "@convex/execution/piSession";
@@ -239,10 +240,12 @@ export const execute = internalAction({
                 return {
                     kind: "unavailable",
                     code: "missing_configuration",
-                    validation: {
-                        path: "framingReplay",
-                        expected: `Frozen lookup-unavailable fixture from corpus ${authority.replay.materialHash}; no provider dispatched.`,
-                    },
+                    issues: [
+                        {
+                            path: "framingReplay",
+                            expected: `Frozen lookup-unavailable fixture from corpus ${authority.replay.materialHash}; no provider dispatched.`,
+                        },
+                    ],
                 };
             if (
                 authority.replay &&
@@ -544,12 +547,8 @@ export const execute = internalAction({
         } catch (error) {
             const code = executionFailureCode(error);
             if (code) {
-                const validation = executionFailureValidation(error);
-                return {
-                    kind: "unavailable",
-                    code,
-                    ...(validation ? { validation } : {}),
-                };
+                const issues = executionFailureIssues(error);
+                return buildOperationRefusal("unavailable", code, issues);
             }
             throw error;
         }

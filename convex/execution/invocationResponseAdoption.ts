@@ -31,13 +31,19 @@ import {
     readPreparedTurnWording,
     requireInstructionVersion,
 } from "./conversationCore";
-import { executionFailureValidation } from "./errors";
+import { executionFailureIssues, refusalIssues } from "./errors";
 import {
     invocationResponseValidator,
     invocationStructureError,
     operationInputValidator,
     preparedSubmissionValidator,
 } from "./executionProtocol";
+import {
+    preparedReplyValidator,
+    preparedResultKey,
+    preparedResultValidator,
+    resolvePreparedReply,
+} from "./invocationCompletionPreparation";
 import {
     admittedInputHash,
     admittedInputJson,
@@ -55,17 +61,12 @@ import {
 import {
     completionFeedbackValidator,
     operationInputFeedback,
+    visibleCompletionFeedback,
 } from "./operationContracts";
 import {
     hasOutstandingOperations,
     persistOperationRequest,
 } from "./operations";
-import {
-    preparedReplyValidator,
-    preparedResultKey,
-    preparedResultValidator,
-    resolvePreparedReply,
-} from "./invocationCompletionPreparation";
 import { requireQualificationResultDeadline } from "./providerCallReceipts";
 import { completeRetainedText } from "./retainedText";
 
@@ -195,7 +196,11 @@ export async function adoptInvocationResponse(
             requestIds: invocation.requestIds ?? [],
             ...(invocation.blockCode ? { code: invocation.blockCode } : {}),
             ...(invocation.correction
-                ? { correction: invocation.correction }
+                ? {
+                      correction: visibleCompletionFeedback(
+                          invocation.correction,
+                      ),
+                  }
                 : {}),
         };
     }
@@ -269,7 +274,9 @@ export async function adoptInvocationResponse(
             ...observed,
             observation: {
                 ...observed.observation,
-                ...(correction ? { correction } : {}),
+                ...(correction
+                    ? { correction: visibleCompletionFeedback(correction) }
+                    : {}),
             },
             kind: "invocation_refused",
             cause: invocation.taskKey,
@@ -332,7 +339,7 @@ export async function adoptInvocationResponse(
             false,
             feedback,
         );
-        return { ...refused, correction: feedback };
+        return { ...refused, correction: visibleCompletionFeedback(feedback) };
     };
     const receipt = invocation.providerCallId
         ? await ctx.db.get(invocation.providerCallId)
@@ -672,14 +679,12 @@ export async function adoptInvocationResponse(
             if (!(error instanceof ValidationError)) throw error;
             return correctCompletion({
                 code: "invalid_completion",
-                issues: [
-                    operationInputFeedback(
-                        definition.completionValidator,
-                        error,
-                        proposalValue,
-                        ctx.db,
-                    ),
-                ],
+                issues: operationInputFeedback(
+                    definition.completionValidator,
+                    error,
+                    proposalValue,
+                    ctx.db,
+                ),
             });
         }
         const preparedText = prepared
@@ -806,8 +811,8 @@ export async function adoptInvocationResponse(
         let canonical = normalizeNativeHistoryInput(request.name, decoded);
         let normalizationRefusal: string | undefined =
             "refusalCode" in request ? request.refusalCode : undefined;
-        let normalizationValidation:
-            | { path: string; expected: string }
+        let normalizationIssues:
+            | { path: string; expected: string }[]
             | undefined;
         if (definition.normalizeOperationInput) {
             const operation = modelOperations[request.name];
@@ -827,7 +832,7 @@ export async function adoptInvocationResponse(
                     const code = executionFailureCode(error);
                     if (!code) throw error;
                     normalizationRefusal = code;
-                    normalizationValidation = executionFailureValidation(error);
+                    normalizationIssues = executionFailureIssues(error);
                     canonical = null;
                 }
             }
@@ -839,9 +844,11 @@ export async function adoptInvocationResponse(
             !("kind" in canonical)
                 ? { ...canonical, kind: request.name }
                 : null;
-        let validation: { path: string; expected: string } | undefined =
-            normalizationValidation ??
-            ("validation" in request ? request.validation : undefined);
+        let issues: { path: string; expected: string }[] | undefined =
+            normalizationIssues ??
+            ("issues" in request || "validation" in request
+                ? refusalIssues(request)
+                : undefined);
         const operation = modelOperations[request.name];
         let fieldsValid = !!operation;
         if (operation && request.inputJson !== undefined) {
@@ -853,7 +860,7 @@ export async function adoptInvocationResponse(
             } catch (error) {
                 if (!(error instanceof ValidationError)) throw error;
                 fieldsValid = false;
-                validation = operationInputFeedback(
+                issues = operationInputFeedback(
                     operation.inputValidator,
                     error,
                     decoded,
@@ -879,7 +886,7 @@ export async function adoptInvocationResponse(
                           ...(normalizationRefusal
                               ? { refusalCode: normalizationRefusal }
                               : {}),
-                          ...(validation ? { validation } : {}),
+                          ...(issues?.length ? { issues } : {}),
                       },
             }),
         );

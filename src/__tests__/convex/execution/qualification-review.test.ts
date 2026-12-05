@@ -4,6 +4,7 @@ import {
     mkdirSync,
     mkdtempSync,
     readFileSync,
+    rmdirSync,
     unlinkSync,
     writeFileSync,
 } from "node:fs";
@@ -22,6 +23,8 @@ import {
     runCampaign,
     runCampaignReviewStage,
 } from "@evaluations/workbench-browser/campaign";
+import { sha256 } from "@evaluations/workbench-browser/protocol";
+import { classifyProviderReviewError } from "@evaluations/workbench-browser/review-dispatch-diagnostic";
 import { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, makeFunctionReference } from "convex/server";
 import type { Value } from "convex/values";
@@ -126,6 +129,7 @@ for (const { subscription, compaction, fault } of [
     ),
     { subscription: true, compaction: false, fault: "none" },
     { subscription: true, compaction: true, fault: "none" },
+    { subscription: true, compaction: true, fault: "summary_retry" },
     { subscription: true, compaction: true, fault: "denied" },
     { subscription: true, compaction: true, fault: "unknown" },
     { subscription: true, compaction: true, fault: "settlement_ack" },
@@ -430,6 +434,9 @@ for (const { subscription, compaction, fault } of [
                 expect(body.max_output_tokens).toBe(
                     subscription ? pin.model.maxTokens : high ? 128000 : 1000,
                 );
+                expect(JSON.stringify(body.input)).not.toContain(
+                    "FAILED_ATTEMPT_PRIVATE_TEXT",
+                );
                 largestInputBytes = Math.max(
                     largestInputBytes,
                     Buffer.byteLength(JSON.stringify(body.input)),
@@ -438,9 +445,30 @@ for (const { subscription, compaction, fault } of [
                 if (compaction && phase === "compaction") {
                     expect(body.prompt_cache_key).toBeUndefined();
                     summaries++;
+                    if (fault === "summary_retry" && summaries === 1)
+                        return new Response(
+                            'data: {"type":"response.output_text.delta","delta":"FAILED_ATTEMPT_PRIVATE_TEXT"}\n\ndata: {"type":"error","code":"server_error","message":"Service unavailable"}\n\n',
+                            {
+                                headers: {
+                                    "content-type": "text/event-stream",
+                                },
+                            },
+                        );
                     if (fault === "unknown")
                         throw new Error("Synthetic summary connection lost");
-                    return qualificationReviewResponse(checkpoint, requests);
+                    const summary = qualificationReviewResponse(
+                        checkpoint,
+                        requests,
+                    );
+                    return subscription
+                        ? new Response(
+                              (await summary.text()).replaceAll(
+                                  "response.completed",
+                                  "response.done",
+                              ),
+                              { headers: summary.headers },
+                          )
+                        : summary;
                 }
                 investigations++;
                 if (compaction) {
@@ -672,7 +700,13 @@ for (const { subscription, compaction, fault } of [
             });
             const before = requests;
             expect(before).toBe(
-                fault === "api_price" ? 0 : fault === "api_settlement" ? 2 : 1,
+                fault === "api_price"
+                    ? 0
+                    : fault === "api_settlement"
+                      ? 2
+                      : fault === "api_429"
+                        ? 3
+                        : 1,
             );
             let attempts = await t.run((ctx) =>
                 ctx.db.query("qualificationAnalysisAttempts").collect(),
@@ -705,11 +739,23 @@ for (const { subscription, compaction, fault } of [
                 attempts.filter((attempt) => attempt.status === "reserved"),
             ).toHaveLength(
                 fault === "api_price" ||
+                    fault === "api_401" ||
+                    fault === "api_429" ||
                     exhaustsBudget ||
                     fault === "api_settlement"
                     ? 0
                     : 1,
             );
+            if (fault === "api_401" || fault === "api_429") {
+                expect(attempts.map((row) => row.status)).toEqual(
+                    Array(before).fill("failed_reserved"),
+                );
+                expect(
+                    attempts.map(
+                        (row) => row.failureDiagnostic?.consecutiveRetryCount,
+                    ),
+                ).toEqual(fault === "api_401" ? [0] : [0, 1, 2]);
+            }
             if (fault === "api_settlement") {
                 expect(
                     readFileSync(
@@ -751,7 +797,12 @@ for (const { subscription, compaction, fault } of [
             );
             return;
         }
-        if (fault !== "none" && fault !== "api" && fault !== "api_high") {
+        if (
+            fault !== "none" &&
+            fault !== "api" &&
+            fault !== "api_high" &&
+            fault !== "summary_retry"
+        ) {
             expect(stage).toMatchObject({
                 status: "pending",
                 reason:
@@ -795,7 +846,7 @@ for (const { subscription, compaction, fault } of [
         }
         if (compaction) {
             if (api) expect(summaries).toBeGreaterThan(0);
-            else expect(summaries).toBe(2);
+            else expect(summaries).toBe(fault === "summary_retry" ? 3 : 2);
             expect(investigations).toBe(9);
             expect(largestInputBytes).toBeGreaterThan(256 * 1024);
         }
@@ -938,26 +989,41 @@ for (const { subscription, compaction, fault } of [
                         12,
                     );
                 }
+            const failed = attempts.filter(
+                (row) => row.status === "failed_reserved",
+            );
+            expect(failed).toHaveLength(fault === "summary_retry" ? 1 : 0);
+            if (fault === "summary_retry")
+                expect(failed[0]?.failureDiagnostic).toMatchObject({
+                    disposition: "transient",
+                    httpStatus: 200,
+                    consecutiveRetryCount: 0,
+                });
             expect(
-                attempts.every(
-                    (attempt) =>
-                        attempt.status === "settled" &&
-                        (subscription
-                            ? attempt.costMicros === undefined &&
-                              attempt.receipt?.accounting ===
-                                  "native_subscription" &&
-                              attempt.receipt.input ===
-                                  expectedInput.get(
-                                      Number(
-                                          attempt.attemptKey.split("-").at(-1),
-                                      ),
-                                  ) &&
-                              attempt.receipt.output === 100
-                            : api
-                              ? (attempt.costMicros ?? 0) > 0 &&
-                                attempt.receipt?.costBasis === "sdk_estimate"
-                              : attempt.costMicros === 0),
-                ),
+                attempts
+                    .filter((attempt) => attempt.status !== "failed_reserved")
+                    .every(
+                        (attempt) =>
+                            attempt.status === "settled" &&
+                            (subscription
+                                ? attempt.costMicros === undefined &&
+                                  attempt.receipt?.accounting ===
+                                      "native_subscription" &&
+                                  attempt.receipt.input ===
+                                      expectedInput.get(
+                                          Number(
+                                              attempt.attemptKey
+                                                  .split("-")
+                                                  .at(-1),
+                                          ),
+                                      ) &&
+                                  attempt.receipt.output === 100
+                                : api
+                                  ? (attempt.costMicros ?? 0) > 0 &&
+                                    attempt.receipt?.costBasis ===
+                                        "sdk_estimate"
+                                  : attempt.costMicros === 0),
+                    ),
             ).toBe(true);
             expect(requests).toBe(completedRequests);
             expect(archived).toBe(1);
@@ -997,6 +1063,8 @@ for (const { subscription, compaction, fault } of [
 
 async function createDiagnosticReviewHarness(options: {
     timeoutMs?: number;
+    loseFirstFailureAck?: boolean;
+    beforeReservation?: () => void;
     fetchImpl: (
         input: Parameters<typeof fetch>[0],
         init?: RequestInit,
@@ -1069,14 +1137,32 @@ async function createDiagnosticReviewHarness(options: {
         JSON.stringify(template),
     );
     const client = new ConvexHttpClient("http://127.0.0.1:3210");
-    vi.spyOn(client, "mutation").mockImplementation((...args) =>
-        t.mutation(
+    let lostAck = false;
+    vi.spyOn(client, "mutation").mockImplementation(async (...args) => {
+        if (
+            getFunctionName(args[0]) ===
+            getFunctionName(internal.qualificationCampaigns.reserveAnalysis)
+        )
+            options.beforeReservation?.();
+        const result = await t.mutation(
             makeFunctionReference<"mutation", Record<string, Value>, Value>(
                 getFunctionName(args[0]),
             ),
             args[1] ?? {},
-        ),
-    );
+        );
+        if (
+            options.loseFirstFailureAck &&
+            !lostAck &&
+            getFunctionName(args[0]) ===
+                getFunctionName(
+                    internal.qualificationCampaigns.recordAnalysisFailure,
+                )
+        ) {
+            lostAck = true;
+            throw new Error("Lost failure acknowledgement");
+        }
+        return result;
+    });
     vi.spyOn(client, "query").mockImplementation((...args) =>
         t.query(
             makeFunctionReference<"query", Record<string, Value>, Value>(
@@ -1114,6 +1200,328 @@ async function createDiagnosticReviewHarness(options: {
     return { t, lotId, lotRoot, template, stageOptions };
 }
 
+test.each([
+    false,
+    true,
+])("lost failure acknowledgement reconciles before another dispatch (transient=%s)", async (transient) => {
+    let calls = 0;
+    const harness = await createDiagnosticReviewHarness({
+        loseFirstFailureAck: true,
+        fetchImpl: async () => {
+            calls++;
+            return calls === 1 && transient
+                ? new Response("busy", {
+                      status: 429,
+                      headers: { "retry-after": "0" },
+                  })
+                : Response.json(
+                      {
+                          error: {
+                              code: "insufficient_quota",
+                              message: "Billing unavailable",
+                          },
+                      },
+                      { status: 429 },
+                  );
+        },
+    });
+    expect(await runCampaignReviewStage(harness.stageOptions)).toMatchObject({
+        reason: "analysis_failure_unconfirmed",
+    });
+    expect(calls).toBe(1);
+    expect(await runCampaignReviewStage(harness.stageOptions)).toMatchObject({
+        reason: "request_rejected",
+    });
+    expect(calls).toBe(transient ? 2 : 1);
+    const attempts = await harness.t.run((ctx) =>
+        ctx.db.query("qualificationAnalysisAttempts").collect(),
+    );
+    expect(attempts.map((row) => row.failureDiagnostic?.disposition)).toEqual(
+        transient ? ["transient", "terminal"] : ["terminal"],
+    );
+    expect(
+        (await harness.t.run((ctx) => ctx.db.get(harness.lotId)))
+            ?.analysisAllocated,
+    ).toEqual({ requests: calls, costMicros: calls * 100000 });
+});
+
+const retryableSseMessage =
+    "An error occurred while processing your request. You can retry your request.";
+
+test.each([
+    [{}, "transient"],
+    [{ type: "error" }, "transient"],
+    [{ type: "error", code: "not_server_error" }, "terminal"],
+    [{ type: "server_error", code: "unrecognized_code" }, "terminal"],
+    [{ type: "other_error" }, "terminal"],
+] as const)("reviewer classifies the standard SSE retry message with metadata %j", (metadata, disposition) => {
+    expect(
+        classifyProviderReviewError(
+            {
+                attempt: 1,
+                purpose: "investigation",
+                phase: "provider_stream",
+                httpStatus: 200,
+                contentType: "text/event-stream",
+                bytesRead: 128,
+                chunksRead: 1,
+                sseSummary: {
+                    completedUsageSeen: false,
+                    providerError: {
+                        ...metadata,
+                        message: retryableSseMessage,
+                    },
+                },
+            },
+            0,
+            false,
+        ),
+    ).toMatchObject({
+        disposition,
+        code:
+            disposition === "transient"
+                ? "provider_unavailable"
+                : "request_rejected",
+    });
+});
+
+test.each([
+    ["early EOF", "", "provider_unavailable", 3],
+    [
+        "code-free retry message",
+        `data: ${JSON.stringify({ type: "error", message: retryableSseMessage })}\n\n`,
+        "provider_unavailable",
+        3,
+    ],
+    [
+        "explicit failed event without details",
+        'data: {"type":"response.failed"}\n\n',
+        "request_rejected",
+        1,
+    ],
+    [
+        "explicit error without code",
+        'data: {"type":"error","message":"socket"}\n\n',
+        "request_rejected",
+        1,
+    ],
+    [
+        "unknown structured error",
+        'data: {"type":"error","code":"not_server_error","message":"socket closed"}\n\n',
+        "request_rejected",
+        1,
+    ],
+    [
+        "Codex terminal on an API route",
+        'data: {"type":"response.done","response":{"status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+        "request_rejected",
+        1,
+    ],
+    [
+        "nested error",
+        'data: {"type":"error","error":{"code":"server_error","message":"A private reflected phrase"}}\n\n',
+        "provider_unavailable",
+        3,
+    ],
+    [
+        "top-level terminal error",
+        'data: {"type":"error","code":"context_length_exceeded","message":"A private reflected phrase"}\n\n',
+        "request_rejected",
+        1,
+    ],
+] as const)("reviewer accounts for %s without caching the error", async (_label, tail, reason, calls) => {
+    const h = await createDiagnosticReviewHarness({
+        fetchImpl: async () =>
+            new Response(
+                'data: {"type":"response.created","response":{"id":"fixture","status":"in_progress"}}\n\n' +
+                    tail,
+                { headers: { "content-type": "text/event-stream" } },
+            ),
+    });
+    expect(await runCampaignReviewStage(h.stageOptions)).toMatchObject({
+        reason,
+    });
+    const attempts = await h.t.run((ctx) =>
+        ctx.db.query("qualificationAnalysisAttempts").collect(),
+    );
+    expect(attempts.map((a) => a.status)).toEqual(
+        Array(calls).fill("failed_reserved"),
+    );
+    if (_label === "nested error")
+        expect(attempts.map((a) => a.failureDiagnostic?.errorCode)).toEqual(
+            Array(calls).fill("server_error"),
+        );
+    expect(JSON.stringify(attempts)).not.toContain("private reflected phrase");
+    expect(
+        existsSync(
+            join(
+                h.lotRoot,
+                `automated-review-response-analysis-${h.template.evidenceHash.slice(0, 16)}-1.json`,
+            ),
+        ),
+    ).toBe(false);
+});
+test.each([
+    0, 128, 1_048_577,
+])("a non-SSE success response of %i bytes is charged without persisting its contents", async (size) => {
+    const body = "PRIVATE FIXTURE".padEnd(size, "a");
+    const h = await createDiagnosticReviewHarness({
+        fetchImpl: async () =>
+            new Response(size ? body : null, {
+                status: size ? 200 : 204,
+                headers: {
+                    "content-type":
+                        'application/json; profile="text/event-stream"; private=PRIVATE FIXTURE',
+                    "x-request-id": "PRIVATE FIXTURE",
+                },
+            }),
+    });
+    const stage = await runCampaignReviewStage(h.stageOptions);
+    expect(stage).toMatchObject({ reason: "request_rejected" });
+    expect(JSON.stringify(stage)).not.toContain("PRIVATE FIXTURE");
+    expect(
+        existsSync(
+            join(
+                h.lotRoot,
+                `automated-review-response-analysis-${h.template.evidenceHash.slice(0, 16)}-1.json`,
+            ),
+        ),
+    ).toBe(false);
+    expect(
+        (
+            await h.t.run((ctx) =>
+                ctx.db.query("qualificationAnalysisAttempts").collect(),
+            )
+        ).map((a) => a.status),
+    ).toEqual(["failed_reserved"]);
+});
+test("a valid SSE payload with a JSON media type cannot settle or lock a review", async () => {
+    const h = await createDiagnosticReviewHarness({
+        fetchImpl: async () =>
+            new Response(
+                await qualificationReviewResponse("Completed", 1).text(),
+                { headers: { "content-type": "application/json" } },
+            ),
+    });
+    expect(await runCampaignReviewStage(h.stageOptions)).toMatchObject({
+        reason: "request_rejected",
+    });
+    expect(
+        existsSync(
+            join(
+                h.lotRoot,
+                `automated-review-response-analysis-${h.template.evidenceHash.slice(0, 16)}-1.json`,
+            ),
+        ),
+    ).toBe(false);
+    expect(
+        (
+            await h.t.run((ctx) =>
+                ctx.db.query("qualificationAnalysisAttempts").collect(),
+            )
+        ).map((a) => a.status),
+    ).toEqual(["failed_reserved"]);
+});
+test("HTTP error codes take precedence over reflected transport language", async () => {
+    const h = await createDiagnosticReviewHarness({
+        fetchImpl: async () =>
+            Response.json(
+                {
+                    error: {
+                        code: "not_server_error",
+                        message: "socket closed",
+                    },
+                },
+                { status: 418 },
+            ),
+    });
+    expect(await runCampaignReviewStage(h.stageOptions)).toMatchObject({
+        reason: "request_rejected",
+    });
+    expect(
+        (
+            await h.t.run((ctx) =>
+                ctx.db.query("qualificationAnalysisAttempts").collect(),
+            )
+        ).map((a) => a.status),
+    ).toEqual(["failed_reserved"]);
+});
+
+test("a rate-limit delay beyond the mandate ends after one charged attempt", async () => {
+    const h = await createDiagnosticReviewHarness({
+        fetchImpl: async () =>
+            new Response("busy", {
+                status: 429,
+                headers: { "Retry-After": "600" },
+            }),
+    });
+    expect(await runCampaignReviewStage(h.stageOptions)).toMatchObject({
+        reason: "provider_rate_limited",
+    });
+    expect(
+        (await h.t.run((ctx) => ctx.db.get(h.lotId)))?.analysisAllocated,
+    ).toEqual({ requests: 1, costMicros: 100000 });
+});
+
+test("a local write failure after a successful response keeps the original reservation on restart", async () => {
+    let calls = 0;
+    let responsePath = "";
+    let legacyResponse = "";
+    const harness = await createDiagnosticReviewHarness({
+        fetchImpl: async (_url, init) => {
+            calls++;
+            mkdirSync(responsePath);
+            const response = qualificationReviewResponse(
+                "Review received.",
+                calls,
+            );
+            const requestHash = sha256(
+                new Uint8Array(await new Response(init?.body).arrayBuffer()),
+            );
+            legacyResponse = JSON.stringify({
+                purpose: "investigation",
+                requestHash,
+                status: 200,
+                contentType: "application/json",
+                body: await response.clone().text(),
+            });
+            return response;
+        },
+    });
+    responsePath = join(
+        harness.lotRoot,
+        `automated-review-response-analysis-${harness.template.evidenceHash.slice(0, 16)}-1.json`,
+    );
+    expect(await runCampaignReviewStage(harness.stageOptions)).toMatchObject({
+        status: "pending",
+        diagnostic: { phase: "response_persist" },
+    });
+    rmdirSync(responsePath);
+    expect(await runCampaignReviewStage(harness.stageOptions)).toMatchObject({
+        status: "pending",
+    });
+    const attempts = await harness.t.run((ctx) =>
+        ctx.db.query("qualificationAnalysisAttempts").collect(),
+    );
+    expect(attempts.map((row) => row.status)).toEqual(["reserved"]);
+    expect(calls).toBe(1);
+    writeFileSync(responsePath, legacyResponse);
+    const resumed = await runCampaignReviewStage(harness.stageOptions);
+    expect(resumed).toMatchObject({
+        status: "pending",
+        reason: "unknown_dispatch_outcome",
+    });
+    expect(readFileSync(responsePath, "utf8")).toBe(legacyResponse);
+    expect(
+        (
+            await harness.t.run((ctx) =>
+                ctx.db.query("qualificationAnalysisAttempts").collect(),
+            )
+        ).map((a) => a.status),
+    ).toEqual(["reserved"]);
+    expect(calls).toBe(1);
+});
+
 test("automated review persists sanitized dispatch failure without caching a response", async () => {
     const { lotRoot, template, stageOptions } =
         await createDiagnosticReviewHarness({
@@ -1126,9 +1534,9 @@ test("automated review persists sanitized dispatch failure without caching a res
     const dispatchFailure = await runCampaignReviewStage(stageOptions);
     expect(dispatchFailure).toMatchObject({
         status: "pending",
-        reason: "unknown_dispatch_outcome",
+        reason: "provider_unavailable",
         diagnostic: {
-            attempt: 1,
+            attempt: 3,
             purpose: "investigation",
             phase: "request_dispatch",
             bytesRead: 0,
@@ -1203,13 +1611,14 @@ test("automated review retains sanitized mid-stream SSE diagnostics and blocks r
     const streamResult = await runCampaignReviewStage(streamDrop.stageOptions);
     expect(streamResult).toMatchObject({
         status: "pending",
-        reason: "unknown_dispatch_outcome",
+        reason: "provider_unavailable",
         diagnostic: {
-            attempt: 1,
+            attempt: 3,
             purpose: "investigation",
             phase: "stream_read",
             httpStatus: 200,
-            requestId: "req-openai-midstream-30",
+            requestId:
+                "81dbdd0dcd813d83d43a13b1130558e27e3894292ecd5ccaf3cb5860618822ed",
             stopReason: "error",
             transportError: {
                 name: "Error",
@@ -1217,13 +1626,13 @@ test("automated review retains sanitized mid-stream SSE diagnostics and blocks r
             },
             sseSummary: {
                 lastEventType: "response.failed",
-                responseId: "resp-midstream-30",
+                responseId:
+                    "67181b8576046f8790efca92d71954c4abc3792a5a6d1373d42d77330fe7df10",
                 responseStatus: "failed",
                 completedUsageSeen: false,
                 providerError: {
                     type: "server_error",
                     code: "stream_reset",
-                    message: "Upstream reset Bearer [redacted]",
                 },
             },
         },
@@ -1244,9 +1653,25 @@ test("automated review retains sanitized mid-stream SSE diagnostics and blocks r
             ),
         ),
     ).toBe(false);
-    // Re-running after unknown outcome must block redispatch without issuing another HTTP request.
+    // Simulate a crash after the backend committed the exhausted attempt but before the journal acknowledged it.
+    const journalPath = join(streamDrop.lotRoot, "progress.jsonl");
+    const journal = readFileSync(journalPath, "utf8").trimEnd().split("\n");
+    expect(JSON.parse(journal.at(-1) ?? "{}")).toMatchObject({
+        event: "analysis_failed",
+        failureDiagnostic: { consecutiveRetryCount: 2 },
+    });
+    writeFileSync(journalPath, `${journal.slice(0, -1).join("\n")}\n`);
     await runCampaignReviewStage(streamDrop.stageOptions);
-    expect(streamAttempts).toBe(1);
+    expect(streamAttempts).toBe(3);
+    expect(
+        JSON.parse(
+            readFileSync(journalPath, "utf8").trimEnd().split("\n").at(-1) ??
+                "{}",
+        ),
+    ).toMatchObject({
+        event: "analysis_failed",
+        failureDiagnostic: { consecutiveRetryCount: 2 },
+    });
 });
 
 test("automated review retains HTTP 502 status without provider URLs or secrets", async () => {
@@ -1273,13 +1698,14 @@ test("automated review retains HTTP 502 status without provider URLs or secrets"
     );
     expect(badGatewayResult).toMatchObject({
         status: "pending",
-        reason: "unknown_dispatch_outcome",
+        reason: "provider_unavailable",
         diagnostic: {
-            attempt: 1,
+            attempt: 3,
             purpose: "investigation",
-            phase: "response_persist",
+            phase: "response_decode",
             httpStatus: 502,
-            requestId: "req-openai-502",
+            requestId:
+                "35b0e3b547a23b62d5800541bd0150c7591733ba3589e0b505cea9f125667e95",
             stopReason: "error",
         },
     });
@@ -1330,10 +1756,15 @@ test("automated review preserves execution_deadline when timeout aborts an in-fl
 });
 
 test("automated review completes, settles, and replays SSE responses exceeding 1 MiB", async () => {
+    let preparePin = true;
     let requests = 0;
     let largeAttemptHash = "";
     const { t, lotId, lotRoot, template, stageOptions } =
         await createDiagnosticReviewHarness({
+            beforeReservation: () => {
+                if (preparePin)
+                    throw new Error("Stop fixture before reservation");
+            },
             fetchImpl: async () => {
                 requests++;
                 const reviewPayload = {
@@ -1446,6 +1877,29 @@ test("automated review completes, settles, and replays SSE responses exceeding 1
                 );
             },
         });
+    expect((await runCampaignReviewStage(stageOptions)).status).toBe("pending");
+    expect(requests).toBe(0);
+    expect(
+        await t.run((ctx) =>
+            ctx.db.query("qualificationAnalysisAttempts").collect(),
+        ),
+    ).toHaveLength(0);
+    // Reconstruct a pre-dispatch historical snapshot containing only the pin and its original evidence.
+    const journalPath = join(lotRoot, "progress.jsonl");
+    expect(
+        readFileSync(journalPath, "utf8")
+            .trim()
+            .split("\n")
+            .map((l) => JSON.parse(l).event),
+    ).toEqual(["analysis_started"]);
+    unlinkSync(journalPath);
+    preparePin = false;
+    const pinPath = join(lotRoot, "automated-review-mission.json");
+    const pin = JSON.parse(readFileSync(pinPath, "utf8"));
+    expect(pin.context.modelExchanges).toBeDefined();
+    delete pin.context.scenarioDigests;
+    const retainedPin = JSON.stringify(pin);
+    writeFileSync(pinPath, retainedPin);
     const stage = await runCampaignReviewStage(stageOptions);
     expect(stage.status).toBe("awaiting_reconciliation");
     expect(requests).toBe(2);
@@ -1473,10 +1927,14 @@ test("automated review completes, settles, and replays SSE responses exceeding 1
     unlinkSync(join(lotRoot, "automated-review-result.json"));
     const replayed = await runCampaignReviewStage(stageOptions);
     expect(replayed.status).toBe("awaiting_reconciliation");
+    expect(readFileSync(pinPath, "utf8")).toBe(retainedPin);
     expect(requests).toBe(2);
 });
 
-test("automated review settles verified usage when HTTP 200 SSE drops after terminal response.completed", async () => {
+test.each([
+    "drop",
+    "keep_open",
+])("automated review settles verified usage at %s even when the connection remains open", async (terminal) => {
     let requests = 0;
     const { t, lotId, lotRoot, template, stageOptions } =
         await createDiagnosticReviewHarness({
@@ -1573,11 +2031,13 @@ test("automated review settles verified usage when HTTP 200 SSE drops after term
                         if (pulls === 1) {
                             controller.enqueue(
                                 encoder.encode(
-                                    `${terminalFrames.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("")}data: {"type":"incomplete_trailing_frame"`,
+                                    `${terminalFrames.map((e) => (terminal === "keep_open" ? `data:${JSON.stringify(e).replace(',"response":', ',\r\ndata:"response":')}\r\n\r\n` : `data: ${JSON.stringify(e)}\n\n`)).join("")}data: {"type":"incomplete_trailing_frame"`,
                                 ),
                             );
                             return;
                         }
+                        if (terminal === "keep_open")
+                            return new Promise<void>(() => {});
                         controller.error(
                             new Error("ECONNRESET after response.completed"),
                         );
@@ -1601,7 +2061,7 @@ test("automated review settles verified usage when HTTP 200 SSE drops after term
     expect(existsSync(responseFilePath)).toBe(true);
     const saved = JSON.parse(readFileSync(responseFilePath, "utf8"));
     expect(saved.body).not.toContain("incomplete_trailing_frame");
-    expect(saved.body).toContain('"type":"response.completed"');
+    expect(saved.body).toContain(JSON.stringify("response.completed"));
     const attempts = await t.run((ctx) =>
         ctx.db
             .query("qualificationAnalysisAttempts")

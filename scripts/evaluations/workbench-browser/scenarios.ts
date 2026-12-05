@@ -30,7 +30,10 @@ import {
 import { openQualificationJournal } from "./journal.ts";
 import { sha256 } from "./protocol.ts";
 import { readRelayContinuation } from "./relay.mjs";
-import { hydrateSourcesTranscriptPage } from "./sources.ts";
+import {
+    hydrateSourcesTranscriptPage,
+    readVerifiedQualificationText,
+} from "./sources.ts";
 
 function ref<
     R extends FunctionReference<"query" | "mutation" | "action", "internal">,
@@ -455,10 +458,16 @@ export async function runCampaignScenarios(
             let latestSnapshot: Snapshot | undefined;
             let savedFraming: string | undefined;
             const hydratedInputs = new Set<string>();
-            const inspect = async (): Promise<Snapshot> => {
+            const inspect = async (
+                includePublishedReply = false,
+            ): Promise<Snapshot> => {
                 const snapshot = await client.query(
                     ref(internal.execution.fixtures.qualificationSnapshot),
-                    { runId: c.runId, fixtureKey: c.fixtureKey },
+                    {
+                        runId: c.runId,
+                        fixtureKey: c.fixtureKey,
+                        includePublishedReply,
+                    },
                 );
                 latestSnapshot = snapshot;
                 if (
@@ -1194,7 +1203,32 @@ export async function runCampaignScenarios(
                     save(directory, "published-ui", {
                         text: await page.locator("body").innerText(),
                     });
-                else save(directory, "published-backend", await inspect());
+                const published = await inspect(true);
+                const reply = published.publishedReply;
+                const publishedReply = reply && {
+                    ...reply,
+                    text: await readVerifiedQualificationText(
+                        (paginationOpts) =>
+                            client.query(
+                                ref(
+                                    internal.execution.fixtures
+                                        .inspectPublishedReplyFragments,
+                                ),
+                                {
+                                    runId: c.runId,
+                                    fixtureKey: c.fixtureKey,
+                                    messageId: reply.messageId,
+                                    paginationOpts,
+                                },
+                            ),
+                        reply.contentHash,
+                    ),
+                };
+                save(directory, "published-backend", {
+                    ...published,
+                    publishedReply,
+                });
+
                 assert.equal(
                     errors.length - errorStart,
                     0,

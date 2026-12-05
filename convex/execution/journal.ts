@@ -1,3 +1,4 @@
+import { refusalIssues } from "./errors";
 import { retainablePayload } from "./journalPayloads";
 import { admittedInputHash, contextObservationSequence } from "./journalReads";
 
@@ -117,8 +118,8 @@ export function operationContextObservation(
                       ? { captureId: outcome.captureId }
                       : {}),
                   ...("code" in outcome ? { code: outcome.code } : {}),
-                  ...("validation" in outcome && outcome.validation
-                      ? { validation: outcome.validation }
+                  ...("issues" in outcome || "validation" in outcome
+                      ? { issues: refusalIssues(outcome) }
                       : {}),
               }
             : null,

@@ -177,6 +177,7 @@ export async function ensureDossierConversation(
 export async function submitAuthorizedMessage(
     ctx: MutationCtx,
     args: Infer<typeof messageInput> & {
+        instructionOrigin?: "event_selection";
         initialModel?: Infer<typeof initialModelSelection>;
     },
     actor?: { type: "system" },
@@ -203,7 +204,12 @@ export async function submitAuthorizedMessage(
         )
         .unique();
     if (previous) {
-        if (previous.contentHash !== contentHash)
+        if (
+            previous.contentHash !== contentHash ||
+            (previous.instructionOrigin &&
+                previous.instructionOrigin !==
+                    (args.instructionOrigin ?? "analyst_text"))
+        )
             throw executionError("message_identity_conflict");
         return previous._id;
     }
@@ -229,6 +235,7 @@ export async function submitAuthorizedMessage(
             runId: args.runId,
             conversationId: conversation._id,
             framingBaseRevisionId: run.currentFramingRevisionId,
+            instructionOrigin: args.instructionOrigin ?? "analyst_text",
             requestKey: args.requestKey,
             contentHash,
             role: "user",
@@ -283,46 +290,53 @@ export async function submitAuthorizedMessage(
     );
     return messageId;
 }
+/** Admits an analyst message and resumes the framed conversation in the same transaction. */
+export async function submitFramedMessage(
+    ctx: MutationCtx,
+    args: Infer<typeof messageInput> & {
+        instructionOrigin?: "event_selection";
+    },
+): Promise<Id<"agentMessageDeliveries">> {
+    await requireWorkspaceRun(ctx, args.runId);
+    const existing = await ctx.db
+        .query("agentMessageDeliveries")
+        .withIndex("by_run_and_key", (q) =>
+            q.eq("runId", args.runId).eq("requestKey", args.requestKey),
+        )
+        .unique();
+    if (existing) return submitAuthorizedMessage(ctx, args);
+    if (args.delivery === "queue") {
+        const conversation = await conversationForRun(ctx, args.runId);
+        const turn = conversation?.activeTurnId
+            ? await ctx.db.get(conversation.activeTurnId)
+            : null;
+        const mission = turn?.missionId
+            ? await ctx.db.get(turn.missionId)
+            : null;
+        if (turn && mission?.status === "blocked")
+            await stopActiveResponse(ctx, {
+                runId: args.runId,
+                turnId: turn._id,
+            });
+    }
+    const id = await submitAuthorizedMessage(ctx, args);
+    const { run } = await requireDossierAuthority(ctx, args.runId);
+    if (run.startMode === "framed") {
+        const conversation = await conversationForRun(ctx, args.runId);
+        if (conversation && !conversation.admissionFailure)
+            await ctx.db.patch(conversation._id, { queuePaused: false });
+        await ctx.scheduler.runAfter(
+            0,
+            internal.execution.conversations.pumpWorkbench,
+            { runId: args.runId },
+        );
+    }
+    return id;
+}
 export const submit = mutation({
     args: messageInput.fields,
     returns: v.id("agentMessageDeliveries"),
-    handler: async (ctx, args) => {
-        await requireWorkspaceRun(ctx, args.runId);
-        const existing = await ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_key", (q) =>
-                q.eq("runId", args.runId).eq("requestKey", args.requestKey),
-            )
-            .unique();
-        if (existing) return submitAuthorizedMessage(ctx, args);
-        if (args.delivery === "queue") {
-            const conversation = await conversationForRun(ctx, args.runId);
-            const turn = conversation?.activeTurnId
-                ? await ctx.db.get(conversation.activeTurnId)
-                : null;
-            const mission = turn?.missionId
-                ? await ctx.db.get(turn.missionId)
-                : null;
-            if (turn && mission?.status === "blocked")
-                await stopActiveResponse(ctx, {
-                    runId: args.runId,
-                    turnId: turn._id,
-                });
-        }
-        const id = await submitAuthorizedMessage(ctx, args);
-        const { run } = await requireDossierAuthority(ctx, args.runId);
-        if (run.startMode === "framed") {
-            const conversation = await conversationForRun(ctx, args.runId);
-            if (conversation && !conversation.admissionFailure)
-                await ctx.db.patch(conversation._id, { queuePaused: false });
-            await ctx.scheduler.runAfter(
-                0,
-                internal.execution.conversations.pumpWorkbench,
-                { runId: args.runId },
-            );
-        }
-        return id;
-    },
+    handler: submitFramedMessage,
 });
 
 export const claimTurn = internalMutation({

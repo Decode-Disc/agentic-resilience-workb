@@ -1,13 +1,40 @@
+import { readFramingChronology } from "@convex/domain/framingChronology";
+import { verifyFramingPublication } from "@/__tests__/setup/framing-chronology";
+import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+
+const dnsLookup = vi.hoisted(() =>
+    vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]),
+);
+vi.mock("node:dns/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:dns/promises")>();
+    return {
+        ...actual,
+        default: { ...actual, lookup: dnsLookup },
+        lookup: dnsLookup,
+    };
+});
+
 import { api, internal } from "@convex/_generated/api";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
-import { assert, expect, test } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import {
+    retainedTextParts,
+    stageRetainedText,
+} from "@convex/execution/retainedText";
+import {
+    PERSISTENCE_PAGE_SIZE,
+    TEXT_FRAGMENT_CHARACTERS,
+} from "@convex/resourcePolicy";
+import { readResponseFacts } from "@convex/responseControlCore";
+import { readVerifiedQualificationText } from "@evaluations/workbench-browser/sources";
+import { assert, expect, test, vi } from "vitest";
+import savedEvidence from "@/__tests__/setup/fixtures/nvidia-citation-review.json";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     seedWorkbench,
     workbenchAdmissionInput,
@@ -18,11 +45,12 @@ restoreTestGlobalsAfterEach();
 async function initialFraming(
     pinnedVersion?: 4 | 5 | 6 | 7,
     angle = "Can insurers bypass CCC during estimate review after the latest announcement?",
+    simulation = true,
 ) {
     const version = pinnedVersion ?? getAgentDefinition("workbench_v1").version;
     const f = await seedWorkbench(
-        true,
-        undefined,
+        simulation,
+        simulation ? undefined : nativePiFixtureRoute,
         undefined,
         angle,
         undefined,
@@ -34,7 +62,7 @@ async function initialFraming(
             runId: f.runId,
             definitionId: "workbench_v1",
             scope: { kind: "workbench_v1" },
-            simulation: true,
+            simulation,
         },
     );
     assert(turn);
@@ -292,3 +320,453 @@ test("preservation steering during initial correction leaves the empty draft unt
         await f.client.query(api.framing.get, { runId: f.runId }),
     ).toMatchObject({ revision: 1, content: { scope: "", questions: [] } });
 });
+
+async function saveAmbiguousProgram(simulation: boolean) {
+    const angle = "Insurer estimate review after the latest announcement";
+    const f = await initialFraming(undefined, angle, simulation);
+    const message = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_turn", (q) => q.eq("turnId", f.turnId))
+            .first(),
+    );
+    assert(message);
+    const id = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.missionId,
+        expectedGeneration: 1,
+        cause: "save-ambiguous",
+        input: {
+            kind: "adjust_framing",
+            expectedRevision: 1,
+            messageId: message._id,
+            content: { ...content, scope: angle },
+            eventBasis: {
+                kind: "unresolved_event",
+                activityExcerpt: angle,
+                eventPhrase: "latest announcement",
+                candidates: [],
+            },
+        },
+    });
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId: id,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject({ kind: "success" });
+    return { f, message, id };
+}
+
+test("a documentary read after an unresolved save requires one private chronology correction before publication", async () => {
+    const { f, message, id } = await saveAmbiguousProgram(true);
+    // Replay an adopted reading whose wall clock precedes the write but whose journal sequence follows it.
+    const addReading = (
+        ordinal: number,
+        kind:
+            | "read_public_context"
+            | "acquire_document"
+            | "read_in_context" = "read_public_context",
+    ) =>
+        f.t.run(async (ctx) => {
+            const write = await ctx.db.get(id);
+            assert(write?.admissionEventId);
+            const cause = await ctx.db.get(write.admissionEventId);
+            assert(cause && cause.sequence !== undefined);
+            const { _id, _creationTime, effect, admissionEventId, ...row } =
+                write;
+            const url = "https://example.org/event";
+            const archived = savedEvidence.operations.find(
+                (op) => op.input.kind === kind,
+            );
+            assert(write.effect?.pin.kind === "framing_revision");
+            const read = await ctx.db.insert("agentOperationRequests", {
+                ...row,
+                logicalKey: `post-save-read-${ordinal}`,
+                ...(kind === "read_public_context"
+                    ? {}
+                    : {
+                          pin: {
+                              kind: "documentary_v1" as const,
+                              scope: {
+                                  kind: "framing" as const,
+                                  cause: {
+                                      messageId: message._id,
+                                      instructionVersion:
+                                          write.instructionVersion ?? 0,
+                                  },
+                                  revisionId: write.effect.pin.revisionId,
+                              },
+                              target: {
+                                  kind: "acquisition" as const,
+                                  canonicalUrl: url,
+                                  requestInputHash: "f".repeat(64),
+                              },
+                          },
+                      }),
+                input:
+                    kind === "acquire_document"
+                        ? {
+                              kind,
+                              reference:
+                                  archived?.input.reference ?? "reference",
+                          }
+                        : kind === "read_in_context"
+                          ? {
+                                kind,
+                                reference:
+                                    archived?.input.reference ?? "reference",
+                            }
+                          : {
+                                kind: "read_public_context",
+                                messageId: message._id,
+                                target: { kind: "supplied", url },
+                            },
+                completedAt: 1,
+            });
+            const { _id: eventId, _creationTime: creation, ...event } = cause;
+            const readCause = await ctx.db.insert("agentExecutionEvents", {
+                ...event,
+                requestId: read,
+                sequence: cause.sequence + ordinal,
+            });
+            await ctx.db.patch(read, {
+                admissionEventId: readCause,
+                adoptedAt: 1,
+                outcome: {
+                    kind: "success",
+                    valueJson:
+                        archived?.outcome.valueJson ??
+                        JSON.stringify({
+                            readId: read,
+                            status: "observed",
+                            reference: {
+                                url,
+                                publisher: "Issuer",
+                                excerpt: "Release",
+                            },
+                        }),
+                },
+            });
+        });
+    await addReading(1);
+    const result = await complete(f, "first-chronology-review");
+    expect(result).toMatchObject({
+        kind: "blocked",
+        correction: { code: "framing_chronology_review_required" },
+    });
+    expect(result.correction).not.toHaveProperty("fingerprint");
+    const prior = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentInvocations")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect(),
+    );
+    expect(
+        prior.find(
+            (i) => i.correction?.code === "framing_chronology_review_required",
+        )?.correction,
+    ).toHaveProperty("fingerprint");
+    const refusals = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentExecutionEvents")
+            .withIndex("by_mission_and_sequence", (q) =>
+                q.eq("missionId", f.missionId),
+            )
+            .collect(),
+    );
+    expect(
+        refusals.filter((event) => event.kind === "invocation_refused").length,
+    ).toBeGreaterThan(0);
+    expect(
+        JSON.stringify(
+            refusals.filter((event) => event.kind === "invocation_refused"),
+        ),
+    ).not.toContain("fingerprint");
+    const nextInput = await f.t.query(internal.execution.context.build, {
+        missionId: f.missionId,
+        expectedGeneration: 1,
+    });
+    expect(JSON.stringify(nextInput)).not.toContain("fingerprint");
+    await addReading(2, "acquire_document");
+    await addReading(3, "read_in_context");
+    const facts = await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId),
+            run = await ctx.db.get(f.runId);
+        assert(mission && run);
+        return readResponseFacts(ctx, mission, run);
+    });
+    assert(facts.kind === "ready");
+    expect(JSON.parse(facts.factsJson).chronology.postSaveReads).toBe(3);
+    expect(new TextEncoder().encode(facts.factsJson).length).toBeLessThan(
+        32 * 1024,
+    );
+
+    expect(await complete(f, "changed-chronology")).toMatchObject({
+        kind: "blocked",
+        correction: { code: "framing_chronology_review_required" },
+    });
+    expect(await complete(f, "second-chronology-review")).toMatchObject({
+        kind: "completed",
+    });
+    const audit = internal.execution.fixtures;
+    const scope = { runId: f.runId, fixtureKey: "native-workbench" };
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            reservationKey: "qualification:native-workbench",
+        }),
+    );
+    const diagnostic = prior.find(
+        (row) => row.correction?.code === "framing_chronology_review_required",
+    );
+    assert(diagnostic);
+    const exportPage = await f.t.query(audit.inspectSourcesInvocations, {
+        ...scope,
+        invocationId: diagnostic._id,
+        paginationOpts: { cursor: null, numItems: 1 },
+    });
+    expect(JSON.stringify(exportPage)).toContain(
+        "framing_chronology_review_required",
+    );
+    expect(JSON.stringify(exportPage)).not.toContain("fingerprint");
+    const published = (
+        await f.t.query(audit.qualificationSnapshot, {
+            ...scope,
+            includePublishedReply: true,
+        })
+    ).publishedReply;
+    assert(published);
+    const other = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        const { _id, _creationTime, ...fields } = run;
+        return ctx.db.insert("researchRuns", {
+            ...fields,
+            reservationKey: "qualification:other",
+        });
+    });
+    await expect(
+        f.t.query(audit.inspectPublishedReplyFragments, {
+            runId: other,
+            fixtureKey: "other",
+            messageId: published.messageId,
+            paginationOpts: { cursor: null, numItems: 1 },
+        }),
+    ).rejects.toThrow("Published reply unavailable");
+    const text = await readVerifiedQualificationText(
+        (paginationOpts) =>
+            f.t.query(audit.inspectPublishedReplyFragments, {
+                ...scope,
+                messageId: published.messageId,
+                paginationOpts,
+            }),
+        published.contentHash,
+    );
+    expect(text).toContain("Framing saved");
+    const longReply = "Saved framing. ".repeat(
+        Math.ceil(
+            (TEXT_FRAGMENT_CHARACTERS *
+                PERSISTENCE_PAGE_SIZE.transcriptFragments) /
+                15,
+        ) + 2,
+    );
+    const { parts, manifest } = retainedTextParts(longReply);
+    await f.t.run(async (ctx) => {
+        const delivery = await ctx.db.get(published.messageId);
+        assert(delivery?.bodyTextId);
+        const previous = await ctx.db.get(delivery.bodyTextId);
+        assert(previous);
+        await ctx.db.patch(previous._id, {
+            key: "previous-qualification-reply",
+        });
+        for (const [index, content] of parts.entries()) {
+            const bodyTextId = await stageRetainedText(ctx, previous.key, {
+                ...manifest,
+                index,
+                content,
+            });
+            if (index === parts.length - 1)
+                await ctx.db.patch(delivery._id, {
+                    bodyTextId,
+                    contentHash: manifest.contentHash,
+                    bodyContentHash: manifest.contentHash,
+                });
+        }
+    });
+    await expect(
+        f.t.query(audit.inspectPublishedReplyFragments, {
+            ...scope,
+            messageId: published.messageId,
+            paginationOpts: { cursor: null, numItems: 1 },
+        }),
+    ).rejects.toThrow("Published reply unavailable");
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.turnId, { publicationHash: manifest.contentHash }),
+    );
+    let pages = 0;
+    const exported = await readVerifiedQualificationText(
+        (opts) => {
+            pages++;
+            return f.t.query(audit.inspectPublishedReplyFragments, {
+                ...scope,
+                messageId: published.messageId,
+                paginationOpts: opts,
+            });
+        },
+        manifest.contentHash,
+        manifest.sizeBytes,
+    );
+    expect(pages).toBeGreaterThan(1);
+    expect(exported).toBe(longReply);
+    // Exercise the decision near the mission allowance with retained documentary payloads larger than a response review.
+    for (let ordinal = 4; ordinal <= 127; ordinal++)
+        await addReading(ordinal, "read_in_context");
+    const measured = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        const requests = await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect();
+        const result = await readFramingChronology(ctx, run, requests, {
+            instructionVersion: 1,
+            messages: [{ messageId: message._id }],
+        });
+        return {
+            summary: result?.summary,
+            raw: requests.reduce(
+                (sum, r) =>
+                    sum +
+                    (r.outcome?.kind === "success"
+                        ? Buffer.byteLength(r.outcome.valueJson)
+                        : 0),
+                0,
+            ),
+        };
+    });
+    expect(measured.raw).toBeGreaterThan(32 * 1024);
+    expect(measured.summary?.postSaveReads).toBe(127);
+    expect(Buffer.byteLength(JSON.stringify(measured.summary))).toBeLessThan(
+        1024,
+    );
+});
+
+test.each([
+    "editable",
+    "preserved",
+    "fixed",
+])("an authorized documentary read after a steer respects %s framing authority", async (mode) => {
+    const { f, id } = await saveAmbiguousProgram(false);
+    const steerId = await f.client.mutation(
+        api.execution.conversations.submit,
+        {
+            runId: f.runId,
+            delivery: "steer",
+            turnId: f.turnId,
+            requestKey: "chronology-steer",
+            text: "Please also check the latest press release at https://example.org/event.",
+        },
+    );
+    const steer = await f.t.run(async (ctx) => {
+        const turn = await ctx.db.get(f.turnId);
+        const write = await ctx.db.get(id);
+        const run = await ctx.db.get(f.runId);
+        assert(
+            turn?.instructionVersion === (write?.instructionVersion ?? 0) + 1,
+        );
+        assert(write?.effect?.pin.kind === "framing_revision");
+        expect(run?.currentFramingRevisionId).toEqual(
+            write.effect.pin.revisionId,
+        );
+        return {
+            messageId: steerId,
+            instructionVersion: turn.instructionVersion,
+        };
+    });
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    vi.stubGlobal("fetch", async (target: RequestInfo | URL) => {
+        if (String(target).endsWith("/search"))
+            return Response.json({
+                results: [
+                    {
+                        id: "new-event",
+                        url: "https://example.org/event",
+                        title: "New event",
+                        publishedDate: "2026-11-17",
+                    },
+                ],
+            });
+        if (String(target).endsWith("/contents"))
+            return Response.json({
+                results: [
+                    {
+                        id: "new-event",
+                        url: "https://example.org/event",
+                        title: "New event",
+                        publishedDate: "2026-11-17",
+                        text: "New CCC release gives insurers control of claims estimate reviews. ".repeat(
+                            100,
+                        ),
+                    },
+                ],
+            });
+        throw new Error("Unexpected live transport");
+    });
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            publicContextAllowance: { searches: 1, readings: 2 },
+        }),
+    );
+    const searchId = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.missionId,
+        expectedGeneration: 1,
+        cause: "new-search-after-steer",
+        input: {
+            kind: "search_public_context",
+            messageId: steer.messageId,
+            query: "latest CCC announcement about insurer reviews",
+        },
+    });
+    const search = await dispatchFixtureOperation(f.t, {
+        requestId: searchId,
+        expectedGeneration: 1,
+    });
+    assert(search.kind === "success", JSON.stringify(search));
+    const reference = JSON.parse(search.valueJson).candidates[0].reference;
+    const readId = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.missionId,
+        expectedGeneration: 1,
+        cause: "new-document-after-steer",
+        input: { kind: "acquire_document", reference },
+    });
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId: readId,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject({ kind: "waiting" });
+    const read = await f.t.action(
+        internal.sourceCaptureActions.acquireDocument,
+        { requestId: readId, expectedGeneration: 1, epoch: 1 },
+    );
+    assert(read?.kind === "success", JSON.stringify(read));
+    const persistedRead = await f.t.run((ctx) => ctx.db.get(readId));
+    expect(persistedRead?.adoptedAt).toBeDefined();
+    expect(persistedRead?.instructionVersion).toEqual(steer.instructionVersion);
+    if (mode === "preserved")
+        await f.client.mutation(api.execution.conversations.submit, {
+            runId: f.runId,
+            turnId: f.turnId,
+            requestKey: "preserve-program",
+            delivery: "steer",
+            text: "Keep the research program unchanged.",
+        });
+    if (mode === "fixed")
+        await f.t.run(async (ctx) => {
+            const run = await ctx.db.get(f.runId);
+            assert(run);
+            await ctx.db.patch(f.runId, {
+                fixedFramingRevisionId: run.currentFramingRevisionId,
+            });
+        });
+    await verifyFramingPublication(f, mode === "editable" ? 1 : null);
+}, 30000);

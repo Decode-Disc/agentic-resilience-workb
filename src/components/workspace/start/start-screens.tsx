@@ -767,6 +767,7 @@ export function FramingProposal({
     onEditCancel,
     onEditSave,
     onAddRequest,
+    onSuggestQuestions,
     actionActive = false,
     selectedQuestionId,
     onStart,
@@ -812,6 +813,7 @@ export function FramingProposal({
     onEditCancel?: () => void;
     onEditSave?: () => void;
     onAddRequest?: () => void;
+    onSuggestQuestions?: () => void;
     actionActive?: boolean;
     selectedQuestionId?: string;
     onStart?: () => void;
@@ -875,10 +877,11 @@ export function FramingProposal({
             </details>
         </section>
     );
-    const logicalCount = programSlots(
+    const program = programSlots(
         questions,
         group && !chosenEvent ? group : undefined,
-    ).count;
+    );
+    const logicalCount = program.count;
     const focusChoice = useRef(false);
     useEffect(() => {
         if (chosenEvent && focusChoice.current) {
@@ -1148,6 +1151,7 @@ export function FramingProposal({
                                     group.candidates.map((c) => c.id),
                                 ])}
                                 uncertainty={group}
+                                count={program.slots.length}
                                 chosen={chosenEvent}
                                 disabled={busy}
                                 onTell={onTellWorkbench}
@@ -1190,6 +1194,23 @@ export function FramingProposal({
             )}
         </div>
     );
+    const suggestQuestions = onSuggestQuestions &&
+        (questionLimit === undefined || logicalCount < questionLimit) && (
+            <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Suggest research questions"
+                title={addUnavailableReason ?? "Suggest research questions"}
+                disabled={
+                    busy || Boolean(editing) || Boolean(addUnavailableReason)
+                }
+                onClick={onSuggestQuestions}>
+                <Icon iconNode={AiChat02Icon} size={16} />
+                <span className={hasQuestions ? "hidden sm:inline" : undefined}>
+                    Suggest questions
+                </span>
+            </Button>
+        );
     const footer = !emptyProgram &&
         !clarification &&
         (onStart || onAddRequest) && (
@@ -1236,6 +1257,7 @@ export function FramingProposal({
                             </span>
                         </Button>
                     )}
+                    {suggestQuestions}
                 </div>
                 {addUnavailableReason && (
                     <p id={addNoteId} className="sr-only">
@@ -1312,23 +1334,27 @@ export function FramingProposal({
                     }
                     headerAction={
                         emptyProgram && onAddRequest ? (
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                id={addButtonId}
-                                aria-label="Add research question"
-                                title="Add research question"
-                                disabled={busy}
-                                onClick={(event) => {
-                                    editButtonRef.current = event.currentTarget;
-                                    onAddRequest();
-                                }}>
-                                <Icon iconNode={PlusSignIcon} size={16} />
-                                <span className="hidden sm:inline">
-                                    Add question
-                                </span>
-                                <span className="sm:hidden">Add</span>
-                            </Button>
+                            <div className="ml-auto flex flex-wrap items-center justify-end max-sm:col-span-2 max-sm:row-start-3 max-sm:ml-0 max-sm:justify-start">
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    id={addButtonId}
+                                    aria-label="Add research question"
+                                    title="Add research question"
+                                    disabled={busy}
+                                    onClick={(event) => {
+                                        editButtonRef.current =
+                                            event.currentTarget;
+                                        onAddRequest();
+                                    }}>
+                                    <Icon iconNode={PlusSignIcon} size={16} />
+                                    <span className="hidden sm:inline">
+                                        Add question
+                                    </span>
+                                    <span className="sm:hidden">Add</span>
+                                </Button>
+                                {suggestQuestions}
+                            </div>
                         ) : undefined
                     }
                     footer={footer}

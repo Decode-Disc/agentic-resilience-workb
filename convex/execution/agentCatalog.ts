@@ -35,6 +35,7 @@ import {
     workbenchV17Definition,
     workbenchV18Definition,
     workbenchV19Definition,
+    workbenchV20Definition,
 } from "@convex/domain/workbenchAgent";
 import { getFunctionName } from "convex/server";
 import {
@@ -58,7 +59,7 @@ import { operationResultSchema } from "./operationResults";
 function definitions() {
     return {
         [sourcesDefinition.id]: sourcesDefinition,
-        [workbenchV19Definition.id]: workbenchV19Definition,
+        [workbenchV20Definition.id]: workbenchV20Definition,
         [conversationValidationV3Definition.id]:
             conversationValidationV3Definition,
         [executionValidationV3Definition.id]: executionValidationV3Definition,
@@ -190,6 +191,7 @@ function supportedDefinitions(): readonly AgentDefinition[] {
         workbenchV16Definition,
         workbenchV17Definition,
         workbenchV18Definition,
+        workbenchV19Definition,
         workbenchV15Definition,
         sourcesV4Definition,
         sourcesV5Definition,

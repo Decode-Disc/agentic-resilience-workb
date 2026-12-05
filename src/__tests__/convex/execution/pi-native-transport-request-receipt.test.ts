@@ -1,10 +1,9 @@
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { internal } from "@convex/_generated/api";
-import { visiblePiProgress } from "@convex/integrations/piModelAdapter";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
 import { runPiMission } from "@convex/integrations/piMission";
+import { visiblePiProgress } from "@convex/integrations/piModelAdapter";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
 import { originalOperationArguments } from "@/__tests__/setup/agent-harness";
@@ -15,6 +14,7 @@ import {
     inspectReplies,
     reply,
 } from "@/__tests__/setup/pi-native-transport";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -1204,7 +1204,9 @@ for (const stop of ["cancel", "revoke"] as const) {
         try {
             await dispatched;
             await vi.waitFor(async () => {
-                await vi.advanceTimersByTimeAsync(150);
+                await f.t.action(async () => {
+                    await vi.advanceTimersByTimeAsync(150);
+                });
                 const partials = await f.t.run((ctx) =>
                     ctx.db.query("piCommits").collect(),
                 );

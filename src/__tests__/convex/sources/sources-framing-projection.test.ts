@@ -1,6 +1,6 @@
-import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { readResearchContext } from "@convex/domain/researchContext";
-import { assert, expect, test, vi, afterEach } from "vitest";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 afterEach(() => {
@@ -8,17 +8,25 @@ afterEach(() => {
     vi.unstubAllEnvs();
 });
 
-test("the fixed brief and both Sources versions keep the candidate question, and Sources 10 omits its rationale", async () => {
+test.each([
+    "open",
+    "unresolved_event",
+] as const)("the fixed %s brief preserves candidate membership across Sources versions", async (kind) => {
     const f = await seedCapturedSources();
     const question = {
         id: "rights",
         shortLabel: "Rights",
         text: "Does the service withdrawal change approval rights?",
         rationale: "Identify buyer control.",
+        ...(kind === "unresolved_event"
+            ? { candidateIds: ["withdrawal", "renewal"] }
+            : {}),
     };
     const scope = "Examine buyer approval.";
     const uncertainty =
-        'The request mentions "recent news". It could refer to the service withdrawal. The analyst has not chosen.';
+        kind === "unresolved_event"
+            ? 'The request mentions "recent news". It could refer to the service withdrawal or the renewal. The analyst has not chosen.'
+            : 'The request mentions "recent news". It could refer to the service withdrawal. The analyst has not chosen.';
     await f.t.run(async (ctx) => {
         const revisionId = await ctx.db.insert("framingRevisions", {
             runId: f.runId,
@@ -28,19 +36,38 @@ test("the fixed brief and both Sources versions keep the candidate question, and
             requestKey: "candidate-projection",
             contentHash: "fixture",
             content: { scope, questions: [question] },
-            eventBasis: {
-                kind: "open",
-                activityExcerpt: scope,
-                eventPhrase: "recent news",
-                candidates: [
-                    {
-                        id: "withdrawal",
-                        label: "the service withdrawal",
-                        references: ["adopted-passage"],
-                        questionIds: ["rights"],
-                    },
-                ],
-            },
+            eventBasis:
+                kind === "open"
+                    ? {
+                          kind,
+                          activityExcerpt: scope,
+                          eventPhrase: "recent news",
+                          candidates: [
+                              {
+                                  id: "withdrawal",
+                                  label: "the service withdrawal",
+                                  references: ["adopted-passage"],
+                                  questionIds: ["rights"],
+                              },
+                          ],
+                      }
+                    : {
+                          kind,
+                          activityExcerpt: scope,
+                          eventPhrase: "recent news",
+                          candidates: [
+                              {
+                                  id: "withdrawal",
+                                  label: "the service withdrawal",
+                                  references: ["adopted-passage"],
+                              },
+                              {
+                                  id: "renewal",
+                                  label: "the renewal",
+                                  references: ["other-passage"],
+                              },
+                          ],
+                      },
         });
         await ctx.db.patch(f.runId, {
             startMode: "framed",
@@ -50,9 +77,14 @@ test("the fixed brief and both Sources versions keep the candidate question, and
         const mission = await ctx.db.get(f.missionId);
         assert(run && mission);
         expect((await readResearchContext(ctx, run)).researchAngle).toBe(
-            [scope, uncertainty, "Research questions:", question.text].join(
-                "\n",
-            ),
+            [
+                scope,
+                uncertainty,
+                "Research questions:",
+                kind === "unresolved_event"
+                    ? `Only for the service withdrawal or the renewal: ${question.text}`
+                    : question.text,
+            ].join("\n"),
         );
         for (const version of [9, 10]) {
             const definition = getAgentDefinition("sources_v1", version);
@@ -70,7 +102,7 @@ test("the fixed brief and both Sources versions keep the candidate question, and
                 {
                     ...withoutRationale,
                     ...(version === 9 ? { rationale } : {}),
-                    candidateId: "withdrawal",
+                    ...(kind === "open" ? { candidateId: "withdrawal" } : {}),
                 },
             ]);
         }

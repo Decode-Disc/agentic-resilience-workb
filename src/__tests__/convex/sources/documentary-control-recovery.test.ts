@@ -466,10 +466,12 @@ test("an oversized Sources submission returns the capacity field and its correct
     expect(refused).toMatchObject({
         kind: "unavailable",
         code: "qualification_invalid",
-        validation: {
-            path: "changes",
-            expected: expect.stringContaining("15"),
-        },
+        issues: [
+            {
+                path: "changes",
+                expected: expect.stringContaining("15"),
+            },
+        ],
     });
     expect(
         await f.t.run((ctx) =>
@@ -519,10 +521,12 @@ test("an oversized Sources submission returns the capacity field and its correct
     ).toMatchObject({
         kind: "unavailable",
         code: "qualification_capacity",
-        validation: {
-            path: "changes",
-            expected: expect.stringContaining("15"),
-        },
+        issues: [
+            {
+                path: "changes",
+                expected: expect.stringContaining("15"),
+            },
+        ],
     });
     const retained = await f.t.run(async (ctx) => ({
         task: await ctx.db.get(taskId),
@@ -1290,7 +1294,10 @@ test.each([
         requestId: f.requestId,
         expectedGeneration: 4,
     });
-    expect(outcome.kind).not.toBe("success");
+    expect(outcome).toMatchObject({
+        kind: "waiting",
+        reference: `operation:${f.requestId}`,
+    });
     const state = await f.t.run(async (ctx) => ({
         preparation: await ctx.db.get(f.preparationId),
         budget: (await ctx.db.get(f.runId))?.sourcePreparationBudget,

@@ -531,10 +531,12 @@ test("normalization refusals preserve domain refusal codes and diagnostics for u
     expect(needOutcome).toMatchObject({
         kind: "refused",
         code: "documentary_need_not_observed",
-        validation: {
-            path: "needId",
-            expected: expect.stringContaining("needReferences"),
-        },
+        issues: [
+            {
+                path: "needId",
+                expected: expect.stringContaining("needReferences"),
+            },
+        ],
     });
     expect(
         JSON.parse(modelOperationOutcome(definition, needOutcome)).diagnostic,
@@ -654,10 +656,12 @@ test("normalization refusals preserve domain refusal codes and diagnostics for u
     expect(messageOutcome).toMatchObject({
         kind: "refused",
         code: "instruction_not_observed",
-        validation: {
-            path: "messageId",
-            expected: expect.stringContaining("conversationInstructions"),
-        },
+        issues: [
+            {
+                path: "messageId",
+                expected: expect.stringContaining("conversationInstructions"),
+            },
+        ],
     });
     expect(
         JSON.parse(modelOperationOutcome(definition, messageOutcome))

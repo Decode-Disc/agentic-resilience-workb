@@ -87,6 +87,7 @@ import {
     inspectSourcesQualificationReturns,
     inspectSourcesTextFragmentsHandler,
     inspectSourcesTextFragmentsReturns,
+    publishedReplyFragments,
     qualificationContinuationHandler,
     qualificationContinuationReturns,
     qualificationRouteHandler,
@@ -1858,9 +1859,24 @@ export const inspectSourcesTextFragments = internalQuery({
     handler: (ctx, args) => inspectSourcesTextFragmentsHandler(ctx, args),
 });
 
+export const inspectPublishedReplyFragments = internalQuery({
+    args: {
+        runId: v.id("researchRuns"),
+        fixtureKey: v.string(),
+        messageId: v.id("agentMessageDeliveries"),
+        paginationOpts: paginationOptsValidator,
+    },
+    returns: inspectSourcesTextFragmentsReturns,
+    handler: publishedReplyFragments,
+});
+
 export const qualificationSnapshot = internalQuery({
     returns: qualificationSnapshotReturns,
-    args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
+    args: {
+        runId: v.id("researchRuns"),
+        fixtureKey: v.string(),
+        includePublishedReply: v.optional(v.boolean()),
+    },
     handler: (ctx, args) => qualificationSnapshotHandler(ctx, args),
 });
 

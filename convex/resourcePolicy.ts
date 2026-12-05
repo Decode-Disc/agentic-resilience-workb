@@ -412,6 +412,8 @@ export const CANCELLATION_MISSION_BATCH = 4;
 
 export const CANCELLATION_REQUEST_BATCH = 4;
 
+/** Maximum independent repairs returned in one model-visible refusal. */
+export const MAX_VALIDATION_FEEDBACK_ISSUES = 16;
 export const MAX_VALIDATION_FEEDBACK_FIELD_CHARS = 256;
 
 export const MAX_PROGRESS_FACTS = 256;
@@ -439,6 +441,8 @@ export const QUALIFICATION_TOOLING_POLICY = {
     observationExportConcurrency: 4,
     assessmentSubmitMaxAttempts: 3,
     assessmentSubmitRetryDelayMs: 500,
+    // Each failed provider dispatch remains charged. Only these two delays permit another attempt under the same mandate.
+    reviewerRetryDelaysMs: [1_000, 3_000],
     // Browser fixture OCC retries; exhaustion rethrows the last conflict.
     fixtureConflictMaxAttempts: 6,
     fixtureConflictRetryBaseMs: 100,

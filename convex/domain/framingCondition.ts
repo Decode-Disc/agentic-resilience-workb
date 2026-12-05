@@ -1,11 +1,49 @@
 import type { Doc } from "@convex/_generated/dataModel";
 
+export const WORKBENCH_UNRESOLVED_EVENT_VERSION = 20;
+
+export function supportsUnresolvedEventContract(version: number | undefined) {
+    return (
+        version !== undefined && version >= WORKBENCH_UNRESOLVED_EVENT_VERSION
+    );
+}
+
 type FramingRevisionBasis = NonNullable<Doc<"framingRevisions">["eventBasis"]>;
+
+export function isUnresolvedEvent(
+    basis: FramingRevisionBasis | null | undefined,
+): basis is Extract<
+    FramingRevisionBasis,
+    { kind: "open" | "unresolved_event" }
+> {
+    return basis?.kind === "open" || basis?.kind === "unresolved_event";
+}
 
 export function isCandidateOpenEvent(
     basis: FramingRevisionBasis | null | undefined,
 ): basis is Extract<FramingRevisionBasis, { eventPhrase: string }> {
-    return basis?.kind === "open" && "eventPhrase" in basis;
+    return isUnresolvedEvent(basis) && "eventPhrase" in basis;
+}
+
+export function questionCandidateIds(
+    basis: FramingRevisionBasis | null | undefined,
+    question: { id: string; candidateIds?: string[] },
+): string[] {
+    if (!isCandidateOpenEvent(basis)) return [];
+    if (basis.kind === "unresolved_event") return question.candidateIds ?? [];
+    return basis.candidates
+        .filter((candidate) => candidate.questionIds.includes(question.id))
+        .map((candidate) => candidate.id);
+}
+
+export function dropPredicateForChoice(
+    basis: FramingRevisionBasis | undefined,
+    candidateId: string,
+) {
+    return (question: { id: string; candidateIds?: string[] }) => {
+        const ids = questionCandidateIds(basis, question);
+        return ids.length > 0 && !ids.includes(candidateId);
+    };
 }
 
 /**
@@ -52,6 +90,29 @@ export function displayedQuestionCondition(
     return { hypothesis: condition.hypothesis };
 }
 
+/** Limits a question to its candidate events using their analyst-facing labels. */
+export function candidateQuestionLabel(
+    basis: FramingRevisionBasis | undefined,
+    question: { id: string; candidateIds?: string[] },
+) {
+    if (!isCandidateOpenEvent(basis)) return undefined;
+    const ids = questionCandidateIds(basis, question);
+    const labels = basis.candidates
+        .filter((c) => ids.includes(c.id))
+        .map((c) => c.label);
+    return labels.length
+        ? `Only for ${new Intl.ListFormat("en", { type: "disjunction" }).format(labels)}`
+        : undefined;
+}
+
+export function uncertaintySentence(
+    basis: Extract<FramingRevisionBasis, { eventPhrase: string }>,
+    audience: "analyst" | "agents",
+): string;
+export function uncertaintySentence(
+    basis: FramingRevisionBasis | null | undefined,
+    audience: "analyst" | "agents",
+): string | undefined;
 export function uncertaintySentence(
     basis: FramingRevisionBasis | null | undefined,
     audience: "analyst" | "agents",

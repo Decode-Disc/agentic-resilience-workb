@@ -22,8 +22,10 @@ import {
     initialAttributedFramingEventBasisInput,
     initialDocumentaryFramingEventBasisInput,
     initialUncertaintyBasisInput,
+    legacyFramingContentValidator,
     supportsFramingUncertainty,
     uncertaintyBasisInput,
+    unresolvedBasisInput,
     WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
     WORKBENCH_FRAMING_METHOD_VERSION,
     WORKBENCH_FRAMING_RECEIPT_VERSION,
@@ -150,8 +152,13 @@ export function explicitResearchCommand(
 
 export const adjustFramingInput = v.object({
     expectedRevision: v.number(),
-    content: framingContentValidator,
+    content: legacyFramingContentValidator,
     eventBasis: v.optional(framingEventBasisInput),
+});
+export const unresolvedAdjustFramingInput = v.object({
+    ...adjustFramingInput.fields,
+    content: framingContentValidator,
+    eventBasis: v.optional(unresolvedBasisInput),
 });
 export const nativeAdjustFramingInput = adjustFramingInput.extend({
     messageId: v.id("agentMessageDeliveries"),
@@ -537,6 +544,12 @@ export const workbenchSchemas = {
         v.object({
             kind: v.literal("check_response_coherence"),
             ...responseReviewInput.fields,
+        }),
+        v.object({
+            kind: v.literal("adjust_framing"),
+            ...unresolvedAdjustFramingInput.fields,
+            eventBasisRequired: v.optional(v.literal(true)),
+            messageId: v.optional(v.id("agentMessageDeliveries")),
         }),
         v.object({
             kind: v.literal("adjust_framing"),

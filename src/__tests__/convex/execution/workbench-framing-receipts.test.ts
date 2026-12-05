@@ -9,7 +9,6 @@ import type { FunctionArgs } from "convex/server";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -20,6 +19,7 @@ import {
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     removeSeededOpeningMessage,
     seedWorkbench,
@@ -98,10 +98,12 @@ test("framing refusal identifies a scope anchor mismatch and permits a corrected
     expect(refused).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "content.scope",
-            expected: expect.stringContaining("activityExcerpt"),
-        },
+        issues: [
+            {
+                path: "content.scope",
+                expected: expect.stringContaining("activityExcerpt"),
+            },
+        ],
     });
     expect(await client.query(api.framing.get, { runId })).toEqual(before);
     const content = {
@@ -172,10 +174,12 @@ test("framing refusal identifies an invented analyst event without changing the 
     ).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "eventBasis.excerpt",
-            expected: expect.any(String),
-        },
+        issues: [
+            {
+                path: "eventBasis.excerpt",
+                expected: expect.any(String),
+            },
+        ],
     });
     expect(await client.query(api.framing.get, { runId })).toEqual(before);
 });
@@ -887,20 +891,22 @@ test.each([
             failure === "unavailable read"
                 ? "framing_public_lookup_invalid"
                 : "framing_event_basis_invalid",
-        validation: {
-            path: {
-                "invented activity": "eventBasis.activityExcerpt",
-                "invented analyst basis":
-                    "eventBasis.conditions[0].basis.excerpt",
-                "missing question": "eventBasis.conditions[0].questionId",
-                "duplicate condition": "eventBasis.conditions",
-                "duplicate question": "content.questions",
-                "unavailable read": "eventBasis.readIds",
-                "empty read basis": "eventBasis.readIds",
-                "unanchored scope change": "content.scope",
-            }[failure],
-            expected: expect.any(String),
-        },
+        issues: [
+            {
+                path: {
+                    "invented activity": "eventBasis.activityExcerpt",
+                    "invented analyst basis":
+                        "eventBasis.conditions[0].basis.excerpt",
+                    "missing question": "eventBasis.conditions[0].questionId",
+                    "duplicate condition": "eventBasis.conditions",
+                    "duplicate question": "content.questions",
+                    "unavailable read": "eventBasis.readIds",
+                    "empty read basis": "eventBasis.readIds",
+                    "unanchored scope change": "content.scope",
+                }[failure],
+                expected: expect.any(String),
+            },
+        ],
     });
     expect(await client.query(api.framing.get, { runId })).toEqual(before);
 });
@@ -1231,10 +1237,12 @@ test("initial open framing refuses missing activityExcerpt instead of replacing 
         ).toMatchObject({
             kind: "refused",
             code: "framing_event_basis_invalid",
-            validation: {
-                path: "eventBasis.activityExcerpt",
-                expected: expect.any(String),
-            },
+            issues: [
+                {
+                    path: "eventBasis.activityExcerpt",
+                    expected: expect.any(String),
+                },
+            ],
         });
         expect(await client.query(api.framing.get, { runId })).toMatchObject({
             revision: 1,
@@ -1363,18 +1371,22 @@ test("discriminated union operation inputs report the failing nested field rathe
     expect(badReadOutcome).toMatchObject({
         kind: "refused",
         code: "invalid_operation_input",
-        validation: {
-            path: "eventBasis.conditions[1].basis.readIds[0]",
-            expected: "Id<agentOperationRequests>",
-        },
+        issues: [
+            {
+                path: "eventBasis.conditions[1].basis.readIds[0]",
+                expected: "Id<agentOperationRequests>",
+            },
+        ],
     });
     expect(
         JSON.parse(modelOperationOutcome(definition, badReadOutcome)),
     ).toMatchObject({
-        validation: {
-            path: "eventBasis.conditions[1].basis.readIds[0]",
-            expected: "Id<agentOperationRequests>",
-        },
+        issues: [
+            {
+                path: "eventBasis.conditions[1].basis.readIds[0]",
+                expected: "Id<agentOperationRequests>",
+            },
+        ],
     });
     expect(
         await dispatchFixtureOperation(f.t, {
@@ -1384,10 +1396,12 @@ test("discriminated union operation inputs report the failing nested field rathe
     ).toMatchObject({
         kind: "refused",
         code: "invalid_operation_input",
-        validation: {
-            path: "target.searchId",
-            expected: "Id<agentOperationRequests>",
-        },
+        issues: [
+            {
+                path: "target.searchId",
+                expected: "Id<agentOperationRequests>",
+            },
+        ],
     });
     expect(
         await dispatchFixtureOperation(f.t, {
@@ -1397,10 +1411,12 @@ test("discriminated union operation inputs report the failing nested field rathe
     ).toMatchObject({
         kind: "refused",
         code: "invalid_operation_input",
-        validation: {
-            path: "target.kind",
-            expected: "candidate | supplied",
-        },
+        issues: [
+            {
+                path: "target.kind",
+                expected: "candidate | supplied",
+            },
+        ],
     });
     const finishTurnBegun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
@@ -1478,10 +1494,12 @@ test("discriminated union operation inputs report the failing nested field rathe
     ).toMatchObject({
         kind: "refused",
         code: "invalid_operation_input",
-        validation: {
-            path: "target.needId",
-            expected: "string",
-        },
+        issues: [
+            {
+                path: "target.needId",
+                expected: "string",
+            },
+        ],
     });
 });
 
@@ -1534,12 +1552,14 @@ test("a grouped condition on a historical version is refused before the legacy c
     expect(refused).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "eventBasis.conditions",
-            expected: expect.stringContaining(
-                "Grouped conditions require Workbench version 14",
-            ),
-        },
+        issues: [
+            {
+                path: "eventBasis.conditions",
+                expected: expect.stringContaining(
+                    "Grouped conditions require Workbench version 14",
+                ),
+            },
+        ],
     });
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
         revision: 1,
@@ -1586,12 +1606,14 @@ test("commonQuestionIds on a historical version is refused with version guidance
     expect(refused).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "eventBasis.commonQuestionIds",
-            expected: expect.stringContaining(
-                "Classified common questions require Workbench version 14",
-            ),
-        },
+        issues: [
+            {
+                path: "eventBasis.commonQuestionIds",
+                expected: expect.stringContaining(
+                    "Classified common questions require Workbench version 14",
+                ),
+            },
+        ],
     });
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
         revision: 1,

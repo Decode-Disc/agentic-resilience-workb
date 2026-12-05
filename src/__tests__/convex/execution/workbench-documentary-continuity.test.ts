@@ -1149,20 +1149,10 @@ test.each([
 
     const excerpt =
         "Investigate insurer estimate review after the latest announcement.";
-    const saved = await dispatch("provisional-program", {
-        kind: "adjust_framing",
+    const provisional = {
+        kind: "adjust_framing" as const,
         messageId: message._id,
         expectedRevision: 1,
-        eventBasis:
-            version === null
-                ? {
-                      kind: "open",
-                      activityExcerpt: excerpt,
-                      commonQuestionIds: ["control"],
-                      eventPhrase: "the latest announcement",
-                      candidates: [],
-                  }
-                : { kind: "open", activityExcerpt: excerpt },
         content: {
             scope: excerpt,
             questions: [
@@ -1174,7 +1164,24 @@ test.each([
                 },
             ],
         },
-    });
+    };
+    const saved = await dispatch(
+        "provisional-program",
+        version === null
+            ? {
+                  ...provisional,
+                  eventBasis: {
+                      kind: "unresolved_event",
+                      activityExcerpt: excerpt,
+                      eventPhrase: "the latest announcement",
+                      candidates: [],
+                  },
+              }
+            : {
+                  ...provisional,
+                  eventBasis: { kind: "open", activityExcerpt: excerpt },
+              },
+    );
     assert(saved.outcome.kind === "success", JSON.stringify(saved.outcome));
     const continued = await dispatch("continue-matched-document", {
         kind: "read_in_context",
@@ -1874,7 +1881,7 @@ test("new citations distinguish superseded instruction authority from an invalid
     expect(cited.outcome).toMatchObject({
         kind: "refused",
         code: "framing_observation_stale",
-        validation: { path: "eventBasis.readIds" },
+        issues: [{ path: "eventBasis.readIds" }],
     });
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
         revision: 1,

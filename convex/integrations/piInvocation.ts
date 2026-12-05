@@ -128,13 +128,11 @@ export function preparePiSubmission(
                         callId,
                         feedback: {
                             code: "invalid_completion",
-                            issues: [
-                                operationInputFeedback(
-                                    definition.completionValidator,
-                                    error,
-                                    proposal,
-                                ),
-                            ],
+                            issues: operationInputFeedback(
+                                definition.completionValidator,
+                                error,
+                                proposal,
+                            ),
                         },
                     },
                 },
@@ -212,7 +210,7 @@ export function preparePiSubmission(
                     return {
                         callId,
                         name,
-                        validation: operationInputFeedback(
+                        issues: operationInputFeedback(
                             operation.inputValidator,
                             error,
                             decoded,
@@ -227,10 +225,12 @@ export function preparePiSubmission(
                         callId,
                         name,
                         refusalCode: "operation_input_capacity" as const,
-                        validation: {
-                            path: "",
-                            expected: `Operation input must fit its ${CONVEX_MAX_DOCUMENT_BYTES}-byte database document.`,
-                        },
+                        issues: [
+                            {
+                                path: "",
+                                expected: `Operation input must fit its ${CONVEX_MAX_DOCUMENT_BYTES}-byte database document.`,
+                            },
+                        ],
                     };
                 return { callId, name, inputJson: stableStringify(decoded) };
             }),

@@ -7,8 +7,9 @@ import { preparationFailureCode } from "@convex/domain/sourcePreparationAuthorit
 import { SOURCES_RESOURCE_LIMIT_CODES } from "@convex/domain/sources";
 import { consultableSourceResult } from "@convex/domain/sourcesOperationResults";
 import {
+    buildOperationRefusal,
     executionFailureCode,
-    executionFailureValidation,
+    executionFailureIssues,
 } from "@convex/execution/errors";
 import {
     operationOutcomeValidator,
@@ -129,11 +130,7 @@ async function executeSourcesOperation(
             )
         )
             return { kind: "refused", code };
-        const validation = executionFailureValidation(error);
-        return {
-            kind: "unavailable",
-            code,
-            ...(validation ? { validation } : {}),
-        };
+        const issues = executionFailureIssues(error);
+        return buildOperationRefusal("unavailable", code, issues);
     }
 }

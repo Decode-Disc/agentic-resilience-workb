@@ -56,6 +56,67 @@ afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
 });
+test("a known failed analysis remains charged and cannot be settled or overwritten", async () => {
+    const { t } = await seedWorkbench(true);
+    const manifest = campaignManifestSchema.parse({
+        ...configurableCampaign(),
+        mode: "deterministic",
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+        version: 3,
+        batteryHash: "a".repeat(64),
+        analysis: qualificationReviewApiAnalysis(),
+    });
+    const campaignId = await t.mutation(authorize, { manifest });
+    const lotId = await t.mutation(admit, {
+        campaignId,
+        key: "failure",
+        candidateHash: "b".repeat(64),
+        changedPaths: [],
+    });
+    await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
+    const api = internal.qualificationCampaigns;
+    const key = { lotId, attemptKey: "failed-1" };
+    const reservation = {
+        ...key,
+        evidenceHash: "c".repeat(64),
+        provider: "openai" as const,
+        model: "gpt-4o-mini",
+        reservationMicros: 100000,
+    };
+    await t.mutation(api.reserveAnalysis, reservation);
+    const failureDiagnostic = {
+        code: "provider_unavailable" as const,
+        disposition: "transient" as const,
+        consecutiveRetryCount: 0,
+    };
+    await t.mutation(api.recordAnalysisFailure, { ...key, failureDiagnostic });
+    await t.mutation(api.recordAnalysisFailure, { ...key, failureDiagnostic });
+    expect(await t.query(api.inspectAnalysisAttempt, key)).toMatchObject({
+        status: "failed_reserved",
+        failureDiagnostic,
+    });
+    await expect(
+        t.mutation(api.recordAnalysisFailure, {
+            ...key,
+            failureDiagnostic: {
+                ...failureDiagnostic,
+                consecutiveRetryCount: 1,
+            },
+        }),
+    ).rejects.toThrow("conflict");
+    await expect(
+        t.mutation(api.settleAnalysis, { ...key, costMicros: 0 }),
+    ).rejects.toThrow("failed");
+    expect(
+        (await t.run((ctx) => ctx.db.get(campaignId)))?.analysisAllocated,
+    ).toEqual({ requests: 1, costMicros: 100000 });
+    await t.mutation(api.reserveAnalysis, {
+        ...reservation,
+        attemptKey: "fresh",
+    });
+});
+
 test("a historical campaign cannot dispatch more analysis but can settle an already reserved attempt", async () => {
     const { t } = await seedWorkbench(true);
     const m = campaignManifestSchema.parse({

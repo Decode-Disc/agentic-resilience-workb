@@ -1,8 +1,8 @@
+import { expect, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
 } from "@/__tests__/helpers/browser-observations";
-import { expect, test } from "@playwright/test";
 import {
     changeResearchScope,
     reviewResearchProgram,
@@ -254,4 +254,31 @@ test("tapping outside the event choices closes them", async ({
     } finally {
         await page.close();
     }
+});
+
+test("the shared event and suggestion action are reachable by scrolling the program on a narrow phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 320, height: 667 });
+    await page.goto(
+        "/?layout=start&screen=framing-shared-citations&theme=light",
+    );
+    const trigger = page.getByRole("button", { name: /questions on/i });
+    const suggest = page.getByRole("button", {
+        name: "Suggest research questions",
+    });
+    await expect(trigger).toBeVisible();
+    const box = await page
+        .locator('[data-slot="conversation-pending-panel"]')
+        .boundingBox();
+    if (!box) throw new Error("Missing program");
+    await page.mouse.move(
+        Math.max(5, box.x + box.width / 2),
+        Math.min(540, Math.max(15, box.y + 80)),
+    );
+    await page.mouse.wheel(0, 440);
+    await expect(suggest).toBeInViewport();
+    await page.mouse.wheel(0, 120);
+    await expect(trigger).toBeInViewport();
+    await expect.poll(() => page.evaluate(documentFitsViewport)).toBe(true);
 });

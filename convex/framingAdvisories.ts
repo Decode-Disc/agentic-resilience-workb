@@ -3,17 +3,13 @@ import {
     type ChronologyReading,
     competingLeadFacts,
 } from "@convex/domain/framingAdvisories";
-import { framingEventBasis } from "@convex/domain/framingContracts";
-import { framingConditionalReferences } from "@convex/domain/framingProvenance";
-import { acquireDocumentResult } from "@convex/domain/savedMaterialOperationResults";
 import {
-    framingObservationRefusal,
-    publicReadResultValidator,
-    storedPublicSearchResultValidator,
-} from "@convex/domain/workbenchContracts";
+    appendChronologyEvidence,
+    citedChronologyReadings,
+} from "@convex/domain/framingChronology";
+import { framingEventBasis } from "@convex/domain/framingContracts";
 import { advisoryValidator } from "@convex/execution/operationContracts";
 import { v } from "convex/values";
-import { validate } from "convex-helpers/validators";
 import { internalQuery } from "./_generated/server";
 
 export const competingLeadAdvisory = internalQuery({
@@ -27,7 +23,9 @@ export const competingLeadAdvisory = internalQuery({
         if (
             !request?.missionId ||
             request.input.kind !== "adjust_framing" ||
-            basis.kind !== "open"
+            (basis.kind !== "open" &&
+                basis.kind !== "unresolved_event" &&
+                basis.kind !== "public")
         )
             return null;
         const missionId = request.missionId;
@@ -40,8 +38,10 @@ export const competingLeadAdvisory = internalQuery({
             "search_public_context",
             "read_public_context",
             "acquire_document",
+            "read_in_context",
             "adjust_framing",
         ] as const) {
+            if (kind === "read_in_context" && basis.kind === "open") continue;
             const rows = ctx.db
                 .query("agentOperationRequests")
                 .withIndex("by_advisory_evidence", (q) => {
@@ -74,34 +74,14 @@ export const competingLeadAdvisory = internalQuery({
                                 previous.add(advisory.factsJson);
                     continue;
                 }
-                if (framingObservationRefusal(row, authority)) continue;
-                const value: unknown = JSON.parse(row.outcome.valueJson);
-                if (
-                    kind === "search_public_context" &&
-                    validate(storedPublicSearchResultValidator, value)
-                )
-                    leads.push(...value.candidates);
-                if (
-                    kind === "read_public_context" &&
-                    validate(publicReadResultValidator, value) &&
-                    value.status === "observed" &&
-                    value.reference
-                )
-                    readings.push(value.reference);
-                if (kind === "acquire_document") {
-                    const doc = acquireDocumentResult.parse(value);
-                    readings.push({
-                        url: doc.canonicalUrl,
-                        title: doc.document.title,
-                        dates: doc.document.dates,
-                    });
-                }
+                appendChronologyEvidence(row, authority, leads, readings);
             }
         }
         const facts = competingLeadFacts(
             leads,
             readings,
-            await framingConditionalReferences(ctx, basis),
+            await citedChronologyReadings(ctx, basis),
+            basis.kind,
         );
         if (!facts) return null;
         const factsJson = JSON.stringify(facts);

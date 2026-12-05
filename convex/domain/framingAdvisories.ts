@@ -19,7 +19,7 @@ export type ChronologyLead = {
     publishedAt?: string | null;
 };
 
-function comparisonDate({ dates }: ChronologyReading) {
+export function comparisonDate({ dates }: ChronologyReading) {
     const group =
         dates?.filing.status === "known" ? dates.filing : dates?.publication;
     return group?.status === "known"
@@ -33,6 +33,7 @@ export function competingLeadFacts(
     leads: ChronologyLead[],
     readings: ChronologyReading[],
     cited: ChronologyReading[],
+    basis: "open" | "public" | "unresolved_event" = "open",
 ) {
     const citedUrls = new Set(
         cited.map((item) => canonicalFramingUrl(item.url)),
@@ -76,7 +77,12 @@ export function competingLeadFacts(
     for (const reading of readings) {
         const url = canonicalFramingUrl(reading.url);
         const date = comparisonDate(reading);
-        if (date && url && !citedUrls.has(url))
+        if (
+            date &&
+            url &&
+            !citedUrls.has(url) &&
+            (basis === "open" || dates.length > 0)
+        )
             add(url, reading.title ?? url, date, "uncited");
     }
     facts.sort(

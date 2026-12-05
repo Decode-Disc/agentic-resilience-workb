@@ -15,6 +15,7 @@ import {
     WORKBENCH_FRAMING_RECEIPT_VERSION,
     WORKBENCH_FRAMING_UNCERTAINTY_VERSION,
     WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
+    WORKBENCH_UNRESOLVED_EVENT_VERSION,
 } from "@convex/domain/framingContracts";
 import { requireSavedMaterialScope } from "@convex/domain/savedMaterialAuthority";
 import {
@@ -141,7 +142,7 @@ function retainedMethod(base: Authority): Authority {
 }
 
 export const currentVersions = {
-    workbench_v1: WORKBENCH_CONDITIONAL_CLARIFICATION_VERSION,
+    workbench_v1: WORKBENCH_UNRESOLVED_EVENT_VERSION,
     sources_v1: FRAMING_PROJECTION_SOURCES_VERSION,
     saved_material_inspection_v1: SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     conversation_validation_v1: 3,
@@ -167,6 +168,7 @@ const bindings: Record<
         [WORKBENCH_CHRONOLOGY_ADVISORY_VERSION]: workbench,
         [WORKBENCH_CLARIFICATION_METHOD_VERSION]: workbench,
         [WORKBENCH_CONDITIONAL_CLARIFICATION_VERSION]: workbench,
+        [WORKBENCH_UNRESOLVED_EVENT_VERSION]: workbench,
     },
     sources_v1: {
         4: sources,

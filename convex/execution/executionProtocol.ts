@@ -71,7 +71,11 @@ type AgentOperationContract = {
         effectPin?: import("./agentDefinition").OperationPin,
     ): Promise<
         | { kind: "available"; pin: import("./agentDefinition").OperationPin }
-        | { kind: "unavailable"; code: string }
+        | {
+              kind: "unavailable";
+              code: string;
+              issues?: Infer<typeof validationFeedbackValidator>[];
+          }
     >;
     validateOutcome(
         request: Doc<"agentOperationRequests">,
@@ -83,6 +87,7 @@ type AgentOperationContract = {
     resultValidator: z.ZodType;
     version: number;
     description: string;
+    inputZodSchema?: z.ZodObject;
     inputValidator: VObject<Record<string, unknown>, PropertyValidators>;
 };
 
@@ -292,7 +297,10 @@ export type AgentGenerationInput = {
     prompt: string;
     operations: Record<
         string,
-        Pick<AgentOperationDefinition, "description" | "inputValidator"> & {
+        Pick<
+            AgentOperationDefinition,
+            "description" | "inputValidator" | "inputZodSchema"
+        > & {
             resultContractKey?: string;
         }
     >;
@@ -405,6 +413,7 @@ export const preparedSubmissionValidator = v.object({
                     refusalCode: v.optional(
                         v.literal("operation_input_capacity"),
                     ),
+                    issues: v.optional(v.array(validationFeedbackValidator)),
                     validation: v.optional(validationFeedbackValidator),
                 }),
             ),
@@ -474,6 +483,7 @@ export const requestInputValidator = v.union(
         name: v.string(),
         inputJson: v.string(),
         refusalCode: v.optional(v.string()),
+        issues: v.optional(v.array(validationFeedbackValidator)),
         validation: v.optional(validationFeedbackValidator),
     }),
     v.object({
@@ -485,6 +495,7 @@ export const requestInputValidator = v.union(
             callId: v.string(),
         }),
         refusalCode: v.optional(v.string()),
+        issues: v.optional(v.array(validationFeedbackValidator)),
         validation: v.optional(validationFeedbackValidator),
     }),
 );
@@ -493,11 +504,13 @@ export const operationRefusalValidator = v.union(
     v.object({
         kind: v.literal("unavailable"),
         code: v.string(),
+        issues: v.optional(v.array(validationFeedbackValidator)),
         validation: v.optional(validationFeedbackValidator),
     }),
     v.object({
         kind: v.literal("refused"),
         code: v.string(),
+        issues: v.optional(v.array(validationFeedbackValidator)),
         validation: v.optional(validationFeedbackValidator),
     }),
 );

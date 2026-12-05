@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { campaignManifestSchema } from "@convex/qualificationCampaignPolicy";
+import { sha256 } from "@evaluations/workbench-browser/protocol";
 import { runCampaignScenarios } from "@evaluations/workbench-browser/scenarios";
 import { ConvexHttpClient } from "convex/browser";
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -83,11 +84,38 @@ async function observe(options: {
         if (request.path === "visitors:current") value = { status: "active" };
         else if (request.path === "execution/fixtures:activateWorkbench")
             value = null;
-        else if (request.path === "execution/fixtures:qualificationSnapshot") {
+        else if (
+            request.path === "execution/fixtures:inspectPublishedReplyFragments"
+        ) {
+            const { messageId, paginationOpts } = request.args[0];
+            expect(messageId).toBe("published-message");
+            value =
+                paginationOpts.cursor === null
+                    ? {
+                          page: [{ index: 0, content: "Saved " }],
+                          isDone: false,
+                          continueCursor: "next",
+                      }
+                    : {
+                          page: [{ index: 1, content: "program." }],
+                          isDone: true,
+                          continueCursor: "",
+                      };
+        } else if (
+            request.path === "execution/fixtures:qualificationSnapshot"
+        ) {
             const elapsed = Date.now() - start;
             const complete = elapsed >= options.completeAt;
             const blocked = elapsed >= (options.blockedAt ?? Infinity);
             value = {
+                ...(request.args[0]?.includePublishedReply
+                    ? {
+                          publishedReply: {
+                              messageId: "published-message",
+                              contentHash: sha256("Saved program."),
+                          },
+                      }
+                    : {}),
                 contextExpiresAt: start + options.expiresAt,
                 nativeSettled: !options.admissionFailure,
                 conversation: {
@@ -212,6 +240,11 @@ test("live observation retains the partial handoff after the former fifteen-minu
     ).toMatchObject({
         run: { executionStatus: "idle", lifecycleState: "sources_prepared" },
         preparation: { status: "partial" },
+        publishedReply: {
+            messageId: "published-message",
+            contentHash: sha256("Saved program."),
+            text: "Saved program.",
+        },
     });
     expect(readFileSync(join(f.root, "progress.jsonl"), "utf8")).toContain(
         '"executionIntegrity":"passed"',

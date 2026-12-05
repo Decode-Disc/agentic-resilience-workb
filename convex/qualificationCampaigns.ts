@@ -17,7 +17,7 @@ import { PERSISTENCE_PAGE_SIZE } from "@convex/resourcePolicy";
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod4";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
     internalMutation,
     internalQuery,
@@ -45,6 +45,7 @@ import {
     campaignManifestSchema,
     emptyCampaignLimits,
     framingReplayDocumentsContent,
+    newAnalysisFailureSchema,
     newCampaignManifestSchema,
     qualificationPrerequisiteFailureSchema,
 } from "./qualificationCampaignPolicy";
@@ -660,6 +661,62 @@ export const reserveAnalysis = internalMutation({
         return null;
     },
 });
+const analysisKey = {
+    lotId: v.id("qualificationLots"),
+    attemptKey: v.string(),
+};
+function analysisAttempt(
+    ctx: QueryCtx,
+    key: { lotId: Id<"qualificationLots">; attemptKey: string },
+) {
+    return ctx.db
+        .query("qualificationAnalysisAttempts")
+        .withIndex("by_lot_and_attempt", (q) =>
+            q.eq("lotId", key.lotId).eq("attemptKey", key.attemptKey),
+        )
+        .unique();
+}
+export const inspectAnalysisAttempt = internalQuery({
+    args: analysisKey,
+    handler: async (ctx, args) => {
+        const lot = await ctx.db.get(args.lotId);
+        if (!lot) throw new Error("Campaign lot unavailable");
+        await owned(ctx, lot.campaignId);
+        const row = await analysisAttempt(ctx, args);
+        return row
+            ? { status: row.status, failureDiagnostic: row.failureDiagnostic }
+            : null;
+    },
+});
+export const recordAnalysisFailure = internalMutation({
+    args: {
+        ...analysisKey,
+        failureDiagnostic: zodToConvex(newAnalysisFailureSchema),
+    },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const lot = await ctx.db.get(args.lotId);
+        if (!lot) throw new Error("Campaign lot unavailable");
+        await owned(ctx, lot.campaignId);
+        const attempt = await analysisAttempt(ctx, args);
+        const diagnostic = newAnalysisFailureSchema.parse(
+            args.failureDiagnostic,
+        );
+        if (
+            !attempt ||
+            attempt.status === "settled" ||
+            (attempt.status === "failed_reserved" &&
+                hash(attempt.failureDiagnostic) !== hash(diagnostic))
+        )
+            throw new Error("Analysis failure conflict");
+        if (attempt.status === "reserved")
+            await ctx.db.patch(attempt._id, {
+                status: "failed_reserved",
+                failureDiagnostic: diagnostic,
+            });
+        return null;
+    },
+});
 export const settleAnalysis = internalMutation({
     args: {
         lotId: v.id("qualificationLots"),
@@ -672,13 +729,10 @@ export const settleAnalysis = internalMutation({
         const lot = await ctx.db.get(args.lotId);
         if (!lot) throw new Error("Campaign lot unavailable");
         const campaign = await owned(ctx, lot.campaignId);
-        const attempt = await ctx.db
-            .query("qualificationAnalysisAttempts")
-            .withIndex("by_lot_and_attempt", (q) =>
-                q.eq("lotId", lot._id).eq("attemptKey", args.attemptKey),
-            )
-            .unique();
+        const attempt = await analysisAttempt(ctx, args);
         if (!attempt) throw new Error("Invalid analysis settlement");
+        if (attempt.status === "failed_reserved")
+            throw new Error("Cannot settle failed analysis");
         const analysis =
             "analysis" in campaign.manifest
                 ? campaign.manifest.analysis

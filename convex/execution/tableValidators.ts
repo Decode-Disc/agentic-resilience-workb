@@ -289,6 +289,9 @@ export const executionTables = {
         completedAt: v.optional(v.number()),
     }).index("by_run", ["runId"]),
     agentMessageDeliveries: defineTable({
+        instructionOrigin: v.optional(
+            v.union(v.literal("event_selection"), v.literal("analyst_text")),
+        ),
         nativeInputSequence: v.optional(v.number()),
         responseControl: v.optional(responseControlSummary),
         publicationRevision: v.optional(v.number()),
@@ -472,6 +475,10 @@ export const executionTables = {
         completedAt: v.optional(v.number()),
     })
         .index("by_mission", ["missionId"])
+        .index("by_mission_and_correction", [
+            "missionId",
+            "correction.fingerprint",
+        ])
         .index("by_mission_and_status", ["missionId", "status"])
         .index("by_run_and_task_key", ["runId", "taskKey"]),
     agentOperationRequests: defineTable({

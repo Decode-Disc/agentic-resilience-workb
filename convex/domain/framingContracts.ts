@@ -7,6 +7,10 @@ import {
     publicEvent,
     publicReadEvent,
 } from "./framingBasisContracts";
+import {
+    supportsUnresolvedEventContract,
+    WORKBENCH_UNRESOLVED_EVENT_VERSION,
+} from "./framingCondition";
 
 export const framingCitationPolicy = v.object({
     revision: v.number(),
@@ -132,6 +136,37 @@ export const framingEventBasisInput = v.union(
     publicReadEvent,
     documentaryPublicEvent,
 );
+export const unresolvedEventInput = v.object({
+    kind: v.literal("unresolved_event"),
+    activityExcerpt: v.optional(v.string()),
+    eventPhrase: v.string(),
+    candidates: v.array(
+        v.object({
+            id: v.string(),
+            label: v.string(),
+            basis: adoptedDocumentaryBasis,
+        }),
+    ),
+});
+export const unresolvedBasisInput = v.union(
+    noEvent,
+    analystEvent,
+    documentaryPublicEvent,
+    unresolvedEventInput,
+    unresolvedEventInput.pick("kind"),
+);
+const unresolvedEvent = v.object({
+    kind: v.literal("unresolved_event"),
+    eventPhrase: v.string(),
+    activityExcerpt: v.string(),
+    candidates: v.array(
+        v.object({
+            id: v.string(),
+            label: v.string(),
+            references: v.array(v.string()),
+        }),
+    ),
+});
 export const uncertainOpenEvent = openFramingActivity.extend({
     activityExcerpt: v.string(),
     eventPhrase: v.string(),
@@ -146,6 +181,7 @@ export const uncertainOpenEvent = openFramingActivity.extend({
 });
 /** Stored revision union: per-question conditions or named candidates; grouped v14 input is never persisted. */
 export const framingEventBasis = v.union(
+    unresolvedEvent,
     uncertainOpenEvent,
     noEvent,
     supportedProvisionalOpenEvent,
@@ -170,7 +206,7 @@ export const framingRevisionResult = v.object({
     revision: v.number(),
 });
 
-export const framingWriteReceipt = framingRevisionResult.extend({
+export const legacyFramingWriteReceipt = framingRevisionResult.extend({
     eventBasis: v.union(
         v.literal("open"),
         v.literal("public"),
@@ -200,6 +236,14 @@ export const framingWriteReceipt = framingRevisionResult.extend({
     ),
 });
 
+export const framingWriteReceipt = v.object({
+    ...legacyFramingWriteReceipt.fields,
+    eventBasis: v.union(
+        ...legacyFramingWriteReceipt.fields.eventBasis.members,
+        v.literal("unresolved_event"),
+    ),
+});
+export { WORKBENCH_UNRESOLVED_EVENT_VERSION };
 export const FRAMING_RECEIPT_OPERATION_VERSION = 3;
 export const WORKBENCH_FRAMING_RECEIPT_VERSION = 11;
 export const WORKBENCH_FRAMING_METHOD_VERSION = 12;
@@ -219,18 +263,27 @@ export function supportsFramingUncertainty(
         version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION ||
         version === WORKBENCH_CHRONOLOGY_ADVISORY_VERSION ||
         version === WORKBENCH_CLARIFICATION_METHOD_VERSION ||
-        version === WORKBENCH_CONDITIONAL_CLARIFICATION_VERSION
+        version === WORKBENCH_CONDITIONAL_CLARIFICATION_VERSION ||
+        supportsUnresolvedEventContract(version)
     );
 }
 
-export const framingQuestionValidator = v.object({
+export const legacyFramingQuestionValidator = v.object({
     id: v.string(),
     text: v.string(),
     rationale: v.string(),
     shortLabel: v.string(),
 });
-export const framingContentValidator = v.object({
+export const legacyFramingContentValidator = v.object({
     scope: v.string(),
+    questions: v.array(legacyFramingQuestionValidator),
+});
+
+export const framingQuestionValidator = legacyFramingQuestionValidator.extend({
+    candidateIds: v.optional(v.array(v.string())),
+});
+export const framingContentValidator = v.object({
+    ...legacyFramingContentValidator.fields,
     questions: v.array(framingQuestionValidator),
 });
 

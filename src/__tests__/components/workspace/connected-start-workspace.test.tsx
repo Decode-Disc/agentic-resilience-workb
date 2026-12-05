@@ -2165,6 +2165,149 @@ const openEventSnapshot = {
     },
 };
 
+test("selecting an event and requesting suggestions each send one instruction while preserving the draft", async () => {
+    const choose = vi.fn().mockResolvedValue(3);
+    convexReactHarness.mutation(api.framing.chooseEvent).uses(choose);
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...openEventSnapshot,
+        researchStart: { block: null, questionCapacity: 4 },
+    });
+    const { rerender } = render(<ConnectedStartWorkspace runId={runId} />);
+    const composer = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(composer, { target: { value: "My unsent note" } });
+    fireEvent.click(screen.getByRole("button", { name: /question on/i }));
+    fireEvent.click(
+        screen.getByRole("radio", { name: /Reinspection launch/i }),
+    );
+    await waitFor(() =>
+        expect(choose).toHaveBeenCalledWith({
+            runId,
+            expectedRevision: 2,
+            candidateId: "launch",
+            requestKey: expect.any(String),
+            delivery: "queue",
+            turnId: undefined,
+        }),
+    );
+    expect(composer.value).toBe("My unsent note");
+    submitMessage.mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(
+        screen.getByRole("button", { name: "Suggest research questions" }),
+    );
+    expect(
+        await screen.findByText("Could not request suggestions. Try again."),
+    ).toBeTruthy();
+    const failedRequest = submitMessage.mock.calls[0]?.[0];
+    fireEvent.click(
+        screen.getByRole("button", { name: "Suggest research questions" }),
+    );
+    await waitFor(() =>
+        expect(submitMessage).toHaveBeenCalledWith({
+            runId,
+            delivery: "queue",
+            requestKey: expect.any(String),
+            text: "Suggest additional research questions that apply across the possible events.",
+        }),
+    );
+    expect(composer.value).toBe("My unsent note");
+    expect(choose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(submitMessage).toHaveBeenCalledTimes(2));
+    expect(submitMessage.mock.calls[1]?.[0]).toEqual(failedRequest);
+    expect(
+        screen.queryByText("Could not request suggestions. Try again."),
+    ).toBeNull();
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...openEventSnapshot,
+        framing: {
+            ...openEventSnapshot.framing,
+            eventChoice: {
+                candidateId: "launch",
+                label: "Reinspection launch",
+            },
+        },
+        researchStart: { block: null, questionCapacity: 4 },
+    });
+    rerender(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(
+        screen.getByRole("button", { name: "Suggest research questions" }),
+    );
+    await waitFor(() =>
+        expect(submitMessage).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                text: "Suggest additional research questions for this program.",
+            }),
+        ),
+    );
+    convexReactHarness.query(api.execution.conversations.get).returns({
+        activeTurn: { _id: "turn-active", status: "active", createdAt: 1 },
+        execution: { status: "running" },
+        queuedCount: 0,
+        queuePaused: false,
+    });
+    rerender(<ConnectedStartWorkspace runId={runId} />);
+    expect(
+        screen.queryByRole("button", { name: "Suggest research questions" }),
+    ).toBeNull();
+});
+
+test("a stale active choice target can be retried after the turn ends", async () => {
+    const choose = vi
+        .fn()
+        .mockRejectedValueOnce(
+            new ConvexError({ code: "active_turn_required" }),
+        )
+        .mockRejectedValueOnce(
+            new ConvexError({ code: "framing_version_conflict" }),
+        );
+    convexReactHarness.mutation(api.framing.chooseEvent).uses(choose);
+    convexReactHarness.query(api.workbench.snapshot).returns(openEventSnapshot);
+    const state = convexReactHarness.query(api.execution.conversations.get);
+    state.returns({
+        activeTurn: { _id: "turn-active", status: "active", createdAt: 1 },
+        execution: { status: "running" },
+        queuedCount: 0,
+        queuePaused: false,
+    });
+    const view = render(<ConnectedStartWorkspace runId={runId} />);
+    const composer = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(composer, { target: { value: "Unsent draft" } });
+    const pick = () => {
+        if (!screen.queryByRole("radio", { name: /Reinspection launch/i }))
+            fireEvent.click(
+                screen.getByRole("button", { name: /question on/i }),
+            );
+        fireEvent.click(
+            screen.getByRole("radio", { name: /Reinspection launch/i }),
+        );
+    };
+    pick();
+    expect(
+        await screen.findByText("Could not save your choice. Try again."),
+    ).toBeTruthy();
+    expect(choose.mock.calls[0]?.[0]).toMatchObject({
+        delivery: "steer",
+        turnId: "turn-active",
+    });
+    state.returns({
+        activeTurn: null,
+        execution: null,
+        queuedCount: 0,
+        queuePaused: false,
+    });
+    view.rerender(<ConnectedStartWorkspace runId={runId} />);
+    pick();
+    expect(
+        await screen.findByText(
+            "The program changed. Review the current questions and choose again.",
+        ),
+    ).toBeTruthy();
+    expect(choose.mock.calls[1]?.[0]).toMatchObject({
+        delivery: "queue",
+        turnId: undefined,
+    });
+    expect(composer.value).toBe("Unsent draft");
+});
+
 test("an open event counts its alternative versions as one question everywhere the program is summarized", () => {
     convexReactHarness.query(api.workbench.snapshot).returns(openEventSnapshot);
     render(<ConnectedStartWorkspace runId={runId} />);

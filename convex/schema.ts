@@ -96,6 +96,7 @@ import {
     qualificationReasoningSelection,
 } from "./modelConfigurationSchema";
 import {
+    analysisFailureSchema,
     analysisProviderSchema,
     analysisReceiptSchema,
     campaignLimitsSchema,
@@ -233,7 +234,12 @@ export default defineSchema({
         provider: zodToConvex(analysisProviderSchema),
         model: v.string(),
         reservationMicros: v.optional(v.number()),
-        status: v.union(v.literal("reserved"), v.literal("settled")),
+        status: v.union(
+            v.literal("reserved"),
+            v.literal("settled"),
+            v.literal("failed_reserved"),
+        ),
+        failureDiagnostic: v.optional(zodToConvex(analysisFailureSchema)),
         costMicros: v.optional(v.number()),
         receipt: v.optional(zodToConvex(analysisReceiptSchema)),
         createdAt: v.number(),

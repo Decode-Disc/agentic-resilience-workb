@@ -21,19 +21,34 @@ export function programSlots<Q extends { id: string }>(
         openEvent?.candidates.flatMap((c) => c.questions.map((q) => q.id)),
     );
     const common = questions.filter((q) => !dependent.has(q.id));
-    const depth = Math.max(
-        0,
-        ...(openEvent?.candidates.map((c) => c.questions.length) ?? []),
-    );
-    const slots = Array.from({ length: depth }, (_, index) => ({
-        eventPhrase: openEvent?.eventPhrase ?? "",
-        versions:
-            openEvent?.candidates.flatMap((c) => {
-                const id = c.questions[index]?.id;
-                const question = id ? byId.get(id) : undefined;
-                return question ? [{ event: c.label, question }] : [];
-            }) ?? [],
-    })).filter((slot) => slot.versions.length > 0);
+    const slots: {
+        eventPhrase: string;
+        versions: { event: string; question: Q }[];
+    }[] = [];
+    const occupied = new Map<string, number>();
+    const candidates = openEvent?.candidates ?? [];
+    for (const question of byId.values()) {
+        const members = candidates.filter((c) =>
+            c.questions.some((q) => q.id === question.id),
+        );
+        if (!members.length) continue;
+        // Keep each branch in program order, including questions shared by several branches.
+        const position = Math.max(
+            ...members.map((c) => occupied.get(c.id) ?? 0),
+        );
+        for (const c of members) occupied.set(c.id, position + 1);
+        if (!slots[position])
+            slots[position] = {
+                eventPhrase: openEvent?.eventPhrase ?? "",
+                versions: [],
+            };
+        slots[position].versions.push({
+            event: new Intl.ListFormat("en", { type: "disjunction" }).format(
+                members.map((c) => c.label),
+            ),
+            question,
+        });
+    }
     return { common, slots, count: common.length + slots.length };
 }
 

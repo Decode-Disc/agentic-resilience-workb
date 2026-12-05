@@ -43,7 +43,13 @@ import {
     requireMissionAuthority,
     requireRunAuthority,
 } from "./authority";
-import { classifyDispatchFailure, protectedDiagnostic } from "./errors";
+import {
+    buildOperationRefusal,
+    classifyDispatchFailure,
+    executionFailureIssues,
+    protectedDiagnostic,
+    refusalIssues,
+} from "./errors";
 import {
     type AgentOperationDefinition,
     cancelPendingWake,
@@ -539,16 +545,26 @@ export async function persistOperationRequest(
                 : mission;
         const scope = await operation.pin(ctx, pinMission, args.input, runId);
         if (scope.kind === "available") pin = scope.pin;
-        else outcome = { kind: "unavailable", code: scope.code };
+        else outcome = scope;
     } catch (error) {
         const code = executionFailureCode(error);
         if (!code) throw error;
-        outcome = {
-            kind: "refused",
+        outcome = buildOperationRefusal(
+            "refused",
             code,
-            ...(args.input.kind === "invalid" && args.input.validation
-                ? { validation: args.input.validation }
-                : {}),
+            args.input.kind === "invalid"
+                ? refusalIssues(args.input)
+                : executionFailureIssues(error),
+        );
+    }
+    // Historical refusal keys included the first repair. Additional diagnostics are
+    // observations of the same submitted bytes and cannot change replay identity.
+    let identityInput = args.input;
+    if (args.input.kind === "invalid" && args.input.issues) {
+        const { issues, ...input } = args.input;
+        identityInput = {
+            ...input,
+            ...(issues[0] ? { validation: issues[0] } : {}),
         };
     }
     const version = operation?.version ?? 1;
@@ -557,7 +573,7 @@ export async function persistOperationRequest(
               mission,
               runId,
               version,
-              input: args.input,
+              input: identityInput,
               pin,
           })
         : mission
@@ -565,9 +581,9 @@ export async function persistOperationRequest(
                 objective: mission.objectiveKey,
                 version,
                 ...operationIdentityScope(mission, pin),
-                input: args.input,
+                input: identityInput,
             }
-          : { runId, version, input: args.input };
+          : { runId, version, input: identityInput };
     const logicalKey = sha256Hex(stableStringify(identity));
     const turn = mission?.conversationTurnId
         ? await ctx.db.get(mission.conversationTurnId)
@@ -1217,10 +1233,12 @@ export const wakeStructuredExecution = internalMutation({
                 code: plan.errorCode ?? "documentary_control_unfinished",
                 ...(call.diagnostic?.reason
                     ? {
-                          validation: {
-                              path: "documentaryControl",
-                              expected: `A complete documentary examination matching the submitted contribution identities (${call.diagnostic.reason}).`,
-                          },
+                          issues: [
+                              {
+                                  path: "documentaryControl",
+                                  expected: `A complete documentary examination matching the submitted contribution identities (${call.diagnostic.reason}).`,
+                              },
+                          ],
                       }
                     : {}),
             });

@@ -389,8 +389,14 @@ for (const fault of [
         const operations = [];
         let interrupted = false;
         const settled = new Map();
+        const reserved = new Map();
         let allocation = { requests: 0, costMicros: 0 };
-        mock.method(client, "query", async (reference) => {
+        mock.method(client, "query", async (reference, args) => {
+            if (
+                getFunctionName(reference) ===
+                "qualificationCampaigns:inspectAnalysisAttempt"
+            )
+                return reserved.get(args.attemptKey) ?? null;
             assert.equal(
                 getFunctionName(reference),
                 "qualificationCampaigns:inspect",
@@ -426,6 +432,7 @@ for (const fault of [
                     "qualificationCampaigns:reconcile",
                     "qualificationCampaigns:assess",
                     "qualificationCampaigns:reserveAnalysis",
+                    "qualificationCampaigns:recordAnalysisFailure",
                     "qualificationCampaigns:settleAnalysis",
                 ].includes(name),
             );
@@ -437,11 +444,19 @@ for (const fault of [
                 );
                 if (fault === "denied")
                     throw new Error("Analysis allowance exhausted");
+                reserved.set(args.attemptKey, { status: "reserved" });
                 allocation = {
                     requests: allocation.requests + 1,
                     costMicros:
                         allocation.costMicros + (args.reservationMicros ?? 0),
                 };
+            }
+            if (name.endsWith(":recordAnalysisFailure")) {
+                assert.equal(reserved.get(args.attemptKey)?.status, "reserved");
+                reserved.set(args.attemptKey, {
+                    status: "failed_reserved",
+                    failureDiagnostic: args.failureDiagnostic,
+                });
             }
             if (name.endsWith(":settleAnalysis") && subscription) {
                 assert.equal(args.costMicros, undefined);
@@ -1183,19 +1198,24 @@ for (const fault of [
             if (["unknown", "denied", "503"].includes(fault)) {
                 assert.equal(lot.status, "review");
                 await run();
-                assert.equal(dispatches, fault === "denied" ? 0 : 1);
+                assert.equal(
+                    dispatches,
+                    fault === "denied" ? 0 : fault === "503" ? 3 : 1,
+                );
                 assert.equal(
                     operations.filter((name) =>
                         name.endsWith(":reserveAnalysis"),
                     ).length,
-                    1,
+                    fault === "503" ? 3 : 1,
                 );
                 assert.equal(archives, 0);
                 assert.deepEqual(
                     allocation,
                     fault === "denied"
                         ? { requests: 0, costMicros: 0 }
-                        : { requests: 1, costMicros: 100000 },
+                        : fault === "503"
+                          ? { requests: 3, costMicros: 300000 }
+                          : { requests: 1, costMicros: 100000 },
                 );
                 assert.equal(
                     existsSync(

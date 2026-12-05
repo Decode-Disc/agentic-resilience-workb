@@ -45,10 +45,12 @@ import type * as domain_executionValidationContracts from "../domain/executionVa
 import type * as domain_executionValidationOperations from "../domain/executionValidationOperations.js";
 import type * as domain_framingAdvisories from "../domain/framingAdvisories.js";
 import type * as domain_framingBasisContracts from "../domain/framingBasisContracts.js";
+import type * as domain_framingChronology from "../domain/framingChronology.js";
 import type * as domain_framingCondition from "../domain/framingCondition.js";
 import type * as domain_framingContracts from "../domain/framingContracts.js";
 import type * as domain_framingCore from "../domain/framingCore.js";
 import type * as domain_framingEditAuthority from "../domain/framingEditAuthority.js";
+import type * as domain_framingModelSchema from "../domain/framingModelSchema.js";
 import type * as domain_framingProvenance from "../domain/framingProvenance.js";
 import type * as domain_framingUrls from "../domain/framingUrls.js";
 import type * as domain_hashing from "../domain/hashing.js";
@@ -328,10 +330,12 @@ declare const fullApi: ApiFromModules<{
   "domain/executionValidationOperations": typeof domain_executionValidationOperations;
   "domain/framingAdvisories": typeof domain_framingAdvisories;
   "domain/framingBasisContracts": typeof domain_framingBasisContracts;
+  "domain/framingChronology": typeof domain_framingChronology;
   "domain/framingCondition": typeof domain_framingCondition;
   "domain/framingContracts": typeof domain_framingContracts;
   "domain/framingCore": typeof domain_framingCore;
   "domain/framingEditAuthority": typeof domain_framingEditAuthority;
+  "domain/framingModelSchema": typeof domain_framingModelSchema;
   "domain/framingProvenance": typeof domain_framingProvenance;
   "domain/framingUrls": typeof domain_framingUrls;
   "domain/hashing": typeof domain_hashing;

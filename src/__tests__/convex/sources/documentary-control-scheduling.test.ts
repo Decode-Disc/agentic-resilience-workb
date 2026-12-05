@@ -973,10 +973,12 @@ test("a reused historical control cannot bypass the contribution-kind permission
     expect(result).toMatchObject({
         kind: "unavailable",
         code: "documentary_control_invalid",
-        validation: {
-            path: "control",
-            expected: "documentary_control_permission_invalid",
-        },
+        issues: [
+            {
+                path: "control",
+                expected: "documentary_control_permission_invalid",
+            },
+        ],
     });
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
     expect(
@@ -1016,11 +1018,13 @@ test("an unfinished real documentary examination reaches Sources with precise bo
     expect(result).toMatchObject({
         kind: "unavailable",
         code: "explicit_recovery_required",
-        validation: {
-            path: "documentaryControl",
-            expected:
-                "A complete documentary examination matching the submitted contribution identities (schema_invalid).",
-        },
+        issues: [
+            {
+                path: "documentaryControl",
+                expected:
+                    "A complete documentary examination matching the submitted contribution identities (schema_invalid).",
+            },
+        ],
     });
     expect(calls).toBe(2);
     const receipts = await f.t.run((ctx) =>

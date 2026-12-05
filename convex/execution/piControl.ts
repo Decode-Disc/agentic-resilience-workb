@@ -11,6 +11,8 @@ import {
     deliveryBodyHash,
     nativeInputBody,
     retainedDeliveryBody,
+    selectedEventRevision,
+    selectionInstruction,
 } from "@convex/execution/conversationBodies";
 import {
     NATIVE_WORKER_POLICY,
@@ -168,7 +170,11 @@ export const admittedInputs = internalMutation({
         for await (const message of analystTurnDeliveries(ctx, turn._id)) {
             const messageId = message._id;
             messageOrder.set(messageId, message.nativeInputSequence ?? 0);
-            analystMessages.push(await nativeInputBody(message));
+            analystMessages.push(
+                (await selectedEventRevision(ctx, message))
+                    ? { messageId, text: selectionInstruction }
+                    : nativeInputBody(message),
+            );
         }
         const initialIds =
             turn.nativeInitialMessageIds ??

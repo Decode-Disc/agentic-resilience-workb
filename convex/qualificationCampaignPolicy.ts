@@ -712,6 +712,49 @@ export function analysisPricingAuthority(
     return { identity: JSON.stringify(pricing), maximumCostMicros };
 }
 
+/** Store only classified provider failures. Raw response text may contain credentials or user data. */
+export const analysisFailureSchema = z
+    .object({
+        code: z.enum([
+            "provider_unavailable",
+            "rate_limited",
+            "request_rejected",
+            "mandate_expired",
+        ]),
+        disposition: z.enum(["terminal", "transient"]),
+        consecutiveRetryCount: z.number().int().min(0).max(2),
+        httpStatus: z.number().int().min(100).max(599).optional(),
+        requestId: z.string().max(128).optional(),
+        stopReason: z.enum(["error", "aborted"]).optional(),
+        errorCode: z.string().max(512).optional(),
+        providerMessage: z.string().max(512).optional(),
+        retryAt: z.number().int().nonnegative().safe().optional(),
+        retryAfterMs: z.number().int().nonnegative().safe().optional(),
+    })
+    .strict();
+/** Archived failures retain their original shape. Fresh writes accept only non-reflective identifiers. */
+export const analysisProviderErrorCode = z.enum([
+    "network_error",
+    "server_error",
+    "stream_reset",
+    "insufficient_quota",
+    "invalid_request_error",
+    "context_length_exceeded",
+    "content_filter",
+    "rate_limit_exceeded",
+    "response_failed",
+]);
+export const newAnalysisFailureSchema = analysisFailureSchema
+    .omit({ providerMessage: true })
+    .extend({
+        requestId: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .optional(),
+        errorCode: analysisProviderErrorCode.optional(),
+    });
+export type AnalysisFailure = z.infer<typeof analysisFailureSchema>;
+
 export const analysisReceiptSchema = z
     .object({
         input: z.number().int().nonnegative().safe(),

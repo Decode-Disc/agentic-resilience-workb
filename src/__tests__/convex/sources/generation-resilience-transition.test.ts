@@ -23,7 +23,7 @@ afterEach(() => {
 
 test.each([
     ["sources_v1", 8, 10],
-    ["workbench_v1", 12, 19],
+    ["workbench_v1", 12, 20],
     ["saved_material_inspection_v1", 4, 5],
 ] as const)("%s accepts its current runtime and profile binding without registering the replaced version", (definitionId, replaced, current) => {
     expect(getAgentDefinition(definitionId).version).toBe(current);

@@ -68,11 +68,13 @@ test.each([
     expect(outcome).toMatchObject({
         kind: "unavailable",
         code: "documentary_quote_invalid",
-        validation: {
-            path: "changes[1].contribution.evidence[1].passageOrder",
-            expected:
-                "A passageOrder actually returned by the selected adopted readRequestId; use its returned passages or search/read again.",
-        },
+        issues: [
+            {
+                path: "changes[1].contribution.evidence[1].passageOrder",
+                expected:
+                    "A passageOrder actually returned by the selected adopted readRequestId; use its returned passages or search/read again.",
+            },
+        ],
     });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission,
@@ -80,7 +82,7 @@ test.each([
     expect(
         JSON.parse(
             modelOperationOutcome(getAgentDefinition("sources_v1"), outcome),
-        ).validation.path,
+        ).issues[0].path,
     ).toBe("changes[1].contribution.evidence[1].passageOrder");
     expect(
         await f.t.run((ctx) =>
@@ -170,11 +172,13 @@ test.each([
     expect(outcome).toMatchObject({
         kind: "unavailable",
         code: "qualification_invalid",
-        validation: {
-            path: "changes[0].contribution.evidence",
-            expected:
-                "At least one exact evidence reference from the submission's primary captureId; submit contributions supported only by another capture separately.",
-        },
+        issues: [
+            {
+                path: "changes[0].contribution.evidence",
+                expected:
+                    "At least one exact evidence reference from the submission's primary captureId; submit contributions supported only by another capture separately.",
+            },
+        ],
     });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
@@ -191,7 +195,7 @@ test.each([
     expect(
         JSON.parse(
             modelOperationOutcome(getAgentDefinition("sources_v1"), outcome),
-        ).validation.path,
+        ).issues[0].path,
     ).toBe("changes[0].contribution.evidence");
 });
 

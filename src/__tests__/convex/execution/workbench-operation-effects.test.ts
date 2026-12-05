@@ -166,11 +166,13 @@ test("a Workbench proposal beyond documentary capacity is refused with guidance 
     ).toEqual({
         kind: "refused",
         code: "framing_question_capacity",
-        validation: {
-            path: "content.questions",
-            expected:
-                "At most 1 research question; documentary preparation cannot take on more in this workspace.",
-        },
+        issues: [
+            {
+                path: "content.questions",
+                expected:
+                    "At most 1 research question; documentary preparation cannot take on more in this workspace.",
+            },
+        ],
     });
     expect(await client.query(api.framing.get, { runId })).toEqual(before);
     expect(

@@ -326,6 +326,7 @@ function programCard(row: HTMLElement | null) {
 }
 
 export function EventQuestions({
+    count,
     uncertainty,
     chosen,
     onChoose,
@@ -333,6 +334,7 @@ export function EventQuestions({
     disabled,
 }: {
     uncertainty: FramingUncertainty;
+    count: number;
     chosen?: string;
     onChoose?: (id: string) => void;
     onTell?: () => void;
@@ -361,10 +363,6 @@ export function EventQuestions({
     const renderReader = use(FramingCitationReader);
     const candidates = uncertainty.candidates;
     const selected = candidates.find((c) => c.id === chosen);
-    const count = Math.max(
-        0,
-        ...candidates.map((c) => c.questions?.length ?? 0),
-    );
     const phrase = `“${uncertainty.eventPhrase}”`;
     const prompt = `Which one did you mean by ${phrase}?`;
     const number = candidates.length === 2 ? "two" : String(candidates.length);
@@ -594,6 +592,11 @@ export function EventQuestions({
                                                 htmlFor={`${groupId}-option-${i}`}>
                                                 {q.text}
                                             </label>
+                                            {q.scopeLabel && (
+                                                <small className="mt-1 block text-muted-foreground">
+                                                    {q.scopeLabel}
+                                                </small>
+                                            )}
                                         </p>
                                     ))}
                                 </div>

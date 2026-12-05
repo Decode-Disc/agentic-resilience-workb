@@ -19,7 +19,7 @@ import type {
     operationPinValidator,
 } from "./agentSchemas";
 import { skillResource } from "./agentSkills";
-import { executionError } from "./errors";
+import { executionError, refusalIssues } from "./errors";
 import type {
     AgentGenerationInput,
     AgentOperationDefinition,
@@ -28,6 +28,10 @@ import type {
     requestInputValidator,
 } from "./executionProtocol";
 import type { completionFeedbackValidator } from "./operationContracts";
+import {
+    repairDiagnostic,
+    visibleCompletionFeedback,
+} from "./operationContracts";
 import {
     operationResultKey,
     operationResultValidator,
@@ -77,7 +81,9 @@ type AgentToolProjection = Pick<
     AgentOperationDefinition,
     "description" | "inputValidator"
 > &
-    Partial<Pick<AgentOperationDefinition, "resultValidator">>;
+    Partial<
+        Pick<AgentOperationDefinition, "resultValidator" | "inputZodSchema">
+    >;
 
 /** Definitions supply business rules; only the executor can change lifecycle or accounting. */
 export type AgentDefinition = {
@@ -292,6 +298,9 @@ export function agentToolSchemas(
                           {
                               description: projected.description,
                               inputValidator: projected.inputValidator,
+                              ...(projected.inputZodSchema
+                                  ? { inputZodSchema: projected.inputZodSchema }
+                                  : {}),
                               resultContractKey: operationResultKey(
                                   projected.resultValidator ??
                                       operation.resultValidator,
@@ -364,7 +373,9 @@ export function renderCompletionToolRefusal(
     return renderCompletionToolOutcome({
         kind: "refused",
         code,
-        ...(correction ? { correction } : {}),
+        ...(correction
+            ? { correction: visibleCompletionFeedback(correction) }
+            : {}),
         diagnostic,
     });
 }
@@ -374,6 +385,10 @@ function serializeModelOperationOutcome(
     definition: AgentDefinition,
     outcome: OperationOutcome,
 ): string {
+    const issues =
+        "issues" in outcome || "validation" in outcome
+            ? refusalIssues(outcome)
+            : [];
     const rendered =
         outcome.kind === "success"
             ? JSON.stringify({
@@ -405,6 +420,8 @@ function serializeModelOperationOutcome(
               })
             : JSON.stringify({
                   ...outcome,
+                  ...("validation" in outcome ? { validation: undefined } : {}),
+                  ...(issues.length ? { issues } : {}),
                   ...("code" in outcome
                       ? {
                             diagnostic:
@@ -421,9 +438,10 @@ function serializeModelOperationOutcome(
                                         : outcome.code ===
                                             "completion_must_be_sole_call"
                                           ? "Completion cannot be combined with other tool calls or submitted more than once in the same turn. Review the executed operation results and current required state, then call submit_completion alone when work is finished."
-                                          : "validation" in outcome &&
-                                              outcome.validation
-                                            ? `Repair ${outcome.validation.path}: ${outcome.validation.expected}`
+                                          : issues.length
+                                            ? issues
+                                                  .map(repairDiagnostic)
+                                                  .join("\n")
                                             : (definition.operationDiagnostic?.(
                                                   outcome.code,
                                               ) ??

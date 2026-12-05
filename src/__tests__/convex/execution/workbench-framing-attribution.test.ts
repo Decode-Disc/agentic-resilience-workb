@@ -16,6 +16,7 @@ import { type FunctionArgs, getFunctionName } from "convex/server";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { assert, expect, test, vi } from "vitest";
+import { verifyFramingPublication } from "@/__tests__/setup/framing-chronology";
 import {
     beginFixtureInvocation,
     claimFixturePiLease,
@@ -72,7 +73,7 @@ type EnqueueInput = FunctionArgs<
 
 async function attributionWorkbench(
     message: string,
-    version: 14 | 16 | 17 | 18 = 14,
+    version: 14 | 16 | 17 | 18 | 19 | 20 = 14,
 ) {
     const fixture = await seedWorkbench(
         true,
@@ -186,18 +187,38 @@ test("a v14 condition with an analyst basis is refused at projection with public
     expect(outcome).toMatchObject({
         kind: "refused",
         code: "invalid_operation_input",
-        validation: {
-            path: "eventBasis.conditions[0].basis.kind",
-            expected: "public",
-        },
+        issues: [
+            {
+                path: "eventBasis.conditions[0].basis.kind",
+                expected: "public",
+            },
+            {
+                path: "eventBasis.conditions[0].basis.references",
+                expected: "array",
+            },
+            {
+                path: "eventBasis.conditions[0].basis.excerpt",
+                expected: "nothing",
+            },
+        ],
     });
     expect(
         JSON.parse(modelOperationOutcome(definition, outcome)),
     ).toMatchObject({
-        validation: {
-            path: "eventBasis.conditions[0].basis.kind",
-            expected: "public",
-        },
+        issues: [
+            {
+                path: "eventBasis.conditions[0].basis.kind",
+                expected: "public",
+            },
+            {
+                path: "eventBasis.conditions[0].basis.references",
+                expected: "array",
+            },
+            {
+                path: "eventBasis.conditions[0].basis.excerpt",
+                expected: "nothing",
+            },
+        ],
     });
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),
@@ -360,12 +381,14 @@ test.each(
     expect(refused.outcome).toMatchObject({
         kind: "refused",
         code,
-        validation: {
-            path,
-            ...(expected
-                ? { expected: expect.stringContaining(expected) }
-                : {}),
-        },
+        issues: [
+            {
+                path,
+                ...(expected
+                    ? { expected: expect.stringContaining(expected) }
+                    : {}),
+            },
+        ],
     });
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),
@@ -518,7 +541,7 @@ test("an all-common v14 program carries its activity anchor and publishes its co
 
 async function passagedAttributionWorkbench(
     message = excerpt,
-    version: 14 | 16 | 17 | 18 = 14,
+    version: 14 | 16 | 17 | 18 | 19 | 20 = 14,
     limits: Parameters<typeof seedWorkbench>[7] = true,
 ) {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
@@ -777,10 +800,12 @@ test("a v14 conditional save unfolds, replays exactly and keeps clean question t
     ).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "eventBasis",
-            expected: expect.stringContaining("full open write"),
-        },
+        issues: [
+            {
+                path: "eventBasis",
+                expected: expect.stringContaining("full open write"),
+            },
+        ],
     });
     const rationaleEdit = await f.client.mutation(api.framing.save, {
         runId: f.runId,
@@ -1092,10 +1117,12 @@ test("a refusal in a later condition group reports the submitted group index", a
     expect(refused.outcome).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "eventBasis.conditions[1].questionIds[0]",
-            expected: "Refer to an id present in content.questions.",
-        },
+        issues: [
+            {
+                path: "eventBasis.conditions[1].questionIds[0]",
+                expected: "Refer to an id present in content.questions.",
+            },
+        ],
     });
 });
 
@@ -1115,7 +1142,7 @@ test("v14 refuses an open write whose activity anchor is missing or ungrounded",
     expect(initialMissing.outcome).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: { path: "eventBasis.activityExcerpt" },
+        issues: [{ path: "eventBasis.activityExcerpt" }],
     });
     const notVerbatim = await f.dispatch("v14-anchor-not-verbatim", {
         kind: "adjust_framing",
@@ -1132,12 +1159,14 @@ test("v14 refuses an open write whose activity anchor is missing or ungrounded",
     expect(notVerbatim.outcome).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "eventBasis.activityExcerpt",
-            expected: expect.stringContaining(
-                "Copy a nonblank activity excerpt",
-            ),
-        },
+        issues: [
+            {
+                path: "eventBasis.activityExcerpt",
+                expected: expect.stringContaining(
+                    "Copy a nonblank activity excerpt",
+                ),
+            },
+        ],
     });
     const notInScope = await f.dispatch("v14-anchor-not-in-scope", {
         kind: "adjust_framing",
@@ -1154,12 +1183,14 @@ test("v14 refuses an open write whose activity anchor is missing or ungrounded",
     expect(notInScope.outcome).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "content.scope",
-            expected: expect.stringContaining(
-                "Include eventBasis.activityExcerpt verbatim",
-            ),
-        },
+        issues: [
+            {
+                path: "content.scope",
+                expected: expect.stringContaining(
+                    "Include eventBasis.activityExcerpt verbatim",
+                ),
+            },
+        ],
     });
     const first = questions[0];
     assert(first);
@@ -1178,10 +1209,12 @@ test("v14 refuses an open write whose activity anchor is missing or ungrounded",
     expect(duplicateIds.outcome).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "content.questions",
-            expected: "Use a distinct id for each question.",
-        },
+        issues: [
+            {
+                path: "content.questions",
+                expected: "Use a distinct id for each question.",
+            },
+        ],
     });
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),
@@ -1212,10 +1245,14 @@ test("v14 refuses a changed scope without an anchor and a saved scope with no an
     expect(changedScope.outcome).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "content.scope",
-            expected: expect.stringContaining("Preserve the authorized scope"),
-        },
+        issues: [
+            {
+                path: "content.scope",
+                expected: expect.stringContaining(
+                    "Preserve the authorized scope",
+                ),
+            },
+        ],
     });
     await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
@@ -1239,12 +1276,14 @@ test("v14 refuses a changed scope without an anchor and a saved scope with no an
     expect(noSavedAnchor.outcome).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "eventBasis.activityExcerpt",
-            expected: expect.stringContaining(
-                "the saved scope has no anchor to carry forward",
-            ),
-        },
+        issues: [
+            {
+                path: "eventBasis.activityExcerpt",
+                expected: expect.stringContaining(
+                    "the saved scope has no anchor to carry forward",
+                ),
+            },
+        ],
     });
 });
 
@@ -1267,12 +1306,14 @@ test("v14 refuses an omitted basis on an established ordinary program with expli
     expect(refused.outcome).toMatchObject({
         kind: "refused",
         code: "framing_event_basis_invalid",
-        validation: {
-            path: "eventBasis",
-            expected: expect.stringContaining(
-                "Declare the event basis explicitly on an established write",
-            ),
-        },
+        issues: [
+            {
+                path: "eventBasis",
+                expected: expect.stringContaining(
+                    "Declare the event basis explicitly on an established write",
+                ),
+            },
+        ],
     });
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),
@@ -1841,7 +1882,7 @@ test.each([
         );
         expect(rejected.outcome).toMatchObject({
             kind: "refused",
-            validation: { path: `eventBasis.candidates[${index}].id` },
+            issues: [{ path: `eventBasis.candidates[${index}].id` }],
         });
     }
     const other = await createAdmittedPreflight(f.t);
@@ -2014,7 +2055,7 @@ test.each([
     });
     expect(result.outcome).toMatchObject({
         kind: "refused",
-        validation: { path },
+        issues: [{ path }],
     });
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),
@@ -2130,7 +2171,7 @@ test("a focus reply revises common questions before an explicit analyst clarific
     });
     expect(minimal.outcome).toMatchObject({
         kind: "refused",
-        validation: { expected: expect.stringContaining("candidates") },
+        issues: [{ expected: expect.stringContaining("candidates") }],
     });
     const previousRevision = await f.client.query(api.framing.get, {
         runId: f.runId,
@@ -2174,7 +2215,7 @@ test("a focus reply revises common questions before an explicit analyst clarific
     });
     expect(stale.outcome).toMatchObject({
         kind: "refused",
-        validation: { path: "eventBasis.candidates[0].basis.references[0]" },
+        issues: [{ path: "eventBasis.candidates[0].basis.references[0]" }],
     });
     const quote = "November service withdrawal";
     vi.setSystemTime(Date.now() + 1);
@@ -2213,7 +2254,7 @@ test("a focus reply revises common questions before an explicit analyst clarific
     });
     expect(omitted.outcome).toMatchObject({
         kind: "refused",
-        validation: { expected: expect.stringContaining("candidates") },
+        issues: [{ expected: expect.stringContaining("candidates") }],
     });
     const repeated = await dispatch("repeat-named-event", {
         ...input,
@@ -2229,4 +2270,231 @@ test("a focus reply revises common questions before an explicit analyst clarific
         (await f.client.query(api.workbench.snapshot, { runId: f.runId }))
             .framingClarification,
     ).toBe(quote);
+});
+
+test("v20 collects independent repairs and persists a corrected unresolved framing revision", async () => {
+    const f = await attributionWorkbench(excerpt, 20);
+    const submit = (cause: string, phrase: string, questionIds?: string[]) =>
+        f.dispatch(cause, {
+            kind: "adjust_framing",
+            expectedRevision: 1,
+            messageId: f.messageId,
+            content: {
+                scope: excerpt,
+                questions: questions.map((q) => ({
+                    ...q,
+                    ...(questionIds ? { candidateIds: questionIds } : {}),
+                })),
+            },
+            eventBasis: {
+                kind: "unresolved_event",
+                activityExcerpt: excerpt,
+                eventPhrase: phrase,
+                candidates: [],
+            },
+        });
+    const refused = await submit("invalid-unresolved", "missing phrase", [
+        "absent",
+    ]);
+    expect(refused.outcome).toMatchObject({
+        kind: "refused",
+        issues: [
+            { path: "eventBasis.eventPhrase" },
+            { path: "content.questions[0].candidateIds" },
+            { path: "content.questions[1].candidateIds" },
+        ],
+    });
+    expect(
+        await f.client.query(api.framing.get, { runId: f.runId }),
+    ).toMatchObject({ revision: 1 });
+    const accepted = await submit(
+        "corrected-unresolved",
+        "latest announcement",
+    );
+    assert(accepted.outcome.kind === "success");
+    expect(JSON.parse(accepted.outcome.valueJson)).toMatchObject({
+        revision: 2,
+        eventBasis: "unresolved_event",
+        publicCitations: { candidates: [] },
+    });
+    expect(
+        await f.client.query(api.framing.get, { runId: f.runId }),
+    ).toMatchObject({
+        revision: 2,
+        eventBasis: {
+            kind: "unresolved_event",
+            eventPhrase: "latest announcement",
+        },
+        content: { questions },
+    });
+});
+
+test("v20 stores candidate membership on a shared question and retains both citation associations", async () => {
+    const f = await passagedAttributionWorkbench(excerpt, 20);
+    const reference = await adoptedPassage(f);
+    const candidates = ["release", "partnership"].map((id) => ({
+        id,
+        label: id,
+        basis: { kind: "public" as const, references: [reference] },
+    }));
+    const content = {
+        scope: excerpt,
+        questions: questions.map((q) =>
+            q.id === "q2"
+                ? { ...q, candidateIds: ["release", "partnership"] }
+                : q,
+        ),
+    };
+    const written = await f.dispatch("multi-candidate", {
+        kind: "adjust_framing",
+        content,
+        expectedRevision: 1,
+        messageId: f.messageId,
+        eventBasis: {
+            kind: "unresolved_event",
+            activityExcerpt: excerpt,
+            eventPhrase: "latest announcement",
+            candidates,
+        },
+    });
+    assert(written.outcome.kind === "success", JSON.stringify(written.outcome));
+    expect(JSON.parse(written.outcome.valueJson)).toMatchObject({
+        eventBasis: "unresolved_event",
+        publicCitations: {
+            event: [],
+            candidates: candidates.map((c) => ({
+                candidateId: c.id,
+                references: [reference],
+            })),
+        },
+    });
+    const persisted = await f.client.query(api.framing.get, { runId: f.runId });
+    expect(persisted?.eventBasis).toEqual({
+        kind: "unresolved_event",
+        activityExcerpt: excerpt,
+        eventPhrase: "latest announcement",
+        candidates: candidates.map(({ id, label }) => ({
+            id,
+            label,
+            references: [reference],
+        })),
+    });
+    expect(persisted?.content).toEqual(content);
+});
+
+test("v20 reports a missing public event label and each invalid passage in one refusal", async () => {
+    const f = await attributionWorkbench(excerpt, 20);
+    const result = await f.dispatch("invalid-public-fields", {
+        kind: "adjust_framing",
+        expectedRevision: 1,
+        messageId: f.messageId,
+        content: {
+            scope: excerpt,
+            questions: questions.map((q) => ({
+                ...q,
+                candidateIds: ["unknown"],
+            })),
+        },
+        eventBasis: {
+            kind: "public",
+            label: "",
+            references: ["unknown-a", "unknown-b"],
+        },
+    });
+    expect(result.outcome).toMatchObject({
+        kind: "refused",
+        issues: [
+            { path: "eventBasis.label" },
+            { path: "eventBasis.references[0]" },
+            { path: "eventBasis.references[1]" },
+            { path: "content.questions[0].candidateIds" },
+            { path: "content.questions[1].candidateIds" },
+        ],
+    });
+    expect(
+        await f.client.query(api.framing.get, { runId: f.runId }),
+    ).toMatchObject({ revision: 1 });
+});
+
+test("v20 requires a full unresolved event when the saved revision uses the historical open partition", async () => {
+    const f = await attributionWorkbench(excerpt, 20);
+    const content = { scope: excerpt, questions };
+    await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run?.currentFramingRevisionId);
+        await ctx.db.patch(run.currentFramingRevisionId, {
+            content,
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: excerpt,
+                eventPhrase: "latest announcement",
+                candidates: [],
+            },
+        });
+    });
+    const result = await f.dispatch("repeat-historical-open", {
+        kind: "adjust_framing",
+        messageId: f.messageId,
+        expectedRevision: 1,
+        content,
+        eventBasis: { kind: "unresolved_event" },
+    });
+    expect(result.outcome).toMatchObject({
+        kind: "refused",
+        issues: [
+            {
+                path: "eventBasis",
+                expected: expect.stringContaining("unresolved_event"),
+            },
+        ],
+    });
+    expect(
+        await f.client.query(api.framing.get, { runId: f.runId }),
+    ).toMatchObject({ revision: 1, eventBasis: { kind: "open" } });
+});
+
+test.each([
+    "historical_public",
+    "public",
+    "unresolved_event",
+] as const)("saved %s reconciles competing leads according to its pinned version", async (kind) => {
+    const version = kind === "historical_public" ? 19 : 20;
+    const f = await passagedAttributionWorkbench(excerpt, version);
+    const reference = await adoptedPassage(f);
+    const basis = { kind: "public" as const, references: [reference] };
+    const result = await f.dispatch("save-with-advisory", {
+        kind: "adjust_framing",
+        expectedRevision: 1,
+        messageId: f.messageId,
+        content: { scope: excerpt, questions },
+        eventBasis:
+            kind !== "unresolved_event"
+                ? { ...basis, label: "Release" }
+                : {
+                      kind,
+                      activityExcerpt: excerpt,
+                      eventPhrase: "latest announcement",
+                      candidates: [{ id: "release", label: "Release", basis }],
+                  },
+    });
+    assert(result.outcome.kind === "success", JSON.stringify(result.outcome));
+    const definition = getAgentDefinition("workbench_v1", version);
+    const receipt = JSON.parse(
+        modelOperationOutcome(definition, result.outcome),
+    );
+    if (version === 20)
+        expect(receipt.advisories).toMatchObject([
+            {
+                code: "unread_competing_leads",
+                facts: {
+                    leads: [
+                        {
+                            url: "https://example.com/quarter",
+                            reason: "unread",
+                        },
+                    ],
+                },
+            },
+        ]);
+    await verifyFramingPublication(f, version === 19 ? null : 0);
 });

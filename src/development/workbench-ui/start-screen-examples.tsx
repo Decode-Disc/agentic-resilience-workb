@@ -88,6 +88,11 @@ import {
 } from "./start-conversation-preview";
 import "./start-screen-preview.css";
 
+const sharedReviewQuestion = {
+    id: "review-authority",
+    text: "Who can reverse a decision about a disputed estimate?",
+    scopeLabel: "Only for Oct 15 acquisition agreement or Reinspection launch",
+};
 const announcementComparison: FramingUncertainty = {
     eventPhrase: "the latest announcement",
     sentence:
@@ -125,12 +130,30 @@ const announcementComparison: FramingUncertainty = {
         },
     ],
 };
+const sharedAnnouncementComparison: FramingUncertainty = {
+    ...announcementComparison,
+    sentence:
+        "Several announcements could change how insurers review estimates. Which one did you mean?",
+    candidates: [
+        ...announcementComparison.candidates.map((candidate) => ({
+            ...candidate,
+            questions: [sharedReviewQuestion, ...candidate.questions],
+        })),
+        {
+            id: "pilot",
+            label: "Claims payment pilot",
+            questions: [],
+            passages: [],
+        },
+    ],
+};
 
 export const startScreenNames = [
     "composer",
     "confirm",
     "framing",
     "framing-citations",
+    "framing-shared-citations",
     "launched",
     "handoff",
 ] as const;
@@ -511,17 +534,20 @@ function FramingExample({
               ...savedQuestions
                   .filter((q) => ["q1", "q2", "q4"].includes(q.id))
                   .map((q) => ({ ...q, condition: undefined })),
-              ...uncertainty.candidates
-                  .filter((c) => !chosen || c.id === chosen)
-                  .flatMap((c) =>
-                      (c.questions ?? []).map((q) => ({
-                          ...q,
-                          label: "Q4",
-                          shortLabel: c.label,
-                          rationale:
-                              "Identify who controls the insurer’s review decision.",
-                      })),
-                  ),
+              ...new Map(
+                  uncertainty.candidates
+                      .filter((c) => !chosen || c.id === chosen)
+                      .flatMap((c) =>
+                          (c.questions ?? []).map((q) => ({
+                              ...q,
+                              label: "Q4",
+                              shortLabel: c.label,
+                              rationale:
+                                  "Identify who controls the insurer’s review decision.",
+                          })),
+                      )
+                      .map((q) => [q.id, q] as const),
+              ).values(),
           ]
         : savedQuestions;
     const { inputRef: refinementRef, fill } =
@@ -764,6 +790,14 @@ function FramingExample({
                             }
                             onEditCancel={() => setQuestionAction(null)}
                             onEditSave={controller.saveQuestion}
+                            onSuggestQuestions={
+                                !state.launched
+                                    ? () =>
+                                          void conversation.submit(
+                                              "Suggest additional research questions for this program.",
+                                          )
+                                    : undefined
+                            }
                             onAddRequest={() => setQuestionAction({ text: "" })}
                             onStart={state.launched ? undefined : onLaunch}
                         />
@@ -1203,7 +1237,9 @@ export function StartScreenPreview({
     onNavigate: (screen: StartScreenName) => void;
     onStatus?: (message: string) => void;
 }) {
-    const comparing = requestedName === "framing-citations";
+    const comparing =
+        requestedName === "framing-citations" ||
+        requestedName === "framing-shared-citations";
     const name = comparing ? "framing" : requestedName;
     const controller = useStartConversationPreview(name, onStatus);
     const { state, reply, activeTurn } = controller;
@@ -1332,7 +1368,11 @@ export function StartScreenPreview({
                         }>
                         <FramingExample
                             uncertainty={
-                                comparing ? announcementComparison : undefined
+                                requestedName === "framing-shared-citations"
+                                    ? sharedAnnouncementComparison
+                                    : comparing
+                                      ? announcementComparison
+                                      : undefined
                             }
                             trialControls={trialControls}
                             controller={controller}

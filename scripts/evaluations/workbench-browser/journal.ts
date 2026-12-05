@@ -8,10 +8,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+    type AnalysisFailure,
     type AnalysisProvider,
     type AnalysisReceipt,
+    analysisFailureSchema,
     analysisProviderSchema,
     analysisReceiptSchema,
+    newAnalysisFailureSchema,
 } from "../../../convex/qualificationCampaignPolicy.ts";
 
 export const analysisCallPurposes = ["investigation", "compaction"] as const;
@@ -128,7 +131,8 @@ export function openQualificationJournal(
             string,
             {
                 identity: AnalysisIdentity;
-                status: "unknown" | "completed";
+                status: "unknown" | "completed" | "failed";
+                failureDiagnostic?: AnalysisFailure;
                 purpose?: AnalysisCallPurpose;
                 receipt?: AnalysisReceipt;
                 settled?: true;
@@ -149,6 +153,22 @@ export function openQualificationJournal(
                     identity,
                     ...(purpose ? { purpose } : {}),
                     status: "unknown",
+                });
+            } else if (entry.event === "analysis_failed") {
+                const identity = entry.identity as AnalysisIdentity;
+                validateAnalysisIdentity(identity);
+                const previous = attempts.get(identity.attemptKey);
+                if (
+                    previous?.status !== "unknown" ||
+                    !sameFields(previous.identity, identity, identityKeys)
+                )
+                    throw new Error("Analysis journal conflict");
+                attempts.set(identity.attemptKey, {
+                    ...previous,
+                    status: "failed",
+                    failureDiagnostic: analysisFailureSchema.parse(
+                        entry.failureDiagnostic,
+                    ),
                 });
             } else if (entry.event === "analysis_finished") {
                 const identity = entry.identity as AnalysisIdentity;
@@ -219,6 +239,35 @@ export function openQualificationJournal(
                 ...(purpose ? { purpose } : {}),
             });
         },
+        recordAnalysisFailure(
+            identity: AnalysisIdentity,
+            failureDiagnostic: AnalysisFailure,
+        ) {
+            const diagnostic =
+                newAnalysisFailureSchema.parse(failureDiagnostic);
+            const previous = analysisAttempts().find(
+                (item) => item.identity.attemptKey === identity.attemptKey,
+            );
+            if (
+                !previous ||
+                !sameFields(previous.identity, identity, identityKeys) ||
+                previous.status === "completed"
+            )
+                throw new Error("Analysis failure conflict");
+            if (previous.status === "failed") {
+                if (
+                    JSON.stringify(diagnostic) !==
+                    JSON.stringify(previous.failureDiagnostic)
+                )
+                    throw new Error("Analysis failure conflict");
+                return;
+            }
+            append({
+                event: "analysis_failed",
+                identity,
+                failureDiagnostic: diagnostic,
+            });
+        },
         finishAnalysis(identity: AnalysisIdentity, receipt: AnalysisReceipt) {
             validateAnalysisIdentity(identity);
             validateAnalysisReceipt(receipt);
@@ -241,6 +290,8 @@ export function openQualificationJournal(
                     throw new Error("Analysis receipt conflict");
                 return;
             }
+            if (previous.status === "failed")
+                throw new Error("Analysis failure conflict");
             append({ event: "analysis_finished", identity, receipt });
         },
         /** Local receipt completion and acknowledged backend settlement are distinct facts. */

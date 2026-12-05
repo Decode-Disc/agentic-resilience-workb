@@ -1,12 +1,23 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import { conversationInstructions } from "@convex/execution/conversationCore";
-import { executionError } from "@convex/execution/errors";
+import {
+    executionError,
+    executionFailureCode,
+    executionFailureIssues,
+} from "@convex/execution/errors";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { documentDatesAtUrl, unambiguousDocumentTime } from "./documentDates";
 import { provisionalOpenEvent } from "./framingBasisContracts";
-import { isCandidateOpenEvent, uncertaintySentence } from "./framingCondition";
+import {
+    candidateQuestionLabel,
+    isCandidateOpenEvent,
+    isUnresolvedEvent,
+    questionCandidateIds,
+    supportsUnresolvedEventContract,
+    uncertaintySentence,
+} from "./framingCondition";
 import type {
     attributedOpenEventInput,
     framingCitationPolicy,
@@ -14,6 +25,7 @@ import type {
     framingWriteReceipt,
     supportedProvisionalOpenEvent,
     uncertainOpenInput,
+    unresolvedEventInput,
 } from "./framingContracts";
 import { adoptedDocumentaryBasis, framingWriteState } from "./framingContracts";
 import {
@@ -35,7 +47,7 @@ import {
 } from "./workbenchContracts";
 
 /** Public references belong to the saved basis, outside analyst-facing framing text. */
-export function requireFramingDocumentaryFields(
+export function framingDocumentaryFieldIssues(
     content: Infer<typeof framingContentValidator>,
 ) {
     const fields = [
@@ -54,17 +66,13 @@ export function requireFramingDocumentaryFields(
             ],
         ),
     ];
-    const copied = fields.find(({ text }) =>
-        containsDocumentaryReference(text),
-    );
-    if (copied)
-        throw executionError("framing_documentary_reference_in_text", [
-            {
-                path: copied.path,
-                expected:
-                    "Keep documentary reference tokens in the structured event or question basis. Use readable wording here.",
-            },
-        ]);
+    return fields
+        .filter(({ text }) => containsDocumentaryReference(text))
+        .map(({ path }) => ({
+            path,
+            expected:
+                "Keep documentary reference tokens in the structured event or question basis. Use readable wording here.",
+        }));
 }
 
 type PublicBasis = Extract<
@@ -92,7 +100,7 @@ export function savedFramingReceipt(
     if (isCandidateOpenEvent(basis))
         return {
             revision: revision.revision,
-            eventBasis: "open",
+            eventBasis: basis.kind,
             publicCitations: {
                 event: [],
                 candidates: basis.candidates.map((candidate) => ({
@@ -184,66 +192,85 @@ async function requireFreshDocumentaryReferences(
             },
         ]);
     const associations = [];
+    const issues = [];
+    let code: string | undefined;
     for (const [index, reference] of references.entries()) {
-        const passage = await displayedDocumentaryPassage(ctx, reference);
-        const refusal = framingObservationRefusal(passage?.issuer ?? null, {
-            ...args.request,
-            messageId: args.messageId,
-        });
-        const pin = passage?.issuer.pin;
-        if (
-            !passage ||
-            refusal ||
-            pin?.kind !== "documentary_v1" ||
-            (passage.issuer.adoptionGeneration ??
-                passage.issuer.expectedGeneration) !==
-                args.mission.generation ||
-            !passage.excerpt.trim()
-        )
-            throw executionError(
-                refusal === "framing_observation_stale"
-                    ? refusal
-                    : "framing_public_lookup_invalid",
-                [
+        try {
+            const passage = await displayedDocumentaryPassage(ctx, reference);
+            const refusal = framingObservationRefusal(passage?.issuer ?? null, {
+                ...args.request,
+                messageId: args.messageId,
+            });
+            const pin = passage?.issuer.pin;
+            if (
+                !passage ||
+                refusal ||
+                pin?.kind !== "documentary_v1" ||
+                (passage.issuer.adoptionGeneration ??
+                    passage.issuer.expectedGeneration) !==
+                    args.mission.generation ||
+                !passage.excerpt.trim()
+            )
+                throw executionError(
+                    refusal === "framing_observation_stale"
+                        ? refusal
+                        : "framing_public_lookup_invalid",
+                    [
+                        {
+                            path: `${path}[${index}]`,
+                            expected:
+                                "Use a displayed passage adopted for the current analyst message and instruction.",
+                        },
+                    ],
+                );
+            const capture = await resolveDocumentaryPinCapture(ctx, pin.target);
+            if (
+                capture?.runId !== args.current.runId ||
+                capture?.status !== "committed" ||
+                capture._id !== passage.value.captureId ||
+                capture.sourceId !== passage.value.sourceId ||
+                capture.contentHash !== passage.value.contentHash ||
+                (stableStringify(capture.document) !==
+                    stableStringify(passage.value.document) &&
+                    stableStringify(storedCaptureDocument(capture)) !==
+                        stableStringify(passage.value.document))
+            )
+                throw executionError("framing_public_lookup_invalid", [
                     {
                         path: `${path}[${index}]`,
                         expected:
-                            "Use a displayed passage adopted for the current analyst message and instruction.",
+                            "Use an adopted passage from an available capture of this dossier.",
                     },
-                ],
+                ]);
+            if (
+                args.citationPolicy?.requireContextRead &&
+                passage.issuer.input.kind !== "read_in_context"
+            )
+                throw executionError("framing_public_context_required", [
+                    {
+                        path: `${path}[${index}]`,
+                        expected:
+                            "Read the document with read_in_context and cite the displayed passage reference returned by that reading.",
+                    },
+                ]);
+            associations.push(documentaryAssociation(reference, passage));
+        } catch (error) {
+            if (
+                !supportsUnresolvedEventContract(args.mission.definitionVersion)
+            )
+                throw error;
+            const feedback = executionFailureIssues(error);
+            if (!feedback) throw error;
+            code ??= executionFailureCode(error);
+            issues.push(
+                ...feedback.map((issue) => ({
+                    ...issue,
+                    expected: `${issue.expected} Received ${JSON.stringify(reference)}.`,
+                })),
             );
-        const capture = await resolveDocumentaryPinCapture(ctx, pin.target);
-        if (
-            capture?.runId !== args.current.runId ||
-            capture?.status !== "committed" ||
-            capture._id !== passage.value.captureId ||
-            capture.sourceId !== passage.value.sourceId ||
-            capture.contentHash !== passage.value.contentHash ||
-            (stableStringify(capture.document) !==
-                stableStringify(passage.value.document) &&
-                stableStringify(storedCaptureDocument(capture)) !==
-                    stableStringify(passage.value.document))
-        )
-            throw executionError("framing_public_lookup_invalid", [
-                {
-                    path: `${path}[${index}]`,
-                    expected:
-                        "Use an adopted passage from an available capture of this dossier.",
-                },
-            ]);
-        if (
-            args.citationPolicy.requireContextRead &&
-            passage.issuer.input.kind !== "read_in_context"
-        )
-            throw executionError("framing_public_context_required", [
-                {
-                    path: `${path}[${index}]`,
-                    expected:
-                        "Read the document with read_in_context and cite the displayed passage reference returned by that reading.",
-                },
-            ]);
-        associations.push(documentaryAssociation(reference, passage));
+        }
     }
+    if (code) throw executionError(code, issues);
     return associations;
 }
 
@@ -377,14 +404,36 @@ export async function validateFramingPublicBasis(
         stableStringify(current.eventBasis) === stableStringify(basis);
     if (inherited) return basis;
     if ("references" in basis) {
-        if (!basis.label.trim())
-            throw executionError("framing_event_basis_invalid");
-        const associations = await requireFreshDocumentaryReferences(
-            ctx,
-            args,
-            basis.references,
-            "eventBasis.references",
-        );
+        const invalidLabel = !basis.label.trim();
+        const labelIssue = {
+            path: "eventBasis.label",
+            expected: "Supply a nonblank event label.",
+        };
+        if (
+            invalidLabel &&
+            !supportsUnresolvedEventContract(mission.definitionVersion)
+        )
+            throw executionError("framing_event_basis_invalid", [labelIssue]);
+        let associations: Awaited<
+            ReturnType<typeof requireFreshDocumentaryReferences>
+        >;
+        try {
+            associations = await requireFreshDocumentaryReferences(
+                ctx,
+                args,
+                basis.references,
+                "eventBasis.references",
+            );
+        } catch (error) {
+            const issues = executionFailureIssues(error);
+            if (!invalidLabel || !issues) throw error;
+            throw executionError("framing_event_basis_invalid", [
+                labelIssue,
+                ...issues,
+            ]);
+        }
+        if (invalidLabel)
+            throw executionError("framing_event_basis_invalid", [labelIssue]);
         if (
             !associations.some(({ publishedAt, eventAt }) =>
                 [publishedAt, eventAt].some(
@@ -411,12 +460,21 @@ export async function validateFramingPublicBasis(
         ]);
     const directed = "readIds" in basis;
     if (directed && !supportsDirectedFraming(mission.definitionVersion))
-        throw executionError("framing_event_basis_invalid");
+        throw framingBasisRefusal(
+            `eventBasis`,
+            "Supply the observed lookup request and passage indexes.",
+        );
     if (!directed && supportsDirectedFraming(mission.definitionVersion))
-        throw executionError("framing_event_basis_invalid");
+        throw framingBasisRefusal(
+            `eventBasis.readIds`,
+            "Supply adopted reading IDs for this event.",
+        );
     const readings = await requireFreshReadings(ctx, args, basis);
     if (!basis.label.trim())
-        throw executionError("framing_event_basis_invalid");
+        throw framingBasisRefusal(
+            `eventBasis.label`,
+            "Supply a nonblank event label.",
+        );
     const dated = readings.references.some(
         (reference) =>
             reference &&
@@ -516,7 +574,7 @@ function framingBasisRefusal(
 
 type OpenRevisionBasis = Extract<
     NonNullable<Doc<"framingRevisions">["eventBasis"]>,
-    { kind: "open" }
+    { kind: "open" | "unresolved_event" }
 >;
 
 /**
@@ -722,7 +780,10 @@ export async function prepareProvisionalFraming(
                     ]);
                 await requireFreshReadings(ctx, args, condition.basis);
             } else {
-                throw executionError("framing_event_basis_invalid");
+                throw framingBasisRefusal(
+                    `eventBasis.conditions[${index}].basis`,
+                    "Supply an analyst excerpt or adopted public passages for this condition.",
+                );
             }
         }
         question.text = canonicalText;
@@ -988,12 +1049,156 @@ export async function prepareUncertainFraming(
     };
 }
 
+/** Resolve independent v20 repairs before adopting any part of the program. */
+export async function prepareUnresolvedFraming(
+    ctx: QueryCtx,
+    args: FramingWriteAuthority & {
+        basis: Infer<typeof unresolvedEventInput>;
+        content: Infer<typeof framingContentValidator>;
+    },
+) {
+    const { basis, content, current } = args;
+    const original = await requireActiveAnalystMessage(
+        ctx,
+        args.mission,
+        args.messageId,
+    );
+    const previous = isCandidateOpenEvent(current.eventBasis)
+        ? current.eventBasis
+        : undefined;
+    const issues: { path: string; expected: string }[] = [];
+    let code = "framing_event_basis_invalid";
+    function collect(error: unknown) {
+        const feedback = executionFailureIssues(error);
+        if (!feedback) throw error;
+        if (!issues.length) code = executionFailureCode(error) ?? code;
+        issues.push(...feedback);
+    }
+    let activityExcerpt = "";
+    try {
+        activityExcerpt = requireActivityAnchor({
+            activityExcerpt: basis.activityExcerpt,
+            content,
+            current,
+            original,
+            previous,
+            carryForward: true,
+        });
+    } catch (error) {
+        collect(error);
+        for (const issue of issues)
+            if (issue.path === "eventBasis.activityExcerpt")
+                issue.expected +=
+                    " Use the excerpt without surrounding quotation marks.";
+    }
+    const phrase = basis.eventPhrase;
+    if (
+        !phrase.trim() ||
+        (phrase !== previous?.eventPhrase && !original.includes(phrase))
+    )
+        issues.push({
+            path: "eventBasis.eventPhrase",
+            expected: `Copy the analyst's verbatim event phrase without surrounding quotation marks. Received ${JSON.stringify(phrase)}.`,
+        });
+    const ids = new Set<string>();
+    const candidates = [];
+    for (const [i, candidate] of basis.candidates.entries()) {
+        const path = `eventBasis.candidates[${i}]`;
+        if (!candidate.id.trim() || ids.has(candidate.id))
+            issues.push({
+                path: `${path}.id`,
+                expected: `Use a unique nonblank ID. Received ${JSON.stringify(candidate.id)}.`,
+            });
+        ids.add(candidate.id);
+        if (
+            !candidate.label.trim() ||
+            (phrase.trim() &&
+                candidate.label.toLowerCase().includes(phrase.toLowerCase()))
+        )
+            issues.push({
+                path: `${path}.label`,
+                expected: `Name a specific workflow event. Received ${JSON.stringify(candidate.label)}.`,
+            });
+        const stored = {
+            id: candidate.id,
+            label: candidate.label,
+            references: candidate.basis.references,
+        };
+        const old = previous?.candidates.find((c) => c.id === candidate.id);
+        const changed = content.questions.some(
+            (q) =>
+                q.candidateIds?.includes(candidate.id) &&
+                !current.content.questions.some(
+                    (prior) =>
+                        prior.id === q.id &&
+                        prior.text === q.text &&
+                        questionCandidateIds(previous, prior).includes(
+                            candidate.id,
+                        ),
+                ),
+        );
+        if (
+            !old ||
+            current.content.scope !== content.scope ||
+            previous?.eventPhrase !== phrase ||
+            old.label !== stored.label ||
+            stableStringify(old.references) !==
+                stableStringify(stored.references) ||
+            changed
+        ) {
+            try {
+                await requireFreshDocumentaryReferences(
+                    ctx,
+                    args,
+                    stored.references,
+                    `${path}.basis.references`,
+                );
+            } catch (error) {
+                collect(error);
+            }
+        }
+        candidates.push(stored);
+    }
+    const names = [phrase, ...candidates.map((c) => c.label)].filter((name) =>
+        name.trim(),
+    );
+    for (const [i, q] of content.questions.entries()) {
+        const path = `content.questions[${i}]`;
+        if (
+            q.candidateIds &&
+            (!q.candidateIds.length ||
+                q.candidateIds.some(
+                    (id, j, all) => !ids.has(id) || all.indexOf(id) !== j,
+                ))
+        )
+            issues.push({
+                path: `${path}.candidateIds`,
+                expected: `Omit for a common question or supply distinct IDs from ${JSON.stringify([...ids])}. Received ${JSON.stringify(q.candidateIds)}.`,
+            });
+        const match = names.find((name) =>
+            q.rationale.toLowerCase().includes(name.toLowerCase()),
+        );
+        if (match)
+            issues.push({
+                path: `${path}.rationale`,
+                expected: `Describe the economic stake without restating ${JSON.stringify(match)}.`,
+            });
+    }
+    if (issues.length) throw executionError(code, issues);
+    return {
+        kind: basis.kind,
+        activityExcerpt,
+        eventPhrase: phrase,
+        candidates,
+    };
+}
+
 /** Historical question evidence uses the retained association, without current-turn authorization or I/O. */
 export async function framingConditionalReferences(
     ctx: QueryCtx,
     basis: NonNullable<Doc<"framingRevisions">["eventBasis"]>,
 ) {
-    if (basis.kind !== "open") return [];
+    if (!isUnresolvedEvent(basis)) return [];
     const conditions = isCandidateOpenEvent(basis)
         ? []
         : (basis.conditions ?? []);
@@ -1175,13 +1380,18 @@ export async function analystFramingUncertainty(
     );
     return {
         eventPhrase: basis.eventPhrase,
-        sentence: uncertaintySentence(basis, "analyst")!,
+        sentence: uncertaintySentence(basis, "analyst"),
         candidates: basis.candidates.map((candidate) => ({
             id: candidate.id,
             questions: (original?.content.questions ?? [])
-                .filter((q) => candidate.questionIds.includes(q.id))
+                .filter((q) =>
+                    questionCandidateIds(basis, q).includes(candidate.id),
+                )
                 .map((q) => ({
                     id: q.id,
+                    ...(basis.kind === "unresolved_event"
+                        ? { scopeLabel: candidateQuestionLabel(basis, q) }
+                        : {}),
                     text:
                         revision?.content.questions.find(
                             (current) => current.id === q.id,

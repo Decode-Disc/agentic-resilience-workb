@@ -63,7 +63,7 @@ afterEach(() => {
 
 test("current bindings expose only their native mission catalogue and preserve retained bindings", () => {
     for (const [id, version, retainedVersion, name] of [
-        ["workbench_v1", 19, 6, "workbench-framing"],
+        ["workbench_v1", 20, 6, "workbench-framing"],
         ["sources_v1", 10, 4, "source-preparation"],
     ] as const) {
         const current = getAgentDefinition(id);
@@ -100,8 +100,8 @@ test("the current framing method leaves launch readiness to the research status 
         /event chronology method[^\n]*before[^.]*asking the analyst to choose/i,
     );
     expect(current).toMatchObject({
-        version: 19,
-        packageId: "research-methods-v10",
+        version: 20,
+        packageId: "research-methods-v11",
     });
     expect(current.skill).not.toContain(
         "declare the common questions, and ask one focused clarification",
@@ -238,7 +238,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "consult-method",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v10/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v11/workbench-framing/SKILL.md",
             },
         },
     );
@@ -256,8 +256,8 @@ test("native read runs through scheduled settlement and retains its exact packag
     assert(request?.outcome?.kind === "success", JSON.stringify(request));
     const value = JSON.parse(request.outcome.valueJson);
     expect(value).toMatchObject({
-        packageId: "research-methods-v10",
-        path: "/agent-skills/research-methods-v10/workbench-framing/SKILL.md",
+        packageId: "research-methods-v11",
+        path: "/agent-skills/research-methods-v11/workbench-framing/SKILL.md",
         text: expect.stringContaining("# Framing an economic inquiry"),
     });
     expect(value.resourceHash).toMatch(/^[a-f0-9]{64}$/);
@@ -298,7 +298,7 @@ test("native read runs through scheduled settlement and retains its exact packag
     const binding = getAgentDefinition("workbench_v1").skills;
     assert(binding);
     const native = createReadTool(
-        "/agent-skills/research-methods-v10/workbench-framing/",
+        "/agent-skills/research-methods-v11/workbench-framing/",
         {
             operations: {
                 access: async (path) => {
@@ -327,7 +327,7 @@ test("native read runs through scheduled settlement and retains its exact packag
         "/etc/passwd",
         "../source-preparation/SKILL.md",
         "../../../../etc/passwd",
-        "/agent-skills/research-methods-v10/source-preparation/SKILL.md",
+        "/agent-skills/research-methods-v11/source-preparation/SKILL.md",
     ]) {
         const deniedId = await f.t.mutation(
             internal.execution.operations.enqueue,
@@ -356,7 +356,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "invalid-native-offset",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v10/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v11/workbench-framing/SKILL.md",
                 offset: 0,
             },
         },
@@ -484,6 +484,12 @@ test("native provider requests retain consulted method and annex text", async ()
 test.each([
     {
         selected: null,
+        version: 20,
+        packageId: "research-methods-v11",
+        candidate: true,
+    },
+    {
+        selected: 19 as const,
         version: 19,
         packageId: "research-methods-v10",
         candidate: true,
@@ -561,19 +567,27 @@ test.each([
             if (requests.length === 3)
                 return nativeToolReply("adjust_framing", {
                     eventBasis:
-                        version >= 14
+                        version === 20
                             ? {
-                                  kind: "open",
+                                  kind: "unresolved_event",
                                   activityExcerpt: activity,
-                                  commonQuestionIds: ["authority"],
-                                  ...(version >= 16
-                                      ? {
-                                            eventPhrase: "recent announcement",
-                                            candidates: [],
-                                        }
-                                      : { conditions: [] }),
+                                  eventPhrase: "recent announcement",
+                                  candidates: [],
                               }
-                            : { kind: "open", activityExcerpt: activity },
+                            : version >= 14
+                              ? {
+                                    kind: "open",
+                                    activityExcerpt: activity,
+                                    commonQuestionIds: ["authority"],
+                                    ...(version >= 16
+                                        ? {
+                                              eventPhrase:
+                                                  "recent announcement",
+                                              candidates: [],
+                                          }
+                                        : { conditions: [] }),
+                                }
+                              : { kind: "open", activityExcerpt: activity },
                     content: {
                         scope: activity,
                         questions: [
@@ -621,7 +635,7 @@ test.each([
     ).toBe(candidate);
     expect(tools(3).at(-1).value).toMatchObject({
         revision: 2,
-        eventBasis: "open",
+        eventBasis: version === 20 ? "unresolved_event" : "open",
         publicCitations:
             version >= 16
                 ? { event: [], candidates: [] }

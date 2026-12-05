@@ -34,6 +34,7 @@ import {
     retainedNativeCalls,
 } from "./journal";
 import { missionScope } from "./missionData";
+import { visibleCompletionFeedback } from "./operationContracts";
 import {
     operationResultSchema,
     operationResultValidator,
@@ -422,7 +423,11 @@ export async function buildMissionContext(
                 ? {
                       invocationId: previousInvocation._id,
                       ...(previousInvocation.correction
-                          ? { correction: previousInvocation.correction }
+                          ? {
+                                correction: visibleCompletionFeedback(
+                                    previousInvocation.correction,
+                                ),
+                            }
                           : {}),
                       status: "observable_reply_not_established_facts",
                       ...(mission.executionRuntime === "pi-durable"

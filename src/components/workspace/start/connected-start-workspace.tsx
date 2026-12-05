@@ -303,6 +303,18 @@ function StartWorkspaceContent({
     const executeResearchCommand = useMutation(api.workbench.command);
     const [modelPickerOpen, setModelPickerOpen] = useState(false);
     const [modelPending, setModelPending] = useState(false);
+    const suggestion = useRef<{
+        text: string;
+        key: string;
+        sending: boolean;
+    } | null>(null);
+    const eventDelivery = useRef<{
+        revision: number;
+        candidateId: string;
+        key: string;
+        delivery: "queue" | "steer";
+        turnId?: Id<"agentConversationTurns">;
+    } | null>(null);
     const commandDelivery = useRef<{
         command: ResearchControlCommand;
         generation: number;
@@ -1146,12 +1158,40 @@ function StartWorkspaceContent({
                           setSaving(true);
                           setError(null);
                           try {
+                              if (
+                                  eventDelivery.current?.candidateId !==
+                                      candidateId ||
+                                  eventDelivery.current.revision !==
+                                      framing.revision
+                              )
+                                  eventDelivery.current = {
+                                      revision: framing.revision,
+                                      candidateId,
+                                      key: crypto.randomUUID(),
+                                      delivery:
+                                          running && activeTurnId
+                                              ? "steer"
+                                              : "queue",
+                                      turnId: running
+                                          ? activeTurnId
+                                          : undefined,
+                                  };
+                              const choice = eventDelivery.current;
                               await chooseEvent({
                                   runId,
                                   candidateId,
                                   expectedRevision: framing.revision,
+                                  requestKey: choice.key,
+                                  delivery: choice.delivery,
+                                  turnId: choice.turnId,
                               });
+                              eventDelivery.current = null;
                           } catch (caught) {
+                              if (
+                                  convexErrorCode(caught) ===
+                                  "active_turn_required"
+                              )
+                                  eventDelivery.current = null;
                               setError(
                                   convexErrorCode(caught) ===
                                       "framing_version_conflict"
@@ -1228,6 +1268,47 @@ function StartWorkspaceContent({
                     () => undefined,
                 );
             }}
+            onSuggestQuestions={
+                !launched &&
+                !running &&
+                !awaitingAdmission &&
+                !conversation.sending &&
+                !state?.admissionFailure &&
+                (!state?.activeTurn || state.execution?.status === "blocked")
+                    ? async () => {
+                          if (suggestion.current?.sending) return;
+                          const text = openEvent
+                              ? "Suggest additional research questions that apply across the possible events."
+                              : "Suggest additional research questions for this program.";
+                          if (suggestion.current?.text !== text)
+                              suggestion.current = {
+                                  text,
+                                  key: crypto.randomUUID(),
+                                  sending: false,
+                              };
+                          const action = suggestion.current;
+                          action.sending = true;
+                          setSaving(true);
+                          setError(null);
+                          try {
+                              await submit({
+                                  runId,
+                                  requestKey: action.key,
+                                  delivery: "queue",
+                                  text,
+                              });
+                              suggestion.current = null;
+                          } catch {
+                              action.sending = false;
+                              setError(
+                                  "Could not request suggestions. Try again.",
+                              );
+                          } finally {
+                              setSaving(false);
+                          }
+                      }
+                    : undefined
+            }
             onAddRequest={!launched ? () => beginEdit("question") : undefined}
             onStart={!launched ? () => void launch() : undefined}
             error={undefined}

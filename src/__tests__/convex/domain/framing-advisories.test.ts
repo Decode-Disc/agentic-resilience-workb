@@ -92,3 +92,13 @@ test("a changed date on the same lead changes advice independently of arrival or
         competingLeadFacts([revised, original, revised], [], []),
     );
 });
+
+test("an unresolved event without any cited candidate does not turn previously read background into competing evidence", () => {
+    const background = reading("background", "2026-01-01");
+    expect(
+        competingLeadFacts([], [background], [], "unresolved_event"),
+    ).toBeNull();
+    expect(competingLeadFacts([], [background], [], "open")).toMatchObject({
+        leads: [{ reason: "uncited" }],
+    });
+});

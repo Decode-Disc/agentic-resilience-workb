@@ -1,8 +1,10 @@
 import { sha256Hex } from "@convex/domain/hashing";
+import { MAX_VALIDATION_FEEDBACK_ISSUES } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { ConvexError } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import {
+    boundedOperationIssues,
     type dispatchFailureValidator,
     type protectedDiagnosticValidator,
     validationFeedbackValidator,
@@ -66,7 +68,7 @@ export function executionFailureCode(error: unknown): string | undefined {
 }
 
 /** Only domain-authored field guidance crosses the model boundary; exception text stays protected. */
-export function executionFailureValidation(error: unknown) {
+export function executionFailureIssues(error: unknown) {
     if (
         !(error instanceof ConvexError) ||
         !error.data ||
@@ -75,13 +77,39 @@ export function executionFailureValidation(error: unknown) {
         !Array.isArray(error.data.issues)
     )
         return undefined;
-    const issue: unknown = error.data.issues[0];
-    return validate(validationFeedbackValidator, issue)
-        ? {
-              path: issue.path.slice(0, 256),
-              expected: issue.expected.slice(0, 1024),
-          }
-        : undefined;
+    const issues = [];
+    for (const issue of error.data.issues) {
+        if (!validate(validationFeedbackValidator, issue)) continue;
+        issues.push({
+            path: issue.path.slice(0, 256),
+            expected: issue.expected.slice(0, 1024),
+        });
+        if (issues.length === MAX_VALIDATION_FEEDBACK_ISSUES) break;
+    }
+    return issues.length ? issues : undefined;
+}
+
+type Feedback = Infer<typeof validationFeedbackValidator>;
+
+export function refusalIssues(outcome: {
+    issues?: Feedback[];
+    validation?: Feedback;
+}) {
+    return outcome.issues ?? (outcome.validation ? [outcome.validation] : []);
+}
+
+export function buildOperationRefusal<K extends "refused" | "unavailable">(
+    kind: K,
+    code: string,
+    issues?: Feedback[],
+) {
+    return {
+        kind,
+        code,
+        ...(issues?.length
+            ? { issues: boundedOperationIssues(issues, code) }
+            : {}),
+    };
 }
 
 const AUTHORITY_FAILURES = new Set([

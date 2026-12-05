@@ -467,19 +467,18 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
                 {
                     id: "routing",
                     text: scopedQuestion,
+                    candidateIds: ["reinspection"],
                     shortLabel: "Estimate routing",
                     rationale: "Examine the announced routing mechanism.",
                 },
             ],
         },
         eventBasis: {
-            kind: "open",
+            kind: "unresolved_event",
             activityExcerpt: scenario.framingRequest.text,
-            commonQuestionIds: ["control"],
             eventPhrase: "the latest announcement",
             candidates: [
                 {
-                    questionIds: ["routing"],
                     id: "reinspection",
                     label: candidateLabel,
                     basis: { kind: "public", references: [page.reference] },

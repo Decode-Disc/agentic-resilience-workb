@@ -632,3 +632,52 @@ it("keeps candidate versions behind one disclosure and separates inspecting from
     fireEvent.keyDown(radios[1], { key: " " });
     expect(choose).toHaveBeenCalledWith("launch");
 });
+
+it("Suggest questions submits from a program with spare capacity and disappears at capacity", () => {
+    const suggest = vi.fn();
+    const props = {
+        questions: [
+            {
+                id: "a",
+                label: "Q1",
+                shortLabel: "Control",
+                text: "Who sets prices?",
+                rationale: "Assess pricing power.",
+            },
+        ],
+        onAddRequest: vi.fn(),
+        onSuggestQuestions: suggest,
+    };
+    const view = render(<FramingProposal {...props} questionLimit={2} />);
+    fireEvent.click(
+        screen.getByRole("button", { name: "Suggest research questions" }),
+    );
+    expect(suggest).toHaveBeenCalledTimes(1);
+    view.rerender(<FramingProposal {...props} questionLimit={1} />);
+    expect(
+        screen.queryByRole("button", { name: "Suggest research questions" }),
+    ).toBeNull();
+});
+
+it("a question shared by candidate events occupies one position and has one summary label", async () => {
+    const { programSlots, programLabels } = await import(
+        "@/components/workspace/start/program-slots"
+    );
+    const questions = [{ id: "shared", text: "Who decides?" }];
+    const open = {
+        eventPhrase: "the announcement",
+        sentence: "",
+        candidates: ["Launch", "Renewal"].map((label) => ({
+            id: label,
+            label,
+            passages: [],
+            questions,
+        })),
+    };
+    expect(programSlots(questions, open).slots).toMatchObject([
+        { versions: [{ event: "Launch or Renewal", question: questions[0] }] },
+    ]);
+    expect(programLabels(questions, open, (q) => q.text)).toEqual([
+        "Who decides?",
+    ]);
+});

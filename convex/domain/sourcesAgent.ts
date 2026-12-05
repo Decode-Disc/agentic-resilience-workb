@@ -16,7 +16,12 @@ import {
     domainSnapshot,
 } from "@convex/execution/agentDefinition";
 import { sourcesDocumentaryMethod } from "@convex/execution/agentSkillContracts";
-import { executionError, executionFailureCode } from "@convex/execution/errors";
+import {
+    buildOperationRefusal,
+    executionError,
+    executionFailureCode,
+    executionFailureIssues,
+} from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import {
     operationProgressKeys,
@@ -33,7 +38,7 @@ import { ConvexError, getDocumentSize, type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import {
     displayedQuestionCondition,
-    isCandidateOpenEvent,
+    questionCandidateIds,
 } from "./framingCondition";
 import { readResearchContext } from "./researchContext";
 import { documentaryInventory } from "./savedMaterial";
@@ -186,7 +191,11 @@ const operation = (
             const code =
                 executionFailureCode(error) ?? preparationFailureCode(error);
             if (!code) throw error;
-            return { kind: "unavailable", code };
+            return buildOperationRefusal(
+                "unavailable",
+                code,
+                executionFailureIssues(error),
+            );
         }
     },
     ...(structuredRecovery
@@ -514,9 +523,6 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
         const requests = await readWorkbenchInstructions(ctx, run._id);
         const research = await readResearchContext(ctx, run);
         const basis = research.framing?.eventBasis;
-        const eventCandidates = isCandidateOpenEvent(basis)
-            ? basis.candidates
-            : [];
         const company =
             run.companySnapshot ??
             (run.companyId ? await ctx.db.get(run.companyId) : null);
@@ -589,9 +595,13 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                                       question.id,
                                       question.text,
                                   );
-                                  const candidate = eventCandidates.find((c) =>
-                                      c.questionIds.includes(question.id),
-                                  );
+                                  const historicalCandidateId =
+                                      basis?.kind === "open"
+                                          ? questionCandidateIds(
+                                                basis,
+                                                question,
+                                            )[0]
+                                          : undefined;
                                   const { rationale, ...fields } = question;
                                   return {
                                       ...fields,
@@ -602,8 +612,11 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                                       ...(condition
                                           ? { condition: condition.hypothesis }
                                           : {}),
-                                      ...(candidate
-                                          ? { candidateId: candidate.id }
+                                      ...(historicalCandidateId
+                                          ? {
+                                                candidateId:
+                                                    historicalCandidateId,
+                                            }
                                           : {}),
                                   };
                               },
@@ -804,37 +817,26 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
         } catch (error) {
             const code =
                 executionFailureCode(error) ?? preparationFailureCode(error);
+            // Completion can group thousands of affected paths in one issue. Its native wrapper owns the byte check.
             if (
                 error instanceof ConvexError &&
-                error.data &&
-                typeof error.data === "object" &&
-                "issues" in error.data &&
-                Array.isArray(error.data.issues)
-            ) {
-                const feedback = {
-                    code: code ?? "sources_completion_invalid",
-                    issues: error.data.issues.map((issue: unknown) =>
-                        issue &&
-                        typeof issue === "object" &&
-                        "path" in issue &&
-                        typeof issue.path === "string"
-                            ? {
-                                  ...issue,
-                                  path: issue.path.replace(
-                                      /\.workRequestIds$/,
-                                      ".readRequestIds",
-                                  ),
-                              }
-                            : issue,
-                    ),
+                validate(completionFeedbackValidator, error.data, {
+                    db: ctx.db,
+                })
+            )
+                return {
+                    kind: "correct",
+                    feedback: {
+                        code: error.data.code,
+                        issues: error.data.issues.map((issue) => ({
+                            ...issue,
+                            path: issue.path.replace(
+                                /\.workRequestIds$/,
+                                ".readRequestIds",
+                            ),
+                        })),
+                    },
                 };
-                if (
-                    validate(completionFeedbackValidator, feedback, {
-                        db: ctx.db,
-                    })
-                )
-                    return { kind: "correct", feedback };
-            }
             if (!code) throw error;
             return { kind: "blocked", code };
         }

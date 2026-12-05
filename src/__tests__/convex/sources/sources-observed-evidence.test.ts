@@ -270,10 +270,12 @@ test.each([
     ).toMatchObject({
         kind: "unavailable",
         code: "qualification_invalid",
-        validation: {
-            path: "changes[0].contributionId",
-            expected: expect.stringContaining("Omit"),
-        },
+        issues: [
+            {
+                path: "changes[0].contributionId",
+                expected: expect.stringContaining("Omit"),
+            },
+        ],
     });
     expect(examiner).toHaveBeenCalledTimes(1);
     const current = await f.t.run((ctx) => ctx.db.get(f.preparationId));

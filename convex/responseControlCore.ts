@@ -5,6 +5,8 @@ import type {
     MutationCtx,
     QueryCtx,
 } from "@convex/_generated/server";
+import { readFramingChronology } from "@convex/domain/framingChronology";
+import { supportsUnresolvedEventContract } from "@convex/domain/framingCondition";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import {
     formatResearchSummary,
@@ -147,6 +149,9 @@ export async function recoverCorrectionDraft(
 }
 
 type TurnOperationFacts = {
+    chronology?: NonNullable<
+        Awaited<ReturnType<typeof readFramingChronology>>
+    >["summary"];
     requests: readonly Doc<"agentOperationRequests">[];
     framingReceipt: Awaited<ReturnType<typeof framingTurnReceipt>>;
 };
@@ -250,15 +255,38 @@ export async function readResponseFacts(
                 ? { contentHash: message.contentHash }
                 : { text: message.text }),
         })) ?? [];
+    const chronology =
+        completedTurn && "chronology" in completedTurn
+            ? completedTurn.chronology
+            : supportsUnresolvedEventContract(mission.definitionVersion) &&
+                !run.fixedFramingRevisionId &&
+                framingWrite?.current &&
+                instructions
+              ? (
+                    await readFramingChronology(
+                        ctx,
+                        run,
+                        operations,
+                        instructions,
+                    )
+                )?.summary
+              : undefined;
     const factsJson = stableStringify({
         ...context,
         ...(framingWrite ? { framingWrite } : {}),
+        ...(chronology ? { chronology } : {}),
         activeAnalystMessages,
         operations: observedOperations,
         ...(consultedPreparedMaterial.length
             ? { consultedPreparedMaterial }
             : {}),
     });
+    if (
+        chronology &&
+        new TextEncoder().encode(factsJson).length >
+            RESPONSE_CONTROL_LIMITS.inputBytes
+    )
+        return { kind: "blocked" as const, code: "context_capacity" };
     return {
         kind: "ready" as const,
         factsJson,

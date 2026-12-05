@@ -23,6 +23,7 @@ import { invokeControlledGeneration } from "@convex/execution/invokeAgentModel";
 import { generationInterruption } from "@convex/execution/missionData";
 import { revisionRoute } from "@convex/execution/modelConfigurationCore";
 import { retainProviderReasoning } from "@convex/execution/observedReply";
+import { visibleCompletionFeedback } from "@convex/execution/operationContracts";
 import {
     piRequiredContextTokens,
     piToolMetadata,
@@ -1801,7 +1802,7 @@ export async function runPiMission(
                         content: [
                             ...message.content,
                             fauxText(
-                                `The preceding completion was refused. Correct the proposal using current required state: ${JSON.stringify(adopted.correction)}`,
+                                `The preceding completion was refused. Correct the proposal using current required state: ${JSON.stringify(visibleCompletionFeedback(adopted.correction))}`,
                             ),
                         ],
                     };

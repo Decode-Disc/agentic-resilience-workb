@@ -7,7 +7,7 @@ import {
     query,
 } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
-import { isCandidateOpenEvent } from "@convex/domain/framingCondition";
+import { questionCandidateIds } from "@convex/domain/framingCondition";
 import { researchQuestionCapacity } from "@convex/domain/framingEditAuthority";
 import {
     analystFramingUncertainty,
@@ -60,6 +60,7 @@ import {
     conversationBodyReference,
     conversationPageBodies,
     readConversationWording,
+    selectedEventRevision,
 } from "@convex/execution/conversationBodies";
 import {
     isApprovalReceiptMessage,
@@ -625,7 +626,11 @@ export const snapshot = query({
                     v.object({
                         id: v.string(),
                         questions: v.array(
-                            v.object({ id: v.string(), text: v.string() }),
+                            v.object({
+                                id: v.string(),
+                                text: v.string(),
+                                scopeLabel: v.optional(v.string()),
+                            }),
                         ),
                         label: v.string(),
                         passages: v.array(
@@ -702,9 +707,9 @@ export const snapshot = query({
                 ? beforeIdentification.eventBasis
                 : undefined;
         const priorDependent = new Set(
-            isCandidateOpenEvent(priorBasis)
-                ? priorBasis.candidates.flatMap((c) => c.questionIds)
-                : [],
+            (beforeIdentification?.content.questions ?? [])
+                .filter((q) => questionCandidateIds(priorBasis, q).length)
+                .map((q) => q.id),
         );
         const clarifiedQuestionId =
             beforeIdentification?.runId === runId
@@ -1053,6 +1058,7 @@ export const performInstruction = internalMutation({
         if (
             message?.runId !== run._id ||
             message.role !== "user" ||
+            (await selectedEventRevision(ctx, message)) ||
             message.turnId !== mission.conversationTurnId ||
             !conversation
         )

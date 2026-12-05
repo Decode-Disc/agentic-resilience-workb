@@ -1,4 +1,3 @@
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { assert, expect, test, vi } from "vitest";
@@ -9,6 +8,7 @@ import {
     nativeToolReply as toolReply,
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 import { nvidia } from "@/__tests__/setup/workbench-native-interface";
 
@@ -1376,10 +1376,12 @@ test("malformed public readId feedback guides v6 native recovery without droppin
                     expect(lastTool).toMatchObject({
                         kind: "refused",
                         code: "invalid_operation_input",
-                        validation: {
-                            path: "eventBasis.conditions[0].basis.readIds[0]",
-                            expected: "Id<agentOperationRequests>",
-                        },
+                        issues: [
+                            {
+                                path: "eventBasis.conditions[0].basis.readIds[0]",
+                                expected: "Id<agentOperationRequests>",
+                            },
+                        ],
                     });
                     expect(lastTool.diagnostic).toContain("readIds");
                     return toolReply("adjust_framing", {

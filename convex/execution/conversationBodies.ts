@@ -128,3 +128,33 @@ export function analystTurnDeliveries(
         .withIndex("by_turn", (q) => q.eq("turnId", turnId))
         .filter((q) => q.eq(q.field("role"), "user"));
 }
+
+/** The choice revision binds this click to its candidate. Its generated display label grants no free-text authority. */
+export async function selectedEventRevision(
+    ctx: QueryCtx,
+    delivery: Doc<"agentMessageDeliveries">,
+) {
+    if (
+        !delivery.framingBaseRevisionId ||
+        delivery.instructionOrigin === "analyst_text"
+    )
+        return;
+    if (delivery.instructionOrigin === "event_selection")
+        return delivery.framingBaseRevisionId;
+    const revision = await ctx.db.get(delivery.framingBaseRevisionId);
+    if (
+        revision?.eventChoice &&
+        revision.runId === delivery.runId &&
+        revision.requestKey === `choice:${delivery.requestKey}`
+    ) {
+        const base = await ctx.db.get(revision.eventChoice.baseRevisionId);
+        if (
+            base?.runId === revision.runId &&
+            base.revision + 1 === revision.revision
+        )
+            return revision._id;
+    }
+}
+
+export const selectionInstruction =
+    "Use the event I selected in the research program.";

@@ -234,7 +234,9 @@ function modelInputSchema<Schema extends z.ZodObject>(
                     );
                 convertedIdPaths.add(fieldPath);
                 jsonSchema.type = "string";
-                jsonSchema.description = `Id<${identity.table}>: copy an observed identifier of this type; identifiers from other tables are invalid.`;
+                jsonSchema.description =
+                    zodSchema.description ??
+                    `Id<${identity.table}>: copy an observed identifier of this type; identifiers from other tables are invalid.`;
             },
         });
         if (
@@ -296,21 +298,25 @@ function convexIdPaths(
 }
 
 const inputSchemas = new WeakMap<
-    AgentOperationDefinition["inputValidator"],
+    AgentOperationDefinition["inputValidator"] | z.ZodObject,
     ReturnType<typeof modelInputSchema>
 >();
 
 /** Immutable canonical validators share their converted schema across calibration and both generation engines. */
 export function agentOperationInputSchema(
-    operation: Pick<AgentOperationDefinition, "inputValidator">,
+    operation: Pick<
+        AgentOperationDefinition,
+        "inputValidator" | "inputZodSchema"
+    >,
 ) {
-    let schema = inputSchemas.get(operation.inputValidator);
+    const key = operation.inputZodSchema ?? operation.inputValidator;
+    let schema = inputSchemas.get(key);
     if (schema) return schema;
     schema = modelInputSchema(
-        convexToZod(operation.inputValidator),
+        operation.inputZodSchema ?? convexToZod(operation.inputValidator),
         convexIdPaths(operation.inputValidator),
     );
-    inputSchemas.set(operation.inputValidator, schema);
+    inputSchemas.set(key, schema);
     return schema;
 }
 

@@ -402,6 +402,51 @@ type ReadTranscriptText = (
     >
 >;
 
+/** Assemble a paged qualification export only after checking fragment order and its retained digest. */
+export async function readVerifiedQualificationText(
+    readPage: (options: TranscriptPagination) => ReturnType<ReadTranscriptText>,
+    contentHash: string | undefined,
+    sizeBytes?: number,
+) {
+    let cursor: string | null = null;
+    let expectedIndex = 0;
+    const parts: string[] = [];
+    do {
+        const page = await readPage({
+            cursor,
+            numItems: PERSISTENCE_PAGE_SIZE.transcriptFragments,
+        });
+        for (const fragment of page.page) {
+            assert.equal(
+                fragment.index,
+                expectedIndex++,
+                "Transcript fragment sequence changed",
+            );
+            parts.push(fragment.content);
+        }
+        if (page.isDone) break;
+        assert(
+            page.page.length &&
+                page.continueCursor &&
+                page.continueCursor !== cursor,
+            "Transcript fragment cursor did not advance",
+        );
+        cursor = page.continueCursor;
+    } while (cursor);
+    const text = parts.join("");
+    assert(
+        contentHash && sha256(text) === contentHash,
+        "Transcript content hash mismatch",
+    );
+    if (sizeBytes !== undefined)
+        assert.equal(
+            Buffer.byteLength(text),
+            sizeBytes,
+            "Transcript byte length mismatch",
+        );
+    return text;
+}
+
 /** Hydrates exported copies, verifying the admitted/request identity without changing retained records. */
 export async function hydrateSourcesTranscriptPage(
     transcript: TranscriptPage,
@@ -414,47 +459,12 @@ export async function hydrateSourcesTranscriptPage(
         sizeBytes?: number,
     ) {
         assert(readText, "Fragmented transcript requires a fragment reader");
-        let cursor: string | null = null;
-        let expectedIndex = 0;
-        const parts: string[] = [];
-        do {
-            const page = await readText({
-                invocationId,
-                part,
-                paginationOpts: {
-                    cursor,
-                    numItems: PERSISTENCE_PAGE_SIZE.transcriptFragments,
-                },
-            });
-            for (const fragment of page.page) {
-                assert.equal(
-                    fragment.index,
-                    expectedIndex++,
-                    "Transcript fragment sequence changed",
-                );
-                parts.push(fragment.content);
-            }
-            if (page.isDone) break;
-            assert(
-                page.page.length &&
-                    page.continueCursor &&
-                    page.continueCursor !== cursor,
-                "Transcript fragment cursor did not advance",
-            );
-            cursor = page.continueCursor;
-        } while (cursor);
-        const text = parts.join("");
-        assert(
-            contentHash && sha256(text) === contentHash,
-            "Transcript content hash mismatch",
+        return readVerifiedQualificationText(
+            (paginationOpts) =>
+                readText({ invocationId, part, paginationOpts }),
+            contentHash,
+            sizeBytes,
         );
-        if (sizeBytes !== undefined)
-            assert.equal(
-                Buffer.byteLength(text),
-                sizeBytes,
-                "Transcript byte length mismatch",
-            );
-        return text;
     }
     return {
         ...transcript,

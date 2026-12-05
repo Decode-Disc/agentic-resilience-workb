@@ -9,6 +9,7 @@ import {
     framingRevisionResult,
     isMinimalAttributedOpenInput,
     type supportedProvisionalOpenEvent,
+    unresolvedEventInput,
 } from "@convex/domain/framingContracts";
 import {
     requireFramingEditAuthority,
@@ -17,10 +18,11 @@ import {
 import {
     companyProvisionalProgram,
     framingBasisAfterEdit,
+    framingDocumentaryFieldIssues,
     prepareAttributedFraming,
     prepareProvisionalFraming,
     prepareUncertainFraming,
-    requireFramingDocumentaryFields,
+    prepareUnresolvedFraming,
     savedFramingReceipt,
     validateFramingPublicBasis,
 } from "@convex/domain/framingProvenance";
@@ -38,11 +40,17 @@ import {
     requireDossierAuthority,
     requireMissionAuthority,
 } from "@convex/execution/authority";
+import { selectedEventRevision } from "@convex/execution/conversationBodies";
 import {
     conversationInstructions,
     requireInstructionVersion,
 } from "@convex/execution/conversationCore";
-import { executionError, protectedDiagnostic } from "@convex/execution/errors";
+import {
+    executionError,
+    executionFailureCode,
+    executionFailureIssues,
+    protectedDiagnostic,
+} from "@convex/execution/errors";
 import { recordContextObservation } from "@convex/execution/journal";
 import type { OperationAdvisory } from "@convex/execution/operationContracts";
 import {
@@ -53,7 +61,12 @@ import { turnFramingCitationPolicy } from "@convex/framingCitationPolicyCore";
 import { framingAdvisoryReadLimits } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import { isCandidateOpenEvent } from "./framingCondition";
+import {
+    dropPredicateForChoice,
+    isCandidateOpenEvent,
+    isUnresolvedEvent,
+    supportsUnresolvedEventContract,
+} from "./framingCondition";
 
 export function validateFramingRequestKey(key: string) {
     if (!/^[a-zA-Z0-9._:-]{1,120}$/.test(key))
@@ -82,12 +95,33 @@ type FramingSave = {
     eventBasis?: Doc<"framingRevisions">["eventBasis"];
 };
 
-async function prepareFramingSave(ctx: MutationCtx, args: FramingSave) {
+async function framingCapacityIssue(
+    ctx: MutationCtx,
+    run: Doc<"researchRuns">,
+    previous: FramingSave["content"],
+    content: FramingSave["content"],
+) {
+    // A draft left over capacity after a policy change may still be reduced or reworded.
+    if (content.questions.length <= previous.questions.length) return;
+    const capacity = await researchQuestionCapacity(ctx, run);
+    if (capacity !== null && content.questions.length > capacity)
+        return {
+            path: "content.questions",
+            expected: `At most ${capacity} research question${capacity === 1 ? "" : "s"}; documentary preparation cannot take on more in this workspace.`,
+        };
+}
+
+async function prepareFramingSave(
+    ctx: MutationCtx,
+    args: FramingSave,
+    origin: "analyst" | "workbench",
+    confirmedChoice?: Doc<"framingRevisions">["eventChoice"],
+) {
     const { run } = await requireDossierAuthority(ctx, args.runId);
     if (run.startMode !== "framed" || run.lifecycleState !== "framing")
         throw executionError("framing_fixed");
     validateFramingRequestKey(args.requestKey);
-    const content = args.content;
+    let content = args.content;
     if (
         content.questions.length > MAX_RESEARCH_PLAN_QUESTIONS ||
         new TextEncoder().encode(stableStringify(content)).length > 65536 ||
@@ -112,6 +146,29 @@ async function prepareFramingSave(ctx: MutationCtx, args: FramingSave) {
         ? await ctx.db.get(run.currentFramingRevisionId)
         : null;
     const baseline = previous ?? current;
+    if (origin === "analyst") {
+        const retainMembership =
+            !args.eventChoice &&
+            baseline?.eventBasis?.kind === "unresolved_event" &&
+            baseline.content.scope === content.scope;
+        content = {
+            ...content,
+            questions: content.questions.map(
+                ({ candidateIds: _, ...question }) => {
+                    const prior = retainMembership
+                        ? baseline.content.questions.find(
+                              (q) =>
+                                  q.id === question.id &&
+                                  q.text === question.text,
+                          )
+                        : undefined;
+                    return prior?.candidateIds
+                        ? { ...question, candidateIds: prior.candidateIds }
+                        : question;
+                },
+            ),
+        };
+    }
     const eventBasis =
         args.eventBasis ??
         (baseline ? framingBasisAfterEdit(baseline, content) : undefined);
@@ -125,32 +182,38 @@ async function prepareFramingSave(ctx: MutationCtx, args: FramingSave) {
     }
     if (!current || current.revision !== args.expectedRevision)
         throw executionError("framing_version_conflict");
-    // Only growth is refused, so a draft left over capacity by a configuration change can still be reworded or reduced.
-    if (content.questions.length > current.content.questions.length) {
-        const capacity = await researchQuestionCapacity(ctx, run);
-        if (capacity !== null && content.questions.length > capacity)
-            throw executionError("framing_question_capacity", [
-                {
-                    path: "content.questions",
-                    expected: `At most ${capacity} research question${capacity === 1 ? "" : "s"}; documentary preparation cannot take on more in this workspace.`,
-                },
-            ]);
-    }
+    const capacityIssue = await framingCapacityIssue(
+        ctx,
+        run,
+        current.content,
+        content,
+    );
+    if (capacityIssue)
+        throw executionError("framing_question_capacity", [capacityIssue]);
     const eventChoice =
         args.eventChoice ??
         (eventBasis?.kind === "analyst" ? undefined : current.eventChoice);
-    if (eventChoice && !args.eventChoice) {
-        const original = await ctx.db.get(eventChoice.alternativesRevisionId);
+    const protectedChoice = confirmedChoice ?? eventChoice;
+    if (protectedChoice && !args.eventChoice) {
+        const original = await ctx.db.get(
+            protectedChoice.alternativesRevisionId,
+        );
         if (
             !isCandidateOpenEvent(original?.eventBasis) ||
-            eventBasis?.kind === "open" ||
-            original.eventBasis.candidates.some(
-                (c) =>
-                    c.id !== eventChoice.candidateId &&
-                    c.questionIds.some((id) =>
-                        content.questions.some((q) => q.id === id),
-                    ),
-            )
+            isUnresolvedEvent(eventBasis) ||
+            (origin === "workbench" && eventBasis?.kind === "public") ||
+            content.questions.some((q) => {
+                const source = original.content.questions.find(
+                    (prior) => prior.id === q.id,
+                );
+                return (
+                    source &&
+                    dropPredicateForChoice(
+                        original.eventBasis,
+                        protectedChoice.candidateId,
+                    )(source)
+                );
+            })
         )
             throw executionError("framing_analyst_conflict");
     }
@@ -231,7 +294,7 @@ export async function saveFraming(
     origin: "analyst" | "workbench",
     actor?: Doc<"agentExecutionEvents">["actor"],
 ): Promise<number> {
-    const prepared = await prepareFramingSave(ctx, args);
+    const prepared = await prepareFramingSave(ctx, args, origin);
     if (prepared.kind === "retained") return prepared.revision;
     await persistFramingSave(ctx, prepared, origin, actor);
     return prepared.draft.revision;
@@ -288,15 +351,43 @@ export async function prepareWorkbenchFraming(
         throw executionError("framing_version_conflict");
     const { messageId: causingMessageId } = request.input;
     const attributed = supportsFramingAttribution(mission.definitionVersion);
-    let { content } = request.input;
+    let content: FramingSave["content"] = request.input.content;
     const uncertainty = supportsFramingUncertainty(mission.definitionVersion);
+    const v20 = supportsUnresolvedEventContract(mission.definitionVersion);
     const inputBasis = request.input.eventBasis;
+    const savedBasis = currentRevision.eventBasis;
+    let confirmedChoice: Doc<"framingRevisions">["eventChoice"];
+    if (savedBasis?.kind === "analyst" && savedBasis.clarifiedRevisionId) {
+        const message = await ctx.db.get(savedBasis.messageId);
+        const selectionId =
+            message && (await selectedEventRevision(ctx, message));
+        if (selectionId)
+            confirmedChoice = (await ctx.db.get(selectionId))?.eventChoice;
+    }
+    const carryChoice =
+        confirmedChoice &&
+        (!inputBasis || inputBasis.kind === "none") &&
+        savedBasis?.kind === "analyst"
+            ? savedBasis
+            : undefined;
+    const unresolved =
+        inputBasis?.kind === "unresolved_event" ? inputBasis : undefined;
+    if ((unresolved && !v20) || (v20 && inputBasis?.kind === "open"))
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis.kind",
+                expected: v20
+                    ? "Use unresolved_event for an ambiguous event."
+                    : "Use the historical open event contract.",
+            },
+        ]);
     const candidateInput =
         inputBasis?.kind === "open" && "candidates" in inputBasis
             ? inputBasis
             : undefined;
     let proposedBasis =
-        inputBasis?.kind === "open" && "candidates" in inputBasis
+        inputBasis?.kind === "unresolved_event" ||
+        (inputBasis?.kind === "open" && "candidates" in inputBasis)
             ? undefined
             : inputBasis;
     if (candidateInput && !uncertainty)
@@ -320,7 +411,21 @@ export async function prepareWorkbenchFraming(
         ]);
     const inheritSavedOpenBasis = () => {
         const saved = currentRevision.eventBasis;
-        if (!currentRevision.content.scope.trim() || saved?.kind !== "open")
+        if (
+            v20 &&
+            (saved?.kind !== "unresolved_event" ||
+                !currentRevision.content.scope.trim() ||
+                stableStringify(currentRevision.content) !==
+                    stableStringify(content))
+        )
+            throw executionError("framing_event_basis_invalid", [
+                {
+                    path: "eventBasis",
+                    expected:
+                        "Supply a full unresolved_event basis with activityExcerpt, eventPhrase and candidates, or declare none for ordinary framing. Only unchanged unresolved_event revisions allow carry-forward.",
+                },
+            ]);
+        if (!currentRevision.content.scope.trim() || !isUnresolvedEvent(saved))
             throw executionError("framing_event_basis_invalid", [
                 {
                     path: "eventBasis",
@@ -346,14 +451,16 @@ export async function prepareWorkbenchFraming(
     let inheritedOpenBasis:
         | ReturnType<typeof inheritSavedOpenBasis>
         | undefined;
-    if (attributed || uncertainty) {
+    if (!carryChoice && (attributed || uncertainty)) {
         // A minimal open round-trip is resolved against the raw request before any stored basis is considered.
         const basis =
             proposedBasis?.kind === "open"
                 ? requireAttributedOpenInput(proposedBasis)
                 : undefined;
         if (
-            (!candidateInput && proposedBasis === undefined) ||
+            (!candidateInput &&
+                proposedBasis === undefined &&
+                (!unresolved || !("candidates" in unresolved))) ||
             (basis !== undefined && isMinimalAttributedOpenInput(basis))
         ) {
             inheritedOpenBasis = inheritSavedOpenBasis();
@@ -389,7 +496,13 @@ export async function prepareWorkbenchFraming(
         (proposedBasis.activityExcerpt !== undefined ||
             proposedBasis.conditions !== undefined)
     )
-        throw executionError("framing_event_basis_invalid");
+        throw executionError("framing_event_basis_invalid", [
+            {
+                path: "eventBasis",
+                expected:
+                    "This Workbench version accepts only the open event kind without activity or conditions.",
+            },
+        ]);
     if (
         !attributed &&
         proposedBasis?.kind === "open" &&
@@ -468,91 +581,198 @@ export async function prepareWorkbenchFraming(
         });
     if (
         !candidateInput &&
+        !unresolved &&
         !proposedBasis &&
         request.input.eventBasisRequired &&
         currentRevision.content.scope !== content.scope
     )
         throw executionError("framing_event_basis_required");
     let eventBasis: Doc<"framingRevisions">["eventBasis"];
-    if (candidateInput) {
-        eventBasis = await prepareUncertainFraming(ctx, {
-            basis: candidateInput,
+    const fieldIssues = reportsCitations
+        ? framingDocumentaryFieldIssues(content)
+        : [];
+    let contentCode = "framing_documentary_reference_in_text";
+    if (v20) {
+        if (!unresolved && inheritedOpenBasis?.kind !== "unresolved_event") {
+            for (const [i, question] of content.questions.entries()) {
+                if (question.candidateIds === undefined) continue;
+                if (!fieldIssues.length)
+                    contentCode = "framing_event_basis_invalid";
+                fieldIssues.push({
+                    path: `content.questions[${i}].candidateIds`,
+                    expected:
+                        "Omit candidateIds when there are no unresolved candidate events.",
+                });
+            }
+        }
+        const capacityIssue = await framingCapacityIssue(
+            ctx,
+            run,
+            currentRevision.content,
             content,
-            current: currentRevision,
-            mission,
-            request,
-            messageId: causingMessageId,
-            citationPolicy,
-        });
-    } else if (inheritedOpenBasis) {
-        eventBasis = inheritedOpenBasis;
-    } else if (proposedBasis?.kind === "analyst") {
-        const instructions = await conversationInstructions(ctx, mission);
-        const message = instructions?.messages.find(
-            ({ messageId }) => messageId === causingMessageId,
         );
-        if (
-            !message ||
-            !proposedBasis.excerpt.trim() ||
-            !message.text.includes(proposedBasis.excerpt)
-        )
+        if (capacityIssue) {
+            if (!fieldIssues.length) contentCode = "framing_question_capacity";
+            fieldIssues.push(capacityIssue);
+        }
+    }
+    try {
+        if (carryChoice) eventBasis = carryChoice;
+        else if (unresolved && validate(unresolvedEventInput, unresolved)) {
+            eventBasis = await prepareUnresolvedFraming(ctx, {
+                basis: unresolved,
+                content,
+                current: currentRevision,
+                mission,
+                request,
+                messageId: causingMessageId,
+                citationPolicy,
+            });
+        } else if (candidateInput) {
+            eventBasis = await prepareUncertainFraming(ctx, {
+                basis: candidateInput,
+                content,
+                current: currentRevision,
+                mission,
+                request,
+                messageId: causingMessageId,
+                citationPolicy,
+            });
+        } else if (inheritedOpenBasis) {
+            eventBasis = inheritedOpenBasis;
+        } else if (proposedBasis?.kind === "analyst") {
+            const instructions = await conversationInstructions(ctx, mission);
+            const message = instructions?.messages.find(
+                ({ messageId }) => messageId === causingMessageId,
+            );
+            const selectedRevision = message?.eventSelectionRevisionId
+                ? await ctx.db.get(message.eventSelectionRevisionId)
+                : null;
+            const selectedChoice = selectedRevision?.eventChoice;
+            if (
+                !message ||
+                !proposedBasis.excerpt.trim() ||
+                (message.eventSelectionRevisionId
+                    ? !selectedChoice ||
+                      selectedRevision?.runId !== run._id ||
+                      selectedChoice.label !== proposedBasis.excerpt
+                    : !message.text.includes(proposedBasis.excerpt))
+            )
+                throw executionError("framing_event_basis_invalid", [
+                    {
+                        path: "eventBasis.excerpt",
+                        expected:
+                            "Copy a nonblank exact excerpt identifying the event from the active analyst message without surrounding quotation marks. Otherwise keep the event open or use adopted public readings.",
+                    },
+                ]);
+            const choice = currentRevision.eventChoice ?? confirmedChoice;
+            if (choice) {
+                const delivery = await ctx.db.get(message.messageId);
+                const observed = delivery?.framingBaseRevisionId
+                    ? await ctx.db.get(delivery.framingBaseRevisionId)
+                    : null;
+                const beforeChoice = await ctx.db.get(choice.baseRevisionId);
+                if (
+                    !observed ||
+                    !beforeChoice ||
+                    observed.runId !== run._id ||
+                    beforeChoice.runId !== run._id ||
+                    observed.revision <= beforeChoice.revision
+                )
+                    throw executionError("framing_analyst_conflict");
+            }
+            if (
+                selectedChoice &&
+                !(
+                    currentRevision.eventBasis?.kind === "analyst" &&
+                    currentRevision.eventBasis.messageId ===
+                        message.messageId &&
+                    currentRevision.eventBasis.excerpt === selectedChoice.label
+                )
+            ) {
+                if (
+                    !choice ||
+                    choice.candidateId !== selectedChoice.candidateId ||
+                    choice.alternativesRevisionId !==
+                        selectedChoice.alternativesRevisionId
+                )
+                    throw executionError("framing_analyst_conflict");
+                confirmedChoice = choice;
+            }
+            if (
+                !selectedChoice &&
+                (savedBasis?.kind !== "analyst" ||
+                    message.messageId !== savedBasis.messageId)
+            )
+                confirmedChoice = undefined;
+            const previous = currentRevision.eventBasis;
+            const clarifiedRevisionId =
+                choice?.alternativesRevisionId ??
+                (uncertainty &&
+                isCandidateOpenEvent(previous) &&
+                Date.parse(message.receivedAt) > currentRevision.createdAt &&
+                proposedBasis.excerpt.trim().toLowerCase() !==
+                    previous.eventPhrase.trim().toLowerCase()
+                    ? currentRevision._id
+                    : previous?.kind === "analyst" &&
+                        previous.messageId === message.messageId &&
+                        previous.excerpt === proposedBasis.excerpt
+                      ? previous.clarifiedRevisionId
+                      : undefined);
+            eventBasis = {
+                ...proposedBasis,
+                messageId: message.messageId,
+                ...(clarifiedRevisionId ? { clarifiedRevisionId } : {}),
+            };
+        } else if (proposedBasis?.kind === "public") {
+            eventBasis = await validateFramingPublicBasis(ctx, {
+                basis: proposedBasis,
+                current: currentRevision,
+                scope: content.scope,
+                mission,
+                request,
+                messageId: causingMessageId,
+                citationPolicy,
+            });
+        } else if (proposedBasis === undefined) {
+            eventBasis = undefined;
+        } else if (validate(framingEventBasis, proposedBasis)) {
+            // Every remaining basis must already be a stored per-question revision shape.
+            eventBasis = proposedBasis as Doc<"framingRevisions">["eventBasis"];
+        } else {
             throw executionError("framing_event_basis_invalid", [
                 {
-                    path: "eventBasis.excerpt",
+                    path: "eventBasis",
                     expected:
-                        "Copy a nonblank exact excerpt identifying the event from the active analyst message; otherwise keep the event open or use adopted public readings.",
+                        "Save only an event basis the revision format supports; grouped v14 input is unfolded before storage.",
                 },
             ]);
-        const previous = currentRevision.eventBasis;
-        const clarifiedRevisionId =
-            uncertainty &&
-            isCandidateOpenEvent(previous) &&
-            Date.parse(message.receivedAt) > currentRevision.createdAt &&
-            proposedBasis.excerpt.trim().toLowerCase() !==
-                previous.eventPhrase.trim().toLowerCase()
-                ? currentRevision._id
-                : previous?.kind === "analyst" &&
-                    previous.messageId === message.messageId &&
-                    previous.excerpt === proposedBasis.excerpt
-                  ? previous.clarifiedRevisionId
-                  : undefined;
-        eventBasis = {
-            ...proposedBasis,
-            messageId: message.messageId,
-            ...(clarifiedRevisionId ? { clarifiedRevisionId } : {}),
-        };
-    } else if (proposedBasis?.kind === "public") {
-        eventBasis = await validateFramingPublicBasis(ctx, {
-            basis: proposedBasis,
-            current: currentRevision,
-            scope: content.scope,
-            mission,
-            request,
-            messageId: causingMessageId,
-            citationPolicy,
-        });
-    } else if (proposedBasis === undefined) {
-        eventBasis = undefined;
-    } else if (validate(framingEventBasis, proposedBasis)) {
-        // Every remaining basis must already be a stored per-question revision shape.
-        eventBasis = proposedBasis as Doc<"framingRevisions">["eventBasis"];
-    } else {
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "eventBasis",
-                expected:
-                    "Save only an event basis the revision format supports; grouped v14 input is unfolded before storage.",
-            },
+        }
+    } catch (error) {
+        const issues = executionFailureIssues(error);
+        if (!v20 || !issues || !fieldIssues.length) throw error;
+        throw executionError(executionFailureCode(error) ?? contentCode, [
+            ...issues,
+            ...fieldIssues,
         ]);
     }
-    if (reportsCitations) requireFramingDocumentaryFields(content);
-    const prepared = await prepareFramingSave(ctx, {
-        runId: mission.runId,
-        expectedRevision: request.input.expectedRevision,
-        requestKey: `operation:${request._id}`,
-        content,
-        eventBasis,
-    });
+    if (fieldIssues.length)
+        throw executionError(
+            contentCode,
+            v20 ? fieldIssues : fieldIssues.slice(0, 1),
+        );
+    const prepared = await prepareFramingSave(
+        ctx,
+        {
+            runId: mission.runId,
+            expectedRevision: request.input.expectedRevision,
+            requestKey: `operation:${request._id}`,
+            content,
+            eventBasis,
+        },
+        "workbench",
+        confirmedChoice,
+    );
     if (prepared.kind !== "ready")
         throw executionError("operation_result_conflict");
     const value = reportsCitations
@@ -590,7 +810,10 @@ export async function persistWorkbenchFraming(
     );
     const basis = prepared.draft.eventBasis;
     if (
-        basis?.kind === "open" &&
+        basis &&
+        (supportsUnresolvedEventContract(state.definitionVersion)
+            ? basis?.kind === "unresolved_event" || basis?.kind === "public"
+            : basis?.kind === "open") &&
         definition.advisoryMethods?.unread_competing_leads
     ) {
         try {

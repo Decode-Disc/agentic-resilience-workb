@@ -798,10 +798,9 @@ test.each([
             if (payloads.length === 1)
                 return toolReply("adjust_framing", {
                     eventBasis: {
-                        kind: "open",
+                        kind: "unresolved_event",
                         activityExcerpt: angle,
                         eventPhrase: "the latest announcement",
-                        commonQuestionIds: ["review"],
                         candidates: [],
                     },
                     content: {
@@ -860,7 +859,7 @@ test.each([
         }
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
         revision: 2,
-        eventBasis: { kind: "open" },
+        eventBasis: { kind: "unresolved_event" },
     });
     const tool = payloads[1]
         ?.filter((message) => message.role === "tool")
@@ -870,7 +869,7 @@ test.each([
         kind: "success",
         value: {
             revision: 2,
-            eventBasis: "open",
+            eventBasis: "unresolved_event",
             publicCitations: { event: [], candidates: [] },
         },
     });
@@ -942,10 +941,9 @@ test("a documentary token copied into the framing scope is refused before it is 
                 throw new Error("Unexpected extra framing generation");
             return toolReply("adjust_framing", {
                 eventBasis: {
-                    kind: "open",
+                    kind: "unresolved_event",
                     activityExcerpt: angle,
                     eventPhrase: "the announcement",
-                    commonQuestionIds: ["review"],
                     candidates: [],
                 },
                 content: {
@@ -977,7 +975,7 @@ test("a documentary token copied into the framing scope is refused before it is 
     expect(refusal).toMatchObject({
         kind: "refused",
         code: "framing_documentary_reference_in_text",
-        validation: { path: "content.scope" },
+        issues: [{ path: "content.scope" }],
     });
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
         revision: 2,
@@ -1661,7 +1659,7 @@ test.each([
                     responseHash: expect.any(String),
                     invocationId: expect.any(String),
                 }),
-                validation: { path: "", expected: "object" },
+                issues: [{ path: "", expected: "object" }],
             },
             status: "completed",
             outcome: expect.objectContaining({ kind: "refused" }),
@@ -1820,7 +1818,7 @@ test("a corrected native framing operation succeeds after malformed original JSO
                     responseHash: expect.any(String),
                     invocationId: expect.any(String),
                 }),
-                validation: { path: "", expected: "object" },
+                issues: [{ path: "", expected: "object" }],
             },
             outcome: expect.objectContaining({ kind: "refused" }),
         }),
@@ -2432,12 +2430,14 @@ test.each([
                         refusal === "undated"
                             ? "framing_public_reference_undated"
                             : "framing_public_lookup_invalid",
-                    validation: {
-                        path:
-                            refusal === "undated"
-                                ? "eventBasis.referenceIndexes"
-                                : "eventBasis.lookupRequestId",
-                    },
+                    issues: [
+                        {
+                            path:
+                                refusal === "undated"
+                                    ? "eventBasis.referenceIndexes"
+                                    : "eventBasis.lookupRequestId",
+                        },
+                    ],
                 });
                 expect
                     .soft(diagnostic.diagnostic)
@@ -2448,7 +2448,7 @@ test.each([
                     );
                 if (refusal === "undated")
                     expect
-                        .soft(diagnostic.validation?.expected ?? "")
+                        .soft(diagnostic.issues?.[0]?.expected ?? "")
                         .toContain(lookup._id);
                 expect(
                     await client.query(api.framing.get, { runId }),

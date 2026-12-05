@@ -209,10 +209,12 @@ export async function examineContributions(
             ...(outcome.reasonCode === "invalid_output" ||
             outcome.diagnosticReason
                 ? {
-                      validation: {
-                          path: "documentaryControl",
-                          expected: `A complete documentary examination matching the submitted contribution identities (${outcome.diagnosticReason ?? "invalid_output"}).`,
-                      },
+                      issues: [
+                          {
+                              path: "documentaryControl",
+                              expected: `A complete documentary examination matching the submitted contribution identities (${outcome.diagnosticReason ?? "invalid_output"}).`,
+                          },
+                      ],
                   }
                 : {}),
         };

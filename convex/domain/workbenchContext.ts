@@ -7,6 +7,7 @@ import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { turnFramingCitationPolicy } from "@convex/framingCitationPolicyCore";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
 import { requireSavedMaterialScope } from "./documentaryAccess";
+import { isUnresolvedEvent } from "./framingCondition";
 import { researchQuestionCapacity } from "./framingEditAuthority";
 import {
     framingConditionalReferences,
@@ -131,10 +132,9 @@ export async function readWorkbenchFacts(
         eventBasis?.kind === "public"
             ? await framingPublicReferences(ctx, eventBasis)
             : undefined;
-    const conditionReferences =
-        eventBasis?.kind === "open"
-            ? await framingConditionalReferences(ctx, eventBasis)
-            : undefined;
+    const conditionReferences = isUnresolvedEvent(eventBasis)
+        ? await framingConditionalReferences(ctx, eventBasis)
+        : undefined;
     function documentaryState(
         sourceId: Id<"sources">,
         capture: {

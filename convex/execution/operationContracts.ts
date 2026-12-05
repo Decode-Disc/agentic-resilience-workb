@@ -4,7 +4,11 @@ import {
     executionStatusValidator,
     researchRunLifecycleValidator,
 } from "@convex/domain/validators";
-import { MAX_VALIDATION_FEEDBACK_FIELD_CHARS } from "@convex/resourcePolicy";
+import {
+    MAX_OPERATION_RESULT_BYTES,
+    MAX_VALIDATION_FEEDBACK_FIELD_CHARS,
+    MAX_VALIDATION_FEEDBACK_ISSUES,
+} from "@convex/resourcePolicy";
 import type { Validator } from "convex/values";
 import { type Infer, v } from "convex/values";
 import { type ValidationError, validate } from "convex-helpers/validators";
@@ -151,10 +155,56 @@ export const validationFeedbackValidator = v.object({
     path: v.string(),
     expected: v.string(),
 });
+type ValidationFeedback = Infer<typeof validationFeedbackValidator>;
+
+export function repairDiagnostic(issue: ValidationFeedback): string {
+    return `Repair ${issue.path}: ${issue.expected}`;
+}
+
+/** Admit the longest repair prefix that fits both the structured and text copies on the native wire. */
+export function boundedOperationIssues(
+    issues: readonly ValidationFeedback[],
+    code: string,
+) {
+    const encoder = new TextEncoder();
+    const jsonBytes = (value: unknown) =>
+        encoder.encode(JSON.stringify(value)).length;
+    let bytes = jsonBytes({
+        kind: "unavailable",
+        code,
+        issues: [],
+        diagnostic: "",
+    });
+    const admitted = [];
+    for (const issue of issues) {
+        // The diagnostic string already owns its quotation marks. Later repairs add a comma and an escaped newline.
+        bytes +=
+            jsonBytes(issue) +
+            jsonBytes(repairDiagnostic(issue)) -
+            2 +
+            (admitted.length ? 3 : 0);
+        if (
+            bytes > MAX_OPERATION_RESULT_BYTES ||
+            admitted.length >= MAX_VALIDATION_FEEDBACK_ISSUES
+        )
+            break;
+        admitted.push(issue);
+    }
+    return admitted;
+}
 export const completionFeedbackValidator = v.object({
+    fingerprint: v.optional(v.string()),
     code: v.string(),
     issues: v.array(validationFeedbackValidator),
 });
+
+/** Only the invocation record needs the key used to recognize an already-reviewed chronology. */
+export function visibleCompletionFeedback({
+    code,
+    issues,
+}: Infer<typeof completionFeedbackValidator>) {
+    return { code, issues };
+}
 
 const legacyRunStateResultValidator = v.object({
     lifecycleState: researchRunLifecycleValidator,
@@ -219,119 +269,133 @@ function matchesDiscriminatorLiterals(
     return hasDiscriminator;
 }
 
-function resolveFeedbackFailure(
+function* feedbackFailures(
     validator: FeedbackSchema,
     value: unknown,
     path: string,
     depth: number,
     db?: QueryCtx["db"],
-): FeedbackFailure | undefined {
-    if (value === undefined) {
-        if (validator.isOptional === "optional") return undefined;
-        return { path, expected: describeSchema(validator), depth };
-    }
+): Generator<FeedbackFailure> {
+    const valid: boolean = validate(validator, value, { db });
+    if (valid) return;
     if (validator.kind === "union" && "members" in validator) {
         const members = validator.members as FeedbackSchema[];
-        if (members.some((member) => validate(member, value, { db })))
-            return undefined;
         const candidates = isPlainObject(value)
             ? members.filter((member) =>
                   matchesDiscriminatorLiterals(member, value),
               )
             : [];
-        const pool = candidates.length ? candidates : members;
-        const failures = pool.flatMap((member) => {
-            const failure = resolveFeedbackFailure(
-                member,
+        if (candidates.length === 1 && candidates[0]) {
+            yield* feedbackFailures(candidates[0], value, path, depth, db);
+            return;
+        }
+        // Alternatives describe competing repairs. Only report the best matching branch.
+        const firstFailures = (candidates.length ? candidates : members)
+            .flatMap((member) => {
+                const first = feedbackFailures(
+                    member,
+                    value,
+                    path,
+                    depth,
+                    db,
+                ).next();
+                return first.done ? [] : [{ member, failure: first.value }];
+            })
+            .sort((left, right) => right.failure.depth - left.failure.depth);
+        const best = firstFailures[0];
+        if (best) {
+            const expected = [
+                ...new Set(
+                    firstFailures
+                        .filter(
+                            (entry) =>
+                                entry.failure.path === best.failure.path &&
+                                entry.failure.depth === best.failure.depth,
+                        )
+                        .map((entry) => entry.failure.expected),
+                ),
+            ].join(" | ");
+            const branch = feedbackFailures(
+                best.member,
                 value,
                 path,
                 depth,
                 db,
             );
-            return failure ? [failure] : [];
-        });
-        if (!failures.length)
-            return { path, expected: describeSchema(validator), depth };
-        const maxDepth = Math.max(...failures.map((f) => f.depth));
-        const deepest = failures.filter((f) => f.depth === maxDepth);
-        const first = deepest[0];
-        if (!first) return { path, expected: describeSchema(validator), depth };
-        const samePath = deepest.filter((f) => f.path === first.path);
-        return {
-            path: first.path,
-            expected: [
-                ...new Set(samePath.map((failure) => failure.expected)),
-            ].join(" | "),
-            depth: first.depth,
-        };
-    }
-    if (validator.kind === "object" && "fields" in validator) {
-        if (!isPlainObject(value)) return { path, expected: "object", depth };
-        const fields = validator.fields as Record<string, FeedbackSchema>;
-        for (const [key, child] of Object.entries(fields)) {
-            if (!validate(child, value[key], { db }))
-                return resolveFeedbackFailure(
-                    child,
-                    value[key],
-                    joinFeedbackPath(path, key),
-                    depth + 1,
-                    db,
-                );
+            branch.next();
+            yield { ...best.failure, expected };
+            if (candidates.length || firstFailures.length === 1) yield* branch;
+            return;
         }
-        for (const key of Object.keys(value)) {
-            if (fields[key] === undefined && value[key] !== undefined)
-                return {
+    }
+    if (
+        validator.kind === "object" &&
+        "fields" in validator &&
+        isPlainObject(value)
+    ) {
+        const fields = validator.fields as Record<string, FeedbackSchema>;
+        for (const [key, child] of Object.entries(fields))
+            yield* feedbackFailures(
+                child,
+                value[key],
+                joinFeedbackPath(path, key),
+                depth + 1,
+                db,
+            );
+        for (const key of Object.keys(value))
+            if (
+                !Object.getOwnPropertyDescriptor(fields, key) &&
+                value[key] !== undefined
+            )
+                yield {
                     path: joinFeedbackPath(path, key),
                     expected: "nothing",
                     depth: depth + 1,
                 };
-        }
-        return undefined;
+        return;
     }
-    if (validator.kind === "array" && "element" in validator) {
-        if (!Array.isArray(value)) return { path, expected: "array", depth };
-        const element = validator.element as FeedbackSchema;
-        for (const [index, item] of value.entries()) {
-            if (!validate(element, item, { db }))
-                return resolveFeedbackFailure(
-                    element,
-                    item,
-                    `${path}[${index}]`,
-                    depth + 1,
-                    db,
-                );
-        }
-        return undefined;
+    if (
+        validator.kind === "array" &&
+        "element" in validator &&
+        Array.isArray(value)
+    ) {
+        for (const [index, item] of (value as unknown[]).entries())
+            yield* feedbackFailures(
+                validator.element as FeedbackSchema,
+                item,
+                `${path}[${index}]`,
+                depth + 1,
+                db,
+            );
+        return;
     }
     if (
         validator.kind === "record" &&
         "key" in validator &&
-        "value" in validator
+        "value" in validator &&
+        isPlainObject(value)
     ) {
-        if (!isPlainObject(value)) return { path, expected: "object", depth };
-        const keyValidator = validator.key as FeedbackSchema;
-        const valueValidator = validator.value as FeedbackSchema;
         for (const [key, item] of Object.entries(value)) {
             if (item === undefined) continue;
             const entryPath = joinFeedbackPath(path, key);
-            if (!validate(keyValidator, key, { db }))
-                return {
-                    path: entryPath,
-                    expected: describeSchema(keyValidator),
-                    depth: depth + 1,
-                };
-            if (!validate(valueValidator, item, { db }))
-                return resolveFeedbackFailure(
-                    valueValidator,
-                    item,
-                    entryPath,
-                    depth + 1,
-                    db,
-                );
+            yield* feedbackFailures(
+                validator.key as FeedbackSchema,
+                key,
+                entryPath,
+                depth + 1,
+                db,
+            );
+            yield* feedbackFailures(
+                validator.value as FeedbackSchema,
+                item,
+                entryPath,
+                depth + 1,
+                db,
+            );
         }
-        return undefined;
+        return;
     }
-    return { path, expected: describeSchema(validator), depth };
+    yield { path, expected: describeSchema(validator), depth };
 }
 
 /** Error paths locate the canonical type; received prototype names are not expected types. */
@@ -340,20 +404,24 @@ export function operationInputFeedback(
     error: ValidationError,
     value?: unknown,
     db?: QueryCtx["db"],
-): Infer<typeof validationFeedbackValidator> {
+): Infer<typeof validationFeedbackValidator>[] {
     if (value !== undefined) {
-        const resolved = resolveFeedbackFailure(schema, value, "", 0, db);
-        if (resolved)
-            return {
-                path: resolved.path.slice(
+        const issues = [];
+        for (const failure of feedbackFailures(schema, value, "", 0, db)) {
+            issues.push({
+                path: failure.path.slice(
                     0,
                     MAX_VALIDATION_FEEDBACK_FIELD_CHARS,
                 ),
-                expected: resolved.expected.slice(
+                expected: failure.expected.slice(
                     0,
                     MAX_VALIDATION_FEEDBACK_FIELD_CHARS,
                 ),
-            };
+            });
+            if (issues.length === MAX_VALIDATION_FEEDBACK_ISSUES) break;
+        }
+        if (issues.length)
+            return boundedOperationIssues(issues, "invalid_operation_input");
     }
     const path = error.path ?? "";
     const parts = path
@@ -390,10 +458,12 @@ export function operationInputFeedback(
     const expected =
         [...new Set(locate(schema, parts).map(describeSchema))].join(" | ") ||
         String(error.expected);
-    return {
-        path: path.slice(0, MAX_VALIDATION_FEEDBACK_FIELD_CHARS),
-        expected: expected.slice(0, MAX_VALIDATION_FEEDBACK_FIELD_CHARS),
-    };
+    return [
+        {
+            path: path.slice(0, MAX_VALIDATION_FEEDBACK_FIELD_CHARS),
+            expected: expected.slice(0, MAX_VALIDATION_FEEDBACK_FIELD_CHARS),
+        },
+    ];
 }
 
 export const operationRequestStatusValidator = v.union(

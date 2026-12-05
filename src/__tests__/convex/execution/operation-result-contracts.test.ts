@@ -13,12 +13,15 @@ import {
     modelOperationOutcome,
     renderedOutcomeFits,
 } from "@convex/execution/agentDefinition";
+import { buildOperationRefusal } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
+import { operationContextObservation } from "@convex/execution/journal";
 import { operationResultValidator } from "@convex/execution/operationResults";
 import {
     agentToolSetKey,
     piInputProfileKey,
 } from "@convex/integrations/modelInput";
+import { MAX_VALIDATION_FEEDBACK_ISSUES } from "@convex/resourcePolicy";
 import { v } from "convex/values";
 import { assert, expect, expectTypeOf, test } from "vitest";
 import { z } from "zod";
@@ -345,7 +348,7 @@ test("acquisition returns the source and immutable capture consumed by the share
     });
 });
 
-test("wrong-table input retains a field-level diagnostic and delivers it to Sources", async () => {
+test("wrong-table and invalid passage inputs deliver both repairs to Sources", async () => {
     const f = await seedCapturedSources();
     const invocation = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
@@ -365,7 +368,7 @@ test("wrong-table input retains a field-level diagnostic and delivers it to Sour
                     name: "read_in_context",
                     inputJson: JSON.stringify({
                         sourceId: f.captureId,
-                        passageOrder: 0,
+                        passageOrder: "first",
                     }),
                 },
             ],
@@ -377,15 +380,75 @@ test("wrong-table input retains a field-level diagnostic and delivers it to Sour
         requestId,
         expectedGeneration: 4,
     });
+    const request = await f.t.run((ctx) => ctx.db.get(requestId));
+    assert(request);
+    expect(operationContextObservation(request).outcome).toMatchObject(result);
+    const legacy = {
+        kind: "refused" as const,
+        code: "invalid_operation_input",
+        validation: { path: "sourceId", expected: "Id<sources>" },
+    };
+    expect(
+        operationContextObservation({ ...request, outcome: legacy }).outcome,
+    ).toEqual({
+        kind: legacy.kind,
+        code: legacy.code,
+        issues: [legacy.validation],
+    });
+    expect(result).not.toHaveProperty("validation");
     expect(result).toMatchObject({
         kind: "refused",
         code: "invalid_operation_input",
-        validation: { path: "sourceId", expected: "Id<sources>" },
+        issues: [
+            { path: "sourceId", expected: "Id<sources>" },
+            { path: "passageOrder", expected: "number" },
+        ],
     });
     expect(
         JSON.parse(modelOperationOutcome(sourcesDefinition, result)),
     ).toMatchObject({
-        validation: { path: "sourceId", expected: "Id<sources>" },
+        issues: [
+            { path: "sourceId", expected: "Id<sources>" },
+            { path: "passageOrder", expected: "number" },
+        ],
+        diagnostic: "Repair sourceId: Id<sources>\nRepair passageOrder: number",
+    });
+});
+
+test("refusals with long escaped repair values still reach the native model", () => {
+    const issues = Array.from(
+        { length: MAX_VALIDATION_FEEDBACK_ISSUES },
+        (_, i) => ({
+            path: `questions[${i}]`,
+            expected: "\u0001".repeat(1024),
+        }),
+    );
+    const refusal = buildOperationRefusal(
+        "refused",
+        "invalid_operation_input",
+        issues,
+    );
+    const rendered = JSON.parse(
+        modelOperationOutcome(sourcesDefinition, refusal),
+    );
+    expect(rendered.issues.length).toBeGreaterThan(0);
+    expect(rendered.issues).toEqual(issues.slice(0, rendered.issues.length));
+    expect(rendered.diagnostic).toContain("Repair questions[0]");
+});
+
+test("historical single-field refusals retain model guidance", () => {
+    const validation = { path: "sourceId", expected: "Id<sources>" };
+    expect(
+        JSON.parse(
+            modelOperationOutcome(sourcesDefinition, {
+                kind: "refused",
+                code: "invalid_operation_input",
+                validation,
+            }),
+        ),
+    ).toMatchObject({
+        issues: [validation],
+        diagnostic: "Repair sourceId: Id<sources>",
     });
 });
 
@@ -517,7 +580,10 @@ test("nested invalid containers describe the declared type rather than the recei
                         sourceId: f.sourceId,
                         captureId: f.captureId,
                         expectedTaskId: null,
-                        changes: [[]],
+                        changes: Array.from(
+                            { length: MAX_VALIDATION_FEEDBACK_ISSUES + 1 },
+                            () => [],
+                        ),
                     }),
                 },
             ],
@@ -532,7 +598,10 @@ test("nested invalid containers describe the declared type rather than the recei
         }),
     ).toMatchObject({
         kind: "refused",
-        validation: { path: "changes[0]", expected: "object" },
+        issues: Array.from(
+            { length: MAX_VALIDATION_FEEDBACK_ISSUES },
+            (_, index) => ({ path: `changes[${index}]`, expected: "object" }),
+        ),
     });
 });
 

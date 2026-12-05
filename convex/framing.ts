@@ -6,7 +6,11 @@ import {
     mutation,
     query,
 } from "@convex/_generated/server";
-import { isCandidateOpenEvent } from "@convex/domain/framingCondition";
+import {
+    dropPredicateForChoice,
+    isCandidateOpenEvent,
+    questionCandidateIds,
+} from "@convex/domain/framingCondition";
 import { framingContentValidator } from "@convex/domain/framingContracts";
 import {
     applyFromWorkbenchInTx,
@@ -21,7 +25,10 @@ import { SOURCES_COVERAGE_VERSION } from "@convex/domain/sourcesContracts";
 import { coveragePresetValidator } from "@convex/domain/validators";
 import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
 import { requireDossierAuthority } from "@convex/execution/authority";
-import { submitAuthorizedMessage } from "@convex/execution/conversations";
+import {
+    submitAuthorizedMessage,
+    submitFramedMessage,
+} from "@convex/execution/conversations";
 import { executionError } from "@convex/execution/errors";
 import { advisoryValidator } from "@convex/execution/operationContracts";
 import { recordResearchObservation } from "@convex/execution/researchControlCore";
@@ -122,10 +129,49 @@ export const chooseEvent = mutation({
         runId: v.id("researchRuns"),
         expectedRevision: v.number(),
         candidateId: v.string(),
+        requestKey: v.string(),
+        delivery: v.union(v.literal("queue"), v.literal("steer")),
+        turnId: v.optional(v.id("agentConversationTurns")),
     },
     returns: v.number(),
     handler: async (ctx, args): Promise<number> => {
         const { run, visitor } = await requireWorkspaceRun(ctx, args.runId);
+        const key = `choice:${args.requestKey}`;
+        validateFramingRequestKey(key);
+        const prior = await ctx.db
+            .query("framingRevisions")
+            .withIndex("by_run_and_key", (q) =>
+                q.eq("runId", run._id).eq("requestKey", key),
+            )
+            .unique();
+        const submitChoice = (label: string) =>
+            submitFramedMessage(ctx, {
+                instructionOrigin: "event_selection",
+                runId: run._id,
+                requestKey: args.requestKey,
+                delivery: args.delivery,
+                turnId: args.turnId,
+                text: `I meant the ${label}.`,
+            });
+        if (prior) {
+            const base =
+                prior.eventChoice &&
+                (await ctx.db.get(prior.eventChoice.baseRevisionId));
+            if (
+                prior.eventChoice?.candidateId !== args.candidateId ||
+                base?.revision !== args.expectedRevision
+            )
+                throw executionError("framing_identity_conflict");
+            await submitChoice(prior.eventChoice.label);
+            return prior.revision;
+        }
+        const existingDelivery = await ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_run_and_key", (q) =>
+                q.eq("runId", run._id).eq("requestKey", args.requestKey),
+            )
+            .unique();
+        if (existingDelivery) throw executionError("framing_identity_conflict");
         const current = run.currentFramingRevisionId
             ? await ctx.db.get(run.currentFramingRevisionId)
             : null;
@@ -157,9 +203,11 @@ export const chooseEvent = mutation({
         if (current.eventChoice?.candidateId === selected.id)
             return current.revision;
         const rejected = new Set(
-            candidates
-                .filter((c) => c.id !== selected.id)
-                .flatMap((c) => c.questionIds),
+            original.content.questions
+                .filter(
+                    dropPredicateForChoice(original.eventBasis, selected.id),
+                )
+                .map((q) => q.id),
         );
         const questions = current.content.questions.filter(
             (q) => !rejected.has(q.id),
@@ -167,20 +215,32 @@ export const chooseEvent = mutation({
         if (
             current.eventChoice &&
             current.eventChoice.candidateId !== selected.id
-        )
+        ) {
+            const previouslyExcluded = dropPredicateForChoice(
+                original.eventBasis,
+                current.eventChoice.candidateId,
+            );
             questions.push(
                 ...original.content.questions.filter(
                     (q) =>
-                        selected.questionIds.includes(q.id) &&
+                        previouslyExcluded(q) &&
+                        questionCandidateIds(original.eventBasis, q).includes(
+                            selected.id,
+                        ) &&
                         !questions.some((kept) => kept.id === q.id),
                 ),
             );
-        return saveFraming(
+        }
+        const revision = await saveFraming(
             ctx,
             {
-                ...args,
-                requestKey: `choice:${current._id}`,
-                content: { ...current.content, questions },
+                runId: args.runId,
+                expectedRevision: args.expectedRevision,
+                requestKey: key,
+                content: {
+                    ...current.content,
+                    questions: questions.map(({ candidateIds: _, ...q }) => q),
+                },
                 eventBasis: { kind: "none" },
                 eventChoice: {
                     baseRevisionId: current._id,
@@ -194,6 +254,8 @@ export const chooseEvent = mutation({
             "analyst",
             { type: "visitor", visitorId: visitor._id },
         );
+        await submitChoice(selected.label);
+        return revision;
     },
 });
 export const startResearch = mutation({

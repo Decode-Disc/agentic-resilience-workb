@@ -350,6 +350,7 @@ export function campaignReviewNavigation(
     root: string,
     evidenceHash: string,
     scenarioIds: string[],
+    includeDigests = true,
 ) {
     const evidence = reviewEvidenceIndex(root, evidenceHash);
     const observationPrefixes = [
@@ -424,7 +425,81 @@ export function campaignReviewNavigation(
             ];
         })
         .sort((a, b) => a.call - b.call);
-    return { observationPrefixes, scenarioStatuses, modelExchanges };
+    const scenarioDigests = Object.fromEntries(
+        (includeDigests ? scenarioIds : []).map((id) => {
+            const files: string[] = [];
+            function verified(name: string) {
+                const path = `${id}/${name}.json`;
+                if (!Object.hasOwn(evidence, path)) return;
+                files.push(path);
+                return JSON.parse(
+                    readIndexedEvidence(
+                        root,
+                        evidence,
+                        path,
+                        REVIEW_EVIDENCE_POLICY.maxFileBytes,
+                    ).toString("utf8"),
+                );
+            }
+            const saved = verified("agent-saved-framing");
+            const published = verified("published-backend");
+            const framing = saved ?? published?.framing;
+            const captures = verified("captures-1");
+            const invocations = verified("invocations-1");
+            const text = published?.publishedReply?.text;
+            if (typeof text === "string")
+                assert.equal(
+                    sha256(text),
+                    published.publishedReply.contentHash,
+                    "Published reply hash changed",
+                );
+            const reply =
+                typeof text === "string"
+                    ? {
+                          status: "available",
+                          excerpt: text.slice(
+                              0,
+                              REVIEW_EVIDENCE_POLICY.searchPreviewCharacters,
+                          ),
+                      }
+                    : { status: "unavailable" };
+            return [
+                id,
+                {
+                    framing: framing
+                        ? {
+                              ...Object.fromEntries(
+                                  [
+                                      "content",
+                                      "eventBasis",
+                                      "revision",
+                                      "eventChoice",
+                                  ]
+                                      .filter((key) =>
+                                          Object.hasOwn(framing, key),
+                                      )
+                                      .map((key) => [key, framing[key]]),
+                              ),
+                          }
+                        : null,
+                    reply,
+                    files,
+                    capturedRows: Array.isArray(captures?.page)
+                        ? captures.page.length
+                        : null,
+                    invocationRows: Array.isArray(invocations?.page)
+                        ? invocations.page.length
+                        : null,
+                },
+            ];
+        }),
+    );
+    return {
+        observationPrefixes,
+        scenarioStatuses,
+        modelExchanges,
+        scenarioDigests,
+    };
 }
 
 /** Lists a bounded page of paths in a frozen evidence index. */

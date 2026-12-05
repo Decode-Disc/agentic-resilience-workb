@@ -1078,3 +1078,46 @@ test("the runner owns review identity so a mistyped hash cannot abort the campai
     for (const key of ["candidateHash", "batteryHash", "evidenceHash"])
         assert.equal(result.review[key], template[key]);
 });
+
+test("a transient reviewer dispatch is charged separately before retrying the same Pi call", async () => {
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const fixture = await reviewerReasoningFixture();
+    const original = fixture.options.transport.fetch;
+    const failures = [];
+    fixture.options.transport.fetch = (attempt, purpose) =>
+        attempt === 1
+            ? async () => new Response("upstream unavailable", { status: 503 })
+            : original(attempt, purpose);
+    const result = await withReviewerReasoningProject(() =>
+        runPiCampaignReview({
+            ...fixture.options,
+            recordFailure: async (attempt, diagnostic) =>
+                failures.push({ attempt, diagnostic }),
+            getAttemptDiagnostic: (attempt) =>
+                attempt === 1
+                    ? {
+                          attempt,
+                          purpose: "investigation",
+                          phase: "response_headers",
+                          httpStatus: 503,
+                          bytesRead: 0,
+                          chunksRead: 0,
+                      }
+                    : undefined,
+        }),
+    );
+    assert.equal(
+        result.status,
+        "completed",
+        JSON.stringify({
+            result,
+            failures,
+            reservations: fixture.reservations,
+        }),
+    );
+    assert.deepEqual(fixture.reservations, [1, 2, 3]);
+    assert.deepEqual(fixture.settlements, [2, 3]);
+    assert.equal(failures[0].diagnostic.disposition, "transient");
+});

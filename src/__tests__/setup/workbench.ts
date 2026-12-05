@@ -33,6 +33,8 @@ export async function seedWorkbench(
         | 16
         | 17
         | 18
+        | 19
+        | 20
         | null = 5,
     coveragePreset:
         | "balanced"

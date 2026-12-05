@@ -1461,6 +1461,38 @@ test("campaign review navigation classifies started and failure-artifact scenari
             JSON.stringify({ event: "started", scenario: third }),
         ].join("\n"),
     );
+    mkdirSync(join(root, first));
+    writeFileSync(
+        join(root, first, "agent-saved-framing.json"),
+        JSON.stringify({
+            content: {
+                scope: "Claims",
+                questions: [{ id: "claims", text: "Who pays?" }],
+            },
+            eventBasis: { kind: "none" },
+        }),
+    );
+    writeFileSync(
+        join(root, first, "published-backend.json"),
+        JSON.stringify({
+            lastMessage: {
+                role: "assistant",
+                bodyTextId: "retained",
+                contentHash: "abc",
+            },
+        }),
+    );
+    mkdirSync(join(root, second));
+    const replyText = "The analyst retains the scope decision.";
+    const { sha256 } = await import(
+        "../../../scripts/evaluations/workbench-browser/protocol.ts"
+    );
+    writeFileSync(
+        join(root, second, "published-backend.json"),
+        JSON.stringify({
+            publishedReply: { text: replyText, contentHash: sha256(replyText) },
+        }),
+    );
     const template = campaignReviewTemplate(root);
     const navigation = campaignReviewNavigation(root, template.evidenceHash, [
         first,
@@ -1468,6 +1500,48 @@ test("campaign review navigation classifies started and failure-artifact scenari
         third,
         fourth,
     ]);
+    assert.deepEqual(navigation.scenarioDigests[second].reply, {
+        status: "available",
+        excerpt: replyText,
+    });
+    assert.equal(
+        navigation.scenarioDigests[first].framing.content.scope,
+        "Claims",
+    );
+    assert.deepEqual(navigation.scenarioDigests[first].reply, {
+        status: "unavailable",
+    });
+    writeFileSync(join(root, first, "published-backend.json"), "{}");
+    assert.throws(
+        () => campaignReviewNavigation(root, template.evidenceHash, [first]),
+        { code: "ERR_ASSERTION" },
+    );
+    const invalidRoot = mkdtempSync(
+        join(tmpdir(), "qualification-invalid-reply-"),
+    );
+    t.after(() => rmSync(invalidRoot, { recursive: true, force: true }));
+    mkdirSync(join(invalidRoot, second));
+    writeFileSync(
+        join(invalidRoot, "campaign-lot.json"),
+        readFileSync(join(root, "campaign-lot.json")),
+    );
+    writeFileSync(
+        join(invalidRoot, second, "published-backend.json"),
+        JSON.stringify({
+            publishedReply: {
+                text: replyText,
+                contentHash: sha256("different text"),
+            },
+        }),
+    );
+    const tampered = campaignReviewTemplate(invalidRoot);
+    assert.throws(
+        () =>
+            campaignReviewNavigation(invalidRoot, tampered.evidenceHash, [
+                second,
+            ]),
+        /Published reply hash changed/,
+    );
     assert.deepEqual(navigation.scenarioStatuses, {
         [first]: "completed",
         [second]: "started",
@@ -1614,6 +1688,7 @@ test("retained investigator v1 keeps its read-only request contract and original
     assert.equal((await runPiCampaignReview(options)).status, "pending");
     const path = join(root, "automated-review-mission.json");
     const pin = JSON.parse(readFileSync(path, "utf8"));
+    delete pin.context.scenarioDigests;
     pin.protocol = "investigator_v1";
     pin.mission =
         "Investigate the frozen evidence with read-only tools and return a final developer handoff.";

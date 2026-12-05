@@ -2072,7 +2072,7 @@ test.each([
         expect(result).toMatchObject({
             kind: "unavailable",
             code: "discovery_query_invalid",
-            validation: { path: "query" },
+            issues: [{ path: "query" }],
         });
         expect(fetcher).not.toHaveBeenCalled();
         expect(await providerReceipts(f)).toEqual([]);

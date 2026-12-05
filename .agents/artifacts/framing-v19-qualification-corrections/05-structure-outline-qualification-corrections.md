@@ -16,13 +16,13 @@ Workbench v20 validates `adjust_framing` from one Tier-1-safe Zod 4 source, stor
 
 ## Implementation Overview
 
-- [ ] Phase 1: Unify shared operation refusal transport on `issues[]`
-- [ ] Phase 2: Publish `research-methods-v11` and register Workbench v20 (`unresolved_event`, Zod 4 schema, `candidateIds`, single-pass diagnostics)
-- [ ] Phase 3: Enforce deterministic chronology advisories, one-shot completion gate, and compact response-control facts
-- [ ] Phase 4: Wire one-click atomic `framing.chooseEvent`, `Suggest questions`, and multi-candidate UI consumers
-- [ ] Phase 5: Harden automated Pi reviewer retries, journal replay, and pin-compatible `scenarioDigests`
+- [x] Phase 1: Unify shared operation refusal transport on `issues[]`
+- [x] Phase 2: Publish `research-methods-v11` and register Workbench v20 (`unresolved_event`, Zod 4 schema, `candidateIds`, single-pass diagnostics)
+- [x] Phase 3: Enforce deterministic chronology advisories, one-shot completion gate, and compact response-control facts
+- [x] Phase 4: Wire one-click atomic `framing.chooseEvent`, `Suggest questions`, and multi-candidate UI consumers
+- [x] Phase 5: Harden automated Pi reviewer retries, journal replay, and pin-compatible `scenarioDigests`
 
-## Phase 1: Unify shared operation refusal transport on `issues[]`
+## Phase 1: Unify shared operation refusal transport on `issues[]` ✅
 
 Replace singular `validation` truncation with one bounded `issues[]` refusal contract across the shared execution harness so every agent (Workbench and Sources) preserves all independent field errors. This comes first because Phase 2's single-pass framing diagnostics and Phase 3's completion feedback depend on multi-issue transport.
 
@@ -85,15 +85,15 @@ export function refusalIssues(outcome: {
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/operation-conformance.test.ts src/__tests__/convex/execution/operation-result-contracts.test.ts src/__tests__/convex/execution/workbench-native-interface.test.ts src/__tests__/convex/execution/workbench-native-interface-conditional-framing.test.ts src/__tests__/convex/execution/pi-native-transport-completion.test.ts src/__tests__/convex/execution/workbench-operation-effects.test.ts src/__tests__/convex/execution/workbench-prepared-material.test.ts src/__tests__/convex/execution/workbench-documentary-continuity.test.ts src/__tests__/convex/integrations/workbench-public-context.test.ts src/__tests__/convex/sources/sources-mission.test.ts src/__tests__/convex/sources/sources-diagnostics.test.ts src/__tests__/convex/sources/sources-observed-evidence.test.ts src/__tests__/convex/sources/documentary-control-recovery.test.ts src/__tests__/convex/sources/documentary-control-scheduling.test.ts` — verifies multi-issue refusal preservation, cap enforcement, legacy fallback, and zero singular writes.
-- [ ] `pnpm convex:check` — verifies Convex backend types across all migrated refusal producers and consumers.
-- [ ] `pnpm lint` — verifies Biome, imports, file line ceiling, execution boundaries, and resource policy checks.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/operation-conformance.test.ts src/__tests__/convex/execution/operation-result-contracts.test.ts src/__tests__/convex/execution/workbench-native-interface.test.ts src/__tests__/convex/execution/workbench-native-interface-conditional-framing.test.ts src/__tests__/convex/execution/pi-native-transport-completion.test.ts src/__tests__/convex/execution/workbench-operation-effects.test.ts src/__tests__/convex/execution/workbench-prepared-material.test.ts src/__tests__/convex/execution/workbench-documentary-continuity.test.ts src/__tests__/convex/integrations/workbench-public-context.test.ts src/__tests__/convex/sources/sources-mission.test.ts src/__tests__/convex/sources/sources-diagnostics.test.ts src/__tests__/convex/sources/sources-observed-evidence.test.ts src/__tests__/convex/sources/documentary-control-recovery.test.ts src/__tests__/convex/sources/documentary-control-scheduling.test.ts` — verifies multi-issue refusal preservation, cap enforcement, legacy fallback, and zero singular writes.
+- [x] `pnpm convex:check` — verifies Convex backend types across all migrated refusal producers and consumers.
+- [x] `pnpm lint` — verifies Biome, imports, file line ceiling, execution boundaries, and resource policy checks.
 
 #### Manual Verification
 
 None.
 
-## Phase 2: Publish `research-methods-v11` and register Workbench v20 (`unresolved_event`, Zod 4 schema, `candidateIds`, single-pass diagnostics)
+## Phase 2: ✅ Publish `research-methods-v11` and register Workbench v20 (`unresolved_event`, Zod 4 schema, `candidateIds`, single-pass diagnostics)
 
 Publish the updated framing method package first, then introduce Workbench v20 with a Tier-1-safe Zod 4 schema source, end-to-end `kind: "unresolved_event"`, per-question `candidateIds`, centralized compatibility helpers, and single-pass diagnostics while leaving v1–v19 byte-stable.
 
@@ -173,17 +173,21 @@ export const v20EstablishedMultiAdjustFramingZod = v20EstablishedAdjustFramingZo
 
 #### Automated Verification
 
-- [ ] `pnpm agent-skills:sync && pnpm agent-skills:check` — publishes `research-methods-v11` cleanly and confirms v1–v10 immutability plus valid links and frontmatter.
-- [ ] `node --experimental-strip-types --test src/__tests__/config/agent-skill-packaging.test.mjs` — verifies skill packaging CLI checks.
-- [ ] `UPDATE_PI_INPUT_PROFILES=1 TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` followed by `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` — calibrates v20 profile entries once and verifies exact byte parity (confirming v4–v19 keys are untouched in `git diff`).
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/integrations/model-input-nested-ids.test.ts src/__tests__/convex/execution/agent-skills.test.ts src/__tests__/convex/execution/agent-definition-selection.test.ts src/__tests__/convex/execution/workbench-framing-candidates.test.ts src/__tests__/convex/execution/workbench-framing-receipts.test.ts src/__tests__/convex/execution/workbench-framing-projection.test.ts src/__tests__/convex/execution/workbench-framing-uncertainty.test.ts src/__tests__/convex/execution/workbench-framing-attribution.test.ts src/__tests__/convex/sources/sources-framing-projection.test.ts` — verifies Zod 4 schema parity, v20 `unresolved_event` / `candidateIds`, single-pass diagnostics, Sources projection, and v19 replay stability.
-- [ ] `pnpm convex:check && pnpm lint` — confirms `scripts/check-execution-boundaries.ts` Tier 1 boundary passes with zero `zod` / `convex-helpers/server/zod4` leakage into `piControl.ts`.
+- [x] `pnpm agent-skills:sync && pnpm agent-skills:check` — publishes `research-methods-v11` cleanly and confirms v1–v10 immutability plus valid links and frontmatter.
+- [x] `node --experimental-strip-types --test src/__tests__/config/agent-skill-packaging.test.mjs` — verifies skill packaging CLI checks.
+- [x] `UPDATE_PI_INPUT_PROFILES=1 TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` followed by `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` — calibrates v20 profile entries once and verifies exact byte parity (confirming v4–v19 keys are untouched in `git diff`).
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/integrations/model-input-nested-ids.test.ts src/__tests__/convex/execution/agent-skills.test.ts src/__tests__/convex/execution/agent-definition-selection.test.ts src/__tests__/convex/execution/workbench-framing-candidates.test.ts src/__tests__/convex/execution/workbench-framing-receipts.test.ts src/__tests__/convex/execution/workbench-framing-projection.test.ts src/__tests__/convex/execution/workbench-framing-uncertainty.test.ts src/__tests__/convex/execution/workbench-framing-attribution.test.ts src/__tests__/convex/sources/sources-framing-projection.test.ts` — verifies Zod 4 schema parity, v20 `unresolved_event` / `candidateIds`, single-pass diagnostics, Sources projection, and v19 replay stability.
+- [x] `pnpm convex:check && pnpm lint` — confirms `scripts/check-execution-boundaries.ts` Tier 1 boundary passes with zero `zod` / `convex-helpers/server/zod4` leakage into `piControl.ts`.
 
 #### Manual Verification
 
-- Inspect `git diff convex/integrations/piInputProfiles.json convex/integrations/piInputProfileCatalog.json convex/integrations/agentSkillPackages.json` to confirm only new v20 / `research-methods-v11` entries were added and zero historical v4–v19 or `research-methods-v1..v10` entries changed.
+- [x] Inspect `git diff convex/integrations/piInputProfiles.json convex/integrations/piInputProfileCatalog.json convex/integrations/agentSkillPackages.json` to confirm only new v20 / `research-methods-v11` entries were added and zero historical v4–v19 or `research-methods-v1..v10` entries changed.
 
-## Phase 3: Enforce deterministic chronology advisories, one-shot completion gate, and compact response-control facts
+Comparison against commit `1b679c44` found 162 added native input profiles, all 2,186 existing input profiles and all 1,937 retained profiles unchanged, and an identical catalogue file. All nine previously packaged method versions match the committed manifest. Version 4 was already absent. The only added package is `research-methods-v11`. Independent code review approved the three registry files. Offline calibration attributed the exact 162 new keys and their byte counts to Workbench v20.
+
+<!-- Outcome receipt: project agentic-resilience-workbench, sender Codex, event manual-review, key framing-v20-phase2-retained-profiles-methods-v11, base 1b679c44, message 1377, receipt ~/.local/state/agent-stack/notify/b408800fcfc04ae43bf8ab8e8746906404aad844ef93f0fe8b21a759ed7f1a76.json -->
+
+## Phase 3: ✅ Enforce deterministic chronology advisories, one-shot completion gate, and compact response-control facts
 
 Add non-blocking chronology advisories on v20+ `unresolved_event` and `public` saves, enforce one bounded post-save chronology review at publication while tools stay open, and emit compact chronology facts for response control within 32 KiB. This depends on Phase 1's `issues[]` feedback and Phase 2's v20 `unresolved_event` contract.
 
@@ -195,7 +199,7 @@ preparePiReply -> workbenchReplyPreparation -> readWorkbenchReplyState (tools st
   │    ├─ build chronology projection over adopted read_public_context + acquire_document + read_in_context
   │    │    ordered by monotone readOperationCause(...).sequence
   │    ├─ compute fingerprint = hash({ revisionId, postSaveReadRequestIds, competingFacts })
-  │    ├─ query agentInvocations (by_mission) for prior correction.fingerprint === fingerprint
+  │    ├─ query agentInvocations (by_mission_and_correction) for prior correction.fingerprint === fingerprint
   │    └─ if stale/unreconciled AND fingerprint unseen:
   │         return { kind: "correct", feedback: { code: "framing_chronology_review_required", issues, fingerprint } }
   └─ clean OR fingerprint already refused:
@@ -220,7 +224,7 @@ convex/
 └── responseControlCore.ts                    # readResponseFacts emits compact deduplicated chronology summaries within RESPONSE_CONTROL_MAX_INPUT_BYTES
 ```
 
-- **Fingerprint privacy boundary:** `fingerprint` exists exclusively on `agentInvocations.correction` for the bounded `by_mission` one-shot lookup; neither the immediate model correction prompt (`piMission.ts:1804` and `renderCompletionToolRefusal`) nor the `invocation_refused` history event observation (`invocationResponseAdoption.ts:268` / `journal.ts:411`) exposes `fingerprint`.
+- **Fingerprint privacy boundary:** `fingerprint` exists exclusively on `agentInvocations.correction` for the indexed `by_mission_and_correction` one-shot lookup; neither the immediate model correction prompt (`piMission.ts:1804` and `renderCompletionToolRefusal`) nor the `invocation_refused` history event observation (`invocationResponseAdoption.ts:268` / `journal.ts:411`) exposes `fingerprint`.
 - **Tests (`RED -> GREEN`):** Add cases in `framing-advisories.test.ts`, `workbench-framing-completion.test.ts`, `workbench-framing-attribution.test.ts`, `workbench-framing-uncertainty.test.ts`, and `pi-response-control.test.ts` covering:
   - `competingLeadFacts` and committed `adjust_framing` operation result advisories (`persistWorkbenchFraming`) on v20 `unresolved_event` and v20 `public` saves, retaining a historical v19 `"open"` case (and verifying `candidates: []` does not vacuously flag already-read background context);
   - post-save `read_public_context`, `acquire_document`, and `read_in_context` ordered strictly by `readOperationCause(...).sequence` (not `completedAt`);
@@ -233,14 +237,14 @@ convex/
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/domain/framing-advisories.test.ts src/__tests__/convex/execution/workbench-framing-completion.test.ts src/__tests__/convex/execution/workbench-framing-attribution.test.ts src/__tests__/convex/execution/workbench-framing-uncertainty.test.ts src/__tests__/convex/execution/pi-response-control.test.ts` — verifies advisories, sequence-ordered chronology gate, fingerprint stripping, non-triggering scopes, and compact `readResponseFacts`.
-- [ ] `pnpm convex:check && pnpm lint` — verifies schema/validator consistency and clean lint.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/domain/framing-advisories.test.ts src/__tests__/convex/execution/workbench-framing-completion.test.ts src/__tests__/convex/execution/workbench-framing-attribution.test.ts src/__tests__/convex/execution/workbench-framing-uncertainty.test.ts src/__tests__/convex/execution/pi-response-control.test.ts` — verifies advisories, sequence-ordered chronology gate, fingerprint stripping, non-triggering scopes, and compact `readResponseFacts`.
+- [x] `pnpm convex:check && pnpm lint` — verifies schema/validator consistency and clean lint.
 
 #### Manual Verification
 
 None.
 
-## Phase 4: Wire one-click atomic `framing.chooseEvent`, `Suggest questions`, and multi-candidate UI consumers
+## Phase 4: ✅ Wire one-click atomic `framing.chooseEvent`, `Suggest questions`, and multi-candidate UI consumers
 
 Turn candidate selection into a single atomic Convex transaction that filters the program and dispatches the follow-up message through the full framed-conversation submission flow, guard `eventChoice` clarification recency and `framing.save` normalization, and add the quiet `Suggest questions` footer action beside `Add question`. This depends on Phase 2's `candidateIds` and `framingCondition.ts` helpers.
 
@@ -310,14 +314,16 @@ Footer button layout change in `src/components/workspace/start/start-screens.tsx
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/workbench-framing-candidates.test.ts src/__tests__/convex/execution/workbench-framing-attribution.test.ts src/__tests__/convex/execution/workbench-framing-projection.test.ts src/__tests__/components/workspace/connected-start-workspace.test.tsx src/__tests__/components/workspace/start-screens.test.tsx` — verifies atomic `chooseEvent`, blocked-turn admission, recency guard, `framing.save` normalization, `Suggest questions`, and multi-candidate UI deduplication.
-- [ ] `pnpm typecheck && pnpm lint` — verifies strict TypeScript across `src/` and `convex/` plus `@/` import rules and Biome lint.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/workbench-framing-candidates.test.ts src/__tests__/convex/execution/workbench-framing-attribution.test.ts src/__tests__/convex/execution/workbench-framing-projection.test.ts src/__tests__/components/workspace/connected-start-workspace.test.tsx src/__tests__/components/workspace/start-screens.test.tsx` — verifies atomic `chooseEvent`, blocked-turn admission, recency guard, `framing.save` normalization, `Suggest questions`, and multi-candidate UI deduplication.
+- [x] `pnpm typecheck && pnpm lint` — verifies strict TypeScript across `src/` and `convex/` plus `@/` import rules and Biome lint.
 
 #### Manual Verification
 
-- Capture before/after desktop and mobile browser screenshots of the Start workspace card (`Suggest questions` beside `Add question` in the footer, multi-candidate `"Only for A or B"` scope chip, and one-click candidate popover selection without touching composer text) to verify existing layout hierarchy, keyboard focus, and visual restraint per `AGENTS.md` Existing-Surface Preservation.
+- [x] Capture before/after desktop and mobile browser screenshots of the Start workspace card (`Suggest questions` beside `Add question` in the footer, multi-candidate `"Only for A or B"` scope chip, and one-click candidate popover selection without touching composer text) to verify existing layout hierarchy, keyboard focus, and visual restraint per `AGENTS.md` Existing-Surface Preservation.
 
-## Phase 5: Harden automated Pi reviewer retries, journal replay, and pin-compatible `scenarioDigests`
+The independent code reviewer approved the desktop (1280 × 800) and mobile (390 × 844) interactions after checking one-click selection, keyboard selection and Escape, focus return, preserved composer text, and the shared question count. At widths of 320 and 390 pixels, both empty-card actions were individually tappable. Backend and connected-component tests cover replay, stale turns, preserved analyst deletions and request-key collisions.
+
+## Phase 5: ✅ Harden automated Pi reviewer retries, journal replay, and pin-compatible `scenarioDigests`
 
 Add terminal `failed_reserved` accounting in Convex, classify HTTP and OpenAI Responses API errors upfront with buffered stream retries across both `investigation` and `compaction`, make journal restart replay-safe on terminal and exhausted failures, and add pin-compatible `scenarioDigests` to reviewer navigation.
 
@@ -390,13 +396,53 @@ streamFunction(model, context, options)
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/qualification-review.test.ts src/__tests__/convex/execution/qualification-campaign.test.ts` — verifies `failed_reserved` transitions, bidirectional settlement/failure guards, zero refund, and crash lock.
-- [ ] `node --experimental-strip-types --test src/__tests__/config/qualification-campaign-reviewer.test.mjs src/__tests__/config/qualification-campaign-evidence.test.mjs` — verifies error classification, buffered stream retries (`investigation` + `compaction`), replay-safe journal restart, and pin-compatible `scenarioDigests`.
-- [ ] `pnpm agent-skills:check && pnpm docs:check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test` — full repository verification gate across all five phases (run `pnpm build` once at completion after all application changes stabilize).
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/qualification-review.test.ts src/__tests__/convex/execution/qualification-campaign.test.ts` — verifies `failed_reserved` transitions, bidirectional settlement/failure guards, zero refund, and crash lock.
+- [x] `node --experimental-strip-types --test src/__tests__/config/qualification-campaign-reviewer.test.mjs src/__tests__/config/qualification-campaign-evidence.test.mjs` — verifies error classification, buffered stream retries (`investigation` + `compaction`), replay-safe journal restart, and pin-compatible `scenarioDigests`.
+- [x] `pnpm agent-skills:check && pnpm docs:check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test` — full repository verification gate across all five phases (run `pnpm build` once at completion after all application changes stabilize).
 
 #### Manual Verification
 
 None.
+
+The frozen lot yielded nine verified framing digests and 82 unchanged model-exchange pointers. Its nine exports predate published-reply capture, so those excerpts are explicitly unavailable. Fresh final snapshots export the complete published reply through scoped, hash-verified pagination. The historical lot remains open and live v20 semantic quality awaits separate qualification.
+
+## Verification record
+
+Before the independent review on December 5, 2026, the offline suite passed all 272 protocol tests and all 3,862 application tests across 370 files. Both TypeScript projects, lint, formatting, skill packaging, documentation and design consistency checks, the test-duplication check and the production build passed.
+
+Before the corrections, the retained chronology case published immediately after a new read, a shared question appeared in multiple positions, and the review runner stopped at the first transient failure. Focused tests reproduced each behavior before its fix. Later integration checks caught a Sources completion path that clipped grouped repair paths before the native byte check. The repaired path retains the complete diagnostic and rejects an oversized wrapped response. A simulated disk failure after a successful reviewer response also verified that restarting keeps the original reservation and dispatches no second request.
+
+The local Convex watcher applied the changes. A read-only lookup returned the retained settlement for the historical lot. Documentation review updated the technical contract and roadmap in place, including the distinction between deterministic implementation coverage and live semantic qualification.
+
+<!-- Outcome receipt: project agentic-resilience-workbench, sender Codex, event validation-complete, key framing-v20-qualification-corrections-1b679c44, base 1b679c44, message 1378, receipt ~/.local/state/agent-stack/notify/8df65445e2cc66c09470d78a6b16619dde83590e7f65cf2a2a356d011d6b30f7.json -->
+
+## Independent review corrections
+
+The server records whether each new user delivery came from an event selection or typed text. Native generation receives neutral wording for a selection. Its label can acknowledge the chosen candidate but cannot supply a URL, authorize a research control or become a Sources instruction after launch. A confirmed choice continues to protect discarded questions on later writes. An earlier message in the same turn cannot supersede it. The queue test exercises the real admission pump after checking transaction rollback and idempotent scheduling.
+
+Public and unresolved framing each trigger one correction when an adopted search contains a competing lead, even with zero subsequent readings. A documentary acquisition following an ordinary steer is also reconciled. The correction fingerprint stays in server-side adoption state. The qualification export follows the published turn, checks dossier ownership, pages the text, and verifies the digest before including it in the scenario evidence.
+
+Reviewer replay now requires a successful terminal response before retaining a new stream. A known provider failure consumes its reservation and a retry receives a fresh attempt. Lost failure acknowledgements reconcile against the backend. Final status stores classified codes and hashes opaque identifiers. Historical pins without scenario digests retain their original bytes and replay without dispatching again.
+
+In the offline near-capacity case, a framing save and 127 adopted readings provided 1,131,310 bytes of operation results. The chronology projection completed in 13 ms in the in-memory Convex harness and its summary was under 1 KiB. On the historical nine-scenario evidence snapshot, four local navigation reads took 14–41 ms without digests and 20–62 ms with digests. Serialized navigation grew from 8,760 to 39,289 bytes. These timings describe local fixtures and disk cache behavior.
+
+At 320 × 667 pixels, the browser opened the shared-candidate example and sent wheel input over the program card. The test verified both the suggestion button and the shared-event control entered the viewport and the document fit horizontally.
+
+A historical replay fixture reproduced an invalidly labelled response settling its original reservation and opening another. Live dispatch, retained replay and journal reconciliation now require HTTP 200 with the event-stream media type. Restart leaves the original reservation and invalid archived bytes intact. The real local Convex export reassembled a 2,900-byte published reply and matched its SHA-256 digest after the watcher applied the backend changes.
+
+The aggregate suite exposed a duplicate turn read during reply publication. Publication now checks the turn already loaded by the mutation. Both native reply adoption and correction pass the existing 38 KiB transaction-budget regression. The independent code reviewer inspected both recovery paths and the publication guard and reported no blocker. Invalid media type during completed-journal reconciliation was verified by inspection of its shared validator. The retained replay regression exercises an invalid archived record at runtime.
+
+Final verification on December 5, 2026 passed the repository aggregate on the corrected tree, including 272 protocol tests, 3,881 application tests across 370 files and the production build. The test duplication check and patch whitespace check passed. The live paid v20 qualification remains a separate decision.
+
+<!-- Outcome receipt: project agentic-resilience-workbench, sender Codex, event validation-complete, key framing-v20-independent-review-corrections-1b679c44, base 1b679c44, message 1381, receipt ~/.local/state/agent-stack/notify/a27aab9d35f84df52e8972ee7c24321c2e48522ba64b6271dec91acd33fa9c2c.json -->
+
+### Follow-up on native tool guidance and reviewer retries
+
+All four v20 framing projections now use the v16–v19 economic-rationale guidance. Offline SDK calibration replaced 51 v20 keys and preserved all 2,186 earlier active profiles, 1,937 retained profiles and the catalogue revision. For an HTTP 200 event stream, the standard provider retry message now yields a transient failure when its error has no code and its type is absent or generic. An unknown SSE code remains terminal even alongside a transient error type. The mock-provider campaign exercised three separately reserved attempts on repeated eligible failure.
+
+Both defects were reproduced before correction. The three affected suites passed all 71 tests, both TypeScript projects passed, and independent manual review approved both changes. The local Convex watcher applied the final backend files.
+
+<!-- Outcome receipt: project agentic-resilience-workbench, sender Codex, event validation-complete, key framing-v20-description-codeless-sse-1b679c44, base 1b679c44, message 1383, receipt ~/.local/state/agent-stack/notify/e1e65700b5e0a35b918936d4efb492797b4538f21a68ee186a0bc040e88e5e54.json -->
 
 ## Open Questions
 
