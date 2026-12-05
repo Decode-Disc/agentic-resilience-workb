@@ -1367,14 +1367,14 @@ export const workbenchV19Definition: AgentDefinition & { id: "workbench_v1" } =
     };
 
 const v20UncertaintyMethod =
-    "Copy the unresolved event phrase verbatim without surrounding quotation marks. Identify each plausible workflow event with displayed passage references. Omit candidateIds on common questions. List every applicable candidate ID on narrower questions. Request a choice only when the alternatives materially change the program.";
+    "Copy the unresolved event phrase verbatim without surrounding quotation marks. Identify each plausible workflow event with displayed passage references, keeping non-workflow financial or valuation commentary out of candidates. Keep scope neutral across candidates; omit candidateIds only on questions that apply under every candidate, and list every applicable candidate ID on any question referencing a candidate or candidate-specific mechanism. Phrase questions so contrary documentary findings stay open. Request a choice only when the alternatives materially change the program.";
 
 export const workbenchV20Definition: AgentDefinition & { id: "workbench_v1" } =
     {
         ...workbenchV19Definition,
         version: WORKBENCH_UNRESOLVED_EVENT_VERSION,
         skills: {
-            packageId: "research-methods-v11",
+            packageId: "research-methods-v12",
             skillName: "workbench-framing",
         },
         operations: {

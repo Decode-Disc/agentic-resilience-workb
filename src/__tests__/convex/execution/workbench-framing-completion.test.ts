@@ -1,6 +1,10 @@
 import { readFramingChronology } from "@convex/domain/framingChronology";
 import { verifyFramingPublication } from "@/__tests__/setup/framing-chronology";
-import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import {
+    nativePiFixtureRoute,
+    nativeTextReply,
+    nativeToolReply,
+} from "@/__tests__/setup/pi-native";
 
 const dnsLookup = vi.hoisted(() =>
     vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]),
@@ -76,11 +80,14 @@ async function complete(
     f: Awaited<ReturnType<typeof initialFraming>>,
     taskKey = "prose-only",
 ) {
+    const provenance =
+        (await f.t.run((ctx) => ctx.db.get(f.missionId)))?.provenance ??
+        "simulation";
     const invocation = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 1,
         taskKey,
-        provenance: "simulation",
+        provenance,
         nativeInput: await workbenchAdmissionInput(f.t, f.missionId),
     });
     assert(invocation.kind === "ready");
@@ -769,4 +776,269 @@ test.each([
             });
         });
     await verifyFramingPublication(f, mode === "editable" ? 1 : null);
+}, 30000);
+
+async function setupChronologyDocuments() {
+    const f = await initialFraming(
+        undefined,
+        "Check review control after the workflow announcement.",
+        false,
+    );
+    const message = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_turn", (q) => q.eq("turnId", f.turnId))
+            .first(),
+    );
+    assert(message);
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
+    const documents = [
+        {
+            id: "older-release",
+            url: "https://example.org/release",
+            title: "Workflow assistant update",
+            publishedDate: "2026-06-18",
+            text: "Workflow assistant update adds asset sorting. ".repeat(100),
+        },
+        {
+            id: "newer-commentary",
+            url: "https://example.org/commentary",
+            title: "Financial monetization thesis",
+            publishedDate: "2026-09-03",
+            text: "Financial monetization thesis on pricing tiers. ".repeat(
+                100,
+            ),
+        },
+    ];
+    let onOpenRouter: ((body: unknown) => Response) | undefined;
+    vi.stubGlobal(
+        "fetch",
+        async (target: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(target);
+            if (url.endsWith("/search"))
+                return Response.json({
+                    results: documents.map(
+                        ({ id, url: docUrl, title, publishedDate }) => ({
+                            id,
+                            url: docUrl,
+                            title,
+                            publishedDate,
+                        }),
+                    ),
+                });
+            if (url.endsWith("/contents")) {
+                const targetUrl = JSON.parse(String(init?.body)).urls[0];
+                const found = documents.find((doc) => doc.url === targetUrl);
+                assert(found, `Unexpected URL: ${targetUrl}`);
+                return Response.json({ results: [found] });
+            }
+            if (onOpenRouter)
+                return onOpenRouter(
+                    init?.body ? JSON.parse(String(init.body)) : undefined,
+                );
+            throw new Error(`Unexpected external boundary: ${url}`);
+        },
+    );
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            publicContextAllowance: { searches: 1, readings: 4 },
+        }),
+    );
+    const searchId = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.missionId,
+        expectedGeneration: 1,
+        cause: "chronology-search",
+        input: {
+            kind: "search_public_context",
+            messageId: message._id,
+            query: "workflow announcement and commentary",
+        },
+    });
+    const search = await dispatchFixtureOperation(f.t, {
+        requestId: searchId,
+        expectedGeneration: 1,
+    });
+    assert(search.kind === "success");
+    const candidates: { url: string; reference: string }[] = JSON.parse(
+        search.valueJson,
+    ).candidates;
+    const acquireAndOpen = async (url: string, label: string) => {
+        const candidate = candidates.find((c) => c.url === url);
+        assert(candidate);
+        const acquireId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 1,
+                cause: `acquire-${label}`,
+                input: {
+                    kind: "acquire_document",
+                    reference: candidate.reference,
+                },
+            },
+        );
+        expect(
+            await dispatchFixtureOperation(f.t, {
+                requestId: acquireId,
+                expectedGeneration: 1,
+            }),
+        ).toMatchObject({ kind: "waiting" });
+        const acquired = await f.t.action(
+            internal.sourceCaptureActions.acquireDocument,
+            { requestId: acquireId, expectedGeneration: 1, epoch: 1 },
+        );
+        assert(acquired?.kind === "success");
+        const doc = JSON.parse(acquired.valueJson);
+        const searchMaterialId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 1,
+                cause: `find-passage-${label}`,
+                input: {
+                    kind: "search_available_material",
+                    reference: doc.readingReference,
+                    query:
+                        url === "https://example.org/release"
+                            ? "Workflow assistant"
+                            : "Financial monetization",
+                },
+            },
+        );
+        const matched = await dispatchFixtureOperation(f.t, {
+            requestId: searchMaterialId,
+            expectedGeneration: 1,
+        });
+        assert(matched.kind === "success");
+        const passageRef = JSON.parse(matched.valueJson).passages[0].reference;
+        const readId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 1,
+                cause: `read-${label}`,
+                input: { kind: "read_in_context", reference: passageRef },
+            },
+        );
+        const opened = await dispatchFixtureOperation(f.t, {
+            requestId: readId,
+            expectedGeneration: 1,
+        });
+        assert(opened.kind === "success");
+        return JSON.parse(opened.valueJson).reference as string;
+    };
+    const savePublic = async (
+        expectedRevision: number,
+        reference: string,
+        label: string,
+    ) => {
+        const id = await f.t.mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: `save-public-${expectedRevision}`,
+            input: {
+                kind: "adjust_framing",
+                expectedRevision,
+                messageId: message._id,
+                content,
+                eventBasis: {
+                    kind: "public",
+                    label,
+                    references: [reference],
+                },
+            },
+        });
+        expect(
+            await dispatchFixtureOperation(f.t, {
+                requestId: id,
+                expectedGeneration: 1,
+            }),
+        ).toMatchObject({ kind: "success" });
+    };
+    return {
+        f,
+        candidates,
+        acquireAndOpen,
+        savePublic,
+        setOpenRouter(handler: (body: unknown) => Response) {
+            onOpenRouter = handler;
+        },
+    };
+}
+
+test("pre-save read of a newer uncited document does not refuse publication", async () => {
+    const { f, acquireAndOpen, savePublic } = await setupChronologyDocuments();
+    const releaseRef = await acquireAndOpen(
+        "https://example.org/release",
+        "release",
+    );
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
+    await verifyFramingPublication(f, null);
+}, 30000);
+
+test("rereading an already-read document post-save and re-saving adjust_framing does not loop", async () => {
+    const { f, acquireAndOpen, savePublic } = await setupChronologyDocuments();
+    const releaseRef = await acquireAndOpen(
+        "https://example.org/release",
+        "release",
+    );
+    await acquireAndOpen("https://example.org/commentary", "commentary");
+    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
+    await acquireAndOpen("https://example.org/commentary", "reread-commentary");
+    await savePublic(2, releaseRef, "Reconciled June event only");
+    await verifyFramingPublication(f, null);
+}, 30000);
+
+test("an unread newer lead refuses once on framing, and reading it post-save publishes without citing it", async () => {
+    const { f, candidates, acquireAndOpen, savePublic, setOpenRouter } =
+        await setupChronologyDocuments();
+    const releaseRef = await acquireAndOpen(
+        "https://example.org/release",
+        "release",
+    );
+    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
+    const commentaryCandidate = candidates.find(
+        (c) => c.url === "https://example.org/commentary",
+    );
+    assert(commentaryCandidate);
+    let generation = 0;
+    setOpenRouter((body) => {
+        generation++;
+        if (generation === 1)
+            return nativeTextReply("Saved June workflow program.");
+        if (generation === 2) {
+            expect(JSON.stringify(body)).not.toContain("fingerprint");
+            return nativeToolReply("acquire_document", {
+                reference: commentaryCandidate.reference,
+            });
+        }
+        if (generation === 3)
+            return nativeTextReply(
+                "Confirmed commentary is financial context; June event still applies.",
+            );
+        throw new Error("Unexpected fourth generation");
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(100),
+        500,
+    );
+    const turn = await f.t.run((ctx) => ctx.db.get(f.turnId));
+    expect(turn?.status).toBe("published");
+    expect(generation).toBe(3);
+    const invocations = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentInvocations")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect(),
+    );
+    const corrections = invocations.flatMap((i) =>
+        i.correction ? [i.correction] : [],
+    );
+    expect(corrections).toHaveLength(1);
+    expect(corrections[0]).toMatchObject({
+        code: "framing_chronology_review_required",
+        issues: [{ path: "framing" }],
+    });
 }, 30000);

@@ -48,19 +48,23 @@ const initial = z.strictObject({
         scope: z
             .string()
             .describe(
-                "The economic activity and boundaries of the investigation.",
+                "The economic activity and boundaries of the investigation. Under unresolved_event, stay neutral across candidates rather than anchoring scope to one candidate.",
             ),
         questions: z.array(
             z.strictObject({
                 id: z.string(),
-                text: z.string(),
+                text: z
+                    .string()
+                    .describe(
+                        "Open investigative question whose wording permits contrary documentary findings without presupposing displacement, mitigation, or an unresolved outcome.",
+                    ),
                 shortLabel: z.string(),
                 rationale: z.string(),
                 candidateIds: z
                     .array(z.string())
                     .optional()
                     .describe(
-                        "Omit for a common question. Otherwise list the distinct candidate IDs under which the question applies.",
+                        "Omit only for a question that applies unchanged under every candidate. Whenever a question references a candidate event or candidate-specific mechanism, list the distinct applicable candidate IDs.",
                     ),
             }),
         ),

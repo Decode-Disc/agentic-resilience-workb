@@ -22,6 +22,7 @@ import {
     comparisonDate,
     competingLeadFacts,
 } from "./framingAdvisories";
+import { canonicalFramingUrl } from "./framingUrls";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 
 type Request = Doc<"agentOperationRequests">;
@@ -117,7 +118,12 @@ export async function readFramingChronology(
         throw executionError("framing_receipt_unavailable");
     const leads: ChronologyLead[] = [],
         readings: ChronologyReading[] = [];
-    const postSaveReads = [];
+    const preSaveReadUrls = new Set<string>();
+    const postSaveReads: {
+        requestId: Id<"agentOperationRequests">;
+        sequence: number;
+        urls: string[];
+    }[] = [];
     const activeMessages = new Set(
         instructions.messages.map((m) => m.messageId),
     );
@@ -136,8 +142,13 @@ export async function readFramingChronology(
             instructionVersion: instructions.instructionVersion,
             messageId,
         };
+        const priorReadCount = readings.length;
         if (!appendChronologyEvidence(request, authority, leads, readings))
             continue;
+        const addedUrls = readings.slice(priorReadCount).flatMap((reading) => {
+            const url = canonicalFramingUrl(reading.url);
+            return url ? [url] : [];
+        });
         const cause = await readOperationCause(
             ctx,
             request,
@@ -145,13 +156,23 @@ export async function readFramingChronology(
         );
         if (cause?.sequence === undefined)
             throw executionError("framing_receipt_unavailable");
-        if (cause.sequence > saveCause.sequence)
+        if (cause.sequence <= saveCause.sequence) {
+            for (const url of addedUrls) preSaveReadUrls.add(url);
+        } else
             postSaveReads.push({
                 requestId: request._id,
                 sequence: cause.sequence,
+                urls: addedUrls,
             });
     }
     postSaveReads.sort((a, b) => a.sequence - b.sequence);
+    const newPostSaveUrls = [
+        ...new Set(
+            postSaveReads.flatMap((read) =>
+                read.urls.filter((url) => !preSaveReadUrls.has(url)),
+            ),
+        ),
+    ].sort();
     const cited = await citedChronologyReadings(ctx, basis);
     const competingFacts = competingLeadFacts(
         leads,
@@ -159,6 +180,8 @@ export async function readFramingChronology(
         cited,
         basis.kind,
     );
+    const unreadOrUndatedLeads =
+        competingFacts?.leads.filter((lead) => lead.reason !== "uncited") ?? [];
     const datesOf = (documents: ChronologyReading[]) =>
         [
             ...new Set(
@@ -172,16 +195,16 @@ export async function readFramingChronology(
         postSaveReads: postSaveReads.length,
         citedDates: datesOf(cited),
         observedDates: datesOf(readings),
-        competingLeads: competingFacts?.leads.length ?? 0,
+        competingLeads: unreadOrUndatedLeads.length,
     };
-    if (!competingFacts && !postSaveReads.length) return { summary };
-    const fingerprint = sha256Hex(
-        stableStringify({
-            revisionId,
-            postSaveReadRequestIds: postSaveReads.map((r) => r.requestId),
-            competingFacts,
-        }),
-    );
+    const gateUrls = [
+        ...new Set([
+            ...unreadOrUndatedLeads.map((lead) => lead.url),
+            ...newPostSaveUrls,
+        ]),
+    ].sort();
+    if (!gateUrls.length) return { summary };
+    const fingerprint = sha256Hex(stableStringify({ gateUrls }));
     const missionId = write.missionId;
     const prior = await ctx.db
         .query("agentInvocations")
@@ -200,8 +223,8 @@ export async function readFramingChronology(
                       fingerprint,
                       issues: [
                           {
-                              path: "framing.eventBasis",
-                              expected: `Reconcile the saved event with ${summary.postSaveReads} subsequent documentary reads and ${summary.competingLeads} competing leads. Inspect evidence and update the program if needed, or explain why it still applies.`,
+                              path: "framing",
+                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedLeads.length} unread or undated competing leads before replying. Update adjust_framing only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.`,
                           },
                       ],
                   },

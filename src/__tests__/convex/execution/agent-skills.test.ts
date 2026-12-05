@@ -101,7 +101,7 @@ test("the current framing method leaves launch readiness to the research status 
     );
     expect(current).toMatchObject({
         version: 20,
-        packageId: "research-methods-v11",
+        packageId: "research-methods-v12",
     });
     expect(current.skill).not.toContain(
         "declare the common questions, and ask one focused clarification",
@@ -238,7 +238,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "consult-method",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v11/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v12/workbench-framing/SKILL.md",
             },
         },
     );
@@ -256,8 +256,8 @@ test("native read runs through scheduled settlement and retains its exact packag
     assert(request?.outcome?.kind === "success", JSON.stringify(request));
     const value = JSON.parse(request.outcome.valueJson);
     expect(value).toMatchObject({
-        packageId: "research-methods-v11",
-        path: "/agent-skills/research-methods-v11/workbench-framing/SKILL.md",
+        packageId: "research-methods-v12",
+        path: "/agent-skills/research-methods-v12/workbench-framing/SKILL.md",
         text: expect.stringContaining("# Framing an economic inquiry"),
     });
     expect(value.resourceHash).toMatch(/^[a-f0-9]{64}$/);
@@ -298,7 +298,7 @@ test("native read runs through scheduled settlement and retains its exact packag
     const binding = getAgentDefinition("workbench_v1").skills;
     assert(binding);
     const native = createReadTool(
-        "/agent-skills/research-methods-v11/workbench-framing/",
+        "/agent-skills/research-methods-v12/workbench-framing/",
         {
             operations: {
                 access: async (path) => {
@@ -327,7 +327,7 @@ test("native read runs through scheduled settlement and retains its exact packag
         "/etc/passwd",
         "../source-preparation/SKILL.md",
         "../../../../etc/passwd",
-        "/agent-skills/research-methods-v11/source-preparation/SKILL.md",
+        "/agent-skills/research-methods-v12/source-preparation/SKILL.md",
     ]) {
         const deniedId = await f.t.mutation(
             internal.execution.operations.enqueue,
@@ -356,7 +356,7 @@ test("native read runs through scheduled settlement and retains its exact packag
             cause: "invalid-native-offset",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v11/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v12/workbench-framing/SKILL.md",
                 offset: 0,
             },
         },
@@ -485,7 +485,7 @@ test.each([
     {
         selected: null,
         version: 20,
-        packageId: "research-methods-v11",
+        packageId: "research-methods-v12",
         candidate: true,
     },
     {
