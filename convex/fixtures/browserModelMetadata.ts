@@ -8,6 +8,24 @@ export function browserModelMetadata(url: string): unknown | undefined {
         throw new Error(
             "Browser model metadata requires enabled loopback fixtures",
         );
+    const endpointModel = INITIAL_MODEL_CATALOG.find(
+        (model) =>
+            url ===
+            `https://openrouter.ai/api/v1/models/${model.model.split("/").map(encodeURIComponent).join("/")}/endpoints`,
+    );
+    if (endpointModel)
+        return {
+            data: {
+                id: endpointModel.model,
+                endpoints: [
+                    {
+                        status: 0,
+                        context_length: 131072,
+                        max_completion_tokens: 8192,
+                    },
+                ],
+            },
+        };
     if (url !== "https://openrouter.ai/api/v1/models")
         throw new Error("No browser metadata fixture for this request");
     return {

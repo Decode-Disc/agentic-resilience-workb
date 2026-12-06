@@ -143,8 +143,50 @@ test("a lost preparation acknowledgement can be replayed without duplicating its
 });
 
 test.each([
-    4096, 8192,
-])("administrative import prepares a model absent from Pi's bundled catalogue with %i declared output tokens and no inference", async (maxTokens) => {
+    {
+        maxTokens: 4096,
+        endpoints: [
+            { status: 0, context_length: 32768, max_completion_tokens: 2048 },
+            { status: 1, context_length: 262144 },
+        ],
+        verified: 4096,
+    },
+    {
+        maxTokens: 8192,
+        endpoints: [
+            { status: 0, context_length: 65536, max_completion_tokens: 50000 },
+            { status: 0, context_length: 131072, max_completion_tokens: null },
+        ],
+        verified: 131072,
+    },
+    {
+        maxTokens: 8192,
+        endpoints: [
+            { status: 0, context_length: 32768, max_completion_tokens: 65536 },
+        ],
+        verified: 32768,
+    },
+    {
+        maxTokens: 8192,
+        endpoints: [
+            { status: 0, context_length: 32768, max_completion_tokens: 8192 },
+            { status: 0, context_length: null },
+        ],
+        verified: undefined,
+    },
+    { maxTokens: 8192, endpoints: [], verified: undefined },
+    {
+        maxTokens: 8192,
+        endpoints: [
+            { status: 0, context_length: 65536, max_completion_tokens: 1.5 },
+        ],
+        verified: undefined,
+    },
+])("administrative import prepares a model absent from Pi's bundled catalogue with verified endpoint envelope $verified and no inference", async ({
+    maxTokens,
+    endpoints,
+    verified,
+}) => {
     const { t, admin } = await setup();
     const model = "example/new-runtime-model";
     const fetch = vi.fn(async (input: string | URL | Request) => {
@@ -175,6 +217,8 @@ test.each([
                     },
                 ],
             });
+        if (url === `https://openrouter.ai/api/v1/models/${model}/endpoints`)
+            return Response.json({ data: { id: model, endpoints } });
         throw new Error(
             "Inference and unapproved metadata requests are forbidden",
         );
@@ -190,13 +234,16 @@ test.each([
     expect(config.models).toMatchObject([
         { model, enabled: false, status: "ready" },
     ]);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(config.models[0]).not.toHaveProperty("provider");
     expect(
         await t.run((ctx) => ctx.db.query("modelRevisions").first()),
     ).toMatchObject({
         descriptor: {
             maxTokens,
+            ...(verified === undefined
+                ? {}
+                : { verifiedRouteMaxOutputTokens: verified }),
             reasoningEfforts: ["low", "high", "max"],
             reasoningMandatory: true,
             supportedParameters: [
@@ -208,6 +255,10 @@ test.each([
         },
         reasoningEffort: "high",
     });
+    const revision = await t.run((ctx) =>
+        ctx.db.query("modelRevisions").first(),
+    );
+    expect(revision?.descriptor.verifiedRouteMaxOutputTokens).toBe(verified);
 });
 
 test.each([
@@ -1173,4 +1224,79 @@ test("staged profile chunks do not publish preparation readiness before the fina
             profiles: [{ key: "stale", bytes: 100 }],
         }),
     ).rejects.toThrow("model_profile_version_conflict");
+});
+
+test.each([
+    { provider: undefined, bound: 0 },
+    { provider: undefined, bound: 1.5 },
+    { provider: "pinned", bound: 8192 },
+])("preparation refuses an invalid verified route envelope at persistence: %j", async ({
+    provider,
+    bound,
+}) => {
+    const { t, admin } = await setup();
+    const pending = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model: "fixture/invalid-envelope",
+            provider,
+            label: "Invalid envelope",
+            requestKey: "invalid-envelope",
+        },
+    );
+    await expect(
+        admin.mutation(internal.modelConfiguration.finishPreparation, {
+            catalogId: pending.catalogId,
+            revision: pending.revision,
+            descriptor: {
+                ...fixtureModelDescriptor,
+                verifiedRouteMaxOutputTokens: bound,
+            },
+            profileCatalog: NATIVE_PROFILE_CATALOG,
+            profiles: [],
+        }),
+    ).rejects.toThrow("model_not_compatible");
+    expect(
+        await t.run((ctx) => ctx.db.query("modelRevisions").collect()),
+    ).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.get(pending.catalogId))).toMatchObject({
+        status: "preparing",
+    });
+});
+
+test("failed endpoint metadata settles preparation without publishing a partial verified revision", async () => {
+    const { t, admin } = await setup();
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (url) => {
+            if (String(url).endsWith("/endpoints"))
+                throw new Error("metadata unavailable");
+            return Response.json({
+                data: [
+                    {
+                        id: "fixture/failed-envelope",
+                        context_length: 131072,
+                        top_provider: { max_completion_tokens: 8192 },
+                        supported_parameters: ["tools", "max_tokens"],
+                        pricing: {
+                            prompt: "0.00000003",
+                            completion: "0.0000001",
+                        },
+                    },
+                ],
+            });
+        }),
+    );
+    const prepared = await admin.action(api.modelConfigurationActions.prepare, {
+        model: "fixture/failed-envelope",
+        label: "Failed envelope",
+        requestKey: "failed-envelope",
+    });
+    expect(prepared.ready).toBe(false);
+    expect(
+        await t.run((ctx) => ctx.db.query("modelRevisions").collect()),
+    ).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.get(prepared.catalogId))).toMatchObject({
+        status: "failed",
+    });
 });

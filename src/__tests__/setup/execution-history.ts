@@ -184,3 +184,14 @@ export async function runHistoryTurn(f: HistoryFixture, input: HistoryInput) {
     );
     return { requestId, outcome, settlement };
 }
+
+/** Requires a persisted history page with a continuation, keeping cursor decoding in one test owner. */
+export function historyContinuation(
+    outcome: Awaited<ReturnType<typeof dispatchHistory>>["outcome"],
+) {
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const cursor: unknown = JSON.parse(outcome.valueJson).history
+        .continueCursor;
+    assert(typeof cursor === "string" && cursor.length > 0);
+    return cursor;
+}

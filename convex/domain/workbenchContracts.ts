@@ -44,6 +44,17 @@ import {
     workbenchStateValidator,
 } from "./workbenchScope";
 
+export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 21;
+
+export function supportsPhaseCleanWorkbenchResearch(
+    version: number | undefined,
+) {
+    return (
+        version !== undefined &&
+        version >= WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION
+    );
+}
+
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(
         v.null(),

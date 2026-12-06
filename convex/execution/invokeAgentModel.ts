@@ -177,7 +177,10 @@ export async function invokeControlledGeneration(
             (await ctx.runQuery(read, { ...args, inputHash, index })).content,
         );
     const inputJson = verifyRetainedText(first, fragments.join(""));
-    const tools = agentToolSchemas(definition, JSON.parse(inputJson));
+    const tools = agentToolSchemas(
+        definition,
+        invocation.workbenchOperationAdmission ?? JSON.parse(inputJson),
+    );
     const attempt = {
         missionId: mission._id,
         invocationId: invocation._id,

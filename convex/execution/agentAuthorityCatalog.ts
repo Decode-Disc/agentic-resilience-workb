@@ -34,6 +34,7 @@ import {
     sourcesScopeValidator,
     sourcesStateValidator,
 } from "@convex/domain/sourcesScope";
+import { WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION } from "@convex/domain/workbenchContracts";
 import {
     workbenchScopeValidator,
     workbenchStateValidator,
@@ -142,7 +143,7 @@ function retainedMethod(base: Authority): Authority {
 }
 
 export const currentVersions = {
-    workbench_v1: WORKBENCH_UNRESOLVED_EVENT_VERSION,
+    workbench_v1: WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION,
     sources_v1: FRAMING_PROJECTION_SOURCES_VERSION,
     saved_material_inspection_v1: SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     conversation_validation_v1: 3,
@@ -169,6 +170,7 @@ const bindings: Record<
         [WORKBENCH_CLARIFICATION_METHOD_VERSION]: workbench,
         [WORKBENCH_CONDITIONAL_CLARIFICATION_VERSION]: workbench,
         [WORKBENCH_UNRESOLVED_EVENT_VERSION]: workbench,
+        [WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION]: workbench,
     },
     sources_v1: {
         4: sources,

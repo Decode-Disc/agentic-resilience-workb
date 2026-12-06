@@ -183,9 +183,27 @@ test.each([
     false,
     true,
 ])("stored profiles refresh offline, including historical pins: %s", async (historical) => {
-    const base = await seedWorkbench();
+    const base = await seedWorkbench(
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        historical ? 20 : null,
+    );
     vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
-    await installModel(base.t, nativePiFixtureRoute);
+    await installModel(
+        base.t,
+        {
+            ...nativePiFixtureRoute,
+            provider: undefined,
+            reasoningEffort: "low",
+        },
+        "workbench",
+        {
+            ...(!historical ? { verifiedRouteMaxOutputTokens: 65536 } : {}),
+        },
+    );
     const active = await base.t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -200,6 +218,7 @@ test.each([
     const state = await f.t.run(async (ctx) => {
         const mission = await ctx.db.get(f.missionId);
         assert(mission?.modelRevisionId);
+        expect(mission.definitionVersion).toBe(historical ? 20 : 21);
         const revision = await ctx.db.get(mission.modelRevisionId);
         assert(revision);
         const catalog = await ctx.db.get(revision.catalogId);
@@ -219,6 +238,7 @@ test.each([
                 descriptor: {
                     ...revision.descriptor,
                     maxTokens: revision.descriptor.maxTokens + 1,
+                    verifiedRouteMaxOutputTokens: 65536,
                 },
             });
             const latest = await ctx.db.get(latestId);
@@ -231,7 +251,7 @@ test.each([
         for (const profile of await ctx.db
             .query("nativeInputProfiles")
             .withIndex("by_key")
-            .take(512))
+            .collect())
             await ctx.db.delete(profile._id);
         await ctx.db.insert("nativeInputProfiles", {
             key: "retained-prior-toolset",
@@ -264,6 +284,9 @@ test.each([
             (row) => row._id === state.catalogId,
         )?.compatible,
     ).toBe(false);
+    await expect(
+        f.t.run((ctx) => buildMissionContext(ctx, f.missionId, 1)),
+    ).rejects.toThrow("model_input_profile_unavailable");
     vi.stubGlobal("fetch", () => {
         throw new Error("Profile refresh cannot use network");
     });
@@ -392,7 +415,7 @@ test("initialization refreshes existing defaults offline and preserves administr
         for (const profile of await ctx.db
             .query("nativeInputProfiles")
             .withIndex("by_key")
-            .take(512))
+            .collect())
             await ctx.db.delete(profile._id);
         return {
             models,
@@ -421,11 +444,16 @@ test("refreshProfiles collapses contiguous identical-descriptor revisions and re
     const f = await seedWorkbench();
     const installed = await installModel(
         f.t,
-        { ...nativePiFixtureRoute, reasoningEffort: "low" },
+        {
+            ...nativePiFixtureRoute,
+            provider: undefined,
+            reasoningEffort: "low",
+        },
         "workbench",
         {
-            reasoningEfforts: ["low", "medium", "high"],
-            reasoningDefault: "medium",
+            reasoningEfforts: ["low", "high"],
+            reasoningDefault: "low",
+            verifiedRouteMaxOutputTokens: 65536,
         },
     );
     const catalog = await f.t.run((ctx) => ctx.db.get(installed.catalogId));
@@ -434,21 +462,21 @@ test("refreshProfiles collapses contiguous identical-descriptor revisions and re
     const baseRevision = await f.t.run((ctx) => ctx.db.get(currentRevisionId));
     assert(baseRevision);
     // Insert an older historical revision with a distinct descriptor below the current one.
-    await f.t.run(async (ctx) => {
+    const historicalId = await f.t.run(async (ctx) => {
         const { _id, _creationTime, ...fields } = baseRevision;
-        await ctx.db.insert("modelRevisions", {
+        return ctx.db.insert("modelRevisions", {
             ...fields,
             revision: 0,
             descriptor: {
                 ...baseRevision.descriptor,
-                maxTokens: baseRevision.descriptor.maxTokens - 1024,
+                verifiedRouteMaxOutputTokens: undefined,
             },
         });
     });
     // Create 4 additional revisions via reasoning preference toggles (identical descriptor).
     let expectedRevision = catalog.revision;
     for (const [index, preference] of (
-        ["high", "low", "medium", "recommended"] as const
+        ["high", "low", "high", "recommended"] as const
     ).entries()) {
         const updated = await installed.admin.mutation(
             api.modelConfiguration.setReasoningPreference,
@@ -483,6 +511,79 @@ test("refreshProfiles collapses contiguous identical-descriptor revisions and re
         { catalogId: installed.catalogId, cursor: page1.continueCursor },
     );
     expect(page2).toEqual({ isDone: true, continueCursor: null });
+    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
+    const active = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: false,
+        },
+    );
+    assert(active);
+    const { getAgentDefinition } = await import(
+        "@convex/execution/agentCatalog"
+    );
+    const { agentToolSchemas } = await import(
+        "@convex/execution/agentDefinition"
+    );
+    const { revisionRoute } = await import(
+        "@convex/execution/modelConfigurationCore"
+    );
+    const { piInputProfileKey } = await import(
+        "@convex/integrations/modelInput"
+    );
+    const keys: string[] = [];
+    for (const [modelRevisionId, expectedOutput] of [
+        [currentRevisionId, 65536],
+        [historicalId, 8192],
+    ] as const) {
+        await f.t.run((ctx) =>
+            ctx.db.patch(active.missionId, {
+                modelRevisionId,
+                reasoningEffort: "low",
+            }),
+        );
+        const context = await f.t.query(internal.execution.context.build, {
+            missionId: active.missionId,
+            expectedGeneration: 1,
+        });
+        assert(context.kind === "ready");
+        const profile = await f.t.run(async (ctx) => {
+            const mission = await ctx.db.get(active.missionId),
+                revision = await ctx.db.get(modelRevisionId);
+            assert(mission && revision);
+            const definition = getAgentDefinition(
+                mission.definitionId,
+                mission.definitionVersion,
+            );
+            const key = await piInputProfileKey({
+                instructions: definition.instructions,
+                prompt: "",
+                operations: agentToolSchemas(
+                    definition,
+                    context.workbenchOperationAdmission ??
+                        JSON.parse(context.inputJson),
+                ),
+                nativeConversation: definition.nativeConversation,
+                contextRendering: definition.contextRendering,
+                completionTransport: definition.completionTransport,
+                definitionVersion: definition.version,
+                nativeRoute: {
+                    ...revisionRoute(revision),
+                    reasoningEffort: "low",
+                },
+            });
+            keys.push(key);
+            return ctx.db
+                .query("nativeInputProfiles")
+                .withIndex("by_key", (q) => q.eq("key", key))
+                .unique();
+        });
+        expect(profile?.effectiveMaxOutputTokens).toBe(expectedOutput);
+    }
+    expect(new Set(keys).size).toBe(2);
 }, 30_000);
 
 test("refreshProfiles advances strictly across the 128-revision scan boundary without truncation", async () => {

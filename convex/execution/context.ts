@@ -1,6 +1,8 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { internalQuery, type QueryCtx } from "@convex/_generated/server";
 import { stableStringify } from "@convex/domain/sourcePassages";
+import { projectWorkbenchOperationAdmission } from "@convex/domain/workbenchAgent";
+import { workbenchOperationAdmission } from "@convex/domain/workbenchContracts";
 import { readConversationWording } from "@convex/execution/conversationBodies";
 import { conversationInstructions } from "@convex/execution/conversationCore";
 import {
@@ -463,7 +465,26 @@ export async function buildMissionContext(
                 "Exact prior observable inputs, outputs, requests and results are retained and can be read in pages.",
         },
     };
-    const operations = agentToolSchemas(definition, assembled);
+    const admissionFacts = domainContext.admissionFacts;
+    const frozenAdmission =
+        definition.id === "workbench_v1"
+            ? projectWorkbenchOperationAdmission(
+                  admissionFacts
+                      ? {
+                            ...assembled,
+                            domain: {
+                                ...domainContext.context,
+                                ...admissionFacts,
+                            },
+                        }
+                      : assembled,
+                  definition.version,
+              )
+            : undefined;
+    const operations = agentToolSchemas(
+        definition,
+        frozenAdmission ?? assembled,
+    );
     assembled.definition.operationNames = Object.keys(operations);
     assembled.constraints.operations = Object.keys(operations);
     const inputJson = JSON.stringify(assembled);
@@ -502,6 +523,9 @@ export async function buildMissionContext(
     return {
         kind: "ready" as const,
         inputJson,
+        ...(frozenAdmission
+            ? { workbenchOperationAdmission: frozenAdmission }
+            : {}),
         nativeMessageIds: assembled.conversationInstructions?.messages.map(
             ({ messageId }) => messageId,
         ),
@@ -515,7 +539,13 @@ export const build = internalQuery({
         correctionAdmission: v.optional(v.literal(true)),
     },
     returns: v.union(
-        v.object({ kind: v.literal("ready"), inputJson: v.string() }),
+        v.object({
+            kind: v.literal("ready"),
+            inputJson: v.string(),
+            workbenchOperationAdmission: v.optional(
+                workbenchOperationAdmission,
+            ),
+        }),
         v.object({ kind: v.literal("blocked"), code: v.string() }),
     ),
     handler: async (ctx, args) => {
@@ -526,7 +556,16 @@ export const build = internalQuery({
             args.correctionAdmission,
         );
         return context.kind === "ready"
-            ? { kind: context.kind, inputJson: context.inputJson }
+            ? {
+                  kind: context.kind,
+                  inputJson: context.inputJson,
+                  ...(context.workbenchOperationAdmission
+                      ? {
+                            workbenchOperationAdmission:
+                                context.workbenchOperationAdmission,
+                        }
+                      : {}),
+              }
             : context;
     },
 });

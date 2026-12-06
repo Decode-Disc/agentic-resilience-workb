@@ -655,8 +655,17 @@ test.each([
     );
     const continuation = String(network.mock.calls[1]?.[1]?.body);
     expect(continuation).toContain("repair-call");
-    expect(continuation).not.toMatch(
-        /reasoning_details|NON_OBSERVABLE_REASONING/,
+    expect(continuation).toContain("reasoning_details");
+    expect(JSON.parse(continuation).messages).toContainEqual(
+        expect.objectContaining({
+            role: "assistant",
+            reasoning_details: [
+                expect.objectContaining({
+                    type: "reasoning.text",
+                    text: " details",
+                }),
+            ],
+        }),
     );
     expect(payload.json).not.toContain("NON_OBSERVABLE_REASONING");
     expect(observed.requests.filter((r) => r.input.kind === "invalid")).toEqual(

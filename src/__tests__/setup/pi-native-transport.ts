@@ -64,20 +64,34 @@ export async function inspectReplies(
         }),
     );
 }
-export async function fixture(reasoningEffort?: ModelRoute["reasoningEffort"]) {
+export async function fixture(
+    reasoningEffort?: ModelRoute["reasoningEffort"],
+    verifiedRouteMaxOutputTokens?: number,
+) {
     vi.useFakeTimers();
     vi.stubEnv("OPENROUTER_API_KEY", "test-only-key");
     const f = await seedInspectedEvidence();
     await installModel(
         f.t,
-        { ...nativePiFixtureRoute, reasoningEffort },
+        {
+            ...nativePiFixtureRoute,
+            ...(verifiedRouteMaxOutputTokens === undefined
+                ? {}
+                : { provider: undefined }),
+            reasoningEffort,
+        },
         "saved_material_inspection",
-        reasoningEffort
-            ? {
-                  reasoningEfforts: [reasoningEffort],
-                  reasoningDefault: reasoningEffort,
-              }
-            : {},
+        {
+            ...(verifiedRouteMaxOutputTokens === undefined
+                ? {}
+                : { verifiedRouteMaxOutputTokens }),
+            ...(reasoningEffort
+                ? {
+                      reasoningEfforts: [reasoningEffort],
+                      reasoningDefault: reasoningEffort,
+                  }
+                : {}),
+        },
     );
     const missionId = await startRetainedInspection(f.t, {
         runId: f.args.runId,

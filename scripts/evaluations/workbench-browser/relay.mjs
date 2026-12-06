@@ -10,6 +10,11 @@ import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import {
+    modelWireSettings,
+    nativeOutputPolicy,
+    qualificationModelReservationUsd,
+} from "../../../convex/modelRequestPolicy.ts";
+import {
     MODEL_MAX_INPUT_PRICE_PER_MILLION,
     MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
     MODEL_NON_STREAMING_RESPONSE_MAX_BYTES,
@@ -17,6 +22,71 @@ import {
     resolveGenerationAuthority,
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
+
+/** Validate the prepared route and reserve its full authorized input/output capacity. */
+export function validateAndReserveRelayRequest(payload, route, limits) {
+    const descriptor = route.descriptor;
+    const { request, generation } = modelWireSettings(route);
+    const reasoning = request.reasoning;
+    const hasTokens = Object.hasOwn(payload, "max_tokens");
+    const hasCompletionTokens = Object.hasOwn(payload, "max_completion_tokens");
+    if (
+        payload.model !== route.model ||
+        payload.temperature !== generation.temperature ||
+        (reasoning === undefined
+            ? payload.reasoning !== undefined
+            : payload.reasoning?.enabled !== reasoning.enabled ||
+              payload.reasoning?.effort !== reasoning.effort ||
+              payload.reasoning?.exclude !== reasoning.exclude) ||
+        (route.provider
+            ? JSON.stringify(payload.provider?.only) !==
+                  JSON.stringify([route.provider]) ||
+              payload.provider?.allow_fallbacks !== false
+            : payload.provider?.only !== undefined) ||
+        payload.provider?.require_parameters !== true ||
+        (hasTokens && hasCompletionTokens)
+    )
+        throw new Error("Route or request contract changed");
+    const { prompt, completion } = payload.provider.max_price ?? {};
+    if (
+        !Number.isFinite(prompt) ||
+        prompt < 0 ||
+        prompt > MODEL_MAX_INPUT_PRICE_PER_MILLION ||
+        !Number.isFinite(completion) ||
+        completion < 0 ||
+        completion > MODEL_MAX_OUTPUT_PRICE_PER_MILLION
+    )
+        throw new Error("Price ceiling changed");
+    const wireCap = hasCompletionTokens
+        ? payload.max_completion_tokens
+        : payload.max_tokens;
+    const policy = nativeOutputPolicy(route, payload, {
+        explicitMaxTokens: wireCap,
+    });
+    const reservedOutputTokens = policy.effectiveMaxOutputTokens;
+    if (
+        !Number.isSafeInteger(reservedOutputTokens) ||
+        reservedOutputTokens < 1 ||
+        (!hasTokens && !hasCompletionTokens
+            ? policy.wire !== "omit"
+            : !Number.isSafeInteger(wireCap) ||
+              wireCap < 1 ||
+              wireCap !== reservedOutputTokens)
+    )
+        throw new Error("Route or request contract changed");
+    const reserveUsd = qualificationModelReservationUsd({
+        contextWindow: descriptor.contextWindow,
+        maxTokens: reservedOutputTokens,
+    });
+    if (
+        limits &&
+        ((limits.maximumRequests !== undefined &&
+            limits.calls >= limits.maximumRequests) ||
+            limits.budgetedUsd + reserveUsd > limits.maximumCostUsd)
+    )
+        throw new Error("Authorized aggregate ceiling reached");
+    return { reservedOutputTokens, reserveUsd };
+}
 
 /** One ledger fold at a case boundary; unknown external work never becomes idle by polling. */
 export function readRelayContinuation(root) {
@@ -394,7 +464,16 @@ export function createQualificationRelay(
                     !Number.isFinite(inputPrice) ||
                     inputPrice < 0 ||
                     !Number.isFinite(outputPrice) ||
-                    outputPrice < 0
+                    outputPrice < 0 ||
+                    (prepared.descriptor.verifiedRouteMaxOutputTokens !==
+                        undefined &&
+                        (prepared.provider !== undefined ||
+                            !Number.isSafeInteger(
+                                prepared.descriptor
+                                    .verifiedRouteMaxOutputTokens,
+                            ) ||
+                            prepared.descriptor.verifiedRouteMaxOutputTokens <
+                                1))
                 )
                     throw new Error("Invalid prepared relay capabilities");
                 route = prepared;
@@ -411,7 +490,6 @@ export function createQualificationRelay(
                 throw new Error(
                     "Explicit matching cost accounting policy required",
                 );
-            const { contextWindow, maxTokens } = route.descriptor;
             const constraints = states[0].constraints;
             if (constraints?.resourcePolicy !== RESOURCE_POLICY_VERSION)
                 throw new Error("resource_policy_unsupported");
@@ -427,34 +505,7 @@ export function createQualificationRelay(
                 Date.now(),
             );
             if (authority.kind === "blocked") throw new Error(authority.code);
-            if (
-                p.model !== route.model ||
-                p.temperature !== 0 ||
-                !Number.isSafeInteger(
-                    p.max_tokens ?? p.max_completion_tokens,
-                ) ||
-                (p.max_tokens ?? p.max_completion_tokens) < 1 ||
-                (p.max_tokens ?? p.max_completion_tokens) >
-                    Math.min(maxTokens, contextWindow) ||
-                p.reasoning?.effort !== route.reasoningEffort ||
-                (route.provider
-                    ? JSON.stringify(p.provider?.only) !==
-                      JSON.stringify([route.provider])
-                    : p.provider?.only !== undefined) ||
-                p.provider?.require_parameters !== true
-            )
-                throw new Error("Route or request contract changed");
-            const { prompt: inputPrice, completion: outputPrice } =
-                p.provider.max_price ?? {};
-            if (
-                !Number.isFinite(inputPrice) ||
-                inputPrice < 0 ||
-                inputPrice > MODEL_MAX_INPUT_PRICE_PER_MILLION ||
-                !Number.isFinite(outputPrice) ||
-                outputPrice < 0 ||
-                outputPrice > MODEL_MAX_OUTPUT_PRICE_PER_MILLION
-            )
-                throw new Error("Price ceiling changed");
+            validateAndReserveRelayRequest(p, route);
             if (control.mode === "dry") {
                 json("dry-request.json", { payload: p, live: false });
                 event({
@@ -487,18 +538,20 @@ export function createQualificationRelay(
             for (const [path, hash] of fingerprints)
                 if (digest(readFileSync(path)) !== hash)
                     throw new Error("Frozen code changed");
-            const reserve =
-                (contextWindow * inputPrice) / 1e6 +
-                ((p.max_tokens ?? p.max_completion_tokens) * outputPrice) / 1e6;
-            if (
-                (maximumRequests !== undefined && calls >= maximumRequests) ||
-                budgetedUsd + reserve > maximumCostUsd
-            ) {
+            let reserve;
+            try {
+                reserve = validateAndReserveRelayRequest(p, route, {
+                    maximumRequests,
+                    calls,
+                    budgetedUsd,
+                    maximumCostUsd,
+                }).reserveUsd;
+            } catch (error) {
                 event({
                     event: "budget_exhausted",
                     scenario: control.scenario,
                 });
-                throw new Error("Authorized aggregate ceiling reached");
+                throw error;
             }
             call = ++calls;
             reserved += reserve;

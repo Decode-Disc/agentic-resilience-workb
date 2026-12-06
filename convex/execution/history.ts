@@ -116,6 +116,14 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
     if (retained?.kind === "history_read") {
         if (retained.source !== source)
             throw executionError("history_receipt_invalid");
+        if (retained.source === "mission" && retained.reference) {
+            const event = await ctx.db.get(retained.reference);
+            if (event?.kind === "invocation_request_recorded")
+                return {
+                    kind: "unavailable",
+                    code: "history_reference_unavailable",
+                };
+        }
         return { kind: "available", pin: retained };
     }
     if (
@@ -130,6 +138,7 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
         const event = await ctx.db.get(input.reference);
         if (
             !event ||
+            event.kind === "invocation_request_recorded" ||
             (event.missionId !== mission._id && !isContextObservation(event)) ||
             event.runId !== mission.runId ||
             !event.sequence
@@ -160,6 +169,14 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
                 generation: mission.generation,
                 instructionVersion: turn?.instructionVersion,
             });
+            if (resolved?.reference) {
+                const event = await ctx.db.get(resolved.reference);
+                if (event?.kind === "invocation_request_recorded")
+                    return {
+                        kind: "unavailable",
+                        code: "history_reference_unavailable",
+                    };
+            }
             if (resolved)
                 return {
                     kind: "available",
@@ -785,7 +802,8 @@ export async function readHistoryPage(
                 (referenced.missionId !== mission._id &&
                     !isContextObservation(referenced)) ||
                 referenced.runId !== mission.runId ||
-                referenced.sequence !== frontier.sequence)
+                referenced.sequence !== frontier.sequence ||
+                referenced.kind === "invocation_request_recorded")
         )
             return {
                 outcome: {
@@ -827,6 +845,19 @@ export async function readHistoryPage(
                 event.runId !== mission.runId
             )
                 throw executionError("mission_history_invalid");
+            if (event.kind === "invocation_request_recorded") {
+                next =
+                    !reference && event.sequence < frontier.sequence
+                        ? {
+                              source: "mission",
+                              sequence: event.sequence + 1,
+                              offset: 0,
+                          }
+                        : null;
+                if (sourcesRead >= HISTORY_PAGE_SIZE) break;
+                offset = 0;
+                continue;
+            }
             const remainingBytes =
                 MAX_OPERATION_RESULT_BYTES -
                 baseBytesWithNext -

@@ -369,7 +369,7 @@ test("current documentary definitions preserve native completion and referenced 
         completionTransport: "native_tool",
     });
     const workbench = getAgentDefinition("workbench_v1");
-    expect(workbench.version).toBe(20);
+    expect(workbench.version).toBe(21);
     expect(workbench.completionTransport).toBeUndefined();
     expect(typeof workbench.textCompletion).toBe("function");
 

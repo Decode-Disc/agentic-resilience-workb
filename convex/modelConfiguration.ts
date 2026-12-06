@@ -584,6 +584,10 @@ export const finishPreparation = internalMutation({
             d.contextWindow < 32768 ||
             !Number.isSafeInteger(d.maxTokens) ||
             d.maxTokens < 1 ||
+            (d.verifiedRouteMaxOutputTokens !== undefined &&
+                (current.provider !== undefined ||
+                    !Number.isSafeInteger(d.verifiedRouteMaxOutputTokens) ||
+                    d.verifiedRouteMaxOutputTokens < 1)) ||
             [d.inputPrice, d.outputPrice, d.cacheReadPrice].some(
                 (p) => !Number.isFinite(p) || p < 0,
             ) ||

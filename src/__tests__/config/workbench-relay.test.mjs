@@ -9,6 +9,7 @@ import { test } from "node:test";
 import {
     createQualificationRelay,
     readRelayContinuation,
+    validateAndReserveRelayRequest,
 } from "../../../scripts/evaluations/workbench-browser/relay.mjs";
 
 function relayMissionState(id) {
@@ -143,8 +144,7 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
                 require_parameters: true,
                 max_price: { prompt: 0.15, completion: 0.6 },
             },
-            reasoning: { enabled: true, effort: "low", exclude: true },
-            temperature: 0,
+            reasoning: { enabled: true, effort: "low", exclude: false },
             max_tokens: 6144,
         };
         const response = await fetch(
@@ -195,7 +195,7 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
     }
 });
 
-async function withRelay(providerFetch, check, maximumRequests) {
+async function withRelay(providerFetch, check, maximumRequests, configure) {
     const root = mkdtempSync(join(tmpdir(), "workbench-relay-outcome-"));
     const fixture = join(root, "code.txt");
     writeFileSync(fixture, "frozen unpaid probe");
@@ -208,6 +208,7 @@ async function withRelay(providerFetch, check, maximumRequests) {
         }),
     );
     authorizeRelayFixture(root, maximumRequests);
+    configure?.(root);
     let relay;
     const restart = async () => {
         if (relay) {
@@ -239,8 +240,7 @@ async function withRelay(providerFetch, check, maximumRequests) {
                 require_parameters: true,
                 max_price: { prompt: 0.15, completion: 0.6 },
             },
-            reasoning: { enabled: true, effort: "low", exclude: true },
-            temperature: 0,
+            reasoning: { enabled: true, effort: "low", exclude: false },
             max_tokens: 6144,
             ...overrides,
         });
@@ -853,8 +853,7 @@ for (const version of [2, 3])
                     require_parameters: true,
                     max_price: { prompt: 0.15, completion: 0.6 },
                 },
-                reasoning: { enabled: true, effort: "high", exclude: true },
-                temperature: 0,
+                reasoning: { enabled: true, effort: "high", exclude: false },
             };
             for (let i = 0; i < 24; i++) {
                 const r = await fetch(
@@ -1123,5 +1122,181 @@ test("an unadmitted fixture is refused as soon as its headers arrive", async () 
                 request.destroy();
             }
         },
+    );
+});
+
+function prepareVerifiedRelayRoute(root, prices = {}) {
+    const path = join(root, "relay-route.json");
+    const route = JSON.parse(readFileSync(path, "utf8"));
+    Object.assign(
+        route.descriptor,
+        { verifiedRouteMaxOutputTokens: 65536 },
+        prices,
+    );
+    writeFileSync(path, JSON.stringify(route));
+}
+
+test("verified uncapped relay requests preserve wire omission and reserve policy maxima before dispatch", async () => {
+    let forwarded;
+    let retainedLedger;
+    await withRelay(
+        async (_url, init) => {
+            assert.equal(
+                retainedLedger().find((row) => row.event === "dispatch")
+                    .reserveUsd,
+                (131072 * 0.15 + 65536 * 0.6) / 1e6,
+            );
+            forwarded = JSON.parse(init.body);
+            return complete();
+        },
+        async ({ send, ledger }) => {
+            retainedLedger = ledger;
+            const accepted = await send("verified-uncapped", {
+                max_tokens: undefined,
+            });
+            assert.equal(accepted.status, 200, accepted.body);
+            assert.equal(forwarded.max_tokens, undefined);
+            assert.equal(forwarded.max_completion_tokens, undefined);
+            const reservation = ledger().find(
+                (row) => row.event === "dispatch",
+            ).reserveUsd;
+            assert.equal(reservation, (131072 * 0.15 + 65536 * 0.6) / 1e6);
+        },
+        undefined,
+        (root) => {
+            prepareVerifiedRelayRoute(root, {
+                inputPrice: 0.01,
+                outputPrice: 0.02,
+            });
+        },
+    );
+});
+
+test("an underfunded verified uncapped request is refused before upstream I/O", async () => {
+    await withRelay(
+        () => assert.fail("underfunded request reached upstream"),
+        async ({ send, ledger }) => {
+            const refused = await send("underfunded-uncapped", {
+                max_tokens: undefined,
+            });
+            assert.equal(refused.status, 400);
+            assert.match(refused.body, /Authorized aggregate ceiling reached/);
+            assert.equal(
+                ledger().filter((row) => row.event === "dispatch").length,
+                0,
+            );
+        },
+        undefined,
+        (root) => {
+            prepareVerifiedRelayRoute(root);
+            const protocolPath = join(root, "protocol.json");
+            const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+            protocol.maximumCostUsd =
+                (131072 * 0.15 + 65536 * 0.6) / 1e6 - 0.000001;
+            writeFileSync(protocolPath, JSON.stringify(protocol));
+        },
+    );
+});
+
+test("relay admission distinguishes sampling, explicit caps and verified route bounds", () => {
+    const route = {
+        model: "fixture/route",
+        reasoningEffort: "high",
+        descriptor: {
+            contextWindow: 131072,
+            maxTokens: 8192,
+            verifiedRouteMaxOutputTokens: 65536,
+            reasoning: true,
+            supportedParameters: ["temperature", "max_tokens"],
+        },
+    };
+    const payload = {
+        model: route.model,
+        reasoning: { enabled: true, effort: "high", exclude: false },
+        provider: {
+            require_parameters: true,
+            max_price: { prompt: 0.01, completion: 0.01 },
+        },
+    };
+    assert.equal(
+        validateAndReserveRelayRequest(payload, route).reservedOutputTokens,
+        65536,
+    );
+    for (const altered of [
+        { ...payload, temperature: 0 },
+        { ...payload, max_tokens: 1, max_completion_tokens: 1 },
+        { ...payload, max_tokens: 8193 },
+        { ...payload, max_tokens: null },
+    ])
+        assert.throws(
+            () => validateAndReserveRelayRequest(altered, route),
+            /contract changed/,
+        );
+    for (const alteredRoute of [
+        { ...route, provider: "pinned" },
+        {
+            ...route,
+            descriptor: {
+                ...route.descriptor,
+                verifiedRouteMaxOutputTokens: undefined,
+            },
+        },
+    ])
+        assert.throws(
+            () =>
+                validateAndReserveRelayRequest(
+                    {
+                        ...payload,
+                        provider: {
+                            ...payload.provider,
+                            ...(alteredRoute.provider
+                                ? {
+                                      only: [alteredRoute.provider],
+                                      allow_fallbacks: false,
+                                  }
+                                : {}),
+                        },
+                    },
+                    alteredRoute,
+                ),
+            /contract changed/,
+        );
+    assert.equal(
+        validateAndReserveRelayRequest({ ...payload, max_tokens: 8192 }, route)
+            .reservedOutputTokens,
+        8192,
+    );
+    const plainRoute = {
+        ...route,
+        reasoningEffort: "none",
+        descriptor: { ...route.descriptor, supportedParameters: [] },
+    };
+    assert.equal(
+        validateAndReserveRelayRequest(
+            {
+                ...payload,
+                reasoning: { enabled: false, effort: "none", exclude: false },
+            },
+            plainRoute,
+        ).reservedOutputTokens,
+        65536,
+    );
+    const reserveUsd = (131072 * 0.15 + 65536 * 0.6) / 1e6;
+    assert.equal(
+        validateAndReserveRelayRequest(payload, route, {
+            calls: 0,
+            budgetedUsd: 0.000001,
+            maximumCostUsd: reserveUsd + 0.000001,
+        }).reserveUsd,
+        reserveUsd,
+    );
+    assert.throws(
+        () =>
+            validateAndReserveRelayRequest(payload, route, {
+                calls: 0,
+                budgetedUsd: 0.000001,
+                maximumCostUsd: reserveUsd,
+            }),
+        /aggregate ceiling/,
     );
 });

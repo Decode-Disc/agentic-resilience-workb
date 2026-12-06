@@ -21,7 +21,10 @@ import {
 import { preparedNeedInspectionValidator } from "@convex/domain/sourcesContracts";
 import { framingTurnReceipt } from "@convex/domain/workbenchAgentOperations";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
-import { supportsFramingWriteReceipt } from "@convex/domain/workbenchContracts";
+import {
+    supportsFramingWriteReceipt,
+    supportsPhaseCleanWorkbenchResearch,
+} from "@convex/domain/workbenchContracts";
 import {
     coherenceDecision,
     coherenceRequest,
@@ -222,6 +225,11 @@ export async function readResponseFacts(
         mission,
         instructionTexts,
         wording,
+        {
+            phaseCleanModelResearch: supportsPhaseCleanWorkbenchResearch(
+                mission.definitionVersion,
+            ),
+        },
     );
     if (facts.kind !== "ready")
         return { kind: "blocked" as const, code: "context_capacity" };

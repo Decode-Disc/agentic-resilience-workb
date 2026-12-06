@@ -1,4 +1,3 @@
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { executionError } from "@convex/execution/errors";
 import { runPiMission } from "@convex/integrations/piMission";
@@ -10,8 +9,9 @@ import {
     retainFixtureOutput,
 } from "@/__tests__/setup/pi-mission";
 import { nativeToolReply } from "@/__tests__/setup/pi-native";
-import { readRetainedBody } from "@/__tests__/setup/retained-history";
 import { fixture, reply } from "@/__tests__/setup/pi-native-transport";
+import { readRetainedBody } from "@/__tests__/setup/retained-history";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -46,18 +46,29 @@ test("the compaction adoption owner refuses a retained blocked response", async 
 test("native compaction shares the provider ledger and leaves original history and the required state available", async () => {
     let calls = 0;
     let completion: object = {};
-    const network = vi.fn(async () =>
-        reply(
-            ++calls === 1
-                ? { summary: "Working aid; exact originals remain retained." }
-                : completion,
-        ),
+    const network = vi.fn(
+        async (_url: RequestInfo | URL, _init?: RequestInit) =>
+            reply(
+                ++calls === 1
+                    ? {
+                          summary:
+                              "Working aid; exact originals remain retained.",
+                      }
+                    : completion,
+            ),
     );
     vi.stubGlobal("fetch", network);
     const f = await fixture();
     completion = { kind: "complete", captureIds: [f.captureId] };
     const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
-    await seedPiHistory(f.t, f.missionId, 4, 8, 56000);
+    await seedPiHistory(
+        f.t,
+        f.missionId,
+        4,
+        8,
+        56000,
+        "PRIVATE_COMPACTION_REASONING",
+    );
     await f.t.mutation(internal.execution.missions.resume, {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -100,6 +111,14 @@ test("native compaction shares the provider ledger and leaves original history a
         ),
     ).toBe(true);
     expect(network).toHaveBeenCalledTimes(2);
+    expect(String(network.mock.calls[0]?.[1]?.body)).not.toContain(
+        "PRIVATE_COMPACTION_REASONING",
+    );
+    expect(
+        retained.commits.some((c) =>
+            c.payload?.includes("PRIVATE_COMPACTION_REASONING"),
+        ),
+    ).toBe(true);
 }, 30000);
 
 test("an interrupted native compaction retains an unknown attempt and cannot redispatch on Resume", async () => {
@@ -263,8 +282,11 @@ test("native model capacity admits a request above 128 KiB and preserves its com
     expect(payload?.json).toContain("EXACT-ORIGINAL-0");
 }, 30000);
 
-test("native compaction retains its own output budget through final HTTP serialization", async () => {
-    const budgets: number[] = [];
+test.each([
+    false,
+    true,
+])("native compaction retains its explicit budget through final HTTP serialization (verified route=%s)", async (verified) => {
+    const budgets: Array<number | undefined> = [];
     let completion: object = {};
     vi.stubGlobal(
         "fetch",
@@ -278,7 +300,7 @@ test("native compaction retains its own output budget through final HTTP seriali
             );
         }),
     );
-    const f = await fixture();
+    const f = await fixture(undefined, verified ? 65536 : undefined);
     completion = { kind: "complete", captureIds: [f.captureId] };
     const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
     await seedPiHistory(f.t, f.missionId, 4, 8, 56000);
@@ -293,9 +315,21 @@ test("native compaction retains its own output budget through final HTTP seriali
     );
     expect(budgets).toHaveLength(2);
     expect(budgets[0]).toBe(8192);
+    expect(budgets[1]).toBe(verified ? undefined : 8192);
+    const requests = await f.t.run((ctx) =>
+        ctx.db.query("agentInvocationPayloads").collect(),
+    );
+    expect(
+        requests
+            .filter((r) => r.part === "request")
+            .map((r) => r.effectiveMaxOutputTokens),
+    ).toEqual([8192, verified ? 65536 : 8192]);
 }, 30000);
 
-test("a context-reduced native output cap and a fragmented request are retained before provider I/O", async () => {
+test.each([
+    false,
+    true,
+])("a context-reduced native output cap and a fragmented request are retained before provider I/O (verified=%s)", async (verified) => {
     let f: Awaited<ReturnType<typeof fixture>>;
     let count = 0;
     const budgets: number[] = [];
@@ -331,7 +365,7 @@ test("a context-reduced native output cap and a fragmented request are retained 
             return reply({ kind: "complete", captureIds: [f.captureId] });
         }),
     );
-    f = await fixture();
+    f = await fixture(undefined, verified ? 65536 : undefined);
     const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
     await seedPiHistory(f.t, f.missionId, 4, 16, 48000);
     await f.t.mutation(internal.execution.missions.resume, {
@@ -343,7 +377,7 @@ test("a context-reduced native output cap and a fragmented request are retained 
         () => vi.advanceTimersByTime(10),
         500,
     );
-    expect(budgets).toEqual([1, 8192]);
+    expect(budgets).toEqual([1, verified ? undefined : 8192]);
     expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
         status: "completed",
     });

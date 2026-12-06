@@ -41,8 +41,18 @@ const preparedExample = () =>
         text: "ServiceNow provides workflow software.",
     });
 
-test("uses the admitted route with strict structured output and price limits", async () => {
-    const route = qualificationRoute;
+test.each([
+    false,
+    true,
+])("uses the admitted route with strict structured output and price limits (verified unpinned=%s)", async (verified) => {
+    const route = {
+        ...qualificationRoute,
+        provider: verified ? undefined : qualificationRoute.provider,
+        descriptor: {
+            ...qualificationRoute.descriptor,
+            ...(verified ? { verifiedRouteMaxOutputTokens: 65536 } : {}),
+        },
+    };
     const { model } = route;
     const input = prepareQualificationInput({
         protocolVersion: "source-qualification-v5",
@@ -154,16 +164,16 @@ test("uses the admitted route with strict structured output and price limits", a
     const body = JSON.parse(String(request.mock.calls[0]?.[1]?.body));
     expect(body).toMatchObject({
         model,
-        temperature: 0,
         max_tokens: 20000,
         provider: {
-            only: ["relace"],
-            allow_fallbacks: false,
+            ...(verified ? {} : { only: ["relace"], allow_fallbacks: false }),
             require_parameters: true,
             max_price: { prompt: 0.15, completion: 0.6 },
         },
         response_format: { type: "json_schema", json_schema: { strict: true } },
     });
+    expect(body).not.toHaveProperty("temperature");
+    if (verified) expect(body.provider).not.toHaveProperty("only");
     expect(body.models).toBeUndefined();
     expect(body.tools).toBeUndefined();
     expect(body.messages[0]).toMatchObject({

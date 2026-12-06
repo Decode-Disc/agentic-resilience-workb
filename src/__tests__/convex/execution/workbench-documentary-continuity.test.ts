@@ -2029,7 +2029,7 @@ test.each([
     const current = getAgentDefinition("workbench_v1", version ?? undefined);
     const reading = agentToolSchemas(
         current,
-        JSON.parse(context.inputJson),
+        context.workbenchOperationAdmission ?? JSON.parse(context.inputJson),
     ).read_in_context;
     assert(reading);
     const input = (await piToolMetadata("read_in_context", reading)).parameters;

@@ -413,7 +413,9 @@ export async function qualificationInvocationCapacity(
             typeof output !== "number" ||
             !Number.isSafeInteger(output) ||
             output < 1 ||
-            output > model.descriptor.maxTokens
+            output >
+                (model.descriptor.verifiedRouteMaxOutputTokens ??
+                    model.descriptor.maxTokens)
         )
             throw sourcePreparationError("invalid_model_output_limit");
         capacity.maxTokens = output;

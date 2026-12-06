@@ -3,6 +3,7 @@ import type { CompletionTransport } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import { operationResultKey } from "@convex/execution/operationResults";
+import { nativeOutputPolicy } from "@convex/modelRequestPolicy";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { asSchema, type JSONSchema7, jsonSchema, type ToolSet, tool } from "ai";
 import { convexToZod } from "convex-helpers/server/zod4";
@@ -164,42 +165,31 @@ export function preparePiSimulationRequest(
 }
 
 /** Routing and the serialized journal envelope are shared with native preflight calibration. */
-export function preparePiModelPayload(payload: object, route: ModelRoute) {
+export function preparePiModelPayload(
+    payload: object,
+    route: ModelRoute,
+    options?: { explicitMaxTokens?: number },
+) {
     const { request, generation } = modelCallSettings(route);
-    const outputLimit = route.descriptor?.maxTokens;
     const native = payload as {
         max_tokens?: number;
         max_completion_tokens?: number;
+        temperature?: number;
     };
-    const prepared = {
-        ...payload,
-        ...(outputLimit === undefined
-            ? {}
-            : {
-                  ...(native.max_tokens === undefined
-                      ? {}
-                      : {
-                            max_tokens: Math.min(
-                                native.max_tokens,
-                                outputLimit,
-                            ),
-                        }),
-                  ...(native.max_completion_tokens === undefined
-                      ? {}
-                      : {
-                            max_completion_tokens: Math.min(
-                                native.max_completion_tokens,
-                                outputLimit,
-                            ),
-                        }),
-              }),
-        temperature: generation.temperature,
-        ...request,
-    };
+    const prepared = { ...native, ...request };
+    if (generation.temperature === undefined) delete prepared.temperature;
+    else prepared.temperature = generation.temperature;
+    const policy = nativeOutputPolicy(route, native, options);
+    const effectiveMaxOutputTokens = policy.effectiveMaxOutputTokens;
+    if (policy.wire !== "native") {
+        delete prepared.max_tokens;
+        delete prepared.max_completion_tokens;
+        if (policy.wire !== "omit")
+            prepared[policy.wire] = policy.effectiveMaxOutputTokens;
+    }
     return {
         payload: prepared,
-        effectiveMaxOutputTokens:
-            prepared.max_completion_tokens ?? prepared.max_tokens,
+        effectiveMaxOutputTokens,
         json: JSON.stringify({
             version: 1,
             backend: "pi-durable",
@@ -406,7 +396,14 @@ export async function piInputProfileKey(args: AgentInput): Promise<string> {
             settings: args.nativeRoute
                 ? modelCallSettings(args.nativeRoute).request
                 : null,
-            nativeOutputPolicy: "model_context_v1",
+            temperature: args.nativeRoute
+                ? (modelCallSettings(args.nativeRoute).generation.temperature ??
+                  null)
+                : null,
+            verifiedRouteMaxOutputTokens:
+                args.nativeRoute?.descriptor?.verifiedRouteMaxOutputTokens ??
+                null,
+            nativeOutputPolicy: "model_context_v2",
             maxTokens: args.nativeRoute?.descriptor?.maxTokens ?? null,
             simulationEnvelope:
                 args.nativeRoute?.model === SIMULATION_MODEL_ROUTE.model &&

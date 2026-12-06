@@ -21,6 +21,7 @@ import {
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     seedWorkbench,
+    startWorkbenchTurn,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
@@ -47,16 +48,7 @@ async function fixture(capabilities: Parameters<typeof installModel>[3] = {}) {
 async function admittedFixture() {
     const f = await fixture();
     await f.authorize();
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
     assert(mission);
     const turnId = mission.conversationTurnId;

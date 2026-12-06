@@ -30,6 +30,7 @@ import {
 } from "./integrations/modelRouting";
 import { prepareNativeProfiles } from "./integrations/piModelProfiles";
 import {
+    type modelDescriptor,
     modelPreparationInput,
     type nativeProfile,
     reasoningEffortValues,
@@ -157,23 +158,22 @@ async function prepareModel(
             .map(object)
             .find((row) => row.id === args.model);
         if (!model) throw new Error("model_unavailable");
+        const metadata = object(
+            await readMetadata(
+                `https://openrouter.ai/api/v1/models/${args.model.split("/").map(encodeURIComponent).join("/")}/endpoints`,
+                signal,
+            ),
+        );
+        const data = object(metadata.data);
+        if (
+            data.id !== args.model ||
+            !Array.isArray(data.endpoints) ||
+            data.endpoints.length > MODEL_CATALOG_MAX_ENDPOINTS
+        )
+            throw new Error("catalog_invalid");
+        const endpoints = data.endpoints.map(object);
         if (args.provider) {
-            const metadata = object(
-                await readMetadata(
-                    `https://openrouter.ai/api/v1/models/${args.model.split("/").map(encodeURIComponent).join("/")}/endpoints`,
-                    signal,
-                ),
-            );
-            const data = object(metadata.data);
-            if (
-                data.id !== args.model ||
-                !Array.isArray(data.endpoints) ||
-                data.endpoints.length > MODEL_CATALOG_MAX_ENDPOINTS
-            )
-                throw new Error("catalog_invalid");
-            const endpoint = data.endpoints
-                .map(object)
-                .find((row) => row.tag === args.provider);
+            const endpoint = endpoints.find((row) => row.tag === args.provider);
             if (endpoint?.status !== 0) throw new Error("provider_unavailable");
             model = {
                 ...model,
@@ -232,7 +232,7 @@ async function prepareModel(
                 effort === reasoning.default_effort &&
                 reasoningEfforts.includes(effort),
         );
-        const descriptor = {
+        const descriptor: Infer<typeof modelDescriptor> = {
             contextWindow: Number(model.context_length),
             maxTokens: Number(top.max_completion_tokens),
             reasoning: parameters.includes("reasoning"),
@@ -257,6 +257,31 @@ async function prepareModel(
             descriptor.maxTokens < 1
         )
             throw new Error("model_not_compatible");
+        if (!args.provider) {
+            const active = endpoints.filter(
+                (endpoint) => endpoint.status === 0,
+            );
+            const bounds = active.map((endpoint) => {
+                const context = endpoint.context_length;
+                const maximum = endpoint.max_completion_tokens ?? context;
+                return typeof context === "number" &&
+                    Number.isSafeInteger(context) &&
+                    context >= 1 &&
+                    typeof maximum === "number" &&
+                    Number.isSafeInteger(maximum) &&
+                    maximum >= 1
+                    ? Math.min(context, maximum)
+                    : undefined;
+            });
+            if (
+                bounds.length > 0 &&
+                bounds.every((bound): bound is number => bound !== undefined)
+            )
+                descriptor.verifiedRouteMaxOutputTokens = Math.max(
+                    Math.min(descriptor.maxTokens, descriptor.contextWindow),
+                    ...bounds,
+                );
+        }
         const profiles = await prepareNativeProfiles(
             {
                 model: args.model,

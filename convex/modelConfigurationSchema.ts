@@ -42,6 +42,7 @@ export const modelPreparationInput = v.object({
 export const modelDescriptor = v.object({
     contextWindow: v.number(),
     maxTokens: v.number(),
+    verifiedRouteMaxOutputTokens: v.optional(v.number()),
     reasoning: v.boolean(),
     reasoningEfforts: v.optional(v.array(reasoningEffort)),
     reasoningMandatory: v.optional(v.boolean()),

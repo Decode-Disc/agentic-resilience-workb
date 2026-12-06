@@ -232,6 +232,7 @@ import type * as modelConfiguration from "../modelConfiguration.js";
 import type * as modelConfigurationActions from "../modelConfigurationActions.js";
 import type * as modelConfigurationSchema from "../modelConfigurationSchema.js";
 import type * as modelConfigurationValues from "../modelConfigurationValues.js";
+import type * as modelRequestPolicy from "../modelRequestPolicy.js";
 import type * as policyEvaluations from "../policyEvaluations.js";
 import type * as providerCalls from "../providerCalls.js";
 import type * as qualificationAccess from "../qualificationAccess.js";
@@ -517,6 +518,7 @@ declare const fullApi: ApiFromModules<{
   modelConfigurationActions: typeof modelConfigurationActions;
   modelConfigurationSchema: typeof modelConfigurationSchema;
   modelConfigurationValues: typeof modelConfigurationValues;
+  modelRequestPolicy: typeof modelRequestPolicy;
   policyEvaluations: typeof policyEvaluations;
   providerCalls: typeof providerCalls;
   qualificationAccess: typeof qualificationAccess;

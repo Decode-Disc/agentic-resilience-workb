@@ -8,23 +8,10 @@ import {
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
 import type { CampaignLimits } from "@convex/qualificationCampaignPolicy";
-import {
-    MODEL_MAX_INPUT_PRICE_PER_MILLION,
-    MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
-} from "@convex/resourcePolicy";
-import { emptyCampaignLimits } from "./qualificationLimits";
 
-/** Charges maximum approved prices against the applicable full-context reservation. */
-export function qualificationModelReservationUsd(capacity: {
-    contextWindow: number;
-    maxTokens: number;
-}) {
-    return (
-        (capacity.contextWindow * MODEL_MAX_INPUT_PRICE_PER_MILLION +
-            capacity.maxTokens * MODEL_MAX_OUTPUT_PRICE_PER_MILLION) /
-        1_000_000
-    );
-}
+export { qualificationModelReservationUsd } from "./modelRequestPolicy";
+
+import { emptyCampaignLimits } from "./qualificationLimits";
 
 export function qualificationModelScopes(
     lot: { model?: number; costUsd: number },

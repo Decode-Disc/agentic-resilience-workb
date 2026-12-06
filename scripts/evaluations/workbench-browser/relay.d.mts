@@ -20,3 +20,14 @@ export function readRelayContinuation(root: string): {
     safe: boolean;
     reason: string | null;
 };
+
+export function validateAndReserveRelayRequest(
+    payload: Record<string, unknown>,
+    route: import("../../../convex/integrations/modelRouting").ModelRoute,
+    limits?: {
+        maximumRequests?: number;
+        calls: number;
+        budgetedUsd: number;
+        maximumCostUsd: number;
+    },
+): { reservedOutputTokens: number; reserveUsd: number };

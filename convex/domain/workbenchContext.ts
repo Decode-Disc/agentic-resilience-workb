@@ -39,6 +39,7 @@ export async function readWorkbenchFacts(
     mission?: Doc<"agentMissions">,
     instructionTexts?: Map<Id<"agentMessageDeliveries">, string>,
     preparedWording?: AnalystTurnWording,
+    options?: { phaseCleanModelResearch?: boolean },
 ): Promise<
     Awaited<ReturnType<AgentDefinition["context"]>> & {
         factsRevisionTemplate?: string;
@@ -172,7 +173,9 @@ export async function readWorkbenchFacts(
         coveragePreset: run.coveragePreset ?? null,
         coverageGuidance: coveragePresetGuidance(run.coveragePreset),
         ...(framingCitationPolicy ? { framingCitationPolicy } : {}),
-        modernSources: run.sourcesProtocol === "sources_mission_v1",
+        ...(options?.phaseCleanModelResearch
+            ? {}
+            : { modernSources: run.sourcesProtocol === "sources_mission_v1" }),
         framing: framing
             ? {
                   revision: framing.revision,
@@ -194,7 +197,21 @@ export async function readWorkbenchFacts(
                   questionCapacity: await researchQuestionCapacity(ctx, run),
               }
             : null,
-        research: { ...research, summary: formatResearchSummary(research) },
+        research: {
+            ...(options?.phaseCleanModelResearch &&
+            !research.started &&
+            research.phase === "framing" &&
+            research.status === "idle"
+                ? {
+                      phase: research.phase,
+                      status: research.status,
+                      executionGeneration: research.executionGeneration,
+                      started: research.started,
+                      actions: { start: research.actions.start },
+                  }
+                : research),
+            summary: formatResearchSummary(research),
+        },
         ...(documentaryInventory
             ? { analystDocumentReferences: documentaryInventory.analystUrls }
             : {}),
@@ -282,6 +299,15 @@ export async function readWorkbenchFacts(
     return {
         kind: "ready",
         context: { ...context, factsRevisionHash: sha256Hex(revision) },
+        ...(options?.phaseCleanModelResearch
+            ? {
+                  admissionFacts: {
+                      modernSources:
+                          run.sourcesProtocol === "sources_mission_v1",
+                      research: { controlAvailable: research.controlAvailable },
+                  },
+              }
+            : {}),
         ...(context.analystRequests.some(
             (request) => "originalTextHash" in request,
         )

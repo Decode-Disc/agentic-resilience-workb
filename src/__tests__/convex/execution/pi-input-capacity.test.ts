@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
+import { projectWorkbenchOperationAdmission } from "@convex/domain/workbenchAgent";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
@@ -389,7 +390,15 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
                                     },
                                 });
         const runtimeTools = snapshots.map((snapshot) =>
-            agentToolSchemas(canonical, snapshot),
+            agentToolSchemas(
+                canonical,
+                canonical.id === "workbench_v1" && canonical.version >= 21
+                    ? projectWorkbenchOperationAdmission(
+                          snapshot,
+                          canonical.version,
+                      )
+                    : snapshot,
+            ),
         );
         const preparedTools =
             canonical

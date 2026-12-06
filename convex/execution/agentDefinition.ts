@@ -162,6 +162,10 @@ export type AgentDefinition = {
               context: Record<string, unknown> & {
                   activeWork: Record<string, unknown>;
               };
+              admissionFacts?: {
+                  modernSources: boolean;
+                  research: { controlAvailable: boolean };
+              };
           }
     >;
     progress(

@@ -79,8 +79,10 @@ import {
     supportsFramingAttribution,
     supportsFramingContractCorrections,
     supportsFramingUncertainty,
+    supportsPhaseCleanWorkbenchResearch,
     supportsStatefulFramingSchema,
     uncertainNativeAdjustFramingInput,
+    WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION,
     type WorkbenchOperationAdmission,
 } from "./workbenchContracts";
 import { prepareResponseReviewDraft } from "./workbenchResponseControlContracts";
@@ -334,10 +336,13 @@ const workbenchResponseGuidance = [
     "When explaining documentary material, distinguish the source's reported statement, your interpretation and what remains unestablished for the analyst's question. Keep the statement's subject, participants and period exact; a related relationship or time measure does not establish the consequences of the change being examined. Within the supplied permissions and restrictions, saved passages may support an attributed conversational explanation even when no controlled contribution exists. Explain the unfinished work; quoting or interpreting a passage does not complete documentary control or create a controlled dossier artifact.",
     "Verify historical authorship against original messages and their roles, not an assistant acknowledgment or summary attribution. When only a summary is available, use consult_conversation before attributing a historical idea. If the relevant original cannot be verified, say the attribution is unconfirmed; preserve any independently known current direction.",
     "Use domain.research.status, retained Sources outcome, executionStop and action applicability as current authority; domain.research.summary is readable guidance. Preparation completion is not completion of the economic investigation. Current structured stop facts override historical explanations; an earlier window may separately have expired. Distinguish retained documents from consultable captures. Never infer membership or a stop cause from older prose. A fresh observation is a current snapshot, not a new execution event. Handoff time is not the onset time of a recorded stop; missing dates remain unknown. Unavailable today does not establish permanent impossibility. Qualifications and effective uses belong to their identified preparation, capture and version and cannot transfer to another consultable capture. Do not promise monitoring or notifications without a recorded mechanism.",
-];
+] as const;
 
 const legacySavedMaterialInstruction =
     "Search saved material with search_available_material before choosing a passageOrder for read_in_context. Use only a locator returned by the tools. After an unavailable passage, search instead of guessing another index. Explain the evidence or a specific reading limitation; never copy a tool diagnostic into the analyst's answer.";
+
+const refusedResearchControlInstruction =
+    "A refused control did not change research state. Continue independent authorized work, such as recording a documentary request, and ask a concise clarification for ambiguous intent. The application supplies control confirmations; keep your explanation focused on the analyst's question and never announce anticipated research execution.";
 
 const workbenchConversationInstructions = [
     "Act as the analyst's conversational teammate: gather the relevant dossier context, explain relationships and limitations, and coordinate permitted requests through their responsible missions. Use consult_prepared_material for a need's full gap and unfinished reasons when its preview cannot support the answer. Never infer a missing result from a truncated preview. Research progression remains system-owned; consult current action readiness before recommending a next action.",
@@ -346,7 +351,7 @@ const workbenchConversationInstructions = [
     "For a company-only request, propose one concrete transaction or activity with named participant roles, rather than using the company name as the activity. Explain why control or substitution in that workflow could affect value capture. Mark the proposal as tentative before documentary research; do not present industry assumptions as evidence.",
     "A targeted refinement must retain the original economic relationship and direction of the question. For example, a question about constraints on a participant switching providers must remain about switching providers, not become a generic question about relationships. Preserve the other questions and the supplied scope.",
     legacySavedMaterialInstruction,
-    "A refused control did not change research state. Continue independent authorized work, such as recording a documentary request, and ask a concise clarification for ambiguous intent. The application supplies control confirmations; keep your explanation focused on the analyst's question and never announce anticipated research execution.",
+    refusedResearchControlInstruction,
     ...workbenchResponseGuidance,
 ] as const;
 
@@ -717,6 +722,12 @@ export const workbenchDefinition: AgentDefinition & {
             run,
             mission,
             options?.instructionTexts,
+            undefined,
+            {
+                phaseCleanModelResearch: supportsPhaseCleanWorkbenchResearch(
+                    this.version,
+                ),
+            },
         );
         if (base.kind === "blocked") return base;
         const state: typeof base = {
@@ -1006,7 +1017,7 @@ export const workbenchDefinition: AgentDefinition & {
         input = domainSnapshot(input);
         const response = simulateWorkbench(input);
         if (response.kind !== "operations") return response;
-        const offered = agentToolSchemas(workbenchDefinition, input);
+        const offered = agentToolSchemas(this, input);
         return {
             ...response,
             requests: response.requests.map((request) => {
@@ -1393,6 +1404,43 @@ export const workbenchV20Definition: AgentDefinition & { id: "workbench_v1" } =
                       uncertaintyMethod,
                       v20UncertaintyMethod,
                   );
+        },
+    };
+
+const postLaunchWorkbenchInstructions = [
+    "After launch, explain the actual persisted work, not anticipated outcomes.",
+    "Use consult_prepared_material for a need's full gap and unfinished reasons when its preview cannot support the answer. Never infer a missing result from a truncated preview.",
+    refusedResearchControlInstruction,
+    workbenchResponseGuidance[1],
+];
+
+const postLaunchResearchStatusInstruction =
+    "Use retained Sources outcome and executionStop as current authority. Preparation completion is not completion of the economic investigation. Current structured stop facts override historical explanations; an earlier window may separately have expired. Never infer a stop cause from older prose. Handoff time is not the onset time of a recorded stop; missing dates remain unknown.";
+
+const phaseIndependentResearchGuidance =
+    "Use domain.research.status and action applicability as current authority; domain.research.summary is readable guidance. Distinguish retained documents from consultable captures. Never infer membership from older prose. A fresh observation is a current snapshot, not a new execution event. Unavailable today does not establish permanent impossibility. Qualifications and effective uses belong to their identified preparation, capture and version and cannot transfer to another consultable capture. Do not promise monitoring or notifications without a recorded mechanism.";
+
+export const workbenchV21Definition: AgentDefinition & { id: "workbench_v1" } =
+    {
+        ...workbenchV20Definition,
+        version: WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION,
+        instructions: postLaunchWorkbenchInstructions.reduce(
+            (instructions, clause) => replaceRetained(instructions, clause, ""),
+            replaceRetained(
+                workbenchV20Definition.instructions,
+                workbenchResponseGuidance[7],
+                phaseIndependentResearchGuidance,
+            ),
+        ),
+        method(run) {
+            const method = workbenchV20Definition.method?.(run) ?? "";
+            return run.fixedFramingRevisionId
+                ? [
+                      method,
+                      ...postLaunchWorkbenchInstructions,
+                      postLaunchResearchStatusInstruction,
+                  ].join("\n")
+                : method;
         },
     };
 

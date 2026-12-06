@@ -465,7 +465,7 @@ test("a queued v20 choice stops blocked work and switching restores only newly e
             undefined,
             "Review claims",
             undefined,
-            null,
+            20,
         );
         const startTurn = () =>
             t.mutation(internal.execution.conversations.startTurn, {

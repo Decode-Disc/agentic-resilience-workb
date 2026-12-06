@@ -11,15 +11,16 @@ test("a full conversation journal explains preservation without inviting a futil
     expect(copy).not.toContain("pi_storage_capacity");
 });
 
-test("an unresolved conversation closure explains the retained work without promising another send can recover it", async () => {
+test("an unresolved conversation explains recovery without promising a futile resend", async () => {
+    const code = "native_settlement_incomplete";
     const { workbenchFailureCopy } = await import(
         "@/lib/presentation/workbench"
     );
-    const copy = workbenchFailureCopy("native_settlement_incomplete");
+    const copy = workbenchFailureCopy(code);
     expect(copy).toContain("requires recovery");
     expect(copy).toContain("recorded work remain available");
     expect(copy).not.toMatch(
-        /native_settlement|Send another message|writer|session/,
+        /native_settlement|history_recovery|Send another message|writer|session/,
     );
 });
 

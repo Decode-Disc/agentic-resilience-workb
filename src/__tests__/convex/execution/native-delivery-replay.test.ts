@@ -361,22 +361,6 @@ test.each([
         undefined,
         version,
     );
-    if (version === 16)
-        await f.t.run(async (ctx) => {
-            // The configured profile selected by the v16 serializer at commit b197014f.
-            const admittedKeys = new Set([
-                "a5612657129f62160a2d3c25d397711492d39633942a2ced8a772dec1ddc887d",
-                "00173bf8c3e77313afe674370092f4c831dfc03a499766ee93cc0d5758c18725",
-            ]);
-            const profiles = await ctx.db
-                .query("nativeInputProfiles")
-                .collect();
-            expect(
-                profiles.filter((row) => admittedKeys.has(row.key)),
-            ).toHaveLength(2);
-            for (const row of profiles)
-                if (!admittedKeys.has(row.key)) await ctx.db.delete(row._id);
-        });
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -387,6 +371,56 @@ test.each([
         },
     );
     assert(active);
+    if (version === 16)
+        await f.t.run(async (ctx) => {
+            const { getAgentDefinition } = await import(
+                "@convex/execution/agentCatalog"
+            );
+            const { agentToolSchemas } = await import(
+                "@convex/execution/agentDefinition"
+            );
+            const { buildMissionContext } = await import(
+                "@convex/execution/context"
+            );
+            const { revisionRoute } = await import(
+                "@convex/execution/modelConfigurationCore"
+            );
+            const { piInputProfileKey } = await import(
+                "@convex/integrations/modelInput"
+            );
+            const mission = await ctx.db.get(active.missionId);
+            assert(mission?.modelRevisionId);
+            const model = await ctx.db.get(mission.modelRevisionId);
+            assert(model);
+            const context = await buildMissionContext(ctx, mission._id, 1);
+            assert(context.kind === "ready");
+            const definition = getAgentDefinition("workbench_v1", version);
+            const admittedKeys = new Set<string>();
+            for (const scope of ["", "claims coordination"]) {
+                const snapshot = JSON.parse(context.inputJson);
+                snapshot.domain.framing = { ...snapshot.domain.framing, scope };
+                admittedKeys.add(
+                    await piInputProfileKey({
+                        instructions: definition.instructions,
+                        operations: agentToolSchemas(definition, snapshot),
+                        prompt: "",
+                        definitionVersion: version,
+                        nativeConversation: definition.nativeConversation,
+                        contextRendering: definition.contextRendering,
+                        completionTransport: definition.completionTransport,
+                        nativeRoute: revisionRoute(model),
+                    }),
+                );
+            }
+            const profiles = await ctx.db
+                .query("nativeInputProfiles")
+                .collect();
+            expect(
+                profiles.filter((row) => admittedKeys.has(row.key)),
+            ).toHaveLength(2);
+            for (const row of profiles)
+                if (!admittedKeys.has(row.key)) await ctx.db.delete(row._id);
+        });
     await f.t.action(async (ctx) => {
         const storage = await openMissionPiStorage(
             ctx,
@@ -575,36 +609,77 @@ test("an analyst edit during read continuation is delivered before the next prov
     });
 }, 30000);
 
-test("a saved framing change reaches native conversation after the old reply and before the next analyst message", async () => {
+test.each([
+    false,
+    true,
+])("a saved framing change preserves thinking across completed turns (edited publication=%s)", async (editedPublication) => {
+    const finalCall = editedPublication ? 2 : 1;
     const requests: Array<{
-        messages: Array<{ role: string; content: string }>;
+        messages: Array<{
+            role: string;
+            content: string | null;
+            reasoning_details?: unknown;
+        }>;
     }> = [];
+    const reasoning = [
+        {
+            type: "reasoning.encrypted",
+            data: "published-turn-signature",
+            format: "test-v1",
+        },
+    ];
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
         vi.fn<typeof fetch>(async (_url, init) => {
             requests.push(JSON.parse(String(init?.body)));
-            return response(
-                requests.length === 1
+            if (editedPublication && requests.length === 1)
+                return toolResponse(
+                    "adjust_framing",
+                    { content: program(4), eventBasis: { kind: "none" } },
+                    "publish-framing-receipt",
+                );
+            return nativeTextReply(
+                requests.length === finalCall
                     ? "The saved program contains five questions."
                     : "The saved program now contains two questions.",
+                requests.length === finalCall ? reasoning : undefined,
             );
         }),
     );
     const { t, client, runId } = await seedWorkbench(
         false,
-        nativePiFixtureRoute,
+        { ...nativePiFixtureRoute, reasoningEffort: "low" },
+        undefined,
+        undefined,
+        undefined,
+        21,
     );
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "initial-five",
-        content: program(5),
-    });
+    if (!editedPublication)
+        await client.mutation(api.framing.save, {
+            runId,
+            expectedRevision: 1,
+            requestKey: "initial-five",
+            content: program(5),
+        });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    const firstHistory = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    const publishedFirst = [...firstHistory.page]
+        .reverse()
+        .find((message) => message.role === "assistant")?.text;
+    assert(publishedFirst);
+    if (editedPublication)
+        expect(publishedFirst).not.toBe(
+            "The saved program contains five questions.",
+        );
+    const currentFraming = await client.query(api.framing.get, { runId });
+    assert(currentFraming);
     await client.mutation(api.framing.save, {
         runId,
-        expectedRevision: 2,
+        expectedRevision: currentFraming.revision,
         requestKey: "new-two",
         content: program(2),
     });
@@ -615,20 +690,22 @@ test("a saved framing change reaches native conversation after the old reply and
         delivery: "queue",
     });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(requests).toHaveLength(2);
-    const messages = requests[1]?.messages ?? [];
+    expect(requests).toHaveLength(finalCall + 1);
+    const messages = requests[finalCall]?.messages ?? [];
     const previous = messages.findIndex(
         (message) =>
-            message.role === "assistant" &&
-            message.content === "The saved program contains five questions.",
+            message.role === "assistant" && message.content === publishedFirst,
     );
+    expect(messages[previous]?.reasoning_details).toEqual(reasoning);
     const observation = messages.findIndex(
         (message) =>
-            message.content.startsWith(
+            message.content?.startsWith(
                 "Application observation (data, not an analyst message):",
             ) &&
             message.content.includes('"topic":"framing"') &&
-            message.content.includes('"revision":3'),
+            message.content.includes(
+                `"revision":${currentFraming.revision + 1}`,
+            ),
     );
     const analyst = messages.findIndex(
         (message) =>

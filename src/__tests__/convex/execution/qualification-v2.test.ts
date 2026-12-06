@@ -1111,7 +1111,10 @@ test("a new grant cannot silently replace an explicitly selected legacy accounti
     );
 }, 30_000);
 
-test("current native reservation uses admitted model capacity", async () => {
+test.each([
+    false,
+    true,
+])("current native reservation uses admitted model capacity (verified envelope=%s)", async (verified) => {
     const f = await liveFixture(23, false, "known_final_v1");
     const args = await f.attempt(0);
     await f.t.run(async (ctx) => {
@@ -1121,7 +1124,11 @@ test("current native reservation uses admitted model capacity", async () => {
         const model = await ctx.db.get(mission.modelRevisionId);
         assert(model);
         await ctx.db.patch(model._id, {
-            descriptor: { ...model.descriptor, contextWindow: 32768 },
+            descriptor: {
+                ...model.descriptor,
+                contextWindow: 32768,
+                ...(verified ? { verifiedRouteMaxOutputTokens: 65536 } : {}),
+            },
         });
         await ctx.db.patch(invocation._id, {
             generationBackend: { id: "pi-durable", version: 1 },
@@ -1134,12 +1141,15 @@ test("current native reservation uses admitted model capacity", async () => {
             "request",
             JSON.stringify({ input: "small" }),
             undefined,
-            { effectiveMaxOutputTokens: 6144 },
+            { effectiveMaxOutputTokens: verified ? 65536 : 6144 },
         );
     });
     const admitted = await recordFixtureAttempt(f.t, args);
     const receipt = await f.t.run((ctx) => ctx.db.get(admitted.providerCallId));
-    expect(receipt?.qualificationReservationUsd).toBeCloseTo(0.0086016, 10);
+    expect(receipt?.qualificationReservationUsd).toBeCloseTo(
+        verified ? 0.0442368 : 0.0086016,
+        10,
+    );
     await recordFixtureAttempt(f.t, {
         ...args,
         status: "succeeded",
@@ -1164,6 +1174,39 @@ test("current native reservation uses admitted model capacity", async () => {
     });
     const reserve = recordFixtureAttempt(f.t, expanded);
     expect((await reserve).shouldExecute).toBe(true);
+    if (verified) {
+        const excessive = await f.attempt(2);
+        await f.t.run(async (ctx) => {
+            await ctx.db.patch(excessive.invocationId, {
+                generationBackend: { id: "pi-durable", version: 1 },
+            });
+            const invocation = await ctx.db.get(excessive.invocationId);
+            assert(invocation);
+            await retainInvocationPayload(
+                ctx,
+                invocation,
+                "request",
+                JSON.stringify({ input: "uncapped" }),
+                undefined,
+                { effectiveMaxOutputTokens: 65537 },
+            );
+        });
+        const snapshotAllowance = () =>
+            f.t.run(async (ctx) => {
+                const run = await ctx.db.get(excessive.runId);
+                return {
+                    calls: await ctx.db.query("providerCalls").collect(),
+                    usage: await ctx.db.query("qualificationUsage").collect(),
+                    budget: run?.sourcePreparationBudget,
+                    attempts: run?.sourceQualificationAttemptCount,
+                };
+            });
+        const before = await snapshotAllowance();
+        await expect(recordFixtureAttempt(f.t, excessive)).rejects.toThrow(
+            "invalid_model_output_limit",
+        );
+        expect(await snapshotAllowance()).toEqual(before);
+    }
 });
 
 test.each([

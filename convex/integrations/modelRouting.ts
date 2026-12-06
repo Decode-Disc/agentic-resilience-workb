@@ -11,10 +11,7 @@ import type {
     modelDescriptor,
     reasoningEffort,
 } from "@convex/modelConfigurationSchema";
-import {
-    MODEL_MAX_INPUT_PRICE_PER_MILLION,
-    MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
-} from "@convex/resourcePolicy";
+import { modelWireSettings } from "@convex/modelRequestPolicy";
 import type { Infer } from "convex/values";
 import profileCatalogMetadata from "./piInputProfileCatalog.json";
 
@@ -139,46 +136,6 @@ export function modelCallSettings(route: ModelRoute, deadlineAt?: number) {
         (!Number.isSafeInteger(timeout) || timeout <= 0)
     )
         throw executionError("execution_deadline");
-    const descriptor = route.descriptor;
-    const reasoningEnabled = descriptor?.reasoning ?? route.reasoningEnabled;
-    const generation = {
-        maxOutputTokens: descriptor?.maxTokens,
-        temperature:
-            descriptor?.supportedParameters &&
-            !descriptor.supportedParameters.includes("temperature")
-                ? undefined
-                : 0,
-        maxRetries: 0,
-        timeout,
-    };
-    const request = {
-        provider: {
-            ...(route.provider
-                ? { only: [route.provider], allow_fallbacks: false }
-                : {}),
-            require_parameters: true,
-            max_price: {
-                prompt: MODEL_MAX_INPUT_PRICE_PER_MILLION,
-                completion: MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
-            },
-        },
-        reasoning:
-            reasoningEnabled === false
-                ? undefined
-                : route.reasoningEffort
-                  ? {
-                        enabled: route.reasoningEffort !== "none",
-                        effort: route.reasoningEffort,
-                        exclude: false,
-                    }
-                  : reasoningEnabled
-                    ? { enabled: true, exclude: false }
-                    : {
-                          enabled: false,
-                          effort: "none" as const,
-                          exclude: false,
-                      },
-        usage: { include: true },
-    };
-    return { request, generation };
+    const settings = modelWireSettings(route);
+    return { ...settings, generation: { ...settings.generation, timeout } };
 }

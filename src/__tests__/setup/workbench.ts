@@ -11,8 +11,12 @@ import { convexTest } from "convex-test";
 import { assert, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { installModel } from "./model-configuration";
+import { nativePiFixtureRoute } from "./pi-native";
 import { createAdmittedPreflight } from "./research-launch";
-import { SOURCES_TEST_WINDOW_MINUTES } from "./sources-mission";
+import {
+    activateSourcesMission,
+    SOURCES_TEST_WINDOW_MINUTES,
+} from "./sources-mission";
 
 /** A real admitted framing dossier, with scheduled execution controlled by each test. */
 export async function seedWorkbench(
@@ -35,6 +39,7 @@ export async function seedWorkbench(
         | 18
         | 19
         | 20
+        | 21
         | null = 5,
     coveragePreset:
         | "balanced"
@@ -138,7 +143,8 @@ export async function workbenchAdmissionInput(
                         mission.definitionId,
                         mission.definitionVersion,
                     ),
-                    JSON.parse(context.inputJson),
+                    context.workbenchOperationAdmission ??
+                        JSON.parse(context.inputJson),
                 ),
             ),
         };
@@ -163,4 +169,71 @@ export async function removeSeededOpeningMessage({
         runId,
         messageId: queued._id,
     });
+}
+
+/** Claims a real Workbench turn with its owned scope for executable harness fixtures. */
+export async function startWorkbenchTurn(
+    f: Pick<Awaited<ReturnType<typeof seedWorkbench>>, "t" | "runId">,
+    simulation = false,
+) {
+    const active = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation,
+        },
+    );
+    assert(active);
+    return active;
+}
+
+/** Starts and pauses a real modern research run before testing its conversation boundary. */
+export async function seedPausedWorkbench(contextWindow?: number) {
+    activateSourcesMission();
+    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
+    const f = await seedWorkbench(
+        false,
+        undefined,
+        60000,
+        "Check insurer validation rights.",
+        undefined,
+        null,
+    );
+    await installModel(
+        f.t,
+        nativePiFixtureRoute,
+        "workbench",
+        contextWindow === undefined ? {} : { contextWindow },
+    );
+    await f.client.mutation(api.framing.save, {
+        runId: f.runId,
+        expectedRevision: 1,
+        requestKey: "modern-program",
+        content: {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Locate retained rights.",
+                },
+            ],
+        },
+    });
+    await f.client.mutation(api.framing.startResearch, {
+        runId: f.runId,
+        expectedRevision: 2,
+        requestKey: "modern-start",
+    });
+    await f.client.mutation(api.execution.researchControl.pause, {
+        runId: f.runId,
+        expectedGeneration: 1,
+    });
+    await f.t.mutation(internal.execution.researchControl.checkpoint, {
+        runId: f.runId,
+    });
+    return f;
 }

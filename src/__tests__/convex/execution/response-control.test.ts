@@ -1206,14 +1206,41 @@ test("the actual Pi worker delivers the reminder and publishes only the revised 
     }
 }, 30000);
 
-test("the native provider request receives the exact rejected draft with current facts and no tools", async () => {
+test.each([
+    5, 21,
+] as const)("the native provider request receives the exact rejected draft with current facts and no tools (v%s)", async (version) => {
     const { nativePiFixtureRoute } = await import(
         "@/__tests__/setup/pi-native"
     );
+    const { activateSourcesMission } = await import(
+        "@/__tests__/setup/sources-mission"
+    );
+    activateSourcesMission();
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
+        60000,
+        undefined,
+        undefined,
+        version,
     );
+    if (version >= 21)
+        await client.mutation(api.framing.save, {
+            runId,
+            expectedRevision: 1,
+            requestKey: "correction-program",
+            content: {
+                scope: "Claims coordination",
+                questions: [
+                    {
+                        id: "control",
+                        shortLabel: "Control",
+                        text: "Who controls validation?",
+                        rationale: "Inspect the workflow.",
+                    },
+                ],
+            },
+        });
     const requests: Array<{
         messages: Array<{ content: unknown }>;
         tools?: unknown[];
@@ -1223,10 +1250,19 @@ test("the native provider request receives the exact rejected draft with current
         "fetch",
         vi.fn(async (_url, init) => {
             requests.push(JSON.parse(init.body));
-            if (requests.length > 2)
+            if (version >= 21 && requests.length === 1) {
+                const { nativeToolReply } = await import(
+                    "@/__tests__/setup/pi-native"
+                );
+                return nativeToolReply("read", {
+                    path: "/agent-skills/research-methods-v12/workbench-framing/SKILL.md",
+                });
+            }
+            const replyIndex = requests.length - (version >= 21 ? 1 : 0);
+            if (replyIndex > 2)
                 throw new Error("Unexpected additional correction");
             const text =
-                requests.length === 1
+                replyIndex === 1
                     ? "Research is running."
                     : "Research has not started. The current framing remains tentative.";
             return new Response(
@@ -1241,8 +1277,8 @@ test("the native provider request receives the exact rejected draft with current
         }),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(requests).toHaveLength(2);
-    const correctedRequest = requests[1];
+    expect(requests).toHaveLength(version >= 21 ? 3 : 2);
+    const correctedRequest = requests.at(-1);
     assert(correctedRequest);
     const currentState = correctedRequest.messages
         .map((message) =>
@@ -1252,7 +1288,11 @@ test("the native provider request receives the exact rejected draft with current
         )
         .join("\n");
     expect(currentState).toContain('"draft":"Research is running."');
-    expect(currentState).toContain('"summary":"Research has not started."');
+    expect(currentState).toContain(
+        version >= 21
+            ? '"summary":"Research has not started. Review the research program and choose Start research when ready."'
+            : '"summary":"Research has not started."',
+    );
     expect(correctedRequest.tools ?? []).toEqual([]);
     const messages = await readConversationPageWithBodies(client, {
         runId,
@@ -1271,7 +1311,7 @@ test("the native provider request receives the exact rejected draft with current
             .withIndex("by_run_and_task_key", (q) => q.eq("runId", runId))
             .take(3),
     );
-    expect(invocations).toHaveLength(2);
+    expect(invocations).toHaveLength(version >= 21 ? 3 : 2);
     expect(
         invocations.some(
             (invocation) =>

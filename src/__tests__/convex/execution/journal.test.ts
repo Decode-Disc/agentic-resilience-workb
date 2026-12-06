@@ -18,6 +18,7 @@ import {
 } from "@convex/execution/retainedText";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
 import {
+    HISTORY_PAGE_SIZE,
     MAX_OPERATION_RESULT_BYTES,
     TEXT_FRAGMENT_CHARACTERS,
 } from "@convex/resourcePolicy";
@@ -25,7 +26,11 @@ import schema from "@convex/schema";
 import { getDocumentSize } from "convex/values";
 import { convexTest } from "convex-test";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { seedHistoryMission } from "@/__tests__/setup/execution-history";
+import {
+    dispatchHistory,
+    historyContinuation,
+    seedHistoryMission,
+} from "@/__tests__/setup/execution-history";
 import {
     beginFixtureInvocation,
     recordFixtureAttempt,
@@ -1270,4 +1275,181 @@ test("one-shot provider observations use the admitted preparation hash and rejec
         (await f.t.run((ctx) => ctx.db.get(f.providerCallId)))
             ?.providerObservation?.requestId,
     ).toBeUndefined();
+});
+
+test.each([
+    false,
+    true,
+])("model history skips backfilled request records through a bounded scan (hidden frontier=%s)", async (hiddenFrontier) => {
+    const f = await seedHistoryMission();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 1,
+        taskKey: "private-wire",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const marker = "PRIVATE_REASONING_WIRE_MARKER";
+    await retainFixtureRequest(f.t, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 1,
+        requestJson: JSON.stringify({
+            messages: [{ reasoning_details: marker }],
+        }),
+    });
+    const hidden = await f.t.run(async (ctx) => {
+        const event = await ctx.db
+            .query("agentExecutionEvents")
+            .withIndex("by_invocation_and_kind", (q) =>
+                q
+                    .eq("invocationId", begun.invocationId)
+                    .eq("kind", "invocation_request_recorded"),
+            )
+            .unique();
+        assert(event?.sequence);
+        await ctx.db.patch(event._id, {
+            historySourceSequence: event.sequence,
+        });
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        for (let i = 0; i < HISTORY_PAGE_SIZE + 1; i++) {
+            const id = await recordMissionEvent(ctx, mission, {
+                kind: "invocation_request_recorded",
+                cause: `old-index:${i}`,
+                invocationId: begun.invocationId,
+            });
+            const row = await ctx.db.get(id);
+            assert(row?.sequence);
+            await ctx.db.patch(id, { historySourceSequence: row.sequence });
+        }
+        if (!hiddenFrontier)
+            await recordMissionEvent(ctx, mission, {
+                kind: "retained_evidence",
+                cause: "after-private-records",
+                historySource: "material",
+                observation: { text: "VISIBLE_AFTER_PRIVATE_RECORDS" },
+            });
+        const latest = await ctx.db.get(f.missionId);
+        assert(latest);
+        await ctx.db.patch(f.missionId, {
+            historyProjection: {
+                version: 1,
+                throughSequence: latest.nextEventSequence - 1,
+                cursor: null,
+                ready: true,
+            },
+        });
+        return event;
+    });
+    expect((await readHistoryEvent(f.t, hidden)).json).toContain(marker);
+    const targeted = await dispatchHistory(f, {
+        kind: "consult_mission_state",
+        reference: hidden._id,
+    });
+    expect(targeted.outcome).toMatchObject({
+        kind: "refused",
+        code: "history_reference_unavailable",
+    });
+    const { pinHistoryRead } = await import("@convex/execution/history");
+    await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        expect(
+            await pinHistoryRead?.(
+                ctx,
+                mission,
+                { kind: "consult_mission_state" },
+                mission.runId,
+                {
+                    kind: "history_read",
+                    source: "mission",
+                    reference: hidden._id,
+                    frontier: {
+                        source: "mission",
+                        sequence: hidden.sequence as number,
+                    },
+                },
+            ),
+        ).toMatchObject({
+            kind: "unavailable",
+            code: "history_reference_unavailable",
+        });
+    });
+    let cursor: string | undefined;
+    const pages: string[] = [];
+    do {
+        const result = await dispatchHistory(f, {
+            kind: "consult_mission_state",
+            ...(cursor ? { cursor } : {}),
+        });
+        assert(
+            result.outcome.kind === "success",
+            JSON.stringify(result.outcome),
+        );
+        pages.push(result.outcome.valueJson);
+        const next = JSON.parse(result.outcome.valueJson).history
+            .continueCursor;
+        if (pages.length === 1) {
+            expect(next).toEqual(expect.any(String));
+            expect(result.outcome.valueJson).not.toContain(
+                "VISIBLE_AFTER_PRIVATE_RECORDS",
+            );
+        }
+        expect(next).not.toBe(cursor);
+        cursor = next ?? undefined;
+        expect(pages.length).toBeLessThan(10);
+    } while (cursor);
+    expect(pages.join("")).not.toContain(marker);
+    expect(pages.join("")).not.toContain("invocation_request_recorded");
+    if (!hiddenFrontier)
+        expect(pages.join("")).toContain("VISIBLE_AFTER_PRIVATE_RECORDS");
+});
+
+test("an existing targeted continuation cannot reveal a request record after upgrade", async () => {
+    const f = await seedHistoryMission();
+    const eventId = await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        return recordMissionEvent(ctx, mission, {
+            kind: "retained_evidence",
+            cause: "old-targeted-page",
+            historySource: "material",
+            observation: { text: "x".repeat(MAX_OPERATION_RESULT_BYTES * 2) },
+        });
+    });
+    const first = await dispatchHistory(f, {
+        kind: "consult_mission_state",
+        reference: eventId,
+    });
+    const cursor = historyContinuation(first.outcome);
+    // Reproduce a pre-upgrade cursor that targeted a raw request, without publishing one through the new boundary.
+    await f.t.run((ctx) =>
+        ctx.db.patch(eventId, { kind: "invocation_request_recorded" }),
+    );
+    expect(
+        (await dispatchHistory(f, { kind: "consult_mission_state", cursor }))
+            .outcome,
+    ).toMatchObject({ kind: "refused", code: "history_reference_unavailable" });
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: "old-continuation-read",
+            input: { kind: "consult_mission_state", cursor },
+        },
+    );
+    const previous = await f.t.run((ctx) => ctx.db.get(first.requestId));
+    assert(previous?.pin);
+    await f.t.run((ctx) =>
+        ctx.db.patch(requestId, { status: "running", pin: previous.pin }),
+    );
+    const read = await f.t.query(internal.execution.history.read, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    expect(read.outcome).toMatchObject({
+        kind: "refused",
+        code: "history_reference_unavailable",
+    });
 });

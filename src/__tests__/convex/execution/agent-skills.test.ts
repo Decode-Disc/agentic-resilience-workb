@@ -63,7 +63,7 @@ afterEach(() => {
 
 test("current bindings expose only their native mission catalogue and preserve retained bindings", () => {
     for (const [id, version, retainedVersion, name] of [
-        ["workbench_v1", 20, 6, "workbench-framing"],
+        ["workbench_v1", 21, 6, "workbench-framing"],
         ["sources_v1", 10, 4, "source-preparation"],
     ] as const) {
         const current = getAgentDefinition(id);
@@ -100,7 +100,7 @@ test("the current framing method leaves launch readiness to the research status 
         /event chronology method[^\n]*before[^.]*asking the analyst to choose/i,
     );
     expect(current).toMatchObject({
-        version: 20,
+        version: 21,
         packageId: "research-methods-v12",
     });
     expect(current.skill).not.toContain(
@@ -484,7 +484,7 @@ test("native provider requests retain consulted method and annex text", async ()
 test.each([
     {
         selected: null,
-        version: 20,
+        version: 21,
         packageId: "research-methods-v12",
         candidate: true,
     },
@@ -567,7 +567,7 @@ test.each([
             if (requests.length === 3)
                 return nativeToolReply("adjust_framing", {
                     eventBasis:
-                        version === 20
+                        version >= 20
                             ? {
                                   kind: "unresolved_event",
                                   activityExcerpt: activity,
@@ -635,7 +635,7 @@ test.each([
     ).toBe(candidate);
     expect(tools(3).at(-1).value).toMatchObject({
         revision: 2,
-        eventBasis: version === 20 ? "unresolved_event" : "open",
+        eventBasis: version >= 20 ? "unresolved_event" : "open",
         publicCitations:
             version >= 16
                 ? { event: [], candidates: [] }

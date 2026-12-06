@@ -1,3 +1,5 @@
+import type { WorkbenchOperationAdmission } from "@convex/domain/workbenchContracts";
+
 export {
     isApprovalReceiptMessage,
     recordApprovalNotice,
@@ -632,6 +634,7 @@ async function requireConversationCapacity(
     ctx: QueryCtx,
     missionId: Id<"agentMissions">,
     inputJson: string,
+    admission?: WorkbenchOperationAdmission,
 ) {
     const mission = await ctx.db.get(missionId);
     if (mission?.executionRuntime !== "pi-durable") return;
@@ -647,7 +650,7 @@ async function requireConversationCapacity(
         : (model?.descriptor.contextWindow ?? SIMULATION_CONTEXT_WINDOW);
     const input: unknown = JSON.parse(inputJson);
     const tools = await Promise.all(
-        Object.entries(agentToolSchemas(definition, input)).map(
+        Object.entries(agentToolSchemas(definition, admission ?? input)).map(
             ([name, operation]) => piToolMetadata(name, operation),
         ),
     );
@@ -738,6 +741,7 @@ export const startTurn = internalMutation({
             ctx,
             missionId,
             initialContext.inputJson,
+            initialContext.workbenchOperationAdmission,
         );
         for (
             let count = 1;
@@ -815,7 +819,12 @@ export const appendQueuedToTurn = internalMutation({
             args,
         );
         if (context.kind === "blocked") throw executionError(context.code);
-        await requireConversationCapacity(ctx, mission._id, context.inputJson);
+        await requireConversationCapacity(
+            ctx,
+            mission._id,
+            context.inputJson,
+            context.workbenchOperationAdmission,
+        );
         return true;
     },
 });

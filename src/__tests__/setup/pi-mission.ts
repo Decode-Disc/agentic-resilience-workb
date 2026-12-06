@@ -51,6 +51,51 @@ export async function seedPiHistory(
     generation: number,
     count: number,
     textLength: number,
+    thinking?: string,
+) {
+    const { fauxAssistantMessage } = await import("@earendil-works/pi-ai");
+    await seedRetainedPiEntries(
+        t,
+        missionId,
+        generation,
+        Array.from({ length: count }, (_, index) => ({
+            kind: "workbench.original",
+            data: { index },
+            model: [
+                {
+                    role: "user" as const,
+                    content: [
+                        {
+                            type: "text" as const,
+                            text:
+                                `EXACT-ORIGINAL-${index}:` +
+                                "x".repeat(textLength),
+                        },
+                    ],
+                    timestamp: Date.now(),
+                },
+                ...(thinking
+                    ? [
+                          fauxAssistantMessage([
+                              { type: "thinking", thinking },
+                              {
+                                  type: "text",
+                                  text: "Retained visible context.",
+                              },
+                          ]),
+                      ]
+                    : []),
+            ],
+        })),
+    );
+}
+
+/** Seeds actual immutable native entries, including pre-upgrade model contributions, without provider I/O. */
+export async function seedRetainedPiEntries(
+    t: Awaited<ReturnType<typeof seedInspectedEvidence>>["t"],
+    missionId: import("@convex/_generated/dataModel").Id<"agentMissions">,
+    generation: number,
+    entries: readonly import("@earendil-works/pi-durable").EntryDraft[],
 ) {
     const { openMissionPiStorage } = await import(
         "@convex/integrations/piStorage"
@@ -77,29 +122,13 @@ export async function seedPiHistory(
         );
         try {
             const root = await harness.root(BACKGROUND_CONTEXT);
-            for (let i = 0; i < count; i++)
+            const seedSequence = storage.committedSequence;
+            for (const [index, entry] of entries.entries())
                 await root.submit(
                     {
                         type: "write",
-                        requestId: `history-${i}`,
-                        entry: {
-                            kind: "workbench.original",
-                            data: { index: i },
-                            model: [
-                                {
-                                    role: "user",
-                                    content: [
-                                        {
-                                            type: "text",
-                                            text:
-                                                `EXACT-ORIGINAL-${i}:` +
-                                                "x".repeat(textLength),
-                                        },
-                                    ],
-                                    timestamp: Date.now(),
-                                },
-                            ],
-                        },
+                        requestId: `history:${seedSequence}:${index}`,
+                        entry,
                     },
                     BACKGROUND_CONTEXT,
                 );
@@ -231,7 +260,10 @@ export async function beginFixtureInvocation(
     >,
 ) {
     return withFixturePiWriter(t, args, (piLease) =>
-        t.mutation(internal.execution.invocations.begin, { ...args, piLease }),
+        t.mutation(internal.execution.invocations.begin, {
+            ...args,
+            piLease,
+        }),
     );
 }
 

@@ -16,7 +16,6 @@ import {
     projectSourcesCompletionAdmission,
     projectSourcesOperationAdmission,
 } from "@convex/domain/sourcesAgent";
-import { projectWorkbenchOperationAdmission } from "@convex/domain/workbenchAgent";
 import { projectWorkbenchCompletionAdmission } from "@convex/domain/workbenchCompletionAdmission";
 import { workbenchInstructionMessageIds } from "@convex/domain/workbenchInstructions";
 import {
@@ -589,7 +588,10 @@ export const begin = internalMutation({
             (args.preparedInputHash !== inputHash ||
                 args.preparedToolSetKey !==
                     (await agentToolSetKey(
-                        agentToolSchemas(preparedDefinition, snapshot),
+                        agentToolSchemas(
+                            preparedDefinition,
+                            context.workbenchOperationAdmission ?? snapshot,
+                        ),
                     )) ||
                 args.preparedInstructionsHash !==
                     sha256Hex(
@@ -626,7 +628,10 @@ export const begin = internalMutation({
                     stableStringify([...messageIds].sort()) ||
                 native.toolSetKey !==
                     (await agentToolSetKey(
-                        agentToolSchemas(definition, snapshot),
+                        agentToolSchemas(
+                            definition,
+                            context.workbenchOperationAdmission ?? snapshot,
+                        ),
                     ))
             )
                 return {
@@ -657,10 +662,8 @@ export const begin = internalMutation({
             ...(definition.id === "workbench_v1" && !args.purpose
                 ? {
                       workbenchOperationAdmission:
-                          projectWorkbenchOperationAdmission(
-                              snapshot,
-                              definition.version,
-                          ),
+                          context.workbenchOperationAdmission,
+
                       workbenchCompletionAdmission:
                           projectWorkbenchCompletionAdmission(snapshot),
                   }

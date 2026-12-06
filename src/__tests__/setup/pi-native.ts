@@ -12,10 +12,13 @@ export const nativePiFixtureRoute = {
     authorizedForAgent: true as const,
 };
 
-export function nativeTextReply(text: string) {
+export function nativeTextReply(
+    text: string,
+    reasoningDetails?: readonly Record<string, unknown>[],
+) {
     return new Response(
         [
-            `data: ${JSON.stringify({ id: "native-workbench", choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] })}`,
+            `data: ${JSON.stringify({ id: "native-workbench", choices: [{ index: 0, delta: { role: "assistant", content: text, ...(reasoningDetails ? { reasoning_details: reasoningDetails } : {}) }, finish_reason: null }] })}`,
             `data: ${JSON.stringify({ id: "native-workbench", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } })}`,
             "data: [DONE]",
             "",

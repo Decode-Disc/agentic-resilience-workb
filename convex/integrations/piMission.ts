@@ -784,10 +784,11 @@ export async function runPiMission(
     async function refreshTools() {
         const current = await buildTurnContext();
         const snapshot: unknown = JSON.parse(current.inputJson);
-        tools = await buildTools(snapshot);
+        const admission = current.workbenchOperationAdmission ?? snapshot;
+        tools = await buildTools(admission);
         installTools();
         const offered = new Set(
-            Object.keys(agentToolSchemas(definition, snapshot)),
+            Object.keys(agentToolSchemas(definition, admission)),
         );
         const modelTools = tools.filter((tool) => offered.has(tool.name));
         const previous = (await harness.snapshot(AgentDoc, root.id, context))
@@ -1394,6 +1395,7 @@ export async function runPiMission(
                                 const prepared = preparePiModelPayload(
                                     payload,
                                     route,
+                                    { explicitMaxTokens: options?.maxTokens },
                                 );
                                 try {
                                     const json = prepared.json;
@@ -1495,6 +1497,22 @@ export async function runPiMission(
                         >((c) => {
                             if (c.type === "text")
                                 return [{ type: "text", text: c.text }];
+                            if (c.type === "thinking")
+                                return [
+                                    {
+                                        type: "thinking",
+                                        thinking: c.thinking,
+                                        ...(c.thinkingSignature !== undefined
+                                            ? {
+                                                  thinkingSignature:
+                                                      c.thinkingSignature,
+                                              }
+                                            : {}),
+                                        ...(c.redacted !== undefined
+                                            ? { redacted: c.redacted }
+                                            : {}),
+                                    },
+                                ];
                             if (c.type !== "toolCall") return [];
                             const argumentsError =
                                 toolArguments.get(c.id)?.argumentsError ??
@@ -1569,14 +1587,18 @@ export async function runPiMission(
                             ].every((call) => call.rawArguments !== null)
                                 ? JSON.stringify({
                                       ...message,
-                                      content: message.content.map((c) =>
-                                          c.type === "toolCall"
-                                              ? {
-                                                    ...c,
-                                                    ...toolArguments.get(c.id),
-                                                }
-                                              : c,
-                                      ),
+                                      content: message.content
+                                          .filter((c) => c.type !== "thinking")
+                                          .map((c) =>
+                                              c.type === "toolCall"
+                                                  ? {
+                                                        ...c,
+                                                        ...toolArguments.get(
+                                                            c.id,
+                                                        ),
+                                                    }
+                                                  : c,
+                                          ),
                                   })
                                 : undefined,
                             backendOutputJson: JSON.stringify(message),
@@ -2096,6 +2118,11 @@ export async function runPiMission(
                                             {
                                                 ...answer,
                                                 content: [
+                                                    ...answer.content.filter(
+                                                        (content) =>
+                                                            content.type ===
+                                                            "thinking",
+                                                    ),
                                                     {
                                                         type: "text",
                                                         text: publishedText,

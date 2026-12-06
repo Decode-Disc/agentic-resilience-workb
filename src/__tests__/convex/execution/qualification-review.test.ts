@@ -1718,6 +1718,11 @@ test("automated review retains HTTP 502 status without provider URLs or secrets"
 });
 
 test("automated review preserves execution_deadline when timeout aborts an in-flight call", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    let enteredFetch: () => void = () => {};
+    const dispatched = new Promise<void>((resolve) => {
+        enteredFetch = resolve;
+    });
     const { lotRoot, stageOptions } = await createDiagnosticReviewHarness({
         timeoutMs: 300,
         fetchImpl: (_input, init) =>
@@ -1733,9 +1738,13 @@ test("automated review preserves execution_deadline when timeout aborts an in-fl
                     return;
                 }
                 init?.signal?.addEventListener("abort", abort, { once: true });
+                enteredFetch();
             }),
     });
-    const result = await runCampaignReviewStage(stageOptions);
+    const pending = runCampaignReviewStage(stageOptions);
+    await dispatched;
+    await vi.advanceTimersByTimeAsync(300);
+    const result = await pending;
     expect(result).toMatchObject({
         status: "pending",
         reason: "execution_deadline",
