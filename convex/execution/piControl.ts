@@ -1072,6 +1072,7 @@ async function loadPublication(
 const publicationStateValidator = v.object({
     completed: v.boolean(),
     staleInstructions: v.boolean(),
+    correctionRequired: v.boolean(),
     publishedReply: v.optional(
         v.object({
             messageId: v.optional(v.id("agentMessageDeliveries")),
@@ -1091,19 +1092,23 @@ export const publicationState = internalQuery({
             ctx,
             args,
         );
-        const last =
-            turn?.status === "active" && mission.lastInvocationId
-                ? await ctx.db.get(mission.lastInvocationId)
-                : null;
+        const last = mission.lastInvocationId
+            ? await ctx.db.get(mission.lastInvocationId)
+            : null;
         const staleInstructions =
             !!turn &&
             turn.status === "active" &&
             turn.instructionVersion !== last?.instructionVersion;
+        const correctionRequired =
+            !completed &&
+            last?.status === "returned" &&
+            Boolean(last.correction);
         if (delivery?.bodyTextId) {
             const text = await retainedDeliveryBody(ctx, delivery);
             return {
                 completed,
                 staleInstructions,
+                correctionRequired,
                 publishedReply: {
                     messageId: delivery._id,
                     contentHash: text.contentHash,
@@ -1122,6 +1127,7 @@ export const publicationState = internalQuery({
             return {
                 completed,
                 staleInstructions,
+                correctionRequired,
                 publishedReply: { contentHash: outcome.contentHash },
             };
         }
@@ -1130,7 +1136,7 @@ export const publicationState = internalQuery({
             !getAgentAuthority(mission.definitionId, mission.definitionVersion)
                 .hasConversationReply
         )
-            return { completed, staleInstructions };
+            return { completed, staleInstructions, correctionRequired };
         throw executionError("publication_context_unavailable");
     },
 });

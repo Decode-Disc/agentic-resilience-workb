@@ -26,7 +26,6 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { convexTest } from "convex-test";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     claimFixturePiLease,
     dispatchFixtureOperation,
@@ -34,6 +33,7 @@ import {
     seedPiMission,
 } from "@/__tests__/setup/pi-mission";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
@@ -1409,7 +1409,11 @@ test("settles a native completion whose original arguments exceed the read trans
             missionId,
             expectedGeneration: 4,
         }),
-    ).resolves.toEqual({ completed: true, staleInstructions: false });
+    ).resolves.toEqual({
+        completed: true,
+        staleInstructions: false,
+        correctionRequired: false,
+    });
     await t.run((ctx) =>
         ctx.db.patch(begun.invocationId, {
             nativeCompletion: {

@@ -1,4 +1,4 @@
-import { internal } from "@convex/_generated/api";
+import { api, internal } from "@convex/_generated/api";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
 import { runPiMission } from "@convex/integrations/piMission";
 import { visiblePiProgress } from "@convex/integrations/piModelAdapter";
@@ -258,7 +258,7 @@ test.each([
     const code =
         format === "malformed" ? "invalid_output" : "invalid_completion";
     let f: Awaited<ReturnType<typeof fixture>>;
-    const bodies: { messages: { content: unknown }[] }[] = [];
+    const bodies: { messages: { role: string; content: unknown }[] }[] = [];
     vi.stubGlobal(
         "fetch",
         vi.fn<typeof fetch>(async (_url, init) => {
@@ -315,11 +315,42 @@ test.each([
         correction: { code },
         blockCode: "completion_correction_required",
     });
-    expect(JSON.stringify(bodies[1]?.messages)).toContain(
-        format === "malformed" ? "Preparation is finished." : "Finished.",
+    const secondMessages = bodies[1]?.messages ?? [];
+    const assistantMessages = secondMessages.filter(
+        (m) => m.role === "assistant",
     );
-    expect(JSON.stringify(bodies[1]?.messages)).toContain(code);
-    expect(JSON.stringify(bodies[1]?.messages)).toContain(f.captureId);
+    const userMessages = secondMessages.filter((m) => m.role === "user");
+    const systemMessages = secondMessages.filter((m) => m.role === "system");
+    expect(assistantMessages).toHaveLength(1);
+    expect(assistantMessages[0]?.content).toBe(invalid);
+    for (const assistant of assistantMessages) {
+        const serialized = JSON.stringify(assistant.content);
+        expect(serialized).not.toContain(
+            "The preceding completion was refused",
+        );
+        expect(serialized).not.toContain(
+            "The preceding completion was not adopted",
+        );
+        expect(serialized).not.toContain(
+            "The preceding proposal was not adopted",
+        );
+        expect(serialized).not.toContain(code);
+    }
+    expect(JSON.stringify(systemMessages)).toContain(code);
+    expect(JSON.stringify(systemMessages)).toContain(f.captureId);
+    expect(userMessages.at(-1)?.content).toBe(
+        "The preceding completion was refused. Follow lastObservableInvocation.correction in the current required state before completing.",
+    );
+    await expect(
+        f.t.query(internal.execution.piControl.publicationState, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+        }),
+    ).resolves.toEqual({
+        completed: true,
+        staleInstructions: false,
+        correctionRequired: false,
+    });
     expect(observed.requests).toHaveLength(1);
     expect(observed.requests[0]?.input.kind).toBe("read_in_context");
 }, 30000);
@@ -1844,3 +1875,191 @@ test.each([
               },
     );
 });
+
+test.each([
+    "stale_instructions",
+    "mission_context_changed",
+] as const)("native Pi preserves assistant role purity on %s without injecting refusal prose into assistant messages", async (refusal) => {
+    const { seedPausedWorkbench, startWorkbenchTurn } = await import(
+        "@/__tests__/setup/workbench"
+    );
+    vi.stubEnv("OPENROUTER_API_KEY", "test-only-key");
+    const bodies: { messages: { role: string; content: unknown }[] }[] = [];
+    const firstDraft = "Initial analyst draft before state change.";
+    const finalDraft = "Final analyst reply after refreshing state.";
+    const f = await seedPausedWorkbench();
+    await f.client.mutation(api.execution.conversations.submit, {
+        runId: f.runId,
+        requestKey: `role-purity-${refusal}`,
+        text: "Summarize the current research program.",
+        delivery: "queue",
+    });
+    const active = await startWorkbenchTurn(f, false);
+    let injected = false;
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)));
+            if (bodies.length === 1) {
+                if (refusal === "stale_instructions") {
+                    injected = true;
+                    await f.client.mutation(
+                        api.execution.conversations.submit,
+                        {
+                            runId: f.runId,
+                            requestKey: "steer-during-text-completion",
+                            text: "Keep the summary to one sentence.",
+                            delivery: "steer",
+                            turnId: active.turnId,
+                        },
+                    );
+                }
+                return reply(firstDraft, "stop", {
+                    prompt_tokens: 10,
+                    completion_tokens: 5,
+                    total_tokens: 15,
+                    cost: 0.001,
+                });
+            }
+            return reply(finalDraft, "stop", {
+                prompt_tokens: 12,
+                completion_tokens: 6,
+                total_tokens: 18,
+                cost: 0.001,
+            });
+        }),
+    );
+    if (refusal === "mission_context_changed") {
+        await f.t.action((ctx) =>
+            runPiMission(
+                {
+                    ...ctx,
+                    runMutation: async (reference, ...args) => {
+                        if (
+                            !injected &&
+                            getFunctionName(reference) ===
+                                "execution/invocations:finish"
+                        ) {
+                            injected = true;
+                            await f.t.run(async (db) => {
+                                const run = await db.db.get(f.runId);
+                                assert(run);
+                                await db.db.patch(f.runId, {
+                                    coveragePreset: "first_party_depth",
+                                });
+                            });
+                        }
+                        return ctx.runMutation(reference, ...args);
+                    },
+                },
+                { missionId: active.missionId, expectedGeneration: 1 },
+                "mission-context-changed-role-purity",
+                nodeActionGenerationDeadline(Date.now()),
+            ),
+        );
+    } else {
+        await f.t.finishAllScheduledFunctions(
+            () => vi.advanceTimersByTime(10),
+            500,
+        );
+    }
+    const invocations = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentInvocations")
+            .withIndex("by_mission", (q) => q.eq("missionId", active.missionId))
+            .collect(),
+    );
+    expect(invocations[0]?.blockCode).toBe(refusal);
+    expect(bodies.length).toBeGreaterThanOrEqual(2);
+    const secondMessages = bodies[1]?.messages ?? [];
+    const assistantMessages = secondMessages.filter(
+        (m) => m.role === "assistant",
+    );
+    const userMessages = secondMessages.filter((m) => m.role === "user");
+    expect(assistantMessages).toHaveLength(1);
+    expect(assistantMessages[0]?.content).toBe(firstDraft);
+    for (const assistant of assistantMessages) {
+        const serialized = JSON.stringify(assistant.content);
+        expect(serialized).not.toContain(
+            "The preceding completion was refused",
+        );
+        expect(serialized).not.toContain(
+            "The preceding completion was not adopted",
+        );
+        expect(serialized).not.toContain(
+            "The preceding proposal was not adopted",
+        );
+    }
+    expect(userMessages.at(-1)?.content).toBe(
+        refusal === "stale_instructions"
+            ? "Keep the summary to one sentence."
+            : "Required mission context changed. Continue with the current state and active instructions before completing.",
+    );
+    const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
+    expect(mission?.status).toBe("completed");
+}, 30000);
+
+test("publicationState reports durable correctionRequired across a slice boundary after a refused completion", async () => {
+    const invalid = JSON.stringify({ kind: "complete", text: "Wrong shape." });
+    let f: Awaited<ReturnType<typeof fixture>>;
+    const bodies: { messages: { role: string; content: unknown }[] }[] = [];
+    let observedMidRefusal:
+        | {
+              completed: boolean;
+              staleInstructions: boolean;
+              correctionRequired: boolean;
+          }
+        | undefined;
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)));
+            return reply(
+                bodies.length === 1
+                    ? invalid
+                    : { kind: "complete", captureIds: [f.captureId] },
+                "stop",
+                {
+                    prompt_tokens: 10,
+                    completion_tokens: 5,
+                    total_tokens: 15,
+                    cost: 0.001,
+                },
+            );
+        }),
+    );
+    f = await fixture();
+    await f.t.action((ctx) =>
+        runPiMission(
+            {
+                ...ctx,
+                runQuery: async (reference, ...args) => {
+                    const result = await ctx.runQuery(reference, ...args);
+                    if (
+                        !observedMidRefusal &&
+                        getFunctionName(reference) ===
+                            "execution/piControl:publicationState"
+                    ) {
+                        observedMidRefusal = result as {
+                            completed: boolean;
+                            staleInstructions: boolean;
+                            correctionRequired: boolean;
+                        };
+                    }
+                    return result;
+                },
+            },
+            { missionId: f.missionId, expectedGeneration: 4 },
+            "durable-correction-required-check",
+            nodeActionGenerationDeadline(Date.now()),
+        ),
+    );
+    expect(observedMidRefusal).toEqual({
+        completed: false,
+        staleInstructions: false,
+        correctionRequired: true,
+    });
+    expect(bodies).toHaveLength(2);
+    const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
+    expect(mission?.status).toBe("completed");
+}, 30000);

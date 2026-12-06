@@ -23,7 +23,6 @@ import { invokeControlledGeneration } from "@convex/execution/invokeAgentModel";
 import { generationInterruption } from "@convex/execution/missionData";
 import { revisionRoute } from "@convex/execution/modelConfigurationCore";
 import { retainProviderReasoning } from "@convex/execution/observedReply";
-import { visibleCompletionFeedback } from "@convex/execution/operationContracts";
 import {
     piRequiredContextTokens,
     piToolMetadata,
@@ -754,6 +753,7 @@ export async function runPiMission(
                             );
                             if (
                                 state.staleInstructions ||
+                                state.correctionRequired ||
                                 preparationChanges > 0 ||
                                 (await nativeDelivery.hasPendingObservations())
                             ) {
@@ -762,7 +762,10 @@ export async function runPiMission(
                                 return {
                                     kind: "continue",
                                     continue:
-                                        "Required mission context changed. Continue with the current state and active instructions before completing.",
+                                        state.correctionRequired &&
+                                        !state.staleInstructions
+                                            ? "The preceding completion was refused. Follow lastObservableInvocation.correction in the current required state before completing."
+                                            : "Required mission context changed. Continue with the current state and active instructions before completing.",
                                 };
                             }
                             return undefined;
@@ -1819,30 +1822,13 @@ export async function runPiMission(
                     adopted.correction
                 ) {
                     preparationChanges++;
-                    return {
-                        ...message,
-                        content: [
-                            ...message.content,
-                            fauxText(
-                                `The preceding completion was refused. Correct the proposal using current required state: ${JSON.stringify(visibleCompletionFeedback(adopted.correction))}`,
-                            ),
-                        ],
-                    };
+                    return message;
                 }
                 if (adopted.code === "mission_context_changed") {
                     preparationChanges++;
-                    return fauxAssistantMessage(
-                        fauxText(
-                            "The preceding completion was not adopted because required mission context changed.",
-                        ),
-                    );
+                    return message;
                 }
-                if (adopted.code === "stale_instructions")
-                    return fauxAssistantMessage(
-                        fauxText(
-                            "The preceding proposal was not adopted because the analyst updated the active instructions.",
-                        ),
-                    );
+                if (adopted.code === "stale_instructions") return message;
                 throw executionError(
                     adopted.code ?? "continuation_unavailable",
                 );
