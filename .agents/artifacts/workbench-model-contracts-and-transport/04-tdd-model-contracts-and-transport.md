@@ -7,6 +7,8 @@ repos:
 
 # Technical Design: Workbench Model Contracts and OpenRouter Transport
 
+Implementation reconciliation (2026-12-06): the user requested pruning back to the four approved phases. Verified unpinned native routes omit wire output caps even when the SDK automatically reduces its default; explicit caller caps remain clamped. The retroactive history-proof/replay layer and additional relay lifecycle/privacy machinery are removed. Route-snapshot drift remains the design's known qualification limit, not a new implementation blocker. Current evidence is recorded in [the scope reconciliation](11-approved-scope-reconciliation.md).
+
 ## System Design
 
 ### 1. Workbench v21 separates internal operation admission from phase-clean model contracts
@@ -202,7 +204,7 @@ export function preparePiModelPayload(
     //     delete max_tokens and max_completion_tokens from wire payload;
     //     effectiveMaxOutputTokens = uncappedBound
     // - Else:
-    //     clampedCap = Math.min(options?.explicitMaxTokens ?? nativeLimit, Math.min(descriptor.maxTokens, descriptor.contextWindow))
+    //     clampedCap = Math.min(options?.explicitMaxTokens ?? descriptorCap, nativeLimit ?? descriptorCap, descriptorCap)
     //     emit `max_tokens` if `max_completion_tokens` is absent from supportedParameters, else `max_completion_tokens` (delete other key);
     //     effectiveMaxOutputTokens = clampedCap
     // - Omit `temperature` key on wire whenever generation.temperature === undefined

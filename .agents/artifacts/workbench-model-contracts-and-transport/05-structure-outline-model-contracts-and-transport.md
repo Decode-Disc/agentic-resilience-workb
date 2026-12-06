@@ -7,6 +7,8 @@ repos:
 
 # Implementation Outline: Workbench Model Contracts and OpenRouter Transport
 
+Implementation reconciliation (2026-12-06): the user requested pruning to these four approved phases. The recursive history proof and extra qualification harness machinery are removed; the route-snapshot accounting limitation remains as accepted by the design. Checked items retain their original evidence; current verification, instability and limits are tracked in [the scope reconciliation](11-approved-scope-reconciliation.md).
+
 Implement the approved technical design ([04-tdd-model-contracts-and-transport.md](04-tdd-model-contracts-and-transport.md)) in four independently verifiable vertical phases ordered by dependency isolation. Phase 1 lands Pi reasoning continuity and model-visible history filtering without touching bundled profiles, Phases 2 and 3 align OpenRouter verified route ceilings, sampling, `model_context_v2` profiles, and the qualification relay, and Phase 4 promotes `workbench_v1` `v21` with one frozen operation admission and phase-clean framing contracts.
 
 ## Desired End State
@@ -17,10 +19,10 @@ Implement the approved technical design ([04-tdd-model-contracts-and-transport.m
 
 ## Implementation Overview
 
-- [ ] Phase 1: Retain Pi `thinking` blocks for replay while excluding them from model-visible history
-- [ ] Phase 2: Separate wire output caps from verified route-wide reservations and make sampling reasoning-aware
-- [ ] Phase 3: Align qualification relay admission and worst-case budget reservation
-- [ ] Phase 4: Introduce `workbench_v1` `v21` with frozen operation admission and phase-clean framing contracts
+- [x] Phase 1: Retain Pi `thinking` blocks for replay while excluding them from model-visible history
+- [x] Phase 2: Separate wire output caps from verified route-wide reservations and make sampling reasoning-aware
+- [x] Phase 3: Align qualification relay admission and worst-case budget reservation
+- [x] Phase 4: Introduce `workbench_v1` `v21` with frozen operation admission and phase-clean framing contracts
 
 ## Phase 1: Retain Pi `thinking` blocks for replay while excluding them from model-visible history
 
@@ -98,14 +100,14 @@ Tests to update and add (write failing tests first):
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-native-transport-request-receipt.test.ts src/__tests__/convex/execution/journal.test.ts` — proves thinking replay, recovery, compaction, storage bounds, and request-event visibility enforcement.
-- [ ] `pnpm docs:check` — verifies `context/TECH.md` links, structure, and policy checks.
-- [ ] `pnpm convex:check` — typechecks the Convex backend.
-- [ ] `node --experimental-strip-types scripts/check-execution-boundaries.ts` — verifies import tier boundaries remain intact.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-native-transport-request-receipt.test.ts src/__tests__/convex/execution/journal.test.ts` — proves thinking replay, recovery, compaction, storage bounds, and request-event visibility enforcement.
+- [x] `pnpm docs:check` — verifies `context/TECH.md` links, structure, and policy checks.
+- [x] `pnpm convex:check` — typechecks the Convex backend.
+- [x] `node --experimental-strip-types scripts/check-execution-boundaries.ts` — verifies import tier boundaries remain intact.
 
 #### Manual Verification
 
-- Review the revised sentence at `context/TECH.md:228` to confirm it reflects the agreed separation between internal Pi replay, reasoning-free observable history, and admin-only audit retention without introducing session/run logs.
+- [x] Review the revised sentence at `context/TECH.md:228` to confirm it reflects the agreed separation between internal Pi replay, reasoning-free observable history, and admin-only audit retention without introducing session/run logs.
 
 ## Phase 2: Separate wire output caps from verified route-wide reservations and make sampling reasoning-aware
 
@@ -172,9 +174,9 @@ const uncappedAllowed =
 //      preserve incoming payload max_tokens / max_completion_tokens passthrough;
 //      effectiveMaxOutputTokens = prepared.max_completion_tokens ?? prepared.max_tokens
 // 3. route.descriptor !== undefined (compaction explicitMaxTokens, pinned route, or unverified historical revision):
-//      requestedCap = options?.explicitMaxTokens ?? native.max_completion_tokens ?? native.max_tokens
+//      nativeCap = native.max_completion_tokens ?? native.max_tokens
 //      descriptorCap = Math.min(route.descriptor.maxTokens, route.descriptor.contextWindow)
-//      clampedCap = requestedCap !== undefined ? Math.min(requestedCap, descriptorCap) : descriptorCap
+//      clampedCap = Math.min(options?.explicitMaxTokens ?? descriptorCap, nativeCap ?? descriptorCap, descriptorCap)
 //      field = route.descriptor.supportedParameters !== undefined
 //          ? (route.descriptor.supportedParameters.includes("max_completion_tokens") ? "max_completion_tokens" : "max_tokens")
 //          : (native.max_tokens !== undefined && native.max_completion_tokens === undefined ? "max_tokens" : "max_completion_tokens")
@@ -208,14 +210,14 @@ Note: Automated Vitest and Node protocol suites stay green independently after P
 
 #### Automated Verification
 
-- [ ] `UPDATE_PI_INPUT_PROFILES=1 TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` — regenerates `piInputProfiles.json` / `piInputProfileCatalog.json` for `model_context_v2` and verifies offline capacity measurements.
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/admin/model-configuration.test.ts src/__tests__/convex/integrations/source-qualification-transport.test.ts src/__tests__/convex/integrations/model-routing.test.ts src/__tests__/convex/integrations/model-effort-transport.test.ts src/__tests__/convex/execution/pi-input-capacity.test.ts src/__tests__/convex/integrations/model-route-version.test.ts src/__tests__/convex/execution/pi-native-transport-compaction-capacity.test.ts src/__tests__/convex/execution/native-delivery-replay.test.ts` — verifies `/endpoints` verification, wire omission, compaction caps, sampling, receipts, and profile lookup.
-- [ ] `pnpm resource-policy:check` — confirms zero literal token caps outside `convex/resourcePolicy.ts`.
-- [ ] `pnpm convex:check` — typechecks the Convex backend.
+- [x] `UPDATE_PI_INPUT_PROFILES=1 TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` — regenerates `piInputProfiles.json` / `piInputProfileCatalog.json` for `model_context_v2` and verifies offline capacity measurements.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/admin/model-configuration.test.ts src/__tests__/convex/integrations/source-qualification-transport.test.ts src/__tests__/convex/integrations/model-routing.test.ts src/__tests__/convex/integrations/model-effort-transport.test.ts src/__tests__/convex/execution/pi-input-capacity.test.ts src/__tests__/convex/integrations/model-route-version.test.ts src/__tests__/convex/execution/pi-native-transport-compaction-capacity.test.ts src/__tests__/convex/execution/native-delivery-replay.test.ts` — verifies `/endpoints` verification, wire omission, compaction caps, sampling, receipts, and profile lookup.
+- [x] `pnpm resource-policy:check` — confirms zero literal token caps outside `convex/resourcePolicy.ts`.
+- [x] `pnpm convex:check` — typechecks the Convex backend.
 
 #### Manual Verification
 
-- None required beyond automated checks; confirm git diff on `piInputProfiles.json` retains existing `model_context_v1` entries under `retainedProfiles`.
+- [x] Confirmed git diff on `piInputProfiles.json` retains existing `model_context_v1` entries under `retainedProfiles`.
 
 ## Phase 3: Align qualification relay admission and worst-case budget reservation
 
@@ -266,8 +268,8 @@ Tests to update and add (write failing tests first):
 
 #### Automated Verification
 
-- [ ] `node --experimental-strip-types --test src/__tests__/config/workbench-relay.test.mjs` — verifies relay sampling validation, wire-cap admission, and live injected-upstream budget refusal.
-- [ ] `pnpm test:protocol` — runs the full Node protocol/config suite.
+- [x] `node --experimental-strip-types --test src/__tests__/config/workbench-relay.test.mjs` — verifies relay sampling validation, wire-cap admission, and live injected-upstream budget refusal.
+- [x] `pnpm test:protocol` — runs the full Node protocol/config suite.
 
 #### Manual Verification
 
@@ -352,13 +354,17 @@ Tests to update and add (write failing tests first):
 
 #### Automated Verification
 
-- [ ] `UPDATE_PI_INPUT_PROFILES=1 TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` — adds `v21` bundled profiles while retaining `v20` profiles.
-- [ ] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/workbench-v21-rendered-contract.test.ts src/__tests__/convex/execution/workbench-summary-wording.test.ts src/__tests__/convex/execution/workbench-authority.test.ts src/__tests__/convex/execution/workbench-approvals.test.ts src/__tests__/convex/execution/agent-definition-selection.test.ts src/__tests__/convex/execution/operation-conformance.test.ts src/__tests__/convex/execution/agent-skills.test.ts src/__tests__/convex/execution/separated-agent-context.test.ts src/__tests__/convex/execution/qualification-method-comparison.test.ts src/__tests__/convex/execution/workbench-documentary-continuity.test.ts src/__tests__/convex/sources/sources-mission.test.ts src/__tests__/convex/sources/generation-resilience-transition.test.ts` — verifies `v21` contracts, snapshots, admission plumbing, and retained `v20` compatibility.
-- [ ] `pnpm format && pnpm typecheck && pnpm lint && pnpm docs:check && pnpm test` — runs final repository-wide validation after all four phases are complete (justified by transversal execution/transport/default-definition changes).
+- [x] `UPDATE_PI_INPUT_PROFILES=1 TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1` — adds `v21` bundled profiles while retaining `v20` profiles.
+- [x] `TMPDIR=/tmp TEMP=/tmp TMP=/tmp pnpm exec vitest run src/__tests__/convex/execution/workbench-v21-rendered-contract.test.ts src/__tests__/convex/execution/workbench-summary-wording.test.ts src/__tests__/convex/execution/workbench-authority.test.ts src/__tests__/convex/execution/workbench-approvals.test.ts src/__tests__/convex/execution/agent-definition-selection.test.ts src/__tests__/convex/execution/operation-conformance.test.ts src/__tests__/convex/execution/agent-skills.test.ts src/__tests__/convex/execution/separated-agent-context.test.ts src/__tests__/convex/execution/qualification-method-comparison.test.ts src/__tests__/convex/execution/workbench-documentary-continuity.test.ts src/__tests__/convex/sources/sources-mission.test.ts src/__tests__/convex/sources/generation-resilience-transition.test.ts` — verifies `v21` contracts, snapshots, admission plumbing, and retained `v20` compatibility.
+- [x] `pnpm format && pnpm typecheck && pnpm lint && pnpm docs:check && pnpm test` — runs final repository-wide validation after all four phases are complete (justified by transversal execution/transport/default-definition changes).
 
 #### Manual Verification
 
-- Inspect the generated Vitest snapshots for `v21` `framing` and post-`Start` prompts to confirm framing turns contain zero post-launch negative state (`modernSources`, `controlAvailable: false`, `nextCapability: null`, `research_control_not_supported`) or post-launch-only instructions, while post-`Start` turns preserve all documentary and control guidance.
+- [x] Inspect the generated Vitest snapshots for `v21` `framing` and post-`Start` prompts to confirm framing turns contain zero post-launch negative state (`modernSources`, `controlAvailable: false`, `nextCapability: null`, `research_control_not_supported`) or post-launch-only instructions, while post-`Start` turns preserve all documentary and control guidance.
+
+## Completion
+
+The original implementation record is [superseded](06-implementation-and-verification.md). Independent review withdrew acceptance, and the stale endpoint-bound assurance remains under investigation within the reaffirmed plan. Current corrected behavior, executed checks and unresolved limits are recorded in [the correction record](08-corrections-and-review-iterations.md).
 
 ## Open Questions
 

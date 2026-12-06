@@ -36,6 +36,8 @@ Second, `convex/integrations/piMission.ts:1493–1516` discards every `c.type ==
 
 Third, `convex/modelConfigurationActions.ts:237` stores OpenRouter's `top_provider.max_completion_tokens` (`943718` for `z-ai/glm-5.3-flash`, `384000` for `deepseek/deepseek-v4.1-flash-1017`) in `descriptor.maxTokens`, which `pi-ai` defaults into wire `max_completion_tokens` on every unpinned request. OpenRouter treats `max_completion_tokens` as an endpoint filter, silently eliminating 16 of 36 active `z-ai/glm-5.3-flash` endpoints (including first-party `z-ai/fp8` at `131072`) and 6 of 53 active `deepseek/deepseek-v4.1-flash-1017` endpoints before workspace guardrails apply, while five internal receipt and reservation gates currently require `effectiveMaxOutputTokens` to be a positive integer derived from the wire payload.
 
+Implementation status (2026-12-06): the findings below describe the pre-change revision. The current contracts are owned by [TECH](../../../context/TECH.md#context-recovery-and-resource-accounting); implementation and validation are tracked in the [outline](05-structure-outline-model-contracts-and-transport.md). Real-model quality remains unqualified.
+
 ## Detailed Findings
 
 ### 1. `readWorkbenchFacts` couples internal tool admission to the model-facing `domain.research` payload
