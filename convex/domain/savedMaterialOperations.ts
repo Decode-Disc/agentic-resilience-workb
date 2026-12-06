@@ -7,6 +7,7 @@ import {
     SAVED_MATERIAL_DEFINITION_ID,
     SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
+    SOURCES_TOOL_GUIDANCE_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
     WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
@@ -22,6 +23,7 @@ export {
     SAVED_MATERIAL_DEFINITION_VERSION,
     SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
+    SOURCES_TOOL_GUIDANCE_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
     WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
@@ -324,7 +326,8 @@ export function savedMaterialBinding(
             (version === REFERENCED_SOURCES_VERSION ||
                 version === NATIVE_COMPLETION_SOURCES_VERSION ||
                 version === SCOPED_DOCUMENTARY_SOURCES_VERSION ||
-                version === FRAMING_PROJECTION_SOURCES_VERSION)) ||
+                version === FRAMING_PROJECTION_SOURCES_VERSION ||
+                version === SOURCES_TOOL_GUIDANCE_VERSION)) ||
         (definitionId === SAVED_MATERIAL_DEFINITION_ID &&
             (version === REFERENCED_INSPECTION_VERSION ||
                 version === NATIVE_COMPLETION_INSPECTION_VERSION ||
@@ -346,7 +349,8 @@ export function supportsScopedDocumentaryExamination(
                 supportsFramingUncertainty(version))) ||
         (definitionId === "sources_v1" &&
             (version === SCOPED_DOCUMENTARY_SOURCES_VERSION ||
-                version === FRAMING_PROJECTION_SOURCES_VERSION)) ||
+                version === FRAMING_PROJECTION_SOURCES_VERSION ||
+                version === SOURCES_TOOL_GUIDANCE_VERSION)) ||
         (definitionId === SAVED_MATERIAL_DEFINITION_ID &&
             version === SCOPED_DOCUMENTARY_INSPECTION_VERSION)
     );

@@ -51,6 +51,7 @@ import {
     FRAMING_PROJECTION_SOURCES_VERSION,
     REFERENCED_SOURCES_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
+    SOURCES_TOOL_GUIDANCE_VERSION,
     savedMaterialBinding,
     supportsScopedDocumentaryExamination,
 } from "./savedMaterialOperations";
@@ -409,6 +410,24 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
             version: 3,
         },
     },
+    nativeToolSets(operations) {
+        return [
+            { activeWork: { qualificationInputVersion: "observed_v1" } },
+            { activeWork: {} },
+        ].map((snapshot) =>
+            Object.fromEntries(
+                Object.entries(operations).flatMap(([name, operation]) => {
+                    if (operation.systemOnly) return [];
+                    const projected = this.modelOperation?.(
+                        name,
+                        operation,
+                        snapshot,
+                    );
+                    return projected ? [[name, projected]] : [];
+                }),
+            ),
+        );
+    },
     modelOperation(name, operation, snapshot) {
         const wire = savedMaterialWireContract(
             name,
@@ -422,6 +441,9 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                 name === "submit_documentary_qualification"
                     ? qualificationModelInput(snapshot)
                     : operation.inputValidator,
+            ...(operation.inputZodSchema
+                ? { inputZodSchema: operation.inputZodSchema }
+                : {}),
         };
     },
     normalizeOperationInput(name, input, snapshot) {
@@ -606,7 +628,9 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                                   return {
                                       ...fields,
                                       ...(mission.definitionVersion ===
-                                      FRAMING_PROJECTION_SOURCES_VERSION
+                                          FRAMING_PROJECTION_SOURCES_VERSION ||
+                                      mission.definitionVersion ===
+                                          SOURCES_TOOL_GUIDANCE_VERSION
                                           ? {}
                                           : { rationale }),
                                       ...(condition
@@ -882,9 +906,61 @@ export const sourcesV9Definition: AgentDefinition & { id: "sources_v1" } = {
     ].join("\n"),
 };
 
-export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
+export const sourcesV10Definition: AgentDefinition & { id: "sources_v1" } = {
     ...sourcesV9Definition,
     version: FRAMING_PROJECTION_SOURCES_VERSION,
+};
+
+const observedQualificationDescription = `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful search/read result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. Omit contributionId for a new contribution; select its observed identity to correct it. Omit expectedTaskId and expectedVersion; the harness binds versions from this invocation's observed qualification. Mandatory documentary control governs use.`;
+const unmarkedQualificationDescription = `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful search/read result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. Omit contributionId for a new contribution; select its observed identity to correct it. Supply expectedTaskId as the observed task ID or null for the first qualification; supply the observed expectedVersion when correcting a contribution and omit it when adding one. Mandatory documentary control governs use.`;
+
+const sourcesAcquireDocumentDescription =
+    "Acquire one observed public document. Use an issued acquisition, refresh, or observed destination reference that this mission can acquire. Returns document metadata and a reading reference.";
+
+export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
+    ...sourcesV10Definition,
+    version: SOURCES_TOOL_GUIDANCE_VERSION,
+    instructions: [
+        ...sourcesAuthorityInstructions.map((line, index) =>
+            index === 4
+                ? "Select a contribution to correct by its observed identity and follow the version-field contract exposed by submit_documentary_qualification. Omit contributionId for a new contribution. Preserve independent useful material. Do not claim that technical failure establishes a documentary gap."
+                : line,
+        ),
+        sourcesNativeCompletionContract,
+    ].join("\n"),
+    modelOperation(name, operation, snapshot) {
+        const wire = savedMaterialWireContract(
+            name,
+            savedMaterialBinding(this.id, this.version),
+            supportsScopedDocumentaryExamination(this.id, this.version),
+        );
+        if (wire) return { description: operation.description, ...wire };
+        if (name === "submit_documentary_qualification") {
+            const inputValidator = qualificationModelInput(snapshot);
+            return {
+                description:
+                    inputValidator === modelQualificationInput
+                        ? observedQualificationDescription
+                        : unmarkedQualificationDescription,
+                inputValidator,
+            };
+        }
+        return {
+            description:
+                name === "acquire_document"
+                    ? sourcesAcquireDocumentDescription
+                    : operation.description,
+            inputValidator: operation.inputValidator,
+            ...(operation.inputZodSchema
+                ? { inputZodSchema: operation.inputZodSchema }
+                : {}),
+        };
+    },
+    operationDiagnostic(code) {
+        if (code === "qualification_version_conflict")
+            return "No correction was adopted. Continue with fresh qualification observations in a new invocation, selecting the contribution by its observed identity and following the version-field contract exposed by submit_documentary_qualification. Preserve independent contributions.";
+        return sourcesV10Definition.operationDiagnostic?.(code);
+    },
 };
 
 /** Qualification-only control retains the inline method with current operations and completion. */

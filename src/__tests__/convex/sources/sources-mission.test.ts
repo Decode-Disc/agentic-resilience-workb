@@ -11,7 +11,7 @@ import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 test("Sources is a research binding using canonical shared reading operations", () => {
     const sources = getAgentDefinition("sources_v1");
-    expect(sources.version).toBe(10);
+    expect(sources.version).toBe(11);
     expect(getAgentDefinition("workbench_v1").version).toBe(21);
     expect(sources).toBeDefined();
     expect(sources?.executionScope).toBe("research");

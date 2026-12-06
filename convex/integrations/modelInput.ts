@@ -202,7 +202,9 @@ function modelInputSchema<Schema extends z.ZodObject>(
     validator: Schema,
     convexIdPaths: readonly { path: string; table: string }[] = [],
 ) {
-    const strictValidator = validator.strict();
+    const strictValidator = validator.description
+        ? validator.strict().describe(validator.description)
+        : validator.strict();
     type Input = z.output<typeof strictValidator>;
     let cachedSchema: JSONSchema7 | undefined;
     const createJsonSchema = () => {
@@ -287,9 +289,13 @@ function convexIdPaths(
     return [];
 }
 
-const inputSchemas = new WeakMap<
-    AgentOperationDefinition["inputValidator"] | z.ZodObject,
+const canonicalInputSchemas = new WeakMap<
+    AgentOperationDefinition["inputValidator"],
     ReturnType<typeof modelInputSchema>
+>();
+const authoredInputSchemas = new WeakMap<
+    AgentOperationDefinition["inputValidator"],
+    WeakMap<z.ZodObject, ReturnType<typeof modelInputSchema>>
 >();
 
 /** Immutable canonical validators share their converted schema across calibration and both generation engines. */
@@ -299,21 +305,38 @@ export function agentOperationInputSchema(
         "inputValidator" | "inputZodSchema"
     >,
 ) {
-    const key = operation.inputZodSchema ?? operation.inputValidator;
-    let schema = inputSchemas.get(key);
+    if (!operation.inputZodSchema) {
+        let schema = canonicalInputSchemas.get(operation.inputValidator);
+        if (schema) return schema;
+        schema = modelInputSchema(
+            convexToZod(operation.inputValidator),
+            convexIdPaths(operation.inputValidator),
+        );
+        canonicalInputSchemas.set(operation.inputValidator, schema);
+        return schema;
+    }
+    let cache = authoredInputSchemas.get(operation.inputValidator);
+    if (!cache) {
+        cache = new WeakMap();
+        authoredInputSchemas.set(operation.inputValidator, cache);
+    }
+    let schema = cache.get(operation.inputZodSchema);
     if (schema) return schema;
     schema = modelInputSchema(
-        operation.inputZodSchema ?? convexToZod(operation.inputValidator),
+        operation.inputZodSchema,
         convexIdPaths(operation.inputValidator),
     );
-    inputSchemas.set(key, schema);
+    cache.set(operation.inputZodSchema, schema);
     return schema;
 }
 
 export function createAgentTools(
     operations: Record<
         string,
-        Pick<AgentOperationDefinition, "description" | "inputValidator">
+        Pick<
+            AgentOperationDefinition,
+            "description" | "inputValidator" | "inputZodSchema"
+        >
     >,
 ): ToolSet {
     return Object.fromEntries(
@@ -332,7 +355,10 @@ type AgentInput = {
     prompt: string;
     operations: Record<
         string,
-        Pick<AgentOperationDefinition, "description" | "inputValidator"> &
+        Pick<
+            AgentOperationDefinition,
+            "description" | "inputValidator" | "inputZodSchema"
+        > &
             Partial<Pick<AgentOperationDefinition, "resultValidator">> & {
                 resultContractKey?: string;
             }

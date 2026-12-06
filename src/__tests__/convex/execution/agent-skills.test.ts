@@ -64,7 +64,7 @@ afterEach(() => {
 test("current bindings expose only their native mission catalogue and preserve retained bindings", () => {
     for (const [id, version, retainedVersion, name] of [
         ["workbench_v1", 21, 6, "workbench-framing"],
-        ["sources_v1", 10, 4, "source-preparation"],
+        ["sources_v1", 11, 4, "source-preparation"],
     ] as const) {
         const current = getAgentDefinition(id);
         expect(current.version).toBe(version);
@@ -75,6 +75,11 @@ test("current bindings expose only their native mission catalogue and preserve r
         expect(retained.operations.read).toBeUndefined();
         expect(retained.instructions).not.toContain("<available_skills>");
     }
+    const sourcesV10 = getAgentDefinition("sources_v1", 10);
+    expect(sourcesV10.instructions).toContain(
+        "<name>source-preparation</name>",
+    );
+    expect(sourcesV10.operations.read).toBeDefined();
 });
 
 test("the current framing method leaves launch readiness to the research status and retains v14 unchanged", () => {

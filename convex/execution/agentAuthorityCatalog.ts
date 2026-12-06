@@ -25,6 +25,7 @@ import {
     SAVED_MATERIAL_DEFINITION_VERSION,
     SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     SCOPED_DOCUMENTARY_SOURCES_VERSION,
+    SOURCES_TOOL_GUIDANCE_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
     WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
@@ -144,7 +145,7 @@ function retainedMethod(base: Authority): Authority {
 
 export const currentVersions = {
     workbench_v1: WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION,
-    sources_v1: FRAMING_PROJECTION_SOURCES_VERSION,
+    sources_v1: SOURCES_TOOL_GUIDANCE_VERSION,
     saved_material_inspection_v1: SCOPED_DOCUMENTARY_INSPECTION_VERSION,
     conversation_validation_v1: 3,
     execution_validation_v1: 3,
@@ -182,6 +183,10 @@ const bindings: Record<
             completionTransport: "native_tool",
         },
         [SCOPED_DOCUMENTARY_SOURCES_VERSION]: {
+            ...sources,
+            completionTransport: "native_tool",
+        },
+        [SOURCES_TOOL_GUIDANCE_VERSION]: {
             ...sources,
             completionTransport: "native_tool",
         },

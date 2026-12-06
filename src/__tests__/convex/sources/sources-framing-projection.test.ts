@@ -86,7 +86,7 @@ test.each([
                     : question.text,
             ].join("\n"),
         );
-        for (const version of [9, 10]) {
+        for (const version of [9, 10, 11]) {
             const definition = getAgentDefinition("sources_v1", version);
             const facts = await definition.context(
                 ctx,

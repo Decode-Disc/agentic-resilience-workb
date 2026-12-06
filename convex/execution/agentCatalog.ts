@@ -19,6 +19,7 @@ import {
     sourcesV5Definition,
     sourcesV7Definition,
     sourcesV9Definition,
+    sourcesV10Definition,
 } from "@convex/domain/sourcesAgent";
 import {
     directedWorkbenchDefinition,
@@ -199,6 +200,7 @@ function supportedDefinitions(): readonly AgentDefinition[] {
         sourcesV5Definition,
         sourcesV7Definition,
         sourcesV9Definition,
+        sourcesV10Definition,
         savedMaterialInspectionDefinition,
         documentaryInspectionDefinition,
         conversationValidationV2Definition,

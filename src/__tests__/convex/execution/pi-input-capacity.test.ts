@@ -417,6 +417,16 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
                     runtimeToolSignatures.has(JSON.stringify([name, tool])),
                     `${canonical.id} v${canonical.version} ${name}`,
                 ).toBe(true);
+        if (canonical.id === "sources_v1") {
+            const preparedSetSignatures = new Set(
+                preparedTools.map((variant) => JSON.stringify(variant)),
+            );
+            for (const variant of runtimeTools)
+                expect(
+                    preparedSetSignatures.has(JSON.stringify(variant)),
+                    `${canonical.id} v${canonical.version}`,
+                ).toBe(true);
+        }
         const seen = new Set<string>();
         for (const projected of [...runtimeTools, ...preparedTools]) {
             const signature = JSON.stringify(projected);

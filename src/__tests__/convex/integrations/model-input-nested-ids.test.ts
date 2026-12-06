@@ -3,9 +3,12 @@ import { unresolvedAdjustFramingInput } from "@convex/domain/workbenchContracts"
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { agentOperationInputSchema } from "@convex/integrations/modelInput";
+import { piToolMetadata } from "@convex/integrations/piModelAdapter";
 import { v } from "convex/values";
+import { zid } from "convex-helpers/server/zod4";
 import { validate } from "convex-helpers/validators";
 import { assert, expect, test } from "vitest";
+import { z } from "zod";
 
 test("canonical nested and nullable Convex IDs serialize for every agent without a custom-schema allowlist", () => {
     const inputValidator = v.object({
@@ -170,4 +173,126 @@ test("initial and established v20 framing projections bind one active message an
             "messageId",
         ),
     ).toHaveProperty("json", canonical.json);
+});
+
+test("default agentToolSchemas preserves authored inputZodSchema descriptions into JSON Schema and Pi metadata", async () => {
+    const inputZodSchema = z.strictObject({
+        target: z.string().describe("Identifier for the target capture."),
+    });
+    const tools = agentToolSchemas({
+        operations: {
+            inspect_target: {
+                version: 1,
+                effectKind: "read",
+                nativeAuthority: "research",
+                description: "Inspect target.",
+                inputValidator: v.object({ target: v.string() }),
+                inputZodSchema,
+                resultValidator: z.strictObject({ ok: z.literal(true) }),
+                pin: async () => ({ kind: "unavailable", code: "unused" }),
+                identity: () => "inspect_target",
+                validateOutcome: (_request, outcome) => outcome,
+                execute: async () => ({ kind: "completed", valueJson: "{}" }),
+            },
+        },
+    });
+    assert(tools.inspect_target);
+    expect(tools.inspect_target.inputZodSchema).toBe(inputZodSchema);
+    expect(
+        agentOperationInputSchema(tools.inspect_target).jsonSchema,
+    ).toMatchObject({
+        properties: {
+            target: {
+                type: "string",
+                description: "Identifier for the target capture.",
+            },
+        },
+    });
+    expect(
+        (await piToolMetadata("inspect_target", tools.inspect_target))
+            .parameters,
+    ).toMatchObject({
+        properties: {
+            target: {
+                type: "string",
+                description: "Identifier for the target capture.",
+            },
+        },
+    });
+});
+
+test("agentOperationInputSchema preserves root object description with strict validation", async () => {
+    const inputValidator = v.object({ note: v.string() });
+    const inputZodSchema = z
+        .object({ note: z.string().describe("Summary note.") })
+        .describe("Root schema guidance.");
+    const schema = agentOperationInputSchema({
+        inputValidator,
+        inputZodSchema,
+    });
+    expect(schema.jsonSchema).toMatchObject({
+        type: "object",
+        description: "Root schema guidance.",
+        additionalProperties: false,
+        properties: {
+            note: {
+                type: "string",
+                description: "Summary note.",
+            },
+        },
+    });
+    expect(schema.validate).toBeDefined();
+    expect(await schema.validate?.({ note: "valid" })).toMatchObject({
+        success: true,
+    });
+    expect(
+        await schema.validate?.({ note: "valid", unexpected: true }),
+    ).toMatchObject({
+        success: false,
+    });
+});
+
+test("authored schema cache isolates canonical validators in both fill orders", () => {
+    const capturesValidator = v.object({ id: v.id("sourceCaptures") });
+    const tasksValidator = v.object({ id: v.id("aiTaskResults") });
+
+    const forwardZod = z.strictObject({ id: zid("sourceCaptures") });
+    const capturesFirst = agentOperationInputSchema({
+        inputValidator: capturesValidator,
+        inputZodSchema: forwardZod,
+    }).jsonSchema;
+    const tasksSecond = agentOperationInputSchema({
+        inputValidator: tasksValidator,
+        inputZodSchema: forwardZod,
+    }).jsonSchema;
+    expect(capturesFirst).toMatchObject({
+        properties: {
+            id: { description: expect.stringContaining("Id<sourceCaptures>") },
+        },
+    });
+    expect(tasksSecond).toMatchObject({
+        properties: {
+            id: { description: expect.stringContaining("Id<aiTaskResults>") },
+        },
+    });
+
+    const reverseZod = z.strictObject({ id: zid("sourceCaptures") });
+    const tasksFirst = agentOperationInputSchema({
+        inputValidator: tasksValidator,
+        inputZodSchema: reverseZod,
+    }).jsonSchema;
+    const capturesSecond = agentOperationInputSchema({
+        inputValidator: capturesValidator,
+        inputZodSchema: reverseZod,
+    }).jsonSchema;
+    expect(tasksFirst).toMatchObject({
+        properties: {
+            id: { description: expect.stringContaining("Id<aiTaskResults>") },
+        },
+    });
+    expect(capturesSecond).toMatchObject({
+        properties: {
+            id: { description: expect.stringContaining("Id<sourceCaptures>") },
+        },
+    });
 });

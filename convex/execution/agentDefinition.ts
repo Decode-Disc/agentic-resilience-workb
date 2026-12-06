@@ -109,7 +109,7 @@ export type AgentDefinition = {
         name: string,
         operation: Pick<
             AgentOperationDefinition,
-            "description" | "inputValidator"
+            "description" | "inputValidator" | "inputZodSchema"
         >,
         snapshot: unknown,
     ): AgentToolProjection | null;
@@ -294,6 +294,9 @@ export function agentToolSchemas(
                   : {
                         description: operation.description,
                         inputValidator: operation.inputValidator,
+                        ...(operation.inputZodSchema
+                            ? { inputZodSchema: operation.inputZodSchema }
+                            : {}),
                     };
             return projected
                 ? [
