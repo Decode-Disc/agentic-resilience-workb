@@ -192,7 +192,9 @@ test("default agentToolSchemas preserves authored inputZodSchema descriptions in
                 pin: async () => ({ kind: "unavailable", code: "unused" }),
                 identity: () => "inspect_target",
                 validateOutcome: (_request, outcome) => outcome,
-                execute: async () => ({ kind: "completed", valueJson: "{}" }),
+                execute: async () => ({
+                    outcome: { kind: "success", value: { ok: true } },
+                }),
             },
         },
     });
