@@ -1378,14 +1378,14 @@ export const workbenchV19Definition: AgentDefinition & { id: "workbench_v1" } =
     };
 
 const v20UncertaintyMethod =
-    "Copy the unresolved event phrase verbatim without surrounding quotation marks. Identify each plausible workflow event with displayed passage references, keeping non-workflow financial or valuation commentary out of candidates. Keep scope neutral across candidates; omit candidateIds only on questions that apply under every candidate, and list every applicable candidate ID on any question referencing a candidate or candidate-specific mechanism. Phrase questions so contrary documentary findings stay open. Request a choice only when the alternatives materially change the program.";
+    "Copy the unresolved event phrase verbatim without surrounding quotation marks. Identify each plausible event that materially changes the program with displayed passage references — including any passage-backed alternative offered in a clarification — while keeping routine earnings, financing or valuation commentary out of candidates. Keep scope neutral across candidates; when multiple candidates materially change the program, include both common baseline activity question(s) (omitting candidateIds) and candidate-specific question(s) (listing applicable candidateIds) rather than making every question common or binding every question to one candidate. Omit candidateIds only on questions that apply under every candidate, and list every applicable candidate ID on any question referencing a candidate or candidate-specific mechanism. Never call an older candidate the newest or latest dated issuer announcement when a newer dated issuer release was observed, and do not present observed leads as an exhaustive ranking. Phrase questions so contrary documentary findings stay open. Request a choice only when the alternatives materially change the program.";
 
 export const workbenchV20Definition: AgentDefinition & { id: "workbench_v1" } =
     {
         ...workbenchV19Definition,
         version: WORKBENCH_UNRESOLVED_EVENT_VERSION,
         skills: {
-            packageId: "research-methods-v12",
+            packageId: "research-methods-v13",
             skillName: "workbench-framing",
         },
         operations: {

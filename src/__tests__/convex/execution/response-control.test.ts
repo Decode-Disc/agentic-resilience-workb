@@ -1255,7 +1255,7 @@ test.each([
                     "@/__tests__/setup/pi-native"
                 );
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v12/workbench-framing/SKILL.md",
+                    path: "/agent-skills/research-methods-v13/workbench-framing/SKILL.md",
                 });
             }
             const replyIndex = requests.length - (version >= 21 ? 1 : 0);

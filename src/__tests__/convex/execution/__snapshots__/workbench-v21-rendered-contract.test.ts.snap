@@ -93,7 +93,7 @@ Resolve relative paths against the skill's directory (parent of SKILL.md). Use a
   <skill>
     <name>workbench-framing</name>
     <description>Use when turning an analyst&apos;s economic question into an activity and research program, whether the relevant event is identified or ambiguous. Do not use for a simple status lookup.</description>
-    <location>/agent-skills/research-methods-v12/workbench-framing/SKILL.md</location>
+    <location>/agent-skills/research-methods-v13/workbench-framing/SKILL.md</location>
   </skill>
 </available_skills>",
   "method": "Consult workbench-framing for the documentary method. Interpret each analyst message as of receivedAt and follow domain.coverageGuidance. The current turn's citation contract is in domain.framingCitationPolicy.
@@ -102,7 +102,7 @@ An activityExcerpt must be copied verbatim from the active analyst request and a
 Keep evidence for each candidate event separate from the analyst's intent.
 Preserve the original message date and distinguish event dates from publication dates. Never substitute the latest dated announcement merely because clarification is absent, and never describe an announcement as the latest found in content.scope when search leads show newer dated announcements. Keep unresolved intent open and ask a focused clarification when its answer would change the program.
 Public search applies the dossier coverage priority by default. Use the optional focus only for a specific documentary purpose, such as an official filing under independent scrutiny, and explain that purpose. A query orientation does not establish source independence or documentary support.
-Copy the unresolved event phrase verbatim without surrounding quotation marks. Identify each plausible workflow event with displayed passage references, keeping non-workflow financial or valuation commentary out of candidates. Keep scope neutral across candidates; omit candidateIds only on questions that apply under every candidate, and list every applicable candidate ID on any question referencing a candidate or candidate-specific mechanism. Phrase questions so contrary documentary findings stay open. Request a choice only when the alternatives materially change the program.",
+Copy the unresolved event phrase verbatim without surrounding quotation marks. Identify each plausible event that materially changes the program with displayed passage references — including any passage-backed alternative offered in a clarification — while keeping routine earnings, financing or valuation commentary out of candidates. Keep scope neutral across candidates; when multiple candidates materially change the program, include both common baseline activity question(s) (omitting candidateIds) and candidate-specific question(s) (listing applicable candidateIds) rather than making every question common or binding every question to one candidate. Omit candidateIds only on questions that apply under every candidate, and list every applicable candidate ID on any question referencing a candidate or candidate-specific mechanism. Never call an older candidate the newest or latest dated issuer announcement when a newer dated issuer release was observed, and do not present observed leads as an exhaustive ranking. Phrase questions so contrary documentary findings stay open. Request a choice only when the alternatives materially change the program.",
 }
 `;
 
@@ -233,7 +233,7 @@ Resolve relative paths against the skill's directory (parent of SKILL.md). Use a
   <skill>
     <name>workbench-framing</name>
     <description>Use when turning an analyst&apos;s economic question into an activity and research program, whether the relevant event is identified or ambiguous. Do not use for a simple status lookup.</description>
-    <location>/agent-skills/research-methods-v12/workbench-framing/SKILL.md</location>
+    <location>/agent-skills/research-methods-v13/workbench-framing/SKILL.md</location>
   </skill>
 </available_skills>",
   "method": "Consult relevant dossier material before answering the analyst's economic question.

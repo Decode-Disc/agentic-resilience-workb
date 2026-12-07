@@ -365,7 +365,7 @@ test("the v21 native worker persists modern post-Start admission and adopts a so
             requests.push(body);
             if (requests.length === 1)
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v12/workbench-framing/SKILL.md",
+                    path: "/agent-skills/research-methods-v13/workbench-framing/SKILL.md",
                 });
             if (requests.length === 2) {
                 const offered = body.tools.find(
