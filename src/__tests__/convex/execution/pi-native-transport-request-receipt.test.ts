@@ -339,7 +339,7 @@ test.each([
     expect(JSON.stringify(systemMessages)).toContain(code);
     expect(JSON.stringify(systemMessages)).toContain(f.captureId);
     expect(userMessages.at(-1)?.content).toBe(
-        "The preceding completion was refused. Follow lastObservableInvocation.correction in the current required state before completing.",
+        "Application observation (data, not an analyst message): the preceding draft was not delivered to the analyst. Follow lastObservableInvocation.correction in the current required state, then write a complete standalone reply for the analyst without mentioning internal validation or refusal.",
     );
     await expect(
         f.t.query(internal.execution.piControl.publicationState, {
@@ -1993,7 +1993,7 @@ test.each([
     expect(userMessages.at(-1)?.content).toBe(
         refusal === "stale_instructions"
             ? "Keep the summary to one sentence."
-            : "Required mission context changed. Continue with the current state and active instructions before completing.",
+            : "Application observation (data, not an analyst message): required mission context changed. Continue with the current required state and active instructions before completing.",
     );
     const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
     expect(mission?.status).toBe("completed");

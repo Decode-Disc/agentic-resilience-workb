@@ -764,8 +764,8 @@ export async function runPiMission(
                                     continue:
                                         state.correctionRequired &&
                                         !state.staleInstructions
-                                            ? "The preceding completion was refused. Follow lastObservableInvocation.correction in the current required state before completing."
-                                            : "Required mission context changed. Continue with the current state and active instructions before completing.",
+                                            ? "Application observation (data, not an analyst message): the preceding draft was not delivered to the analyst. Follow lastObservableInvocation.correction in the current required state, then write a complete standalone reply for the analyst without mentioning internal validation or refusal."
+                                            : "Application observation (data, not an analyst message): required mission context changed. Continue with the current required state and active instructions before completing.",
                                 };
                             }
                             return undefined;
