@@ -184,7 +184,18 @@ export const MAX_WORKING_NOTES_BYTES = 16 * 1024;
 export const MAX_CONVERSATION_SCAN = 4096;
 /** Per-page Convex database read ceiling (bytes) while scanning processed conversation deliveries; refuses as history_scan_capacity rather than splitting message content. */
 export const MAX_CONVERSATION_SCAN_BYTES = 512 * 1024;
-export const RESPONSE_CONTROL_MAX_INPUT_BYTES = 32 * 1024;
+/**
+ * Convex persistence capacity (bytes) for one response-control check entry on `agentConversationTurns`.
+ * Bounded by Convex's 1 MiB document limit across `checksPerTurn = 2` (`factsJson`, `requestJson`,
+ * `draft.text`, `wording` fit); overflows refuse as `context_capacity` or `review_capacity`.
+ * This is a storage bound, not a model context token window (which is governed by the configured Decisions model).
+ */
+export const RESPONSE_CONTROL_MAX_INPUT_BYTES = 128 * 1024;
+/**
+ * Maximum buffered non-streaming Decisions HTTP response body (bytes) retained in private turn audit
+ * (`agentConversationTurns.responseControl`). Overflow discards `rawResponseJson` with `response_capacity`.
+ */
+export const RESPONSE_CONTROL_MAX_RESPONSE_BYTES = 32 * 1024;
 
 // Acquisition and metadata clocks/retries, not generation completion estimates.
 export const MAX_SEC_ATTEMPTS = 2;

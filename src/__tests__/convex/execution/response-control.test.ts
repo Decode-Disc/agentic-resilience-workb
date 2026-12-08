@@ -191,6 +191,7 @@ async function prepareDraft(
     t: Awaited<ReturnType<typeof seedWorkbench>>["t"],
     invocationId: Id<"agentInvocations">,
     text: string,
+    provenance: "simulation" | "live" = "simulation",
 ) {
     const authority = { invocationId, expectedGeneration: 1 };
     const response = { kind: "complete" as const, text };
@@ -200,7 +201,7 @@ async function prepareDraft(
     );
     const envelope = stableStringify({
         version: 1,
-        provenance: "simulation",
+        provenance,
         response,
     });
     const observableReplyTextId = await t.action((ctx) =>
@@ -1068,11 +1069,12 @@ test("a draft above advisory capacity publishes exact text and retains its revie
     const turnId = row.conversationTurnId;
     assert(turnId);
     const text = `${"é".repeat(RESPONSE_CONTROL_MAX_INPUT_BYTES / 2)}!`;
+    const preparedReply = await prepareDraft(t, row._id, text, "live");
     await expect(
         t.mutation(internal.execution.invocations.finish, {
             invocationId: row._id,
             expectedGeneration: 1,
-            response: { kind: "complete", text },
+            preparedReply,
         }),
     ).resolves.toMatchObject({ kind: "completed" });
     const turn = await t.run((ctx) => ctx.db.get(turnId));
@@ -1102,6 +1104,43 @@ test("a draft above advisory capacity publishes exact text and retains its revie
             .filter((entry) => entry.role === "assistant")
             .map((entry) => entry.text),
     ).toEqual([text]);
+});
+
+test("a combined facts and draft request above 32 KiB within Convex storage capacity enqueues check_response_coherence", async () => {
+    const { RESPONSE_CONTROL_MAX_INPUT_BYTES } = await import(
+        "@convex/resourcePolicy"
+    );
+    const { t, missionId, draft } = await liveReviewFixture();
+    const row = await draft("over-32k-under-128k-draft");
+    const turnId = row.conversationTurnId;
+    assert(turnId);
+    const text = "Grounded tentative synthesis. ".padEnd(38 * 1024, "a");
+    expect(new TextEncoder().encode(text).length).toBeGreaterThan(32 * 1024);
+    expect(new TextEncoder().encode(text).length).toBeLessThan(
+        RESPONSE_CONTROL_MAX_INPUT_BYTES,
+    );
+    await expect(
+        t.mutation(internal.execution.invocations.finish, {
+            invocationId: row._id,
+            expectedGeneration: 1,
+            response: { kind: "complete", text },
+        }),
+    ).resolves.toMatchObject({ kind: "blocked", code: "pending_operations" });
+    const turn = await t.run((ctx) => ctx.db.get(turnId));
+    const check = turn?.responseControl?.checks[0];
+    assert(check?.requestId);
+    assert(check.requestJson);
+    expect(new TextEncoder().encode(check.requestJson).length).toBeGreaterThan(
+        32 * 1024,
+    );
+    const requests = await t.run((ctx) =>
+        ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", missionId))
+            .take(10),
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.input.kind).toBe("check_response_coherence");
 });
 
 test("the actual Pi worker delivers the reminder and publishes only the revised explanation", async () => {

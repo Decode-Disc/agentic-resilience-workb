@@ -50,6 +50,7 @@ async function initialFraming(
     pinnedVersion?: 4 | 5 | 6 | 7,
     angle = "Can insurers bypass CCC during estimate review after the latest announcement?",
     simulation = true,
+    enableResponseControl = false,
 ) {
     const version = pinnedVersion ?? getAgentDefinition("workbench_v1").version;
     const f = await seedWorkbench(
@@ -60,6 +61,19 @@ async function initialFraming(
         undefined,
         pinnedVersion ?? null,
     );
+    if (enableResponseControl) {
+        await f.t.run((ctx) =>
+            ctx.db.insert("responseControlSettings", {
+                key: "global",
+                revision: 1,
+                enabled: true,
+                model: "typesafe/jev-1.14",
+                contradictionThreshold: 0.9,
+                supportThreshold: 0.8,
+                updatedAt: Date.now(),
+            }),
+        );
+    }
     const turn = await f.t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -778,11 +792,12 @@ test.each([
     await verifyFramingPublication(f, mode === "editable" ? 1 : null);
 }, 30000);
 
-async function setupChronologyDocuments() {
+async function setupChronologyDocuments(enableResponseControl = false) {
     const f = await initialFraming(
         undefined,
         "Check review control after the workflow announcement.",
         false,
+        enableResponseControl,
     );
     const message = await f.t.run((ctx) =>
         ctx.db
@@ -811,7 +826,7 @@ async function setupChronologyDocuments() {
             ),
         },
     ];
-    let onOpenRouter: ((body: unknown) => Response) | undefined;
+    let onOpenRouter: ((body: unknown, url: string) => Response) | undefined;
     vi.stubGlobal(
         "fetch",
         async (target: RequestInfo | URL, init?: RequestInit) => {
@@ -836,6 +851,7 @@ async function setupChronologyDocuments() {
             if (onOpenRouter)
                 return onOpenRouter(
                     init?.body ? JSON.parse(String(init.body)) : undefined,
+                    url,
                 );
             throw new Error(`Unexpected external boundary: ${url}`);
         },
@@ -961,7 +977,7 @@ async function setupChronologyDocuments() {
         candidates,
         acquireAndOpen,
         savePublic,
-        setOpenRouter(handler: (body: unknown) => Response) {
+        setOpenRouter(handler: (body: unknown, url: string) => Response) {
             onOpenRouter = handler;
         },
     };
@@ -1042,3 +1058,271 @@ test("an unread newer lead refuses once on framing, and reading it post-save pub
         issues: [{ path: "framing" }],
     });
 }, 30000);
+
+test("framing chronology correction surfaces newer observed documents by default without invoking semantic control", async () => {
+    const { f, acquireAndOpen, savePublic, setOpenRouter } =
+        await setupChronologyDocuments();
+    const releaseRef = await acquireAndOpen(
+        "https://example.org/release",
+        "release",
+    );
+    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
+    await acquireAndOpen("https://example.org/commentary", "commentary-post");
+    let generation = 0;
+    const decisionsCalls: unknown[] = [];
+    setOpenRouter((body, url) => {
+        if (url.includes("/decisions")) {
+            decisionsCalls.push(body);
+            throw new Error(
+                "Semantic controller must not run while disabled by default",
+            );
+        }
+        generation++;
+        if (generation === 1)
+            return nativeTextReply(
+                "The June 18 update is the newest dated announcement.",
+            );
+        if (generation === 2)
+            return nativeTextReply(
+                "Reconciled the September 3 financial commentary as context; June 18 update remains the workflow anchor.",
+            );
+        throw new Error(`Unexpected generation ${generation}`);
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(100),
+        500,
+    );
+    expect(decisionsCalls).toHaveLength(0);
+    expect(generation).toBe(2);
+    const turn = await f.t.run((ctx) => ctx.db.get(f.turnId));
+    expect(turn?.status).toBe("published");
+    expect(turn?.responseControl?.summary).toEqual({ status: "not_checked" });
+    const invocations = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentInvocations")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect(),
+    );
+    const correction = invocations.find(
+        (i) => i.correction?.code === "framing_chronology_review_required",
+    )?.correction;
+    assert(correction);
+    expect(correction.issues[0]?.expected).toContain("2026-09-03");
+    expect(correction.issues[0]?.expected).toContain(
+        "Financial monetization thesis",
+    );
+    expect(correction.issues[0]?.expected).toContain("2026-06-18");
+    const summary = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        const message = await ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_turn", (q) => q.eq("turnId", f.turnId))
+            .first();
+        assert(run && message);
+        const requests = await ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", f.missionId))
+            .collect();
+        return (
+            await readFramingChronology(ctx, run, requests, {
+                instructionVersion: 1,
+                messages: [{ messageId: message._id }],
+            })
+        )?.summary;
+    });
+    expect(summary).toMatchObject({
+        newerObservedDocuments: [
+            {
+                date: expect.stringContaining("2026-09-03"),
+                title: "Financial monetization thesis",
+            },
+        ],
+    });
+}, 30000);
+
+test("enabled semantic response control receives newerObservedDocuments and guides one corrective pass on a recency contradiction", async () => {
+    const { f, acquireAndOpen, savePublic, setOpenRouter } =
+        await setupChronologyDocuments(true);
+    const releaseRef = await acquireAndOpen(
+        "https://example.org/release",
+        "release",
+    );
+    await acquireAndOpen("https://example.org/commentary", "commentary-pre");
+    await savePublic(1, releaseRef, "Workflow assistant update (June 2026)");
+    const chatBodies: Array<Record<string, unknown>> = [];
+    const decisionBodies: Array<Record<string, unknown>> = [];
+    setOpenRouter((body, url) => {
+        if (url.includes("output_modalities=decisions")) {
+            return Response.json({
+                data: [
+                    {
+                        id: "typesafe/jev-1.14",
+                        context_length: 32768,
+                        pricing: { prompt: "0.0000001", completion: "0" },
+                        architecture: { output_modalities: ["decisions"] },
+                    },
+                ],
+            });
+        }
+        if (url.includes("/api/alpha/decisions")) {
+            decisionBodies.push(body as Record<string, unknown>);
+            const first = decisionBodies.length === 1;
+            return Response.json({
+                model: "typesafe/jev-1.14",
+                usage: {
+                    prompt_tokens: 200,
+                    completion_tokens: 1,
+                    cost: 0.0001,
+                },
+                answers: {
+                    assessment: {
+                        type: "choice",
+                        choice: first ? "contradicted" : "supported",
+                        confidence: first ? 0.96 : 0.97,
+                        probabilities: first
+                            ? {
+                                  supported: 0.02,
+                                  contradicted: 0.96,
+                                  insufficient_information: 0.02,
+                              }
+                            : {
+                                  supported: 0.97,
+                                  contradicted: 0.01,
+                                  insufficient_information: 0.02,
+                              },
+                    },
+                },
+            });
+        }
+        chatBodies.push(body as Record<string, unknown>);
+        if (chatBodies.length === 1)
+            return nativeTextReply(
+                "The June 18 update is the newest dated issuer announcement observed.",
+            );
+        if (chatBodies.length === 2)
+            return nativeTextReply(
+                "The June 18 update is anchored as the workflow event; the September 3 financial commentary is newer and held as context.",
+            );
+        throw new Error(`Unexpected chat generation ${chatBodies.length}`);
+    });
+    await f.t.finishAllScheduledFunctions(
+        () => vi.advanceTimersByTime(100),
+        500,
+    );
+    expect(decisionBodies).toHaveLength(2);
+    const firstDecision = decisionBodies[0] as {
+        state: {
+            authoritative_facts: {
+                chronology?: {
+                    citedDates: string[];
+                    newerObservedDocuments?: Array<{
+                        date: string;
+                        title: string;
+                    }>;
+                };
+            };
+        };
+        questions: { assessment: { instructions: string } };
+    };
+    expect(
+        firstDecision.state.authoritative_facts.chronology
+            ?.newerObservedDocuments,
+    ).toEqual([
+        {
+            date: expect.stringContaining("2026-09-03"),
+            title: "Financial monetization thesis",
+        },
+    ]);
+    expect(firstDecision.questions.assessment.instructions).toContain(
+        "newerObservedDocuments",
+    );
+    expect(chatBodies).toHaveLength(2);
+    const correctiveSystem = JSON.stringify(chatBodies[1]);
+    expect(correctiveSystem).toContain("Financial monetization thesis");
+    expect(correctiveSystem).toContain("2026-09-03");
+    const turn = await f.t.run((ctx) => ctx.db.get(f.turnId));
+    expect(turn?.status).toBe("published");
+    expect(turn?.responseControl?.summary).toEqual({
+        status: "checked",
+        support: 0.97,
+    });
+}, 30000);
+
+test("configurable campaign policy allows response controller on live workbench campaigns and rejects deterministic mode", async () => {
+    const { configurableCampaignManifestSchema } = await import(
+        "@convex/qualificationCampaignPolicy"
+    );
+    const base = {
+        version: 2 as const,
+        costAccountingPolicy: "known_final_v1" as const,
+        key: "workbench-semantic-control-test",
+        objective: "Verify workbench semantic control policy.",
+        capability: "workbench" as const,
+        mode: "live" as const,
+        batteryHash: "0".repeat(64),
+        expectations: [
+            { id: "ccc-balanced", checks: ["recency-claim-supported"] },
+        ],
+        correctionPaths: ["convex/domain"],
+        maximumLots: 2,
+        repetitionsPerCandidate: 1,
+        expiresAt: Date.now() + 3600_000,
+        perLot: { model: 20, search: 0, acquisition: 0, costUsd: 1 },
+        total: { model: 40, search: 0, acquisition: 0, costUsd: 2 },
+        executionSurface: "backend" as const,
+        configurations: [
+            {
+                id: "semantic-control",
+                purpose: "quality" as const,
+                models: {
+                    workbench: {
+                        model: "z-ai/glm-5.3-flash",
+                        reasoning: "recommended" as const,
+                    },
+                },
+                controllerModel: "typesafe/jev-1.14",
+            },
+        ],
+        scenarios: [
+            {
+                id: "ccc-balanced",
+                company: {
+                    cik: "1818201",
+                    name: "CCC Intelligent Solutions Holdings Inc.",
+                    ticker: "CCCS",
+                    websiteUrl: "https://www.cccis.com",
+                },
+                framing: {
+                    scope: "Reference placeholder.",
+                    questions: [
+                        {
+                            id: "resilience",
+                            text: "Which workflow dependencies need documentary examination?",
+                            shortLabel: "Resilience",
+                            rationale: "Reference placeholder.",
+                        },
+                    ],
+                },
+                coveragePreset: "balanced" as const,
+                steps: [
+                    {
+                        id: "framed",
+                        action: "wait_for" as const,
+                        state: "conversation_settled" as const,
+                    },
+                ],
+            },
+        ],
+    };
+    expect(configurableCampaignManifestSchema.safeParse(base).success).toBe(
+        true,
+    );
+    expect(
+        configurableCampaignManifestSchema.safeParse({
+            ...base,
+            mode: "deterministic",
+            perLot: { model: 0, search: 0, acquisition: 0, costUsd: 0 },
+            total: { model: 0, search: 0, acquisition: 0, costUsd: 0 },
+        }).success,
+    ).toBe(false);
+});

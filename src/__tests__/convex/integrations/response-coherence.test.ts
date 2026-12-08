@@ -36,7 +36,7 @@ test.each([
 test("oversized malformed native responses cannot expand the retained audit", async () => {
     const fetch = vi.fn(
         async () =>
-            new Response("x".repeat(RESPONSE_CONTROL_LIMITS.inputBytes + 1)),
+            new Response("x".repeat(RESPONSE_CONTROL_LIMITS.responseBytes + 1)),
     );
     const result = await checkResponseCoherence({
         authority: modelAttemptAuthority(),
@@ -116,6 +116,49 @@ test("native transport preserves probabilities and redacts accidental credential
         scores: { supported: 0.9 },
     });
     expect(result.rawResponseJson).not.toContain("test-key");
+});
+
+test.each([
+    {
+        name: "JSON error response (e.g. guardrail 404)",
+        status: 404,
+        body: JSON.stringify({
+            error: {
+                message: "Provider not allowed by guardrail for test-key",
+            },
+        }),
+        expectedBody: JSON.stringify({
+            error: {
+                message: "Provider not allowed by guardrail for [REDACTED]",
+            },
+        }),
+    },
+    {
+        name: "plain-text error response (503)",
+        status: 503,
+        body: "Service Unavailable",
+        expectedBody: "Service Unavailable",
+    },
+])("non-2xx HTTP responses report provider_http_error instead of response_invalid ($name)", async ({
+    status,
+    body,
+    expectedBody,
+}) => {
+    const fetch = vi.fn(async () => new Response(body, { status }));
+    const result = await checkResponseCoherence({
+        authority: modelAttemptAuthority(),
+        requestJson: "{}",
+        apiKey: "test-key",
+        fetch,
+    });
+    expect(result).toMatchObject({
+        status: "unavailable",
+        reason: "provider_http_error",
+        httpStatus: status,
+        rawResponseJson: expectedBody,
+    });
+    expect(result).not.toHaveProperty("scores");
+    expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 test("response-control model verification rejects non-Decisions models, invalid pricing, and catalogue outages", async () => {

@@ -134,8 +134,9 @@ export async function checkResponseCoherence(args: {
     const raw = await response.text();
     const rawResponseJson = raw.replaceAll(args.apiKey, "[REDACTED]");
     if (
+        state.responseTooLarge ||
         new TextEncoder().encode(rawResponseJson).length >
-        RESPONSE_CONTROL_LIMITS.inputBytes
+            RESPONSE_CONTROL_LIMITS.responseBytes
     )
         return {
             status: "unavailable" as const,
@@ -151,20 +152,30 @@ export async function checkResponseCoherence(args: {
     try {
         parsed = JSON.parse(rawResponseJson);
     } catch {
-        return {
-            status: "unavailable" as const,
-            reason: "response_invalid",
-            scores: undefined,
-            model: undefined,
-            rawResponseJson,
-            reportedCost: undefined,
-            usage: undefined,
-            httpStatus: response.status,
-            latencyMs: Date.now() - startedAt,
-        };
+        parsed = undefined;
     }
     const body = record(parsed);
     const usage = record(body?.usage);
+    const receipt = {
+        model: typeof body?.model === "string" ? body.model : undefined,
+        rawResponseJson,
+        reportedCost: readReportedCost(usage),
+        usage,
+        httpStatus: response.status,
+        latencyMs: Date.now() - startedAt,
+    };
+    if (!response.ok)
+        return {
+            ...receipt,
+            status: "unavailable" as const,
+            reason: "provider_http_error",
+        };
+    if (parsed === undefined)
+        return {
+            ...receipt,
+            status: "unavailable" as const,
+            reason: "response_invalid",
+        };
     const assessment = record(record(body?.answers)?.assessment);
     const probabilities = record(assessment?.probabilities);
     const scores: CoherenceScores | undefined =
@@ -181,8 +192,6 @@ export async function checkResponseCoherence(args: {
               }
             : undefined;
     const valid =
-        response.ok &&
-        !state.responseTooLarge &&
         assessment?.type === "choice" &&
         scores &&
         validCoherenceScores(scores) &&
@@ -191,26 +200,11 @@ export async function checkResponseCoherence(args: {
         typeof assessment.confidence === "number" &&
         assessment.confidence >= 0 &&
         assessment.confidence <= 1;
-    const receipt = {
-        model: typeof body?.model === "string" ? body.model : undefined,
-        rawResponseJson:
-            new TextEncoder().encode(rawResponseJson).length <=
-            RESPONSE_CONTROL_LIMITS.inputBytes
-                ? rawResponseJson
-                : undefined,
-        reportedCost: readReportedCost(usage),
-        usage,
-        httpStatus: response.status,
-        latencyMs: Date.now() - startedAt,
-    };
-    return valid && scores && receipt.rawResponseJson !== undefined
+    return valid && scores
         ? { ...receipt, status: "checked" as const, scores }
         : {
               ...receipt,
               status: "unavailable" as const,
-              reason:
-                  receipt.rawResponseJson === undefined
-                      ? "response_capacity"
-                      : "response_invalid",
+              reason: "response_invalid",
           };
 }

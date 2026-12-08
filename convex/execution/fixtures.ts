@@ -1283,8 +1283,7 @@ export const authorizeWorkbenchQualification = internalMutation({
                 : undefined;
         if (
             responseControl &&
-            (!args.sourcesLot ||
-                !responseControl.enabled ||
+            (!responseControl.enabled ||
                 responseControl.model !== args.responseControllerModel)
         )
             throw new Error("Qualification controller configuration mismatch");

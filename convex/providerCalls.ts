@@ -743,7 +743,7 @@ export const recordAttempt = internalMutation({
                     request.missionId === mission._id &&
                     request.input.kind === "check_response_coherence" &&
                     request.input.invocationId === invocation._id &&
-                    (!qualification?.sourcesLot ||
+                    (!qualification ||
                         (qualification.responseControl?.enabled &&
                             stableStringify(qualification.responseControl) ===
                                 stableStringify(

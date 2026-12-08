@@ -137,10 +137,12 @@ export async function prepareCampaignScenarios(
                 relayOrigin,
                 maximumRequests: manifest.perLot.model,
                 maximumCostUsd: manifest.perLot.costUsd,
+                ...(profile.controllerModel
+                    ? { responseControllerModel: profile.controllerModel }
+                    : {}),
                 ...(manifest.capability === "sources"
                     ? {
                           sourcesLot: dossiers,
-                          responseControllerModel: profile.controllerModel,
                           expectedModels: {
                               workbench: profile.models.workbench.model,
                               sources: profile.models.sources?.model ?? "",

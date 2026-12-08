@@ -254,6 +254,14 @@ test.each([
                 "conditionReferences" in framing,
         );
         expect(framing.conditionReferences).toHaveLength(2);
+        let excerptBytes = 0;
+        for (const ref of framing.conditionReferences as Array<{
+            excerpt?: unknown;
+        }>) {
+            expect(typeof ref.excerpt).toBe("string");
+            if (typeof ref.excerpt === "string")
+                excerptBytes += new TextEncoder().encode(ref.excerpt).length;
+        }
         const request = coherenceRequest(
             "typesafe/jev-1.14",
             JSON.stringify({
@@ -264,6 +272,7 @@ test.each([
         );
         return {
             minimumRequestBytes: new TextEncoder().encode(request).length,
+            excerptBytes,
         };
     });
     const result = await t.mutation(internal.execution.invocations.finish, {
@@ -302,16 +311,30 @@ test.each([
                 2,
             ),
         );
-    expect(result.kind).toBe("completed");
-    expect(turn?.responseControl?.summary).toEqual({
-        status: enabled ? "unavailable" : "not_checked",
-    });
-    expect(turn?.responseControl?.publicationReason).toBe(
-        enabled ? "context_capacity" : "controller_disabled",
-    );
-    if (enabled) {
+    if (!enabled) {
+        expect(result.kind).toBe("completed");
+        expect(turn?.responseControl?.summary).toEqual({
+            status: "not_checked",
+        });
+        expect(turn?.responseControl?.publicationReason).toBe(
+            "controller_disabled",
+        );
+        const history = await readConversationPageWithBodies(client, {
+            runId,
+            paginationOpts: { cursor: null, numItems: 20 },
+        });
+        expect(
+            history.page.find((m) => m.role === "assistant")?.text,
+        ).toContain(retained.draft);
+    } else {
+        expect(result).toMatchObject({
+            kind: "blocked",
+            code: "pending_operations",
+        });
         const check = turn?.responseControl?.checks[0];
-        assert(check);
+        assert(check?.requestId);
+        assert(check.requestJson);
+        expect(check.result).toBeUndefined();
         const facts = JSON.parse(check.factsJson);
         expect(facts.framingWrite.latestAttempt).toBe("saved");
         expect(
@@ -319,27 +342,38 @@ test.each([
                 (condition: { questionId: string }) => condition.questionId,
             ),
         ).toEqual(["q1", "q2", "q4", "q5"]);
-        expect(
-            new TextEncoder().encode(
-                coherenceRequest(
-                    "typesafe/jev-1.14",
-                    check.factsJson,
-                    retained.draft,
-                ),
-            ).length,
-        ).toBeGreaterThan(32768);
-        expect(check.result).toEqual({
-            status: "unavailable",
-            reason: "context_capacity",
+        expect(facts.framing.conditionReferences).toHaveLength(2);
+        for (const ref of facts.framing.conditionReferences as Array<
+            Record<string, unknown>
+        >) {
+            expect(ref).not.toHaveProperty("excerpt");
+            expect(ref).toMatchObject({
+                reference: expect.any(String),
+                readId: expect.any(String),
+                sourceId: expect.any(String),
+                captureId: expect.any(String),
+                contentHash: expect.any(String),
+                url: expect.any(String),
+                publisher: expect.any(String),
+                range: expect.any(Object),
+                dates: expect.any(Object),
+            });
+        }
+        expect(measured.excerptBytes).toBeGreaterThan(10_000);
+        expect(new TextEncoder().encode(check.requestJson).length).toBeLessThan(
+            measured.minimumRequestBytes,
+        );
+        expect(new TextEncoder().encode(check.requestJson).length).toBeLessThan(
+            32_768,
+        );
+        const queued = await t.run((ctx) => ctx.db.get(check.requestId!));
+        expect(queued).toMatchObject({
+            status: "pending",
+            input: {
+                kind: "check_response_coherence",
+                requestHash: check.requestHash,
+            },
         });
-        expect(check.requestId).toBeUndefined();
     }
-    const history = await readConversationPageWithBodies(client, {
-        runId,
-        paginationOpts: { cursor: null, numItems: 20 },
-    });
-    expect(history.page.find((m) => m.role === "assistant")?.text).toContain(
-        retained.draft,
-    );
     expect(fetch).not.toHaveBeenCalled();
 });

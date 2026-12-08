@@ -593,11 +593,8 @@ export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
     for (const c of m.configurations) {
         if (m.capability === "sources" && !c.models.sources)
             issue("Sources model required");
-        if (
-            c.controllerModel &&
-            (m.capability !== "sources" || m.mode === "deterministic")
-        )
-            issue("Response controller requires live Sources");
+        if (c.controllerModel && m.mode === "deterministic")
+            issue("Response controller requires live execution");
         if (
             c.purpose === "quality" &&
             Object.values(c.models).some((r) => r.reasoning !== "recommended")

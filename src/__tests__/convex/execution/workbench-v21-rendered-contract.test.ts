@@ -324,11 +324,13 @@ test("the v21 native worker persists modern post-Start admission and adopts a so
     const { nativeToolReply, nativeTextReply } = await import(
         "@/__tests__/setup/pi-native"
     );
-    const { RESPONSE_CONTROL_MAX_INPUT_BYTES } = await import(
-        "@convex/resourcePolicy"
-    );
+    const { MAX_OPERATION_RESULT_BYTES, RESPONSE_CONTROL_MAX_INPUT_BYTES } =
+        await import("@convex/resourcePolicy");
+    const chunkBytes = 48 * 1024;
+    expect(chunkBytes).toBeLessThanOrEqual(MAX_OPERATION_RESULT_BYTES);
+    expect(chunkBytes * 3).toBeGreaterThan(RESPONSE_CONTROL_MAX_INPUT_BYTES);
     const requestText = "Check insurer validation rights. ".padEnd(
-        RESPONSE_CONTROL_MAX_INPUT_BYTES + 1,
+        chunkBytes,
         "x",
     );
     const f = await seedPausedWorkbench();
@@ -352,6 +354,18 @@ test("the v21 native worker persists modern post-Start admission and adopts a so
             delivery: "queue",
         },
     );
+    await f.client.mutation(api.execution.conversations.submit, {
+        runId: f.runId,
+        requestKey: "large-followup-2",
+        text: "Preserve existing framing constraints. ".padEnd(chunkBytes, "y"),
+        delivery: "queue",
+    });
+    await f.client.mutation(api.execution.conversations.submit, {
+        runId: f.runId,
+        requestKey: "large-followup-3",
+        text: "Focus on filing dates. ".padEnd(chunkBytes, "z"),
+        delivery: "queue",
+    });
     const active = await startWorkbenchTurn(f);
     const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
     assert(mission?.piWakeToken);

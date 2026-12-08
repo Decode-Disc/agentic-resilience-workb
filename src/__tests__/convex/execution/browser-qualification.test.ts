@@ -1325,3 +1325,38 @@ test("a Sources lot explicitly pins controller authority and cannot renew it", a
         "Qualification authorization conflicts with the retained lot",
     );
 });
+
+test("a Workbench qualification lot pins controller authority without sourcesLot", async () => {
+    const f = await fixture();
+    const config = await f.admin.query(api.modelConfiguration.list, {});
+    const args = {
+        runId: f.runId,
+        fixtureKey: "qualification",
+        responseControllerModel: "typesafe/jev-1.14",
+    };
+    await expect(
+        f.t.mutation(
+            internal.execution.fixtures.authorizeWorkbenchQualification,
+            args,
+        ),
+    ).rejects.toThrow("Qualification controller configuration mismatch");
+    const policy = await f.admin.mutation(
+        api.modelConfiguration.setResponseControl,
+        {
+            expectedRevision: config.responseControl.revision,
+            enabled: true,
+            model: args.responseControllerModel,
+            contradictionThreshold: 0.93,
+            supportThreshold: 0.75,
+        },
+    );
+    await f.t.mutation(
+        internal.execution.fixtures.authorizeWorkbenchQualification,
+        args,
+    );
+    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
+    assert(run?.browserTestContextId);
+    const contextId = run.browserTestContextId;
+    const context = await f.t.run((ctx) => ctx.db.get(contextId));
+    expect(context?.paidQualification?.responseControl).toEqual(policy);
+});

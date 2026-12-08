@@ -182,6 +182,23 @@ export async function readFramingChronology(
     );
     const unreadOrUndatedLeads =
         competingFacts?.leads.filter((lead) => lead.reason !== "uncited") ?? [];
+    const newerObservedDocuments = (competingFacts?.leads ?? [])
+        .filter(
+            (lead): lead is typeof lead & { publishedAt: string } =>
+                lead.reason === "uncited" && lead.publishedAt !== null,
+        )
+        .map((lead) => ({
+            date: lead.publishedAt,
+            title:
+                lead.title.length > 96
+                    ? `${lead.title.slice(0, 93)}...`
+                    : lead.title,
+        }))
+        .sort(
+            (a, b) =>
+                b.date.localeCompare(a.date) || a.title.localeCompare(b.title),
+        )
+        .slice(0, 4);
     const datesOf = (documents: ChronologyReading[]) =>
         [
             ...new Set(
@@ -196,6 +213,7 @@ export async function readFramingChronology(
         citedDates: datesOf(cited),
         observedDates: datesOf(readings),
         competingLeads: unreadOrUndatedLeads.length,
+        ...(newerObservedDocuments.length ? { newerObservedDocuments } : {}),
     };
     const gateUrls = [
         ...new Set([
@@ -214,6 +232,9 @@ export async function readFramingChronology(
                 .eq("correction.fingerprint", fingerprint),
         )
         .first();
+    const newerSummary = newerObservedDocuments.length
+        ? ` Newer dated documents were observed after the cited candidates (${newerObservedDocuments.map((doc) => `${doc.date}: ${doc.title}`).join("; ")} vs cited ${summary.citedDates.join(", ") || "none"}); do not describe an older cited candidate as the newest or latest dated issuer announcement even when those newer documents remain economic context.`
+        : "";
     return {
         summary,
         ...(!prior
@@ -224,7 +245,7 @@ export async function readFramingChronology(
                       issues: [
                           {
                               path: "framing",
-                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedLeads.length} unread or undated competing leads before replying. Update adjust_framing only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.`,
+                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedLeads.length} unread or undated competing leads before replying. Update adjust_framing only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
                           },
                       ],
                   },
