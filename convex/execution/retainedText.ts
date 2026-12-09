@@ -1,10 +1,12 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
+import type { DocumentDates } from "@convex/domain/documentDates";
 import {
     advanceSha256,
     completeCharacterBoundary,
     sha256CheckpointHex,
     sha256Hex,
+    stableStringify,
 } from "@convex/domain/hashing";
 import {
     CONVEX_MAX_ARRAY_VALUES,
@@ -523,8 +525,25 @@ export async function stageOperationObservation(
     ctx: MutationCtx,
     requestId: Id<"agentOperationRequests">,
     fragment: Infer<typeof textFragmentValidator>,
+    documentDates?: DocumentDates,
 ) {
-    await stageRetainedText(ctx, operationObservationKey(requestId), fragment);
+    const textId = await stageRetainedText(
+        ctx,
+        operationObservationKey(requestId),
+        fragment,
+    );
+    if (!documentDates) return;
+    const text = await completeRetainedText(ctx, textId);
+    if (text.documentDates) {
+        if (
+            stableStringify(text.documentDates) !==
+            stableStringify(documentDates)
+        )
+            throw executionError("retained_text_conflict");
+        return;
+    }
+    requireManifestCapacity({ ...text, documentDates });
+    await ctx.db.patch(textId, { documentDates });
 }
 
 /** Reads only the requested observation range and verifies its retained identity without exposing storage layout. */

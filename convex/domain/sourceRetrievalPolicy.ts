@@ -4,12 +4,14 @@ import {
     documentDates,
     documentDatesAtUrl,
     documentDatesValidator,
+    modelDocumentDates,
+    modelDocumentDatesValidator,
     recordedDocumentDate,
     type SecReportSource,
     unambiguousDocumentTime,
 } from "@convex/domain/documentDates";
 import type { GenericDatabaseReader } from "convex/server";
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 /** Persisted embedding format identity; changing it requires rebuilding derived indexes. */
 export const SOURCE_EMBEDDING_PROFILE_VERSION = "evidence-embedding-v1";
 export const SOURCE_RETRIEVAL_VERSION = "structured-v1";
@@ -17,14 +19,31 @@ export const SOURCE_RETRIEVAL_RANKING_POLICY = "stable-passages-v1";
 export const sourceCaptureScopeKey = (runId: Id<"researchRuns">) =>
     `${runId}:document:${SOURCE_RETRIEVAL_VERSION}`;
 
-export const sourceDocumentMetadataValidator = v.object({
-    dates: v.optional(documentDatesValidator),
+const sourceDocumentFields = {
     title: v.string(),
     publishedAt: v.union(v.number(), v.null()),
     date: v.union(v.string(), v.null()),
     dateKind: v.union(v.literal("filing"), v.literal("publication"), v.null()),
     form: v.union(v.string(), v.null()),
+};
+
+export const sourceDocumentMetadataValidator = v.object({
+    dates: v.optional(documentDatesValidator),
+    ...sourceDocumentFields,
 });
+
+export const modelSourceDocumentMetadataValidator = v.object({
+    dates: v.optional(modelDocumentDatesValidator),
+    ...sourceDocumentFields,
+});
+
+/** Projects capture metadata to the shape retained by documentary operations. */
+export function modelSourceDocumentMetadata({
+    dates,
+    ...document
+}: Infer<typeof sourceDocumentMetadataValidator>) {
+    return dates ? { ...document, dates: modelDocumentDates(dates) } : document;
+}
 
 function documentDateAliases(dates: DocumentDates) {
     const kind = dates.filing.status === "unknown" ? "publication" : "filing";

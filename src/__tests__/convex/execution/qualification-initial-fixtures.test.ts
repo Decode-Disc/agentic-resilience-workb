@@ -1,4 +1,5 @@
 import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,6 +40,7 @@ import {
 } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
+import { simulateSecRequests } from "@/__tests__/setup/framing-publisher";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import {
     nativePiFixtureRoute,
@@ -779,8 +781,7 @@ test.each([
             rationale: "Test conditional bypass.",
         },
     ];
-    vi.stubGlobal(
-        "fetch",
+    simulateSecRequests(
         vi.fn<typeof fetch>(async (url, init) => {
             if (String(url).includes("data.sec.gov/submissions/"))
                 return Response.json({

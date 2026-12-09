@@ -43,7 +43,7 @@ afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
 });
-test("an existing one-call grant cannot dispatch a filing body after its SEC lookup", async () => {
+test("a one-reading grant can dispatch the filing body after its technical SEC lookup", async () => {
     simulateSec();
     const f = await enqueueLookup(secFiling, 1);
     await f.t.run((ctx) =>
@@ -53,14 +53,22 @@ test("an existing one-call grant cannot dispatch a filing body after its SEC loo
         }),
     );
     expect(await dispatchLookup(f)).toMatchObject({
-        kind: "unavailable",
-        code: "public_context_allowance_exhausted",
+        kind: "success",
     });
     expect(
         vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
-    ).toEqual([secSubmissions]);
+    ).toEqual([secSubmissions, secFiling]);
     expect(await providerReceipts(f)).toMatchObject([
-        { operation: "framing_context_read", stepKey: "sec_submissions" },
+        {
+            operation: "refresh_filing_index",
+            stepKey: "filing_index_framing_miss",
+            status: "succeeded",
+        },
+        {
+            operation: "framing_context_read",
+            stepKey: "sec_filing",
+            status: "succeeded",
+        },
     ]);
 });
 
@@ -103,8 +111,8 @@ test("a new dossier reads a SEC filing without spending its ordinary reading all
     expect(calls).toMatchObject([
         {
             service: "sec",
-            operation: "framing_context_read",
-            stepKey: "sec_submissions",
+            operation: "refresh_filing_index",
+            stepKey: "filing_index_framing_miss",
             status: "succeeded",
             dispatchOutcome: "response_received",
         },
@@ -160,42 +168,6 @@ test("a new dossier reads a SEC filing without spending its ordinary reading all
     });
 });
 
-test("a retained SEC submissions receipt cannot dispatch again", async () => {
-    simulateSec();
-    const f = await enqueueLookup(secFiling, 2);
-    await f.t.run(async (ctx) => {
-        const request = await ctx.db.get(f.requestId);
-        assert(request);
-        await ctx.db.insert("providerCalls", {
-            operation: "framing_context_read",
-            stepKey: "sec_submissions",
-            operationKey: `workbench:${f.requestId}:sec_submissions`,
-            service: "sec",
-            runId: f.runId,
-            missionId: f.missionId,
-            operationRequestId: f.requestId,
-            attempt: 1,
-            status: "started",
-            createdAt: Date.now(),
-            inputHash: sha256Hex(
-                stableStringify({
-                    url: secSubmissions,
-                    cik: "1818201",
-                    accession: "000095017025000001",
-                }),
-            ),
-        });
-    });
-    const result = await dispatchLookup(f);
-    assert(result.kind === "success", JSON.stringify(result));
-    expect(
-        JSON.parse(result.valueJson).references[0].dates.filing.status,
-    ).toEqual("unknown");
-    expect(
-        vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
-    ).toEqual([secFiling]);
-});
-
 test.each([
     "missing accession",
     "invalid JSON",
@@ -214,7 +186,14 @@ test.each([
                       name: "Fixture",
                       tickers: ["FIX"],
                       exchanges: ["NYSE"],
-                      filings: { recent: { accessionNumber: [] } },
+                      filings: {
+                          recent: {
+                              accessionNumber: [],
+                              form: [],
+                              filingDate: [],
+                              primaryDocument: [],
+                          },
+                      },
                   })
                 : "{";
         return new Response(body, {
@@ -243,8 +222,8 @@ test.each([
         });
         expect(await providerReceipts(f)).toMatchObject([
             {
-                operation: "framing_context_read",
-                stepKey: "sec_submissions",
+                operation: "refresh_filing_index",
+                stepKey: "filing_index_framing_miss",
                 status:
                     scenario === "missing accession" ? "succeeded" : "failed",
             },
@@ -813,7 +792,7 @@ test.each([
     const receipts = await providerReceipts(f);
     expect(receipts.map((receipt) => receipt.operation)).toEqual(
         kind === "SEC"
-            ? ["framing_context_read", "framing_context_read"]
+            ? ["refresh_filing_index", "framing_context_read"]
             : ["framing_context_read"],
     );
     expect(

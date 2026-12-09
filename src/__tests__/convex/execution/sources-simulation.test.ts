@@ -92,6 +92,20 @@ test("a zero-provider Sources campaign enables only its active owned local fixtu
     expect(
         (await f.t.run((ctx) => ctx.db.get(ownerVisitorId)))?.analysesReserved,
     ).toBe(3);
+    vi.stubEnv("SEC_USER_AGENT", "");
+    await expect(
+        f.t.action(internal.companyResolutionActions.revalidateRun, {
+            runId: f.runId,
+        }),
+    ).resolves.toEqual({
+        cik: run.companySnapshot?.cik,
+        secFilingCount: 0,
+        investorRelationsPresent: true,
+        filings: [],
+    });
+    expect(
+        await f.t.run((ctx) => ctx.db.query("secFilingIndexFetches").collect()),
+    ).toEqual([]);
     vi.stubEnv("E2E_FIXTURES_ENABLED", "false");
     await expect(f.t.query(enabled, { runId: f.runId })).rejects.toThrow();
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");

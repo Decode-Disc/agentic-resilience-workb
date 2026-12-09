@@ -24,6 +24,8 @@ At the Convex operation boundary with simulated HTTP, the RED cases showed two S
 
 The focused rerun passed 112 cases across the public context, framing, provider ledger and pinned transport suites. The loopback watcher published the backend changes. This follow-up used no live provider calls. The NVIDIA cases remain pending.
 
+> **Supersession note (2026-12-08):** The SEC submissions lookup no longer consumes a reading, and filing dates now come from the shared index described in [SEC filing index](../../context/TECH.md#sec-filing-index). The observations above remain the record of the earlier mechanism.
+
 ## Qualification cases
 
 | Scenario | Controlled setup | Required observations |

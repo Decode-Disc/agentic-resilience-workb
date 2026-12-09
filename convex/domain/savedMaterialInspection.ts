@@ -69,7 +69,10 @@ export const savedMaterialInspectionDefinition: AgentDefinition & {
             supportsScopedDocumentaryExamination(this.id, this.version),
         );
         return wire
-            ? { description: operation.description, ...wire }
+            ? {
+                  description: operation.description,
+                  ...wire,
+              }
             : operation;
     },
     initialState(scope) {

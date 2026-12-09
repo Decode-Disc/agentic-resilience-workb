@@ -127,10 +127,10 @@ describe("StartResearchPage", () => {
             retrySession,
         });
         convexReactHarness
-            .action(api.companyResolution.search)
+            .action(api.companyResolutionActions.search)
             .uses(searchCompanies);
         convexReactHarness
-            .action(api.companyResolution.preflight)
+            .action(api.companyResolutionActions.preflight)
             .uses(preflight);
         convexReactHarness
             .mutation(api.framing.confirmCompany)
@@ -700,7 +700,7 @@ describe("StartResearchPage", () => {
     it("renders lookup errors inline and keeps local upload controls absent", async () => {
         searchCompanies.mockRejectedValue(
             new Error(
-                "[CONVEX A(companyResolution:search)] Server Error Uncaught Error: SEC request failed at searchCompaniesWithResolver Called by client",
+                "[CONVEX A(companyResolutionActions:search)] Server Error Uncaught Error: SEC request failed at searchCompaniesWithResolver Called by client",
             ),
         );
         renderWithInvitationAccess(<StartResearchPage />);

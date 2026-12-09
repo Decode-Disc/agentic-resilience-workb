@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { api, internal } from "@convex/_generated/api";
 import type { ActionCtx } from "@convex/_generated/server";
+import { documentaryMaterialContext } from "@convex/domain/documentaryAccess";
+import { retainedDocumentRoot } from "@convex/domain/savedMaterial";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import {
     agentToolSchemas,
@@ -1670,6 +1672,43 @@ test.each([
     expect(calls).toEqual(paidBeforeStart);
 });
 
+test("a framing read keeps the SEC fetch provenance with its retained document", async () => {
+    const f = await documentaryTurn(7, `Check ${secFiling}`);
+    rateLimiterTest.register(f.t);
+    simulateSec();
+    const read = await f.dispatch("read-sec-filing", {
+        kind: "read_public_context",
+        messageId: f.message._id,
+        target: { kind: "supplied", url: secFiling },
+    });
+    assert(read.outcome.kind === "success", JSON.stringify(read.outcome));
+    const { document, fetch, outcome } = await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.active.missionId);
+        assert(mission);
+        const request = await ctx.db.get(read.id);
+        const view = await documentaryMaterialContext(ctx, mission);
+        const retained = await retainedDocumentRoot(ctx, view, request);
+        return {
+            document: retained?.document,
+            fetch: await ctx.db.query("secFilingIndexFetches").unique(),
+            outcome: request?.outcome,
+        };
+    });
+    assert(fetch && outcome?.kind === "success");
+    const evidence = {
+        kind: "filing",
+        precision: "day",
+        value: "2025-04-15",
+        origin: { kind: "sec_field", label: "filingDate", raw: "2025-04-15" },
+    };
+    expect(document?.dates.filing.evidence).toEqual([
+        { ...evidence, origin: { ...evidence.origin, fetchId: fetch._id } },
+    ]);
+    expect(
+        JSON.parse(outcome.valueJson).reference.dates.filing.evidence,
+    ).toEqual([evidence]);
+});
+
 test("provisional saves preserve candidate, continuation and new citation authority", async () => {
     const { t, client, runId, active, message, dispatch, calls, excerpt } =
         await documentaryTurn();
@@ -2103,7 +2142,7 @@ test("a new ordinary dossier acquires a direct SEC filing and retains its separa
             .filter((row) => row.service === "sec")
             .map((row) => [row.stepKey, row.status]),
     ).toEqual([
-        ["sec_submissions", "succeeded"],
+        ["filing_index_framing_miss", "succeeded"],
         ["sec_filing", "succeeded"],
     ]);
 });

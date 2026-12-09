@@ -600,7 +600,7 @@ export async function existingProviderAttempt(
         existing.leaseExpiresAt !== undefined &&
         existing.leaseExpiresAt <= now
     ) {
-        if (args.preparationId || args.missionId) {
+        if (args.service === "sec" || args.preparationId || args.missionId) {
             await patchQualificationReceipt(ctx, existing, {
                 status: "failed",
                 errorCode: "attempt_outcome_unknown",

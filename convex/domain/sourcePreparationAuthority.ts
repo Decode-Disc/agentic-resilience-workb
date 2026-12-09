@@ -6,6 +6,7 @@ import {
 import {
     LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
+    MAX_SEC_ATTEMPTS,
     PREPARATION_RECOVERY_COOLDOWN_MS,
     RESOURCE_POLICY_VERSION,
 } from "@convex/resourcePolicy";
@@ -245,6 +246,12 @@ export function readPreparationConcurrency(
     }
 }
 
+export function isTransientProviderHttpStatus(status: number | undefined) {
+    return (
+        status !== undefined && [408, 429, 500, 502, 503, 504].includes(status)
+    );
+}
+
 /** A retry flag alone cannot prove that a dispatched request returned a failure. */
 export function preparationFailureClass(call: PreparationAttemptObservation) {
     if (
@@ -283,13 +290,16 @@ export function preparationFailureClass(call: PreparationAttemptObservation) {
     )
         return "unknown";
     if (call.dispatchOutcome === "response_received") {
-        if ([408, 429, 500, 502, 503, 504].includes(call.httpStatus ?? 0))
-            return "transient";
+        if (isTransientProviderHttpStatus(call.httpStatus)) return "transient";
         if (call.errorCode === "invalid_output") return "invalid_output";
         return "terminal";
     }
     if (call.errorCode === "invalid_output") return "invalid_output";
-    if (/^http_(408|429|500|502|503|504)$/.test(call.errorCode ?? ""))
+    if (
+        call.service !== "sec" &&
+        /^http_\d{3}$/.test(call.errorCode ?? "") &&
+        isTransientProviderHttpStatus(Number(call.errorCode?.slice(5)))
+    )
         return "transient";
     if (
         [
@@ -301,6 +311,41 @@ export function preparationFailureClass(call: PreparationAttemptObservation) {
     )
         return "terminal";
     return "unknown";
+}
+
+export function earliestRetryAt(
+    previous: Pick<
+        Doc<"providerCalls">,
+        "completedAt" | "createdAt" | "retryAfterAt"
+    >,
+) {
+    return Math.max(
+        (previous.completedAt ?? previous.createdAt) +
+            PREPARATION_RECOVERY_COOLDOWN_MS,
+        previous.retryAfterAt ?? 0,
+    );
+}
+
+/** A SEC retry requires a matching receipt for a confirmed transient response. */
+export function requireSecRetryAdmission(
+    attempt: number,
+    previous: Doc<"providerCalls"> | undefined,
+    now: number,
+) {
+    if (
+        attempt !== MAX_SEC_ATTEMPTS ||
+        previous?.status !== "failed" ||
+        preparationFailureClass(previous) !== "transient"
+    )
+        throw sourcePreparationError("sec_retry_not_admitted");
+    const retryAt = earliestRetryAt(previous);
+    if (now < retryAt)
+        throw new ConvexError({
+            area: "source_preparation",
+            code: "recovery_cooldown",
+            retryAt,
+            retryAfterMs: retryAt - now,
+        });
 }
 
 /** Selects the next lifetime attempt; explicit recovery never renews an input's allowance. */
@@ -343,14 +388,14 @@ export function nextPreparationAttempt(
                 (last.completedAt ?? Infinity) > preparation.createdAt)
         )
             return { errorCode: "explicit_recovery_required" };
-        const retryAt = Math.max(
-            (last.completedAt ?? last.createdAt) +
-                PREPARATION_RECOVERY_COOLDOWN_MS,
-            last.retryAfterAt ?? 0,
-        );
+        const retryAt = earliestRetryAt(last);
         if (now < retryAt) return { errorCode: "recovery_cooldown", retryAt };
     } else if (last.attempt >= initialAttempts)
         return { errorCode: "explicit_recovery_required" };
+    else if (last.service === "sec" && kind === "transient") {
+        const retryAt = earliestRetryAt(last);
+        if (now < retryAt) return { errorCode: "recovery_cooldown", retryAt };
+    }
     return { attempt: last.attempt + 1 };
 }
 

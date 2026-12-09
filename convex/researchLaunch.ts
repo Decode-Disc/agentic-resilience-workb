@@ -1,5 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation } from "./_generated/server";
 import { manualSourceIntakeError } from "./domain/manualSourceIntake";
@@ -189,6 +190,13 @@ export const createFramingDossier = internalMutation({
             ownerVisitorId: visitor._id,
             status: "consumed",
         });
+        if (preflight.filingIndexDeferred) {
+            await ctx.scheduler.runAfter(
+                0,
+                internal.secFilingIndexActions.refreshAfterDossierCreation,
+                { runId, cik: companySnapshot.cik },
+            );
+        }
         await ctx.db.insert("runEvents", {
             runId,
             sequence: 1,

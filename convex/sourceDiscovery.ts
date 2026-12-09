@@ -55,6 +55,8 @@ export const persistCandidates = internalMutation({
                 accepted: v.number(),
                 rejected: v.number(),
                 searchTime: v.optional(v.number()),
+                httpStatus: v.optional(v.number()),
+                retryAfterAt: v.optional(v.number()),
                 reportedCost: v.optional(v.number()),
             }),
         ),
@@ -320,6 +322,8 @@ export const persistCandidates = internalMutation({
             await patchQualificationReceipt(ctx, providerCall, {
                 status: args.providerCompletion.status,
                 dispatchOutcome: "response_received",
+                httpStatus: args.providerCompletion.httpStatus,
+                retryAfterAt: args.providerCompletion.retryAfterAt,
                 latencyMs: args.providerCompletion.latencyMs,
                 usage: {
                     accepted: args.providerCompletion.accepted,

@@ -1,4 +1,7 @@
 /// <reference types="vite/client" />
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
+
 import type { Id } from "@convex/_generated/dataModel";
 import { ASSESSMENT_DIMENSION_KEYS } from "@convex/domain/researchPlan";
 import {
@@ -11,7 +14,7 @@ import "@convex/evidenceActions";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-
+import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "./workflow-test-register.js";
 
@@ -350,6 +353,9 @@ async function registerManifestAfterDispatch(
     return input;
 }
 
+// Advance the workflow clock in steps so Convex's scheduler can drain async jobs between ticks.
+const advanceWorkflowClock = () => vi.advanceTimersByTime(100);
+
 describe("Phase 5 durable orchestration", () => {
     beforeEach(() => {
         process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
@@ -366,7 +372,7 @@ describe("Phase 5 durable orchestration", () => {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         rateLimiterTest.register(t);
-        vi.stubGlobal("fetch", stubSecFetch());
+        simulatePublisher(stubSecFetch());
 
         const scenario = await createScenarioWithPlan(t);
         const startRes = await scenario.asOwner.mutation(startPhase5, {
@@ -377,7 +383,7 @@ describe("Phase 5 durable orchestration", () => {
         // Phase 1: dispatch all frozen sources to terminal before claims. The
         // claim adapter is not yet authorized, so the first workflow pauses at
         // claim_generation_unavailable after the sources terminalize.
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
 
         // The claim input is now computable because every source committed a
         // reproducible passage; register the fixture adapter for that hash.
@@ -392,7 +398,7 @@ describe("Phase 5 durable orchestration", () => {
             runId: scenario.runId,
         });
         expect(resume.status).toBe("retried");
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
 
         const run = await t.query(getRun, { runId: scenario.runId });
         expect(run.executionStatus).toBe("idle");
@@ -425,7 +431,7 @@ describe("Phase 5 durable orchestration", () => {
             "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/ok.htm";
         const failUrl =
             "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/fail.htm";
-        vi.stubGlobal("fetch", stubSecFetch());
+        simulatePublisher(stubSecFetch());
 
         const scenario = await createScenarioWithPlan(t, {
             sources: [
@@ -477,7 +483,7 @@ describe("Phase 5 durable orchestration", () => {
             });
         });
 
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
         // One success branch committed passages, so claim input exists despite
         // the pre-seeded failed branch.
         await registerManifestAfterDispatch(
@@ -488,7 +494,7 @@ describe("Phase 5 durable orchestration", () => {
         const resume = await scenario.asOwner.mutation(retryClaimGeneration, {
             runId: scenario.runId,
         });
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
 
         const run = await t.query(getRun, { runId: scenario.runId });
         expect(run.lifecycleState).toBe("evidence_ready");
@@ -525,10 +531,7 @@ describe("Phase 5 durable orchestration", () => {
             "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/fail-one.htm";
         const failTwo =
             "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/fail-two.htm";
-        vi.stubGlobal(
-            "fetch",
-            stubSecFetchWithFailure(new Set([failOne, failTwo])),
-        );
+        simulatePublisher(stubSecFetchWithFailure(new Set([failOne, failTwo])));
 
         const scenario = await createScenarioWithPlan(t, {
             sources: [
@@ -554,7 +557,7 @@ describe("Phase 5 durable orchestration", () => {
             runId: scenario.runId,
             requestKey: "p5wf-all-fail",
         });
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
 
         const run = await t.query(getRun, { runId: scenario.runId });
         expect(run.executionStatus).toBe("failed");
@@ -573,14 +576,14 @@ describe("Phase 5 durable orchestration", () => {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         rateLimiterTest.register(t);
-        vi.stubGlobal("fetch", stubSecFetch());
+        simulatePublisher(stubSecFetch());
 
         const scenario = await createScenarioWithPlan(t);
         const startRes = await scenario.asOwner.mutation(startPhase5, {
             runId: scenario.runId,
             requestKey: "p5wf-zero-claims",
         });
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
 
         // Register a manifest whose only claim references a foreign quotation
         // hash so structural validation blocks it and zero claims commit.
@@ -617,7 +620,7 @@ describe("Phase 5 durable orchestration", () => {
         // Retry itself succeeds in claiming the slot; the structural block
         // surfaces when the resumed workflow reaches claim generation.
         expect(resume.status).toBe("retried");
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
 
         const run = await t.query(getRun, { runId: scenario.runId });
         expect(run.executionStatus).toBe("failed");
@@ -668,7 +671,7 @@ describe("Phase 5 durable orchestration", () => {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         rateLimiterTest.register(t);
-        vi.stubGlobal("fetch", stubSecFetch());
+        simulatePublisher(stubSecFetch());
 
         const scenario = await createScenarioWithPlan(t);
         await scenario.asOwner.mutation(startPhase5, {
@@ -681,7 +684,7 @@ describe("Phase 5 durable orchestration", () => {
         });
         expect(cancelled.cancelled).toBe(true);
         // Drain the (now-cancelled) workflow; a stale run must never hand off.
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
         const run = await t.query(getRun, { runId: scenario.runId });
         expect(run.executionStatus).toBe("cancelled");
         expect(run.lifecycleState).not.toBe("evidence_ready");
@@ -713,14 +716,14 @@ describe("Phase 5 durable orchestration", () => {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         rateLimiterTest.register(t);
-        vi.stubGlobal("fetch", stubSecFetch());
+        simulatePublisher(stubSecFetch());
 
         const scenario = await createScenarioWithPlan(t);
         const startRes = await scenario.asOwner.mutation(startPhase5, {
             runId: scenario.runId,
             requestKey: "p5wf-dup",
         });
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
         await registerManifestAfterDispatch(
             t,
             scenario.runId,
@@ -739,7 +742,7 @@ describe("Phase 5 durable orchestration", () => {
         const resume2 = await scenario.asOwner.mutation(retryClaimGeneration, {
             runId: scenario.runId,
         });
-        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        await t.finishAllScheduledFunctions(advanceWorkflowClock);
         const run = await t.query(getRun, { runId: scenario.runId });
         expect(run.lifecycleState).toBe("evidence_ready");
         expect(resume2.status).toBe("retried");

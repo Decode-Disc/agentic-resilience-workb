@@ -1020,6 +1020,7 @@ const providerStatusLabels: Record<string, string> = {
 const providerOperationLabels: Record<string, string> = {
     resolve_company: "Company lookup",
     revalidate_company: "Company verification",
+    refresh_filing_index: "SEC filing index update",
     resolve_company_website: "Company website lookup",
     search: "Search",
     inspect_launch_manual_source: "Reference inspection",

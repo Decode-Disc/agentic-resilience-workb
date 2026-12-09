@@ -1043,6 +1043,19 @@ test("known receipts retain conservative consumption and prevent a second alloca
         });
         await ctx.db.insert("providerCalls", {
             runId: f.runId,
+            service: "sec",
+            operation: "refresh_filing_index",
+            operationKey: "refused-index",
+            stepKey: "filing_index_framing_miss",
+            status: "failed",
+            attempt: 1,
+            errorCode: "sec_rate_limit",
+            dispatchOutcome: "not_dispatched",
+            qualificationReservationUsd: 0.2,
+            createdAt: 1,
+        });
+        await ctx.db.insert("providerCalls", {
+            runId: f.runId,
             service: "model",
             operation: "agent_reasoning",
             operationKey: "first",

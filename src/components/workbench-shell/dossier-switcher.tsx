@@ -68,7 +68,9 @@ function DossierSwitcherContent({
             ? { runId: activeRunId as Id<"researchRuns"> }
             : "skip",
     );
-    const backfill = useAction(api.companyResolution.ensureRunCompanyWebsite);
+    const backfill = useAction(
+        api.companyResolutionActions.ensureRunCompanyWebsite,
+    );
     const requested = useRef(new Set<string>());
     useEffect(() => {
         if (

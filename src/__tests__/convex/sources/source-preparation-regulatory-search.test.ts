@@ -17,6 +17,7 @@ afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
     vi.clearAllMocks();
+    vi.useRealTimers();
 });
 
 test.each([
@@ -207,4 +208,76 @@ test.each([
     expect(request).toHaveBeenCalledTimes(
         scenario === "private_address" ? 0 : 1,
     );
+});
+
+test("a SEC supplement recovery keeps its operation identity and honors the persisted cooldown", async () => {
+    vi.useFakeTimers();
+    const { t, runId, corpusRevisionId } = await seedSourcePreparation();
+    rateLimiterTest.register(t);
+    vi.stubEnv("SEC_USER_AGENT", "Test research research@example.com");
+    vi.stubEnv("EXA_API_KEY", "");
+    const claim = (generation: number) =>
+        t.mutation(internal.sourcePreparation.claimForDiscovery, {
+            runId,
+            corpusRevisionId,
+            expectedExecutionGeneration: generation,
+        });
+    const target = {
+        kind: "coverage" as const,
+        role: "regulatory_annual" as const,
+    };
+    const first = await claim(3);
+    await t.run((ctx) => ctx.db.patch(first, { target, readingSourceIds: [] }));
+    const request = vi
+        .mocked(requestPinnedPublicSource)
+        .mockImplementation(async (_url, _address, options) => {
+            options?.observeDispatch?.("response_received");
+            return new Response("Unavailable", {
+                status: 503,
+                headers: { "retry-after": "20" },
+            });
+        });
+    expect(
+        await t.action(internal.sourcePreparationActions.searchSupplement, {
+            preparationId: first,
+        }),
+    ).toMatchObject({ status: "blocked", reasonCode: "transport_unavailable" });
+    const firstReceipt = await t.run((ctx) =>
+        ctx.db.query("providerCalls").first(),
+    );
+    expect(firstReceipt).toMatchObject({
+        service: "sec",
+        status: "failed",
+        httpStatus: 503,
+        attempt: 1,
+    });
+    if (firstReceipt?.retryAfterAt === undefined)
+        throw new Error("Missing retry metadata");
+    const { retryAfterAt } = firstReceipt;
+    await t.run((ctx) => ctx.db.patch(runId, { executionGeneration: 4 }));
+    vi.setSystemTime(Date.now() + 1);
+    const resumed = await claim(4);
+    await t.run((ctx) =>
+        ctx.db.patch(resumed, {
+            target,
+            readingSourceIds: [],
+            resumesPreparationId: first,
+        }),
+    );
+    const reserve = () =>
+        t.mutation(internal.sourcePreparation.reserveNextSupplementSearch, {
+            preparationId: resumed,
+            configuration: { sec: true, exa: false },
+        });
+    vi.setSystemTime(retryAfterAt - 1);
+    await expect(reserve()).resolves.toMatchObject({
+        shouldExecute: false,
+        operationKey: firstReceipt.operationKey,
+        retryAt: retryAfterAt,
+    });
+    vi.setSystemTime(retryAfterAt);
+    const second = await reserve();
+    expect(second).toMatchObject({ shouldExecute: true, attempt: 2 });
+    expect(second?.operationKey).not.toBe(firstReceipt.operationKey);
+    expect(request).toHaveBeenCalledOnce();
 });

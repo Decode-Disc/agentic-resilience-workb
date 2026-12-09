@@ -1,7 +1,11 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { readInContextResult } from "@convex/domain/savedMaterialOperationResults";
-import { sourcesDefinition } from "@convex/domain/sourcesAgent";
+import { SAVED_MATERIAL_DEFINITION_VERSION } from "@convex/domain/savedMaterialScope";
+import {
+    sourcesDefinition,
+    sourcesV5Definition,
+} from "@convex/domain/sourcesAgent";
 import {
     bindAgentDefinition,
     getAgentDefinition,
@@ -634,4 +638,95 @@ test("pinned advice keeps untrusted titles in facts and shares the native render
     expect(() => modelOperationOutcome(definition, tooLarge)).toThrow(
         "operation_result_capacity",
     );
+});
+
+test("the legacy saved-material read retains its result fingerprint", () => {
+    const definition = getAgentDefinition(
+        "saved_material_inspection_v1",
+        SAVED_MATERIAL_DEFINITION_VERSION,
+    );
+    expect(
+        agentToolSchemas(definition).read_in_context?.resultContractKey,
+    ).toBe("b10830e5df63d263bd2e33437e5499fec0c27247b6629329427c7f936e75fd1d");
+});
+
+test("a saved-material read retains the SEC date without omitting provenance from the captured document", async () => {
+    const f = await seedCapturedSources();
+    const origin = {
+        kind: "sec_field" as const,
+        label: "filingDate",
+        raw: "2025-04-15",
+    };
+    const evidence = {
+        kind: "filing" as const,
+        value: "2025-04-15",
+        precision: "day" as const,
+        origin,
+    };
+    const fetchId = await f.t.run(async (ctx) => {
+        const fetchId = await ctx.db.insert("secFilingIndexFetches", {
+            cik: "0000320193",
+            source: "recent",
+            url: "https://data.sec.gov/submissions/CIK0000320193.json",
+            rowCount: 1,
+            settledAt: 1,
+        });
+        await ctx.db.patch(f.captureId, {
+            document: {
+                title: "Quarterly report",
+                form: "10-Q",
+                date: "2025-04-15T00:00:00.000Z",
+                dateKind: "filing",
+                publishedAt: Date.UTC(2025, 3, 15),
+                dates: {
+                    publication: { status: "unknown", evidence: [] },
+                    filing: {
+                        status: "known",
+                        evidence: [
+                            { ...evidence, origin: { ...origin, fetchId } },
+                        ],
+                    },
+                    event: { status: "unknown", evidence: [] },
+                },
+            },
+        });
+        return fetchId;
+    });
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "read-sec-date",
+            input: {
+                kind: "read_in_context",
+                sourceId: f.sourceId,
+                passageOrder: f.passage.order,
+            },
+        },
+    );
+    const delivered = await dispatchSourcesOperation(f.t, {
+        requestId,
+        expectedGeneration: 4,
+    });
+    const { capture, request } = await f.t.run(async (ctx) => ({
+        capture: await ctx.db.get(f.captureId),
+        request: await ctx.db.get(requestId),
+    }));
+    expect(capture?.document?.dates?.filing.evidence).toEqual([
+        { ...evidence, origin: { ...origin, fetchId } },
+    ]);
+    const outcome = request?.outcome;
+    assert(outcome?.kind === "success");
+    expect(delivered).toEqual(outcome);
+    const rendered = JSON.parse(
+        modelOperationOutcome(sourcesV5Definition, outcome),
+    );
+    expect(rendered.value.document.dates.filing.evidence).toEqual([evidence]);
+    const value = JSON.parse(outcome.valueJson);
+    expect(value.document.dates.filing.evidence).toEqual([evidence]);
+    expect(rendered).toEqual({
+        kind: "success",
+        value,
+    });
 });

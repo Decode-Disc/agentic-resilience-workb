@@ -118,6 +118,8 @@ KiB and MiB denote binary byte quantities. Character limits generally follow the
 | Claims, `convex/resourceLimits.ts:151` | 128/run; 32 evidence/claim; 10 dimension links; statement 1,000 chars; rationale 2,000 chars; input passages 4,096 | Claim generation/persistence and matrix consumers reject or bound their relevant records. | INVESTIGATE analytical adequacy; keep provenance/validation boundaries. |
 | Evidence-policy fields, `convex/domain/evidenceLimits.ts:8` | Identity/category/hash fields 64–256 chars; verifier statement 1,000 chars; verifier references 32 | Policy evaluation and verifier adapters share these definitions. | KEEP existing shared ownership; distinguish identifiers from unrestricted analyst prose. |
 
+> **Supersession note (2026-12-08):** The SEC acquisition row above no longer describes the current mechanism. `SEC_TIMEOUT_MS` was removed: `DEFAULT_SEC_TIMEOUT_MS` in `convex/resourcePolicy.ts` is the only owner of the SEC attempt timeout, every SEC request goes through the pinned SEC request, and a second attempt requires a persisted HTTP 408, 429, 500, 502, 503 or 504 response and its cooldown; see [SEC retry admission](../../context/TECH.md#sec-retry-admission).
+
 ## Application, admission and preview-service inventory
 
 | Policy and definition | Current quantity / origin | Effective consumer and stop behavior | Disposition |

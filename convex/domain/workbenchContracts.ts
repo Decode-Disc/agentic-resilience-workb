@@ -2,7 +2,8 @@ import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     dateEvidenceValidator,
     documentDatesAtUrl,
-    documentDatesValidator,
+    modelDateEvidenceValidator,
+    modelDocumentDatesValidator,
     unambiguousDocumentTime,
 } from "@convex/domain/documentDates";
 import { approvalActionValidator } from "@convex/execution/approvalContracts";
@@ -335,7 +336,7 @@ export const publicReadResultValidator = v.object({
             excerpt: v.string(),
             publishedAt: v.optional(v.string()),
             eventAt: v.optional(v.string()),
-            dates: v.optional(documentDatesValidator),
+            dates: v.optional(modelDocumentDatesValidator),
         }),
     ),
 });
@@ -369,7 +370,7 @@ export const sourcedPublicSearchResultValidator =
     datedPublicSearchResultValidator.extend({
         candidates: v.array(
             publicSearchCandidate.extend({
-                publishedDate: v.optional(dateEvidenceValidator),
+                publishedDate: v.optional(modelDateEvidenceValidator),
                 publishedAt: v.union(v.string(), v.null()),
                 reference: v.string(),
             }),
@@ -401,7 +402,7 @@ export const publicContextResultValidator = v.object({
             excerpt: v.string(),
             publishedAt: v.optional(v.number()),
             eventAt: v.optional(v.number()),
-            dates: v.optional(documentDatesValidator),
+            dates: v.optional(modelDocumentDatesValidator),
         }),
     ),
 });

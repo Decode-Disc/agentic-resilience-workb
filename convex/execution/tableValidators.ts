@@ -1,3 +1,4 @@
+import { documentDatesValidator } from "@convex/domain/documentDates";
 import { framingCitationPolicy } from "@convex/domain/framingContracts";
 import { savedMaterialMissionFields } from "@convex/domain/savedMaterialOperations";
 import {
@@ -210,6 +211,7 @@ export const executionTables = {
         .index("by_lease_until", ["leaseUntil"]),
     retainedTexts: defineTable({
         key: v.string(),
+        documentDates: v.optional(documentDatesValidator),
         stream: v.optional(
             v.object({
                 sealed: v.boolean(),

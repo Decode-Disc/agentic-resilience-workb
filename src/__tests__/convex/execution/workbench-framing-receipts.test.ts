@@ -1,3 +1,6 @@
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
+
 import { api, internal } from "@convex/_generated/api";
 import type { provisionalOpenEvent } from "@convex/domain/framingBasisContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
@@ -9,6 +12,10 @@ import type { FunctionArgs } from "convex/server";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { assert, expect, test, vi } from "vitest";
+import {
+    secSubmissions,
+    simulatePublisher,
+} from "@/__tests__/setup/framing-publisher";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -921,59 +928,57 @@ test.each([
     activateSourcesMission();
     vi.stubEnv("SEC_USER_AGENT", "Workbench fixture evidence@example.test");
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
+    simulatePublisher((url) => {
+        expect(url).toBe(secSubmissions);
+        return Response.json({
+            cik: "1818201",
+            name: "CCC Intelligent Solutions Holdings Inc.",
+            tickers: ["CCCS"],
+            exchanges: ["NASDAQ"],
+            filings: {
+                recent: {
+                    accessionNumber: [],
+                    filingDate: [],
+                    form: [],
+                    primaryDocument: [],
+                },
+            },
+        });
+    });
     vi.stubGlobal(
         "fetch",
-        vi.fn(async (url, init) => {
-            if (!String(url).includes("data.sec.gov/submissions/")) {
-                const request = JSON.parse(String(init?.body));
-                const section = request.messages.find(
-                    (message: { content?: string }) =>
-                        message.content?.includes(
-                            "Required current mission state:",
-                        ),
-                );
-                const state = JSON.parse(
-                    section.content
-                        .split("Required current mission state:\n")[1]
-                        .split("\n")[0],
-                );
-                if (state.definition.id === "sources_v1") {
-                    const completionPayload = {
-                        kind: "complete",
-                        needs: state.activeWork.needs.map(
-                            (need: { id: string }) => ({
-                                needId: need.id,
-                                unfinished: [
-                                    "Fixture ends before documentary collection.",
-                                ],
-                            }),
-                        ),
-                    };
-                    return state.constraints?.completion?.format === "tool"
-                        ? nativeToolReply(
-                              "submit_completion",
-                              completionPayload,
-                          )
-                        : nativeTextReply(JSON.stringify(completionPayload));
-                }
-                return nativeTextReply(
-                    "The saved program is available for review.",
-                );
+        vi.fn(async (_url, init) => {
+            const request = JSON.parse(String(init?.body));
+            const section = request.messages.find(
+                (message: { content?: string }) =>
+                    message.content?.includes(
+                        "Required current mission state:",
+                    ),
+            );
+            const state = JSON.parse(
+                section.content
+                    .split("Required current mission state:\n")[1]
+                    .split("\n")[0],
+            );
+            if (state.definition.id === "sources_v1") {
+                const completionPayload = {
+                    kind: "complete",
+                    needs: state.activeWork.needs.map(
+                        (need: { id: string }) => ({
+                            needId: need.id,
+                            unfinished: [
+                                "Fixture ends before documentary collection.",
+                            ],
+                        }),
+                    ),
+                };
+                return state.constraints?.completion?.format === "tool"
+                    ? nativeToolReply("submit_completion", completionPayload)
+                    : nativeTextReply(JSON.stringify(completionPayload));
             }
-            return Response.json({
-                cik: "1818201",
-                name: "CCC Intelligent Solutions Holdings Inc.",
-                tickers: ["CCCS"],
-                exchanges: ["NASDAQ"],
-                filings: {
-                    recent: {
-                        accessionNumber: [],
-                        filingDate: [],
-                        form: [],
-                        primaryDocument: [],
-                    },
-                },
-            });
+            return nativeTextReply(
+                "The saved program is available for review.",
+            );
         }),
     );
     const a = "validation rights stay local";

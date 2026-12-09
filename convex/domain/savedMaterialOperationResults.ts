@@ -11,7 +11,7 @@ import {
     searchAvailableMaterialInputValidator,
 } from "./savedMaterialOperations";
 import {
-    sourceDocumentMetadataValidator,
+    modelSourceDocumentMetadataValidator,
     sourceMaterialReferenceValidator,
 } from "./sourceRetrievalPolicy";
 import {
@@ -24,7 +24,7 @@ export const acquireDocumentResult = operationResultValidator(
         kind: v.literal("acquire_document"),
         ...sourceMaterialReferenceValidator.fields,
         canonicalUrl: v.string(),
-        document: sourceDocumentMetadataValidator,
+        document: modelSourceDocumentMetadataValidator,
         representationCompleteness: captureRepresentationCompleteness,
         retrievedAt: v.number(),
         indexStatus: v.union(v.literal("not_indexed"), v.literal("indexed")),
@@ -74,7 +74,7 @@ const legacyContextResult = v.object({
 
 const displayedMaterial = {
     ...sourceMaterialReferenceValidator.fields,
-    document: sourceDocumentMetadataValidator,
+    document: modelSourceDocumentMetadataValidator,
     canonicalUrl: v.string(),
     representationCompleteness: captureRepresentationCompleteness,
     retrievedAt: v.union(v.number(), v.null()),

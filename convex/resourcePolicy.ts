@@ -354,6 +354,8 @@ export const EXA_DISCOVERY_TIMEOUT_MS = 10_000;
 // Convex database representation limits, independent of generation and provider budgets.
 export const CONVEX_MAX_DOCUMENT_BYTES = 1_048_576;
 export const CONVEX_MAX_ARRAY_VALUES = 8192;
+// Convex scheduled function argument limit, checked 2026-12-08: https://docs.convex.dev/production/state/limits#execution-time-and-scheduling
+export const CONVEX_MAX_SCHEDULED_ARGUMENT_BYTES = 4 * 1024 * 1024;
 
 // A fragment stays comfortably below Convex's document and argument limits.
 export const TEXT_FRAGMENT_CHARACTERS = 60 * 1024;

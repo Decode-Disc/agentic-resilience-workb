@@ -40,7 +40,7 @@ import {
     WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
 } from "./framingContracts";
 import {
-    sourceDocumentMetadataValidator,
+    modelSourceDocumentMetadataValidator,
     sourceMaterialReferenceValidator,
 } from "./sourceRetrievalPolicy";
 import { documentaryStatusValidator } from "./sourcesContracts";
@@ -303,7 +303,7 @@ export const savedMaterialSchemas = {
 
 export const materialFields = {
     ...sourceMaterialReferenceValidator.fields,
-    document: v.optional(sourceDocumentMetadataValidator),
+    document: v.optional(modelSourceDocumentMetadataValidator),
     documentaryStatus: v.optional(documentaryStatusValidator),
 };
 export type SavedMaterialBinding = "legacy" | "referenced";

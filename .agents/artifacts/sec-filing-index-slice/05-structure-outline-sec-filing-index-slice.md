@@ -20,16 +20,16 @@ Eight phases implement the approved [TDD](04-tdd-sec-filing-index-slice.md). Pha
 
 ## Implementation Overview
 
-- [ ] Phase 1: The framing read sends SEC requests through `requestPinnedSec`
-- [ ] Phase 2: Company resolution actions run in a Node module
-- [ ] Phase 3: The resolver uses the pinned request and the `TECH.md` retry rule
-- [ ] Phase 4: One parser reads the recent file and annexes
-- [ ] Phase 5: The index admits receipts and stores fetch records and rows; purge keeps fetch records
-- [ ] Phase 6: Framing reads use the index and walk annexes on a miss
-- [ ] Phase 7: Preflight and revalidation fill the index
-- [ ] Phase 8: Reference documents describe the delivered behavior
+- [x] Phase 1: The framing read sends SEC requests through `requestPinnedSec`
+- [x] Phase 2: Company resolution actions run in a Node module
+- [x] Phase 3: The resolver uses the pinned request and the `TECH.md` retry rule
+- [x] Phase 4: One parser reads the recent file and annexes
+- [x] Phase 5: The index admits receipts and stores fetch records and rows; purge keeps fetch records
+- [x] Phase 6: Framing reads use the index and walk annexes on a miss
+- [x] Phase 7: Preflight and revalidation fill the index
+- [x] Phase 8: Reference documents describe the delivered behavior
 
-## Phase 1: The framing read sends SEC requests through `requestPinnedSec`
+## ✅ Phase 1: The framing read sends SEC requests through `requestPinnedSec`
 
 Every later phase uses the extracted request, so it comes first. The framing read's behavior must not change: characterization tests pass before and after the extraction.
 
@@ -63,14 +63,14 @@ Tests:
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/integrations/sec-filing-index.test.ts src/__tests__/convex/sources/pinned-https-request.test.ts src/__tests__/convex/integrations/workbench-public-context.test.ts`: characterization and transport tests pass, and the existing framing tests still pass.
-- [ ] `pnpm convex:check`, `pnpm resource-policy:check`, `node --experimental-strip-types scripts/check-execution-boundaries.ts`.
+- [x] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/integrations/sec-filing-index.test.ts src/__tests__/convex/sources/pinned-https-request.test.ts src/__tests__/convex/integrations/workbench-public-context.test.ts`: characterization and transport tests pass, and the existing framing tests still pass.
+- [x] `pnpm convex:check`, `pnpm resource-policy:check`, `node --experimental-strip-types scripts/check-execution-boundaries.ts`.
 
 #### Manual Verification
 
 - If a development watcher is running, confirm it pushed the edit without error.
 
-## Phase 2: Company resolution actions run in a Node module
+## ✅ Phase 2: Company resolution actions run in a Node module
 
 The pinned request needs Node, and `convex/companyResolution.ts` also exports queries and mutations, so its actions must move before the resolver can use the pinned request. This phase only moves code; no behavior changes.
 
@@ -97,14 +97,14 @@ Plain helpers stay in `companyResolution.ts`, so tests importing them (`company-
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/company-resolution src/__tests__/convex/research-runs/research-launch.test.ts src/__tests__/convex/research-runs/run-workspace-separation.test.ts src/__tests__/routes/start.test.tsx src/__tests__/routes/workspace-shell-route.test.tsx src/__tests__/components/workbench-shell/dossier-switcher.test.tsx`: unchanged results.
-- [ ] `pnpm typecheck` (components and backend), `node --experimental-strip-types scripts/check-execution-boundaries.ts`.
+- [x] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/company-resolution src/__tests__/convex/research-runs/research-launch.test.ts src/__tests__/convex/research-runs/run-workspace-separation.test.ts src/__tests__/routes/start.test.tsx src/__tests__/routes/workspace-shell-route.test.tsx src/__tests__/components/workbench-shell/dossier-switcher.test.tsx`: unchanged results.
+- [x] `pnpm typecheck` (components and backend), `node --experimental-strip-types scripts/check-execution-boundaries.ts`.
 
 #### Manual Verification
 
 - If a development watcher is running, confirm it pushed the edit, and that the regenerated API exposes `companyResolutionActions.*`.
 
-## Phase 3: The resolver uses the pinned request and the `TECH.md` retry rule
+## ✅ Phase 3: The resolver uses the pinned request and the `TECH.md` retry rule
 
 Company search, preflight, revalidation, evidence retrieval and Sources preparation all reach SEC through `createSecCompanyResolver`. This phase hardens that one path; preflight and revalidation move to the index in Phase 7.
 
@@ -169,14 +169,14 @@ Tests (RED first for each change on purpose, TDD table "Existing behavior that c
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/integrations/sec-adapter.test.ts src/__tests__/convex/integrations/provider-calls.test.ts src/__tests__/convex/company-resolution src/__tests__/convex/research-runs/research-launch.test.ts src/__tests__/convex/evidence src/__tests__/convex/sources src/__tests__/convex/workflows/phase-5-workflow.test.ts src/__tests__/convex/e2e/source-review-fixture.test.ts`
-- [ ] `pnpm convex:check`, `pnpm resource-policy:check`.
+- [x] `TMPDIR=/tmp pnpm exec vitest run --maxWorkers=2 src/__tests__/convex/integrations/sec-adapter.test.ts src/__tests__/convex/integrations/provider-calls.test.ts src/__tests__/convex/company-resolution src/__tests__/convex/research-runs/research-launch.test.ts src/__tests__/convex/evidence src/__tests__/convex/sources src/__tests__/convex/workflows/phase-5-workflow.test.ts src/__tests__/convex/e2e/source-review-fixture.test.ts`
+- [x] `pnpm convex:check`, `pnpm resource-policy:check`.
 
 #### Manual Verification
 
 - If a development watcher is running, confirm it pushed the edit without error.
 
-## Phase 4: One parser reads the recent file and annexes
+## ✅ Phase 4: One parser reads the recent file and annexes
 
 The index needs one parser for both file shapes; the date lookup and evidence snapshot are rebuilt on it.
 
@@ -201,10 +201,10 @@ Tests in `sec-adapter.test.ts`:
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/integrations/sec-adapter.test.ts src/__tests__/convex/integrations/workbench-public-context.test.ts src/__tests__/convex/evidence`
-- [ ] `pnpm convex:check`.
+- [x] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/integrations/sec-adapter.test.ts src/__tests__/convex/integrations/workbench-public-context.test.ts src/__tests__/convex/evidence`
+- [x] `pnpm convex:check`. Passed again 2026-12-09 on the final tree.
 
-## Phase 5: The index admits receipts and stores fetch records and rows; purge keeps fetch records
+## ✅ Phase 5: The index admits receipts and stores fetch records and rows; purge keeps fetch records
 
 This phase creates the index storage, the `refresh_filing_index` receipt rules and the purge of their receipt link, tested through their own mutations before any caller writes a fetch record.
 
@@ -243,14 +243,14 @@ Tests:
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/integrations/provider-calls.test.ts src/__tests__/convex/integrations/sec-filing-index.test.ts src/__tests__/convex/access/dossier-purge.test.ts`
-- [ ] `pnpm convex:check`, `pnpm resource-policy:check`, `node --experimental-strip-types scripts/check-execution-boundaries.ts`.
+- [x] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/integrations/provider-calls.test.ts src/__tests__/convex/integrations/sec-filing-index.test.ts src/__tests__/convex/access/dossier-purge.test.ts`
+- [x] `pnpm convex:check`, `pnpm resource-policy:check`, `node --experimental-strip-types scripts/check-execution-boundaries.ts`.
 
 #### Manual Verification
 
 - If a development watcher is running, confirm it pushed the schema and indexes.
 
-## Phase 6: Framing reads use the index and walk annexes on a miss
+## ✅ Phase 6: Framing reads use the index and walk annexes on a miss
 
 The first end-to-end use of the index: a framing read answers from it, or downloads and fills it.
 
@@ -272,10 +272,10 @@ Falsification: remove the root-CIK check; a test must fail.
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/integrations/sec-filing-index.test.ts src/__tests__/convex/integrations/workbench-public-context.test.ts src/__tests__/convex/execution/workbench-framing-receipts.test.ts`
-- [ ] `pnpm convex:check`.
+- [x] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/integrations/sec-filing-index.test.ts src/__tests__/convex/integrations/workbench-public-context.test.ts src/__tests__/convex/execution/workbench-framing-receipts.test.ts`
+- [x] `pnpm convex:check`.
 
-## Phase 7: Preflight and revalidation fill the index
+## ✅ Phase 7: Preflight and revalidation fill the index
 
 Preflight becomes the first fill, so framing reads usually find the rows.
 
@@ -301,10 +301,10 @@ Tests:
 
 #### Automated Verification
 
-- [ ] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/company-resolution src/__tests__/convex/research-runs/research-launch.test.ts src/__tests__/convex/evidence src/__tests__/convex/integrations/sec-filing-index.test.ts`
-- [ ] `pnpm convex:check`.
+- [x] `TMPDIR=/tmp pnpm exec vitest run src/__tests__/convex/company-resolution src/__tests__/convex/research-runs/research-launch.test.ts src/__tests__/convex/evidence src/__tests__/convex/integrations/sec-filing-index.test.ts`
+- [x] `pnpm convex:check`.
 
-## Phase 8: Reference documents describe the delivered behavior
+## ✅ Phase 8: Reference documents describe the delivered behavior
 
 ### Change Outline
 
@@ -319,12 +319,42 @@ The live verification gate stays pending (TDD Scope): capturing a large-filer re
 
 #### Automated Verification
 
-- [ ] `pnpm docs:check`.
-- [ ] Final checks, because the change spans the schema, `recordAttempt` and four components: `pnpm typecheck` (after the watcher or `pnpm convex:sync` regenerated the API), `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm test:duplication`, then `pnpm build` once.
+- [x] `pnpm docs:check`.
+- [ ] Final checks, because the change spans the schema, `recordAttempt` and four components: `pnpm typecheck` (after the watcher or `pnpm convex:sync` regenerated the API), `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm test:duplication`, then `pnpm build` once. Passed 2026-12-08 except `pnpm test`: 4 regressions in suites outside the phase lists (`qualification-initial-fixtures`, `framed-research-control`) were fixed and pass; 5 tests in `conversation-capacity`, `operation-conformance`, `qualification-method-comparison` and `workbench-native-admission` fail identically on the base commit `b3ad3dba`; 2 `profile-recovery` tests time out only under full-suite load. `pnpm test:duplication` reports advisory repeats only.
 
 #### Manual Verification
 
-- Read the changed `TECH.md` and `ROADMAP.md` passages for meaning, ownership and stale text.
+- [x] Read the changed `TECH.md` and `ROADMAP.md` passages for meaning, ownership and stale text. Done 2026-12-09 by a delegated oracle review at the user's request; its nine findings were applied (dedicated `SEC filing index` subsection, live-verification status linked to `docs/verification/2026-12-09-sec-filing-index-live-qualification.md`, supersession notes). The live verification gate is recorded in that report.
+
+## ✅ Phase 9: Review corrections
+
+The delegated review of Phases 1–7 (2026-12-08, verdict REQUEST CHANGES) led to the user decisions below. Where a decision contradicts an earlier phase or the Desired End State, the decision applies.
+
+### Decisions
+
+- **The filing list is downloaded only for admitted visitors.** Preflight stays open before admission. An anonymous preflight confirms identity, resolves the website and persists the preview, but neither downloads nor fills the index; `companyPreflights` records that the filing list was not indexed. When `confirmCompany` creates a dossier from such a preflight (right after the invitation code is accepted), it schedules the filing-list download and fill under a new `refresh_filing_index` receipt cause bound to the dossier, because the scheduled job no longer has the visitor's session. The job checks authority before I/O (dossier exists, company CIK matches), is idempotent per dossier, and follows the SEC retry rule. An admitted visitor's preflight downloads and fills as in Phase 7. A framing miss covers a citation made before the deferred download lands. This supersedes the Phase 7 behavior for anonymous preflights only.
+- **Index downloads are technical work for every dossier.** No `refresh_filing_index` receipt consumes the dossier's reading allowance: `requireFramingProviderAllowance` stops counting `filing_index_framing_miss` downloads. Its check that at least one reading remains before a framing-miss download stays, because the document read that follows needs it. `qualificationCategory` classifies every `refresh_filing_index` receipt as `technical`. The exemption for receipts never dispatched is one rule shared by the live projection (`qualificationReceiptUsage`) and the lot reconciliation (`qualificationCampaigns.ts:886-898`). Tests that assumed the index lookup consumes a reading are rewritten: with a one-reading allowance the agent now reads the document. `context/TECH.md:114` replaces "lookup and body each consume one call" and drops the legacy-grant rule.
+- **No legacy `sec_submissions` receipt compatibility.** Remove the shim at `secFilingIndex.ts:305-328` and its test at `workbench-public-context.test.ts:166`.
+- **The date owner produces the model view of dates.** `convex/domain/documentDates.ts` owns one model-facing projection of document dates without `fetchId`, with its validator. Operation results that carry document dates are built through it, so a stored outcome equals what the model receives. Remove the special case in the generic serializer (`agentDefinition.ts:429-442`), `retainedDocumentDatesValidator`, `modelResultValidator` and its selector in `savedMaterialInspection.ts`. Persisted document dates keep `fetchId`. The legacy read wire's result fingerprint must stay unchanged; current wires' fingerprints may change and their profiles are regenerated through their owner. First count where document dates become operation results; if those paths share no single point, create it.
+- **The annex walk only downloads annexes that can contain the filing.** An annex qualifies when its filing period covers the accession year or the following year (a late-December submission can carry a January filing date). A nonexistent accession costs the recent file plus at most the qualifying annexes. Annexes already indexed are not skipped, and accessions not found are not remembered.
+- **`fill` keeps unchanged rows.** A row whose form, filing date and primary document are unchanged is not rewritten and keeps its original `fetchId`.
+
+### Review findings fixed in this phase
+
+- Default suites stay offline: `workbench-framing-receipts.test.ts:912-960` and `phase-5-workflow.test.ts` (DNS mock registered after the static `evidenceActions` import). One shared offline guard replaces the per-file copies.
+- `recordAttempt` attempt-2 admission for `filing_index_preflight` and `filing_index_revalidation` is tested (timeout refused; 503 refused at `retryAt - 1`, admitted at `retryAt`; a longer `Retry-After` wins; settlement returns `retryAt`), then assembled once with the generic path.
+- Remaining MEDIUM and LOW findings of the review: duplicated retry loop, transport flag in `downloadAndRecord`, two SEC timeout owners, identity string builders, dead resolver `revalidate`, redundant `fill` size check, `SecGrantRefused` without a typed code, clock-difference retry, out-of-range HTTP status, stale `getRunCompany` JSDoc, `resourcePolicy` source note, the `TECH.md` retry pointer, the workflow step rename, and the listed test gaps.
+
+### Validation
+
+#### Automated Verification
+
+- [x] Focused suites for each corrected area, then the Phase 8 final checks again. Passed 2026-12-08 with external networking blocked (`unshare -rn`, loopback up): `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm docs:check`, `pnpm build`; `pnpm test` 4,050 of 4,057 passing, the 7 failures being the 5 that fail identically on `b3ad3dba`, the `profile-recovery` load timeout (10/10 when run alone), and the old offline-guard test, since rewritten for the loopback rule (113/113 with the local-runtime, local-convex-sync and benchmark suites). `pnpm test:duplication b3ad3dba` reports advisory repeats only. The shared offline guard refuses DNS and non-loopback sockets and admits loopback listeners and IPC paths.
+
+#### Deploy notes
+
+- Refresh input profiles (`modelConfigurationActions.refreshProfiles`) after deploying.
+- Expired started SEC receipts now settle as `attempt_outcome_unknown`; an older action retrying across the deploy is refused.
 
 ## Open Questions
 

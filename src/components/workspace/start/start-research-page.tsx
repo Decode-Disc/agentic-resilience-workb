@@ -55,10 +55,10 @@ import { cn } from "@/lib/utils";
 import styles from "./start-screens.module.css";
 
 type PreflightResult = FunctionReturnType<
-    typeof api.companyResolution.preflight
+    typeof api.companyResolutionActions.preflight
 >;
 type CompanyCandidate = FunctionReturnType<
-    typeof api.companyResolution.search
+    typeof api.companyResolutionActions.search
 >[number];
 type ManualSourceResult = FunctionReturnType<
     typeof api.sourceActions.submitManualUrl
@@ -116,8 +116,8 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
     const placeholderText =
         "Describe the resilience question to focus on for research. Or choose a company to start.";
     const navigate = useNavigate();
-    const searchCompanies = useAction(api.companyResolution.search);
-    const preflight = useAction(api.companyResolution.preflight);
+    const searchCompanies = useAction(api.companyResolutionActions.search);
+    const preflight = useAction(api.companyResolutionActions.preflight);
     const confirmCompany = useMutation(api.framing.confirmCompany);
     const submitManualUrl = useAction(api.sourceActions.submitManualUrl);
     const reduceMotion = useReducedMotion();

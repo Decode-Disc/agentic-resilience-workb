@@ -2,6 +2,7 @@ import { api, internal } from "@convex/_generated/api";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
+import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
@@ -677,8 +678,7 @@ test("SEC preparation connects to the validated public address before retaining 
         internal.sourcePreparation.claimForDiscovery,
         { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
     );
-    vi.stubGlobal(
-        "fetch",
+    simulatePublisher(
         vi.fn(
             async () =>
                 new Response(
@@ -763,7 +763,7 @@ test("SEC capture receipts remain distinct for two filing inputs in the same dos
                   },
               ),
     );
-    vi.stubGlobal("fetch", request);
+    simulatePublisher(request);
     for (const filingSourceId of sourceIds) {
         expect(
             await t.action(internal.sourcePreparationActions.inspectSource, {

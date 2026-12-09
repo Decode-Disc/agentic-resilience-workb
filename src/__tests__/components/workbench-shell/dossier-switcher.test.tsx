@@ -51,7 +51,7 @@ beforeEach(() => {
     mockResearchWorkspace();
     useResponsive.mockReset();
     convexReactHarness
-        .action(api.companyResolution.ensureRunCompanyWebsite)
+        .action(api.companyResolutionActions.ensureRunCompanyWebsite)
         .uses(ensureRunCompanyWebsite);
     useResponsive.mockReturnValue({ isMobile: false, isDesktop: true });
 });

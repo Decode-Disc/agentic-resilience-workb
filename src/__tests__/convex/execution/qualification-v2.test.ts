@@ -2360,20 +2360,21 @@ test("cost-bounded configurable qualifications allow omitting the numeric model 
     ).rejects.toThrow("qualification_budget_exhausted");
 });
 
-test("late SEC receipt updates preserve acquisition counts for both authorized steps", async () => {
+test("dispatched company index receipts are technical and a proven refusal restores the projection", async () => {
     const f = await liveFixture(23, false, "known_final_v1");
     await f.t.run(async (ctx) => {
-        for (const [stepKey, attached] of [
-            ["sec_submissions", true],
-            ["sec_filing", true],
-            ["unattached", false],
+        for (const [stepKey, dispatched] of [
+            ["filing_index_preflight", true],
+            ["filing_index_revalidation", true],
+            ["filing_index_framing_miss", false],
         ] as const) {
             const id = await ctx.db.insert("providerCalls", {
                 runId: f.runId,
-                qualificationContextId: attached ? f.contextId : undefined,
+                qualificationContextId: f.contextId,
                 service: "sec",
-                operation: "framing_context_read",
+                operation: "refresh_filing_index",
                 operationKey: stepKey,
+                stepKey,
                 attempt: 1,
                 status: "started",
                 createdAt: Date.now(),
@@ -2381,10 +2382,19 @@ test("late SEC receipt updates preserve acquisition counts for both authorized s
             const before = await ctx.db.get(id);
             assert(before);
             await updateQualificationUsage(ctx, null, before);
-            await ctx.db.patch(id, {
-                status: "succeeded",
-                dispatchOutcome: "response_received",
-            });
+            await ctx.db.patch(
+                id,
+                dispatched
+                    ? {
+                          status: "succeeded",
+                          dispatchOutcome: "response_received",
+                      }
+                    : {
+                          status: "failed",
+                          dispatchOutcome: "not_dispatched",
+                          errorCode: "sec_rate_limit",
+                      },
+            );
             const after = await ctx.db.get(id);
             assert(after);
             await updateQualificationUsage(ctx, before, after);
@@ -2393,17 +2403,17 @@ test("late SEC receipt updates preserve acquisition counts for both authorized s
             expect(
                 await readQualificationUsage(ctx, f.contextId, run),
             ).toMatchObject({
-                usage: { acquisition: 2, search: 0, model: 0, costUsd: 0 },
-                technical: 0,
+                usage: { acquisition: 0, search: 0, model: 0, costUsd: 0 },
+                technical: 2,
                 pending: 0,
+                unknown: 0,
             });
         }
     });
 });
 
-test.each([
-    1, 2,
-] as const)("the admitted qualification charges each dispatched SEC step against its %i-call grant", async (acquisition) => {
+test("the admitted qualification charges a filing body to its one acquisition and accounts for the index as technical", async () => {
+    const acquisition = 1;
     const f = await liveFixture(
         23,
         false,
@@ -2442,24 +2452,16 @@ test.each([
         requestId,
         expectedGeneration: 1,
     });
-    expect(outcome, JSON.stringify(outcome)).toMatchObject(
-        acquisition === 1
-            ? {
-                  kind: "unavailable",
-                  code: "public_context_allowance_exhausted",
-              }
-            : { kind: "success" },
-    );
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "success" });
     await f.t.run(async (ctx) => {
         const receipts = await ctx.db
             .query("providerCalls")
             .withIndex("by_run", (q) => q.eq("runId", f.runId))
             .collect();
-        expect(receipts.map((row) => row.stepKey)).toEqual(
-            acquisition === 1
-                ? ["sec_submissions"]
-                : ["sec_submissions", "sec_filing"],
-        );
+        expect(receipts.map((row) => row.stepKey)).toEqual([
+            "filing_index_framing_miss",
+            "sec_filing",
+        ]);
         for (const row of receipts) {
             expect(row).toMatchObject({
                 service: "sec",
@@ -2471,7 +2473,10 @@ test.each([
         }
         for (const runId of [f.runId, undefined])
             expect(
-                (await readQualificationUsage(ctx, f.contextId, runId))?.usage,
-            ).toMatchObject({ acquisition, costUsd: 0 });
+                await readQualificationUsage(ctx, f.contextId, runId),
+            ).toMatchObject({
+                usage: { acquisition, costUsd: 0 },
+                technical: 1,
+            });
     });
 });
