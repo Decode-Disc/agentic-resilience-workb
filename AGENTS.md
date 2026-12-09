@@ -66,6 +66,8 @@ Preserve the [product invariants and scope](PRODUCT.md#capabilities-and-constrai
 
 Build the smallest runnable vertical slice that preserves the relevant invariants. Introduce domain concepts when observable behavior requires them rather than scaffolding unused abstractions. Follow the implementation sequence in `docs/ROADMAP.md` unless measured evidence justifies a change.
 
+Never propose building a capability from scratch before researching how existing products, services, APIs and open-source tools already solve it. Start research, design or planning of a new capability with sourced findings on what works elsewhere, how it is exposed, its cost and its fit with the evidence rules, then compare reuse, integration and build options before designing.
+
 Keep domain rules out of UI components. Keep provider-specific types and model names out of domain records and workflow business logic. Convex remains the state owner.
 
 Words such as `connect`, `integrate`, `refactor`, `reuse`, or `make real` do not authorize a redesign, structural rewrite, deletion of an affordance, or replacement of an established interaction. Material product or visual changes require an explicit user decision.
