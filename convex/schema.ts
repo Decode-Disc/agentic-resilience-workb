@@ -42,10 +42,6 @@ import {
     sourceComparisonOutcomesSchema,
     sourceComparisonOutputSchema,
 } from "./domain/sourceComparison";
-import {
-    recoveryReasonValidator,
-    recoveryTargetValidator,
-} from "./domain/sourceDiscoveryRecovery";
 import { sourceLocatorValidator } from "./domain/sourcePassages";
 import {
     preparationBudgetValidator,
@@ -429,9 +425,6 @@ export default defineSchema({
         sourcePreparationId: v.optional(
             v.id("sourceSelectionProposalRebuilds"),
         ),
-        automaticSupplementOperationId: v.optional(
-            v.id("sourceSelectionProposalRebuilds"),
-        ),
         evidenceStartRequestKey: v.optional(v.string()),
         retryCount: v.optional(v.number()),
         createdAt: v.number(),
@@ -515,7 +508,6 @@ export default defineSchema({
         secPrimaryDocument: v.optional(v.string()),
         providerResultPosition: v.optional(v.number()),
         discoveryQueryIndex: v.optional(v.number()),
-        reviewSearchId: v.optional(v.id("sourceSelectionProposalRebuilds")),
         createdAt: v.number(),
     }).index("by_run_and_url", ["runId", "canonicalUrl"]),
     previewCaches: defineTable({
@@ -677,7 +669,6 @@ export default defineSchema({
                 v.literal("blocked"),
             ),
         ),
-        failedDiscoveryFamilies: v.optional(v.array(sourceFamilyValidator)),
         candidateFingerprint: v.string(),
         status: v.union(v.literal("ready"), v.literal("failed")),
         failureCode: v.optional(v.string()),
@@ -757,11 +748,7 @@ export default defineSchema({
         deadlineAt: v.optional(v.number()),
         asOfTime: v.optional(v.number()),
         manualSourceIds: v.optional(v.array(v.id("sources"))),
-        readingSourceIds: v.optional(v.array(v.id("sources"))),
         documentaryNeed: v.optional(v.string()),
-        supplementQueries: v.optional(sourceDiscoveryQueriesValidator),
-        supplementClaimedQueryIndexes: v.optional(v.array(v.number())),
-        supplementSourceIds: v.optional(v.array(v.id("sources"))),
         modelAttemptCount: v.optional(v.number()),
         modelLimits: v.optional(preparationModelLimitsValidator),
         sourceOutcomes: v.optional(v.array(sourcePreparationOutcomeValidator)),
@@ -769,18 +756,12 @@ export default defineSchema({
         executionGeneration: v.number(),
         policyVersion: v.string(),
         operationKey: v.string(),
-        cycle: v.optional(v.number()),
-        requestId: v.optional(v.string()),
-        target: v.optional(recoveryTargetValidator),
-        reason: v.optional(recoveryReasonValidator),
-        insertedCount: v.optional(v.number()),
         status: v.union(
             v.literal("started"),
             v.literal("complete"),
             v.literal("partial"),
             v.literal("blocked"),
         ),
-        failedDiscoveryFamilies: v.array(sourceFamilyValidator),
         proposalId: v.optional(v.id("sourceSelectionProposals")),
         proposalVersion: v.optional(v.number()),
         leaseExpiresAt: v.number(),

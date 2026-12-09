@@ -1,8 +1,19 @@
-import { DiscoveryRequestError } from "@convex/domain/sourceDiscoveryRecovery";
 import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
 import { SOURCE_SELECTION_PROPOSAL_TIMEOUT_MS as PROVIDER_TIMEOUT_MS } from "@convex/resourcePolicy";
 import { createExaDiscoveryAdapter, readExaResponseJson } from "./exa";
 import { readExaApiKey } from "./exaConfiguration";
+
+/** A typed Exa search failure with its retry classification. */
+export class DiscoveryRequestError extends Error {
+    constructor(
+        readonly code: string,
+        readonly retryable: boolean,
+        readonly retryAfterAt?: number,
+    ) {
+        super(code);
+        this.name = "DiscoveryRequestError";
+    }
+}
 
 export async function fetchExaSearch(
     apiKey: string,

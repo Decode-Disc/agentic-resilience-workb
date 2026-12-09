@@ -117,7 +117,6 @@ const overview: Overview = {
     ],
     collect: {
         candidates: 2,
-        failedFamilies: ["independent_analysis"],
         searches: 1,
         acquisitions: 0,
     },

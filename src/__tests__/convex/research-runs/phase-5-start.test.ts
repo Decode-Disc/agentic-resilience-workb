@@ -1161,7 +1161,6 @@ test("freezes and replays sixty accepted candidates from a prepared corpus witho
                 policyVersion: "source-qualification-v2",
                 operationKey: "prepared-sixty-candidate-fixture",
                 status: "complete",
-                failedDiscoveryFamilies: [],
                 leaseExpiresAt: 100,
                 deadlineAt: 100,
                 createdAt: 1,

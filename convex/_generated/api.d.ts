@@ -82,7 +82,6 @@ import type * as domain_sourceCaptureState from "../domain/sourceCaptureState.js
 import type * as domain_sourceComparison from "../domain/sourceComparison.js";
 import type * as domain_sourceComparisonContext from "../domain/sourceComparisonContext.js";
 import type * as domain_sourceCoverageRole from "../domain/sourceCoverageRole.js";
-import type * as domain_sourceDiscoveryRecovery from "../domain/sourceDiscoveryRecovery.js";
 import type * as domain_sourcePassages from "../domain/sourcePassages.js";
 import type * as domain_sourcePreparationAuthority from "../domain/sourcePreparationAuthority.js";
 import type * as domain_sourcePreparationReview from "../domain/sourcePreparationReview.js";
@@ -372,7 +371,6 @@ declare const fullApi: ApiFromModules<{
   "domain/sourceComparison": typeof domain_sourceComparison;
   "domain/sourceComparisonContext": typeof domain_sourceComparisonContext;
   "domain/sourceCoverageRole": typeof domain_sourceCoverageRole;
-  "domain/sourceDiscoveryRecovery": typeof domain_sourceDiscoveryRecovery;
   "domain/sourcePassages": typeof domain_sourcePassages;
   "domain/sourcePreparationAuthority": typeof domain_sourcePreparationAuthority;
   "domain/sourcePreparationReview": typeof domain_sourcePreparationReview;

@@ -242,10 +242,6 @@ async function createPolicyScenario(
                 status: "ready",
                 counts: { recommended: 1, needsAttention: 0, alternative: 0 },
                 gaps: [],
-                failedDiscoveryFamilies: [
-                    "official_product",
-                    "independent_analysis",
-                ],
                 coverageGaps: ["official_product_platform"],
                 createdAt: 100,
             });
@@ -1819,8 +1815,8 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
         workflowTest.register(t);
 
         const scenario = await createPolicyScenario(t);
-        // The shared scenario seeds a proposal with failedDiscoveryFamilies
-        // and coverageGaps; the gap is persisted state, not a claim trigger.
+        // The shared scenario seeds a proposal with coverageGaps; the gap is
+        // persisted state, not a claim trigger.
         const inputData = await t.query(getNormalizedClaimInput, {
             runId: scenario.runId,
             executionGeneration: 1,

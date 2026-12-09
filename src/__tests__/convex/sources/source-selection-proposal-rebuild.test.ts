@@ -193,7 +193,6 @@ async function seedRecoverableDraft(existing?: TestConvex<typeof schema>) {
     await t.run((ctx) =>
         ctx.db.patch(current.proposalId, {
             rebuildOutcome: "partial",
-            failedDiscoveryFamilies: ["official_product"],
         }),
     );
     return {
@@ -203,7 +202,7 @@ async function seedRecoverableDraft(existing?: TestConvex<typeof schema>) {
     };
 }
 
-test("refreshing a proposal preserves unresolved discovery warnings", async () => {
+test("refreshing a proposal preserves its partial rebuild outcome", async () => {
     const { fixture, owner } = await seedRecoverableDraft();
     await owner.mutation(api.sourceSelectionProposals.recompute, {
         runId: fixture.runId,
@@ -217,7 +216,6 @@ test("refreshing a proposal preserves unresolved discovery warnings", async () =
         }),
     ).toMatchObject({
         rebuildOutcome: "partial",
-        failedDiscoveryFamilies: ["official_product"],
     });
 });
 

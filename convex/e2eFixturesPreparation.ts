@@ -118,7 +118,6 @@ export async function stageSourcePreparationRecovery(
         await ctx.db.patch(preparation._id, {
             entryPoint: "manual_addition",
             manualSourceIds: [queued._id],
-            readingSourceIds: undefined,
             status: "partial",
             stopCode: "missing_configuration",
             deadlineAt: Date.now() - 1,
@@ -149,7 +148,6 @@ export const advanceSourcePreparationFixtureArgs = {
         v.literal("reading"),
         v.literal("comparison"),
         v.literal("comparison_progress"),
-        v.literal("supplement"),
         v.literal("additional_reading"),
         v.literal("proposal"),
         v.literal("complete"),
@@ -275,17 +273,12 @@ export async function advanceSourcePreparation(
     }
     if (
         args.phase === "comparison_progress" ||
-        args.phase === "supplement" ||
         args.phase === "additional_reading"
     ) {
         await ctx.runMutation(internal.sourcePreparation.recordProgress, {
             preparationId: preparation._id,
             phase:
-                args.phase === "comparison_progress"
-                    ? "comparison"
-                    : args.phase === "additional_reading"
-                      ? "reading"
-                      : "supplement",
+                args.phase === "comparison_progress" ? "comparison" : "reading",
             ...(args.phase === "comparison_progress"
                 ? { current: 1, total: 1 }
                 : {}),

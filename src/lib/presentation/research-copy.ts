@@ -1,11 +1,6 @@
 import type { api } from "@convex/_generated/api";
 import { dimensionLabel as domainDimensionLabel } from "@convex/domain/researchPlan";
-import type {
-    RecoveryTarget,
-    recoveryReasonValidator,
-} from "@convex/domain/sourceDiscoveryRecovery";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import type { Infer } from "convex/values";
 import { sourcesPhaseState } from "@/lib/presentation/sources-phase-state";
 
 export type CoveragePreset = FunctionArgs<
@@ -61,12 +56,6 @@ type SourceQualification = NonNullable<ReviewSource["qualification"]>;
 type AdminCheckpointEvent = FunctionReturnType<
     typeof api.adminOperations.get
 >["checkpoints"][number];
-
-export type SourceRecoveryState = {
-    target: RecoveryTarget;
-    feedback: ReturnType<typeof sourceRecoveryFeedback> | null;
-    retryAfterSeconds: number;
-};
 
 function errorText(error: unknown): string {
     return error instanceof Error ? error.message : "";
@@ -512,77 +501,6 @@ export function sourceCoverageSummary(
         : "All topics have sources available";
 }
 
-/** Keeps dossier-wide search availability separate from feedback for an individual topic. */
-export function sourceCoverageSearchState({
-    role,
-    recovery,
-    isSearching = false,
-    disabled = false,
-    allowanceFeedback,
-}: {
-    role: CoverageRole;
-    recovery?: SourceRecoveryState;
-    isSearching?: boolean;
-    disabled?: boolean;
-    allowanceFeedback?: ReturnType<typeof sourceRecoveryFeedback> | null;
-}) {
-    const matching =
-        recovery?.target.kind === "coverage" && recovery.target.role === role;
-    const resultFeedback = matching ? recovery?.feedback : undefined;
-    const searching = isSearching && matching;
-    const retryAfterSeconds = Math.max(0, recovery?.retryAfterSeconds ?? 0);
-    const label = searching
-        ? "Searching…"
-        : retryAfterSeconds > 0
-          ? `Retry in ${retryAfterSeconds}s`
-          : "Find more sources";
-    return {
-        feedback:
-            resultFeedback ??
-            allowanceFeedback ??
-            ((disabled || isSearching) && !searching
-                ? {
-                      status: "warning" as const,
-                      title: "Search paused",
-                      description: isSearching
-                          ? "Another source search is running. Review existing candidates while it finishes."
-                          : "Wait for source preparation to finish, or refresh an outdated proposal before searching. Your current sources are preserved.",
-                  }
-                : undefined),
-        availabilityFeedback: resultFeedback ? allowanceFeedback : undefined,
-        searching,
-        retryAfterSeconds,
-        disabled: disabled || isSearching || retryAfterSeconds > 0,
-        label,
-        ariaLabel: `${searching ? "Searching sources" : retryAfterSeconds > 0 ? label : "Search sources"} for ${sourceCoverageRoleLabel(role)}`,
-    };
-}
-
-/** Presents server-owned search limits without exposing configuration or provider diagnostics. */
-export function sourceSearchAllowanceCopy(
-    allowance: ProposalSummary["searchAllowance"],
-) {
-    if (!allowance) return null;
-    if (!allowance.enabled)
-        return {
-            status: "danger" as const,
-            title: "Search unavailable",
-            description:
-                "Review existing candidates or add a public source link.",
-        };
-    if (
-        allowance.remainingSearches === 0 ||
-        allowance.remainingCandidates === 0
-    )
-        return {
-            status: "warning" as const,
-            title: "Search limit reached",
-            description:
-                "No more searches are available for this dossier. Review existing candidates or add a source link when available.",
-        };
-    return null;
-}
-
 /** Reports persisted preparation outcomes without exposing execution or provider details. */
 export function sourcePreparationCopy(
     preparation: NonNullable<ProposalSummary["preparation"]>,
@@ -607,7 +525,6 @@ export function sourcePreparationCopy(
                 ? {
                       reading: "Reading candidate sources",
                       comparison: "Checking source contributions",
-                      supplement: "Checking for additional sources",
                       proposal: "Preparing your proposal",
                   }[preparation.progress.phase]
                 : "Preparing source selection",
@@ -1088,83 +1005,6 @@ export function checkpointDecisionLabel(
     decision: AdminCheckpointEvent["decision"],
 ): string {
     return checkpointDecisionLabels[decision];
-}
-
-/** Describes recovery consequences without exposing transport or workflow diagnostics. */
-export function sourceRecoveryFeedback(result: {
-    reason?: Infer<typeof recoveryReasonValidator>;
-    outcome: "complete" | "partial" | "blocked";
-    insertedCount?: number;
-}): {
-    status: "default" | "success" | "warning" | "danger";
-    title: string;
-    description: string;
-} {
-    if ((result.insertedCount ?? 0) > 0)
-        return {
-            status: "success",
-            title: `${result.insertedCount} candidate${result.insertedCount === 1 ? "" : "s"} to review`,
-            description:
-                "Review the new candidates before including them. Finding sources does not establish documentary coverage.",
-        };
-    switch (result.reason) {
-        case "capacity_reached":
-            return {
-                status: "warning",
-                title: "Source limit reached",
-                description:
-                    "Review existing candidates or approve with the remaining coverage limitations.",
-            };
-        case "cooldown":
-            return {
-                status: "default",
-                title: "Search will be available shortly",
-                description:
-                    "Your sources and decisions are unchanged. You can retry when the countdown ends.",
-            };
-        case "in_progress":
-            return {
-                status: "default",
-                title: "Searching sources…",
-                description:
-                    "Your existing sources remain available while this search finishes.",
-            };
-        case "no_new_candidates":
-            return {
-                status: "default",
-                title: "No new sources found",
-                description:
-                    "Review existing candidates or add a source link. Coverage needs may remain.",
-            };
-        case "request_rejected":
-            return {
-                status: "danger",
-                title: "Search could not be completed",
-                description:
-                    "The search request was rejected. Add a source link or review existing candidates. Your source decisions are unchanged.",
-            };
-        case "unavailable":
-            return {
-                status: "danger",
-                title: "Search unavailable",
-                description:
-                    "Your sources and decisions are unchanged. Retry when available, review existing candidates, or add a source link.",
-            };
-        default:
-            return result.outcome === "partial"
-                ? {
-                      status: "warning",
-                      title: "Some searches still need attention",
-                      description:
-                          "Review the updated proposal and remaining coverage needs, or add a source link.",
-                  }
-                : {
-                      status: "success",
-                      title: "Search completed",
-                      description:
-                          "Review the updated proposal and any remaining coverage needs before approval.",
-                  };
-    }
 }
 
 /** Dossier execution is distinct from the current research phase and analyst approval. */

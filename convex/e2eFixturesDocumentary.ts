@@ -145,7 +145,6 @@ export async function seedDocumentaryRevision(
             executionGeneration: 1,
             policyVersion: "documentary-fixture-v1",
             status: "started",
-            failedDiscoveryFamilies: [],
             leaseExpiresAt: now + 600_000,
             createdAt: now,
             kind: "preparation",

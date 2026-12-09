@@ -1,11 +1,7 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
-import {
-    MAX_HISTORICAL_SOURCE_CANDIDATES,
-    MAX_SUPPLEMENT_SEARCHES,
-} from "@convex/resourcePolicy";
+import { MAX_HISTORICAL_SOURCE_CANDIDATES } from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
 import { type Infer, v } from "convex/values";
-import { readSourceCandidateCapacity } from "./sourceCandidateCapacity";
 import {
     SOURCE_COMPARISON_VERSION,
     sourceFindingNeedsComparison,
@@ -15,7 +11,6 @@ import {
     readComparisonPrimaryContext,
     sourceComparisonWork,
 } from "./sourceComparisonContext";
-import { readSupplementalSearchAttempts } from "./sourceDiscoveryRecovery";
 import {
     nextPreparationAttempt,
     preparationBudgetBlock,
@@ -109,8 +104,6 @@ export async function readSourceReview(
                   {
                       ...source,
                       sourceId: source._id,
-                      requiresAnalystReview:
-                          source.reviewSearchId !== undefined,
                       inspection: {
                           status: "qualified",
                           qualification: pinned.qualification,
@@ -221,7 +214,7 @@ export async function readSourceReading(
     const active = input.preparations.find(
         (p) => p._id === input.activePreparationId && p.status === "started",
     );
-    const scope = active?.readingSourceIds ?? active?.manualSourceIds;
+    const scope = active?.manualSourceIds;
     const inProgress =
         !!active &&
         (!scope || scope.includes(input.sourceId)) &&
@@ -262,7 +255,6 @@ type PreparationRecovery = {
     resumableSourceIds: Id<"sources">[];
     retainedOutcomes: Infer<typeof sourcePreparationOutcomeValidator>[];
     scopePreparation: Doc<"sourceSelectionProposalRebuilds">;
-    hasSearchWork: boolean;
     pendingComparisons: number;
     retryAt?: number;
     blockedReason?: string;
@@ -304,9 +296,7 @@ export async function readPreparationRecovery(
             throw error;
         modelBudgetBlocked = "preparation_configuration_invalid";
     }
-    const scope = input.preparation.readingSourceIds?.length
-        ? input.preparation.readingSourceIds
-        : input.preparation.manualSourceIds;
+    const scope = input.preparation.manualSourceIds;
     const sources = scope
         ? (await Promise.all(scope.map((id) => reads.source(id)))).filter(
               (source) => source !== null,
@@ -492,62 +482,22 @@ export async function readPreparationRecovery(
                 });
         }
     }
-    let hasSearchWork = false;
-    if (!scope) {
-        const supplement = run?.automaticSupplementOperationId
-            ? await db.get(run.automaticSupplementOperationId)
-            : null;
-        const claimed = supplement?.supplementClaimedQueryIndexes ?? [];
-        if (
-            supplement?.supplementQueries &&
-            claimed.length < MAX_SUPPLEMENT_SEARCHES &&
-            (await readSourceCandidateCapacity(db, input.runId)).remaining > 0
-        ) {
-            hasSearchWork = supplement.supplementQueries.some(
-                (_, index) => !claimed.includes(index),
-            );
-            for (const index of new Set(claimed)) {
-                const calls = await readSupplementalSearchAttempts(
-                    db,
-                    input.runId,
-                    supplement,
-                    index,
-                );
-                const plan = nextPreparationAttempt(
-                    calls,
-                    {
-                        resumesPreparationId: input.preparation._id,
-                        createdAt: input.now,
-                    },
-                    input.now,
-                    1,
-                );
-                if (plan.attempt === 2) hasSearchWork = true;
-                if (plan.retryAt !== undefined)
-                    retryAt = Math.min(retryAt ?? Infinity, plan.retryAt);
-            }
-        }
-    }
     const configurationUnavailable =
         modelBudgetBlocked === "preparation_configuration_invalid";
     if (scope && resumableSourceIds.length === 0 && !configurationUnavailable) {
-        const original = preparations.find(
-            (p) => !p.manualSourceIds && !p.target,
-        );
+        const original = preparations.find((p) => !p.manualSourceIds);
         if (original && original._id !== input.preparation._id) {
             const broader = await readPreparationRecovery(db, {
                 ...input,
                 preparation: original,
             });
-            if (broader.resumableSourceIds.length || broader.hasSearchWork)
-                return broader;
+            if (broader.resumableSourceIds.length) return broader;
         }
     }
     return {
         resumableSourceIds: configurationUnavailable ? [] : resumableSourceIds,
         retainedOutcomes,
         scopePreparation: input.preparation,
-        hasSearchWork: !configurationUnavailable && hasSearchWork,
         pendingComparisons,
         ...(retryAt !== undefined ? { retryAt } : {}),
         ...(configurationUnavailable

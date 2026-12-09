@@ -32,10 +32,7 @@ import {
     sourceComparisonFixturePrimaryText,
     storeFixtureArtifact,
 } from "./e2eFixtureSeeding";
-import {
-    sourceCandidateLimit,
-    sourcePreparationEnabled,
-} from "./resourceLimits";
+import { sourcePreparationEnabled } from "./resourceLimits";
 import { MAX_PASSAGES_PER_SOURCE } from "./resourcePolicy";
 import { requireBrowserFixtureContext } from "./runWorkspace";
 import { createSourceSelectionProposal } from "./sourceSelectionProposals";
@@ -116,7 +113,6 @@ export async function completeSourceReview(
 export const seedSourceReviewScenarioArgs = {
     slotKey: v.string(),
     fixtureKey: v.string(),
-    recoveryScenario: v.optional(v.boolean()),
     legacySelectionReasons: v.optional(v.boolean()),
     emptyDocumentaryMaterial: v.optional(v.boolean()),
     recordedScenario: v.optional(
@@ -150,9 +146,8 @@ export async function seedSourceReview(
     }
     if (
         args.recordedScenario &&
-        (args.recoveryScenario ||
-            args.recordedScenario.sources.length <
-                (args.emptyDocumentaryMaterial ? 0 : 1) ||
+        (args.recordedScenario.sources.length <
+            (args.emptyDocumentaryMaterial ? 0 : 1) ||
             args.recordedScenario.sources.length > 8 ||
             !["127.0.0.1", "localhost"].includes(
                 new URL(env.CONVEX_CLOUD_URL).hostname,
@@ -163,7 +158,6 @@ export async function seedSourceReview(
         args.emptyDocumentaryMaterial &&
         (!args.recordedScenario ||
             args.recordedScenario.sources.length ||
-            args.recoveryScenario ||
             args.legacySelectionReasons)
     )
         throw new Error(
@@ -223,9 +217,7 @@ export async function seedSourceReview(
         if (
             revision &&
             proposal &&
-            sources.length ===
-                (args.recordedScenario?.sources.length ??
-                    (args.recoveryScenario ? sourceCandidateLimit() : 3))
+            sources.length === (args.recordedScenario?.sources.length ?? 3)
         ) {
             if (
                 args.recordedScenario &&
@@ -358,25 +350,6 @@ export async function seedSourceReview(
             category: "counter_evidence",
         },
     ];
-    if (args.recoveryScenario) {
-        sourceInputs[0] = {
-            canonicalUrl: "https://example.com/docs/platform.html",
-            title: "Official product documentation",
-            origin: "exa",
-            category: "official_product",
-        };
-        for (
-            let index = sourceInputs.length;
-            index < sourceCandidateLimit();
-            index += 1
-        )
-            sourceInputs.push({
-                canonicalUrl: `https://example.com/e2e/reference-${index}`,
-                title: `Fixture reference ${index}`,
-                origin: "exa",
-                category: "official_product",
-            });
-    }
     const sourceIds = [];
     for (const [index, source] of sourceInputs.entries()) {
         const sourceId = await ctx.db.insert("sources", {
@@ -398,11 +371,6 @@ export async function seedSourceReview(
         internal.sourceSelectionProposals.generateForRun,
         { runId, expectedExecutionGeneration: 1 },
     );
-    if (args.recoveryScenario)
-        await ctx.db.patch(proposal.proposalId, {
-            rebuildOutcome: "partial",
-            failedDiscoveryFamilies: ["official_product"],
-        });
     if (args.legacySelectionReasons) {
         const items = await ctx.db
             .query("sourceSelectionProposalItems")

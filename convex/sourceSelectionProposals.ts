@@ -20,16 +20,12 @@ import { mergeRunCompanyMetadata } from "./domain/companyMetadata";
 import { claimPausedRunExecution } from "./domain/executionClaim";
 import { purgePreviewCacheForSource } from "./domain/previewCache";
 import { readResearchContext } from "./domain/researchContext";
-import { readSourceCandidateCapacity } from "./domain/sourceCandidateCapacity";
 import {
     SOURCE_COMPARISON_VERSION,
     type SourceComparisonDisposition,
     sourceComparisonOutcomesSchema,
 } from "./domain/sourceComparison";
-import {
-    coverageRoleValidator,
-    discoveryFamilyValidator,
-} from "./domain/sourceDiscoveryRecovery";
+import { sourceCoverageRoleValidator } from "./domain/sourceCoverageRole";
 import {
     preparationFailureCode,
     readPreparationLimits,
@@ -63,7 +59,6 @@ import {
     sourcePreparationEnabled,
     sourceRecommendedTarget,
 } from "./resourceLimits";
-import { MAX_SUPPLEMENT_SEARCHES } from "./resourcePolicy";
 import { requireWorkspaceRun } from "./runWorkspace";
 import schema from "./schema";
 import { corpusRevisionApproved, workflow } from "./workflow";
@@ -147,7 +142,7 @@ const companyLinkageBasisValidator = v.union(
     v.literal("not_evaluated"),
 );
 
-const eligibleCoverageRolesValidator = v.array(coverageRoleValidator);
+const eligibleCoverageRolesValidator = v.array(sourceCoverageRoleValidator);
 
 const decisionValidator = v.union(
     v.literal("accepted"),
@@ -266,9 +261,6 @@ async function sourceSelectionFingerprint(input: {
                 secAccessionNumber: source.secAccessionNumber ?? null,
                 providerResultPosition: source.providerResultPosition ?? null,
                 discoveryQueryIndex: source.discoveryQueryIndex ?? null,
-                ...(source.reviewSearchId
-                    ? { reviewSearchId: source.reviewSearchId }
-                    : {}),
             })),
     });
     const bytes = new TextEncoder().encode(canonicalInput);
@@ -621,18 +613,7 @@ export async function createSourceSelectionProposal(
         revision,
         rebuild,
     }: ProposalContext & {
-        rebuild?: {
-            outcome: "complete" | "partial";
-            failedDiscoveryFamilies: Array<
-                | "regulatory"
-                | "investor_relations"
-                | "official_product"
-                | "official_commercial"
-                | "counter_evidence"
-                | "official_security"
-                | "independent_analysis"
-            >;
-        };
+        rebuild?: { outcome: "complete" | "partial" };
     },
 ): Promise<{
     proposalId: Id<"sourceSelectionProposals">;
@@ -648,10 +629,7 @@ export async function createSourceSelectionProposal(
             previous?.rebuildOutcome === "partial" ||
             previous?.rebuildOutcome === "complete"
         )
-            rebuild = {
-                outcome: previous.rebuildOutcome,
-                failedDiscoveryFamilies: previous.failedDiscoveryFamilies ?? [],
-            };
+            rebuild = { outcome: previous.rebuildOutcome };
     }
     const candidates = await readProposalCandidates(ctx, run);
     const recommendationCeiling = sourceRecommendedTarget(
@@ -677,7 +655,6 @@ export async function createSourceSelectionProposal(
             secAccessionNumber: source.secAccessionNumber,
             providerResultPosition: source.providerResultPosition,
             discoveryQueryIndex: source.discoveryQueryIndex,
-            requiresAnalystReview: source.reviewSearchId !== undefined,
             createdAt: source.createdAt,
             inspection: qualificationInputs?.find(
                 (input) => input.sourceId === source._id,
@@ -709,7 +686,6 @@ export async function createSourceSelectionProposal(
         recommendationCeiling,
         publisherRegistryVersion: SOURCE_PUBLISHER_REGISTRY_VERSION,
         rebuildOutcome: rebuild?.outcome,
-        failedDiscoveryFamilies: rebuild?.failedDiscoveryFamilies,
         candidateFingerprint: await sourceSelectionFingerprint({
             candidates,
             qualificationInputs,
@@ -920,12 +896,12 @@ export async function readCurrentSourceSelection(
             .map((item) => item.sourceId),
     );
     const interruptedReading = preparations.find((p) => {
-        const scope = p.readingSourceIds ?? p.manualSourceIds;
+        const scope = p.manualSourceIds;
         return (
             p.stopCode &&
             (scope
                 ? scope.some((id) => unresolvedSourceIds.has(id))
-                : !p.target && unresolvedSourceIds.size > 0)
+                : unresolvedSourceIds.size > 0)
         );
     });
     const preparationSummary = preparations.length
@@ -1033,7 +1009,6 @@ export async function readCurrentSourceSelection(
                   ? ("busy" as const)
                   : recoveryPlan &&
                       recoveryPlan.resumableSourceIds.length === 0 &&
-                      !recoveryPlan.hasSearchWork &&
                       recoveryPlan.blockedReason
                     ? recoveryPlan.retryAt !== undefined
                         ? ("cooldown" as const)
@@ -1055,8 +1030,7 @@ export async function readCurrentSourceSelection(
                               : ("no_eligible_work" as const)
                     : preparationSummary &&
                         unresolvedSourceIds.size === 0 &&
-                        !recoveryPlan?.resumableSourceIds.length &&
-                        !recoveryPlan?.hasSearchWork
+                        !recoveryPlan?.resumableSourceIds.length
                       ? ("complete" as const)
                       : undefined;
     const preparationAction = {
@@ -1100,48 +1074,6 @@ export async function readCurrentSourceSelection(
             ),
         ),
     }));
-    const supplement = run.automaticSupplementOperationId
-        ? await ctx.db.get(run.automaticSupplementOperationId)
-        : null;
-    const searchAllowance = preparationSummary
-        ? {
-              enabled: sourcePreparationEnabled(),
-              remainingSearches: Math.max(
-                  0,
-                  MAX_SUPPLEMENT_SEARCHES -
-                      (supplement?.supplementClaimedQueryIndexes?.length ?? 0),
-              ),
-              remainingCandidates: (
-                  await readSourceCandidateCapacity(ctx.db, run._id)
-              ).remaining,
-              ...(preparation?.status === "started" &&
-              !expiredReview &&
-              preparation.deadlineAt !== undefined
-                  ? { deadlineAt: preparation.deadlineAt }
-                  : {}),
-          }
-        : undefined;
-    const latestRecovery = await ctx.db
-        .query("sourceSelectionProposalRebuilds")
-        .withIndex("by_revision_and_created_at", (q) =>
-            q.eq("corpusRevisionId", revision._id),
-        )
-        .order("desc")
-        .first();
-    const recovery =
-        (latestRecovery?.kind !== "preparation" || latestRecovery?.target) &&
-        latestRecovery?.requestId
-            ? {
-                  status: latestRecovery.status,
-                  requestId: latestRecovery.requestId,
-                  target: latestRecovery.target,
-                  reason: latestRecovery.reason,
-                  leaseExpiresAt: latestRecovery.leaseExpiresAt,
-                  completedAt: latestRecovery.completedAt,
-                  insertedCount: latestRecovery.insertedCount,
-                  readingSourceIds: latestRecovery.readingSourceIds,
-              }
-            : null;
     return {
         proposalId: proposal._id,
         version: proposal.version,
@@ -1160,12 +1092,10 @@ export async function readCurrentSourceSelection(
         recommendationCeiling:
             proposal.recommendationCeiling ?? proposal.recommendedTarget,
         rebuildOutcome: proposal.rebuildOutcome,
-        failedDiscoveryFamilies: proposal.failedDiscoveryFamilies ?? [],
         coverageGaps: coverageRequirements
             .filter((item) => !item.covered)
             .map((item) => item.role),
         coverageRequirements,
-        recovery,
         counts: proposal.counts,
         gaps: proposal.gaps,
         effectiveIncludedCount: hydrated.filter(({ included }) => included)
@@ -1185,7 +1115,6 @@ export async function readCurrentSourceSelection(
         revisionStatus: revision.status,
         ...(preparationSummary ? { preparation: preparationSummary } : {}),
         ...(revision.status === "draft" ? { preparationAction } : {}),
-        ...(searchAllowance ? { searchAllowance } : {}),
     };
 }
 
@@ -1209,11 +1138,10 @@ export const getCurrent = query({
             recommendedTarget: v.number(),
             recommendationCeiling: v.number(),
             rebuildOutcome: v.optional(rebuildOutcomeValidator),
-            failedDiscoveryFamilies: v.array(discoveryFamilyValidator),
-            coverageGaps: v.array(coverageRoleValidator),
+            coverageGaps: v.array(sourceCoverageRoleValidator),
             coverageRequirements: v.array(
                 v.object({
-                    role: coverageRoleValidator,
+                    role: sourceCoverageRoleValidator,
                     covered: v.boolean(),
                     availability: v.optional(
                         v.union(
@@ -1246,21 +1174,6 @@ export const getCurrent = query({
                     v.literal("official_security"),
                     v.literal("independent_analysis"),
                 ),
-            ),
-            recovery: v.union(
-                v.null(),
-                schema
-                    .doc("sourceSelectionProposalRebuilds")
-                    .pick(
-                        "status",
-                        "requestId",
-                        "target",
-                        "reason",
-                        "leaseExpiresAt",
-                        "completedAt",
-                        "insertedCount",
-                        "readingSourceIds",
-                    ),
             ),
             effectiveIncludedCount: v.number(),
             selectionExplanationRefreshAvailable: v.optional(v.boolean()),
@@ -1313,14 +1226,6 @@ export const getCurrent = query({
                     ),
                     deadlineAt: v.optional(v.number()),
                     retryAt: v.optional(v.number()),
-                }),
-            ),
-            searchAllowance: v.optional(
-                v.object({
-                    remainingSearches: v.number(),
-                    remainingCandidates: v.number(),
-                    deadlineAt: v.optional(v.number()),
-                    enabled: v.boolean(),
                 }),
             ),
         }),

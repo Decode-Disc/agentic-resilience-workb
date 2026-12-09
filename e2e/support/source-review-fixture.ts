@@ -63,7 +63,6 @@ export async function admitAnalyst(page: Page): Promise<void> {
 
 export function seedSourceReview(
     fixtureKey: string,
-    recoveryScenario = false,
     recordedScenario?: FunctionArgs<
         typeof internal.e2eFixtures.seedSourceReviewScenario
     >["recordedScenario"],
@@ -73,7 +72,6 @@ export function seedSourceReview(
         {
             slotKey: workerSlotAccessCode("analyst").slotKey,
             fixtureKey,
-            ...(recoveryScenario ? { recoveryScenario: true } : {}),
             ...(recordedScenario ? { recordedScenario } : {}),
         },
     );

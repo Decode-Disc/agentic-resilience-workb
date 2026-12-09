@@ -162,7 +162,6 @@ export const SOURCE_SELECTION_REASON_CODES = [
     "no_new_coverage",
     "recommendation_ceiling_reached",
     "integrity_conflict",
-    "targeted_search_review",
 ] as const;
 export const sourceSelectionReasonCodeValidator = v.union(
     ...SOURCE_SELECTION_REASON_CODES.map((code) => v.literal(code)),
@@ -182,7 +181,6 @@ export type SourceSelectionCandidate = {
     secAccessionNumber?: string;
     providerResultPosition?: number;
     discoveryQueryIndex?: number;
-    requiresAnalystReview?: boolean;
     createdAt: number;
     inspection?:
         | {
@@ -1925,12 +1923,6 @@ function preferAsDuplicateWinner(
     candidate: ClassifiedCandidate,
     current: ClassifiedCandidate,
 ): boolean {
-    if (
-        Boolean(candidate.requiresAnalystReview) !==
-        Boolean(current.requiresAnalystReview)
-    ) {
-        return !candidate.requiresAnalystReview;
-    }
     if (candidate.eligible !== current.eligible) {
         return candidate.eligible;
     }
@@ -2206,12 +2198,7 @@ export function buildSourceSelectionProposal(input: {
     const angleTokens = new Set(normalizedTokens(input.researchAngle));
     const classified = input.candidates
         .map((candidate) => classifySourceCandidate(candidate, input.company))
-        .sort(
-            (left, right) =>
-                Number(Boolean(left.requiresAnalystReview)) -
-                    Number(Boolean(right.requiresAnalystReview)) ||
-                compareCandidates(left, right, angleTokens),
-        );
+        .sort((left, right) => compareCandidates(left, right, angleTokens));
 
     const duplicateReasons = new Map<
         string,
@@ -2266,9 +2253,7 @@ export function buildSourceSelectionProposal(input: {
 
     const selectable = classified.filter(
         (candidate) =>
-            candidate.eligible &&
-            !candidate.requiresAnalystReview &&
-            !duplicateReasons.has(candidate.sourceId),
+            candidate.eligible && !duplicateReasons.has(candidate.sourceId),
     );
     const selected: Array<ClassifiedCandidate> = [];
     const selections = new Map<
@@ -2397,12 +2382,9 @@ export function buildSourceSelectionProposal(input: {
         const duplicate = duplicateReasons.get(candidate.sourceId);
         const selection = selections.get(candidate.sourceId);
         const selectionReason = selection?.reason;
-        const needsAttentionReason = candidate.requiresAnalystReview
-            ? ("targeted_search_review" as const)
-            : candidate.needsAttentionReason;
+        const needsAttentionReason = candidate.needsAttentionReason;
         const needsAttention = Boolean(
-            candidate.requiresAnalystReview ||
-                (needsAttentionReason && !attentionConflictAssigned),
+            needsAttentionReason && !attentionConflictAssigned,
         );
         if (needsAttention) {
             attentionConflictAssigned = true;

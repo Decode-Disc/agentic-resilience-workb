@@ -64,6 +64,7 @@ import {
     assertPreparationComparisonFence,
     assertPreparationExecutionFence,
     earliestRetryAt,
+    INITIAL_PREPARATION_ATTEMPTS,
     MAX_PREPARATION_ATTEMPT_HISTORY,
     nextPreparationAttempt,
     preparationBudgetBlock,
@@ -1082,7 +1083,7 @@ export const recordAttempt = internalMutation({
                     throw sourcePreparationError(
                         plan.errorCode ?? "qualification_attempt_invalid",
                     );
-                if (args.attempt > 2)
+                if (args.attempt > INITIAL_PREPARATION_ATTEMPTS)
                     recoveryOfProviderCallId = [...calls].sort(
                         (a, b) => b.attempt - a.attempt,
                     )[0]?._id;

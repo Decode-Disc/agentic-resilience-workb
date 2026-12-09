@@ -130,7 +130,6 @@ export const MAX_REDIRECTS = 5;
 export const SOURCES_QUALIFICATION_RESEARCH_WINDOW_MS = 15 * 60_000;
 /** Only for inspecting historical dossiers without versioned accounting. */
 export const LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT = 120;
-export const MAX_SUPPLEMENT_SEARCHES = 3;
 export const MAX_HISTORICAL_SOURCE_CANDIDATES = 60;
 
 // Domain input capacities: counts and UTF-16 code units, not byte or token quantities.

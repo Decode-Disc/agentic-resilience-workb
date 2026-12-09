@@ -1141,7 +1141,6 @@ test("local progress fixtures advance real review projections without providers 
         "reading",
         "comparison",
         "comparison_progress",
-        "supplement",
         "additional_reading",
         "proposal",
         "complete",

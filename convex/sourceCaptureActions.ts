@@ -20,7 +20,6 @@ import {
 } from "@convex/domain/publicSourceUrl";
 import { acquireDocumentResult } from "@convex/domain/savedMaterialOperationResults";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
-import { DiscoveryRequestError } from "@convex/domain/sourceDiscoveryRecovery";
 import {
     type ObserveProviderDispatch,
     preparationFailureCode,
@@ -61,6 +60,7 @@ import {
     EXA_RETRIEVAL_VERSION,
     retrieveAndNormalizeExaFiling,
 } from "@convex/integrations/exaEvidence";
+import { DiscoveryRequestError } from "@convex/integrations/exaSearchClient";
 import { retrieveAndNormalizeSecFiling } from "@convex/integrations/secEvidence";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,

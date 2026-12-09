@@ -72,7 +72,7 @@ test("review exposes the persisted comparison phase and rejects progress from a 
     const milestone = summary?.preparation?.initialReadingsCompletedAt;
     await t.mutation(internal.sourcePreparation.recordProgress, {
         preparationId,
-        phase: "supplement",
+        phase: "comparison",
     });
     await t.mutation(internal.sourcePreparation.recordProgress, {
         preparationId,
@@ -214,25 +214,6 @@ test("an interrupted preparation preserves captured content and distinguishes un
     await t.mutation(internal.sourcePreparation.finish, {
         preparationId,
         expectedExecutionGeneration: 3,
-    });
-    await t.run(async (ctx) => {
-        const previous = await ctx.db.get(preparationId);
-        if (!previous) throw new Error("Missing preparation");
-        const { _id, _creationTime, ...fields } = previous;
-        const searchId = await ctx.db.insert(
-            "sourceSelectionProposalRebuilds",
-            {
-                ...fields,
-                operationKey: "failed-search",
-                entryPoint: "targeted_search",
-                target: { kind: "coverage", role: "regulatory_annual" },
-                readingSourceIds: [],
-                sourceOutcomes: [],
-                stopCode: "preparation_failed",
-                createdAt: previous.createdAt + 1,
-            },
-        );
-        await ctx.db.patch(runId, { sourcePreparationId: searchId });
     });
     const owned = t.withIdentity({ subject: userId });
     const summary = await owned.query(api.sourceSelectionProposals.getCurrent, {
@@ -511,7 +492,6 @@ test("a failed later source addition remains visible after a completed preparati
                 operationKey: "manual-addition",
                 entryPoint: "source_review",
                 manualSourceIds: [addedSourceId],
-                readingSourceIds: [addedSourceId],
                 sourceOutcomes: [],
                 createdAt: base.createdAt + 1,
             },
@@ -648,7 +628,7 @@ test("proposal summary shares validated evidence reads without changing approved
     });
 });
 
-test("retains the established reading milestone when an older preparation returns from supplementation", async () => {
+test("retains the established reading milestone when an older preparation returns from comparison", async () => {
     const { t, runId, corpusRevisionId } = await seedSourcePreparation();
     const preparationId = await t.mutation(
         internal.sourcePreparation.claimForDiscovery,
@@ -656,7 +636,7 @@ test("retains the established reading milestone when an older preparation return
     );
     await t.mutation(internal.sourcePreparation.recordProgress, {
         preparationId,
-        phase: "supplement",
+        phase: "comparison",
     });
     const establishedAt = await t.run(async (ctx) => {
         const preparation = await ctx.db.get(preparationId);

@@ -1992,15 +1992,11 @@ test("native Workbench consultation preserves captured and retained sets through
         executionHarnessDeadlineAt: after.run?.executionHarnessDeadlineAt,
         researchControlRevision: after.run?.researchControlRevision,
         reservationStatus: after.run?.reservationStatus,
-        automaticSupplementOperationId:
-            after.run?.automaticSupplementOperationId,
     }).toEqual({
         executionGeneration: before.run?.executionGeneration,
         executionHarnessDeadlineAt: before.run?.executionHarnessDeadlineAt,
         researchControlRevision: before.run?.researchControlRevision,
         reservationStatus: before.run?.reservationStatus,
-        automaticSupplementOperationId:
-            before.run?.automaticSupplementOperationId,
     });
     expect(after.run?.sourcePreparationBudget).toEqual({
         ...before.run?.sourcePreparationBudget,

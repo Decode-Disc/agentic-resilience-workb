@@ -667,10 +667,7 @@ export function sourcesPreparationView(
         official: "Official",
         independent: "Independent challenge",
     };
-    const families = new Map<SourcesRow["family"], "found" | "unavailable">();
-    for (const row of rows) families.set(row.family, "found");
-    for (const family of overview.collect.failedFamilies)
-        if (!families.has(family)) families.set(family, "unavailable");
+    const families = new Set(rows.map((row) => row.family));
     return {
         summary,
         ...(stop ? { stop } : {}),
@@ -716,7 +713,7 @@ export function sourcesPreparationView(
                 .map((family) => ({
                     id: family,
                     label: familyLabels[family],
-                    outcome: families.get(family) ?? "found",
+                    outcome: "found" as const,
                 })),
             description:
                 [

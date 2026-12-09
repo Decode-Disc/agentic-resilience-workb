@@ -60,10 +60,7 @@ import {
     sourceQualificationValidator,
 } from "./domain/sourceQualification";
 import { SOURCE_DOCUMENT_KINDS } from "./domain/sourceSelectionPolicy";
-import {
-    readComparisonHistory,
-    readPinnedSourceQualification,
-} from "./domain/sourceUsage";
+import { readComparisonHistory } from "./domain/sourceUsage";
 import { companySnapshotValidator } from "./domain/validators";
 import schema from "./schema";
 import { createSourceSelectionProposal } from "./sourceSelectionProposals";
@@ -1018,7 +1015,6 @@ export const recordProgress = internalMutation({
             messageKey: {
                 reading: "source_candidates_checked",
                 comparison: "source_comparisons_checked",
-                supplement: "source_supplement_check",
                 proposal: "source_proposal_finalizing",
             }[args.phase],
             current: args.current,
@@ -1134,9 +1130,7 @@ export const claimForDiscovery = internalMutation({
                       }
                     : {}),
                 operationKey,
-                cycle: 1,
                 status: "started",
-                failedDiscoveryFamilies: [],
                 progress: { phase: "reading", updatedAt: now },
                 deadlineAt,
                 leaseExpiresAt: deadlineAt,
@@ -1171,7 +1165,6 @@ export const nextBatch = internalMutation({
                 .executionPlanVersion,
         maxConcurrentSources: v.optional(v.number()),
         sourceIds: v.array(v.id("sources")),
-        canSupplement: v.boolean(),
         comparisonVersion: v.optional(v.string()),
         // Older journal entries omit this flag and retain their original workflow step order.
         progressEnabled: v.optional(v.boolean()),
@@ -1189,7 +1182,6 @@ export const nextBatch = internalMutation({
                 executionPlanVersion: previous.executionPlanVersion,
                 maxConcurrentSources: readPreparationConcurrency(previous),
                 sourceIds: [],
-                canSupplement: false,
                 completed: true,
                 comparisonVersion: previous.comparisonVersion,
                 progressEnabled: previous.progress ? true : undefined,
@@ -1204,7 +1196,6 @@ export const nextBatch = internalMutation({
             executionPlanVersion: preparation.executionPlanVersion,
             maxConcurrentSources: readPreparationConcurrency(preparation),
             sourceIds,
-            canSupplement: false,
             completed: false,
             ...(preparation.progress ? { progressEnabled: true } : {}),
             ...(preparation.comparisonVersion
@@ -1217,9 +1208,6 @@ export const nextBatch = internalMutation({
             preparation.leaseExpiresAt <= Date.now()
         )
             return result;
-        result.canSupplement =
-            !preparation.manualSourceIds &&
-            (!preparation.target || preparation.insertedCount === undefined);
         await readSourceCandidateCapacity(ctx.db, run._id);
         const eligible = await readEligiblePreparationSourceIds(
             ctx.db,
@@ -1267,50 +1255,6 @@ export const comparisonTargets = internalQuery({
         );
         const targets: Array<Infer<typeof comparisonTargetValidator>> = [];
         const outcomes = [...(preparation.sourceOutcomes ?? [])];
-        if (
-            preparation.target &&
-            preparation.readingSourceIds?.length &&
-            preparation.expectedProposalId
-        ) {
-            const pinnedItems = await ctx.db
-                .query("sourceSelectionProposalItems")
-                .withIndex("by_proposal_and_rank_and_source", (q) =>
-                    q.eq(
-                        "proposalId",
-                        preparation.expectedProposalId as Id<"sourceSelectionProposals">,
-                    ),
-                )
-                .take(MAX_HISTORICAL_SOURCE_CANDIDATES + 1);
-            if (pinnedItems.length > MAX_HISTORICAL_SOURCE_CANDIDATES)
-                throw sourcePreparationError("preparation_scope_invalid");
-            for (const item of pinnedItems) {
-                if (
-                    outcomes.some(
-                        (outcome) => outcome.sourceId === item.sourceId,
-                    ) ||
-                    (await readPreparationSourceDecision(ctx.db, {
-                        runId: preparation.runId,
-                        corpusRevisionId: preparation.corpusRevisionId,
-                        sourceId: item.sourceId,
-                    })) === "rejected"
-                )
-                    continue;
-                const pinned = await readPinnedSourceQualification(
-                    ctx.db,
-                    item,
-                );
-                if (!pinned) continue;
-                eligible.add(item.sourceId);
-                outcomes.push({
-                    sourceId: item.sourceId,
-                    result: {
-                        status: "qualified",
-                        sourceCaptureId: pinned.sourceCaptureId,
-                        taskId: pinned.qualificationTaskId,
-                    },
-                });
-            }
-        }
         for (const outcome of outcomes) {
             if (
                 outcome.result.status !== "qualified" ||
@@ -1483,10 +1427,7 @@ export const recordResult = internalMutation({
                     : "source_review",
             messageKey: "source_candidates_checked",
             current: outcomes.length + 1,
-            total:
-                preparation.readingSourceIds?.length ??
-                preparation.manualSourceIds?.length ??
-                capacity.total,
+            total: preparation.manualSourceIds?.length ?? capacity.total,
             occurredAt: now,
         });
         return "recorded" as const;
@@ -1529,7 +1470,6 @@ export const finish = internalMutation({
         preparationId: v.id("sourceSelectionProposalRebuilds"),
         expectedExecutionGeneration: v.number(),
         stopCode: v.optional(sourcePreparationStopCodeValidator),
-        retryAt: v.optional(v.number()),
     },
     returns: completionResultValidator,
     handler: async (ctx, args) => {
@@ -1582,41 +1522,16 @@ export const finish = internalMutation({
                 : qualified > 0
                   ? ("partial" as const)
                   : ("blocked" as const);
-        const priorProposal = revision.sourceSelectionProposalId
-            ? await ctx.db.get(revision.sourceSelectionProposalId)
-            : null;
-        const failedDiscoveryFamilies = [
-            ...new Set([
-                ...(preparation.target?.kind === "failed_discovery"
-                    ? []
-                    : (priorProposal?.failedDiscoveryFamilies ?? [])),
-                ...preparation.failedDiscoveryFamilies,
-            ]),
-        ];
         const proposal = await createSourceSelectionProposal(ctx, {
             run,
             revision,
             rebuild: {
                 outcome: outcome === "complete" ? "complete" : "partial",
-                failedDiscoveryFamilies,
             },
         });
         await ctx.db.patch(preparation._id, {
             status: outcome,
             stopCode,
-            reason:
-                preparation.target &&
-                !stopCode &&
-                (preparation.insertedCount ?? 0) === 0
-                    ? "no_new_candidates"
-                    : stopCode === "request_invalid"
-                      ? "request_rejected"
-                      : outcome === "blocked"
-                        ? "unavailable"
-                        : undefined,
-            ...(preparation.target && outcome === "blocked"
-                ? { leaseExpiresAt: Math.max(now + 15_000, args.retryAt ?? 0) }
-                : {}),
             proposalId: proposal.proposalId,
             proposalVersion: proposal.version,
             completedAt: now,

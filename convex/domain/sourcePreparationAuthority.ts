@@ -79,7 +79,6 @@ export function usesSourceActions(version: string | undefined): boolean {
 export const sourcePreparationPhaseValidator = v.union(
     v.literal("reading"),
     v.literal("comparison"),
-    v.literal("supplement"),
     v.literal("proposal"),
 );
 
@@ -348,6 +347,9 @@ export function requireSecRetryAdmission(
         });
 }
 
+/** Attempts an input receives before explicit recovery can grant one more. */
+export const INITIAL_PREPARATION_ATTEMPTS = 2;
+
 /** Selects the next lifetime attempt; explicit recovery never renews an input's allowance. */
 export function nextPreparationAttempt(
     calls: Doc<"providerCalls">[],
@@ -356,7 +358,6 @@ export function nextPreparationAttempt(
         "resumesPreparationId" | "createdAt"
     > & { _id?: Id<"sourceSelectionProposalRebuilds"> },
     now: number,
-    initialAttempts = 2,
 ): { attempt?: number; errorCode?: string; retryAt?: number } {
     const dispatched = calls.filter(
         (c) => preparationFailureClass(c) !== "not_dispatched",
@@ -377,7 +378,7 @@ export function nextPreparationAttempt(
         "source_qualification",
         "source_comparison",
     ].includes(last.operation);
-    if (!modelOperation && last.attempt >= initialAttempts + 1)
+    if (!modelOperation && last.attempt >= INITIAL_PREPARATION_ATTEMPTS + 1)
         return { errorCode: "recovery_attempt_exhausted" };
     if ((last.retryAfterAt ?? 0) > now)
         return { errorCode: "recovery_cooldown", retryAt: last.retryAfterAt };
@@ -390,7 +391,7 @@ export function nextPreparationAttempt(
             return { errorCode: "explicit_recovery_required" };
         const retryAt = earliestRetryAt(last);
         if (now < retryAt) return { errorCode: "recovery_cooldown", retryAt };
-    } else if (last.attempt >= initialAttempts)
+    } else if (last.attempt >= INITIAL_PREPARATION_ATTEMPTS)
         return { errorCode: "explicit_recovery_required" };
     else if (last.service === "sec" && kind === "transient") {
         const retryAt = earliestRetryAt(last);
@@ -474,8 +475,7 @@ async function readCurrentPreparation(
     ) {
         throw sourcePreparationError("stale_execution");
     }
-    const readingScope =
-        preparation.readingSourceIds ?? preparation.manualSourceIds;
+    const readingScope = preparation.manualSourceIds;
     if (args.sourceId && readingScope && !readingScope.includes(args.sourceId))
         throw sourcePreparationError("source_outside_preparation");
     if (
@@ -544,8 +544,7 @@ export async function readEligiblePreparationSourceIds(
     db: GenericDatabaseReader<DataModel>,
     preparation: Doc<"sourceSelectionProposalRebuilds">,
 ): Promise<Id<"sources">[]> {
-    const readingScope =
-        preparation.readingSourceIds ?? preparation.manualSourceIds;
+    const readingScope = preparation.manualSourceIds;
     const candidates = readingScope
         ? await Promise.all(readingScope.map((id) => db.get(id)))
         : await db
@@ -629,35 +628,9 @@ export async function assertPreparationComparisonFence(
         preparationId: args.preparationId,
         now: args.now,
     });
-    const scope =
-        state.preparation.readingSourceIds ?? state.preparation.manualSourceIds;
-    if (scope && !scope.includes(args.sourceId)) {
-        const proposalId =
-            state.preparation.target &&
-            state.preparation.readingSourceIds?.length
-                ? state.preparation.expectedProposalId
-                : undefined;
-        const pinned = proposalId
-            ? await db
-                  .query("sourceSelectionProposalItems")
-                  .withIndex("by_proposal_and_source", (q) =>
-                      q
-                          .eq("proposalId", proposalId)
-                          .eq("sourceId", args.sourceId),
-                  )
-                  .unique()
-            : null;
-        if (
-            !pinned?.sourceCaptureId ||
-            !pinned.qualificationTaskId ||
-            pinned.runId !== state.run._id ||
-            (args.sourceCaptureId &&
-                pinned.sourceCaptureId !== args.sourceCaptureId) ||
-            (args.qualificationTaskId &&
-                pinned.qualificationTaskId !== args.qualificationTaskId)
-        )
-            throw sourcePreparationError("source_outside_preparation");
-    }
+    const scope = state.preparation.manualSourceIds;
+    if (scope && !scope.includes(args.sourceId))
+        throw sourcePreparationError("source_outside_preparation");
     if (
         (await readPreparationSourceDecision(db, {
             runId: state.run._id,

@@ -174,7 +174,6 @@ export const persistCandidates = internalMutation({
                 : "initial_discovery",
         );
         const remaining = capacity.remaining;
-        const insertedIds = [];
         let inserted = 0;
         const seen = new Set<string>();
         const now = Date.now();
@@ -200,12 +199,8 @@ export const persistCandidates = internalMutation({
             const sourceId = await ctx.db.insert("sources", {
                 runId: run._id,
                 ...candidate,
-                ...(preparationState?.preparation.target
-                    ? { reviewSearchId: preparationState.preparation._id }
-                    : {}),
                 createdAt: now,
             });
-            insertedIds.push(sourceId);
             const decisionId = await ctx.db.insert("sourceDecisions", {
                 runId: run._id,
                 corpusRevisionId: revision._id,
@@ -226,17 +221,6 @@ export const persistCandidates = internalMutation({
             inserted += 1;
         }
         const total = capacity.total + inserted;
-        if (preparationState?.preparation.target) {
-            await ctx.db.patch(preparationState.preparation._id, {
-                readingSourceIds: [
-                    ...(preparationState.preparation.readingSourceIds ?? []),
-                    ...insertedIds,
-                ],
-                insertedCount:
-                    (preparationState.preparation.insertedCount ?? 0) +
-                    inserted,
-            });
-        }
         await ctx.db.patch(run._id, {
             nextEventSequence: run.nextEventSequence + 1,
             updatedAt: now,

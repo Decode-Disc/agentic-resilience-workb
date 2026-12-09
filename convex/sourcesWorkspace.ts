@@ -120,9 +120,6 @@ const overviewValidator = v.object({
     ),
     collect: v.object({
         candidates: v.number(),
-        failedFamilies:
-            schema.tables.sourceSelectionProposalRebuilds.validator.fields
-                .failedDiscoveryFamilies,
         searches: v.number(),
         acquisitions: v.number(),
     }),
@@ -522,7 +519,6 @@ export const overview = query({
             needs,
             collect: {
                 candidates: rows.length,
-                failedFamilies: preparation.failedDiscoveryFamilies,
                 searches: data.searches,
                 acquisitions: data.acquisitions,
             },
