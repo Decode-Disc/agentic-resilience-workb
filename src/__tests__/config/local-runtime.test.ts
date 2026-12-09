@@ -670,7 +670,11 @@ it("repairs a reservation created before its native deployment config", async ()
     refused.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString()));
     expect(await processExit(refused), output).toBe(1);
     expect(existsSync(argsPath)).toBe(false);
-    expect(output).toContain("dev:repair");
+    expect(output).toContain("pnpm dev:repair");
+    // The refusal is operator guidance: every suggested command must be a declared package script.
+    const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+    for (const [, script] of output.matchAll(/pnpm ([\w:-]+)/g))
+        expect(Object.keys(scripts)).toContain(script);
 
     const repair = spawnLocalDev(first, "dev:repair", {}, [], "pipe");
     let repairOutput = "";
