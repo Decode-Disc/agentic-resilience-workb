@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { buildMissionContext } from "@convex/execution/context";
 import { Harness } from "@earendil-works/pi-durable";
 import { prepareQualificationModel } from "@evaluations/workbench-browser/model-preparation";
@@ -179,6 +180,7 @@ test("refresh reuses retained exact profiles while the native serializer is unav
     ).toEqual(before.revisions);
 });
 
+// Each refreshed revision calibrates every registered definition version, so the cost grows with the catalogue.
 test.each([
     false,
     true,
@@ -218,7 +220,9 @@ test.each([
     const state = await f.t.run(async (ctx) => {
         const mission = await ctx.db.get(f.missionId);
         assert(mission?.modelRevisionId);
-        expect(mission.definitionVersion).toBe(historical ? 20 : 21);
+        expect(mission.definitionVersion).toBe(
+            historical ? 20 : currentVersions.workbench_v1,
+        );
         const revision = await ctx.db.get(mission.modelRevisionId);
         assert(revision);
         const catalog = await ctx.db.get(revision.catalogId);
@@ -378,7 +382,7 @@ test.each([
                 .unique(),
         ),
     ).toMatchObject({ bytes: 1000 });
-});
+}, 30_000);
 
 test("initialization refreshes existing defaults offline and preserves administrative choices", async () => {
     const f = await seedWorkbench();

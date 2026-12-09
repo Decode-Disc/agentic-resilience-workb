@@ -2,7 +2,8 @@ import { type Infer, v } from "convex/values";
 
 import { secArchiveFiling } from "./framingUrls";
 
-export const dateEvidenceValidator = v.object({
+const dateOriginFields = { label: v.string(), raw: v.string() };
+export const modelDateEvidenceValidator = v.object({
     kind: v.union(
         v.literal("publication"),
         v.literal("filing"),
@@ -16,9 +17,22 @@ export const dateEvidenceValidator = v.object({
             v.literal("sec_field"),
             v.literal("dateline"),
         ),
-        label: v.string(),
-        raw: v.string(),
+        ...dateOriginFields,
     }),
+});
+export const dateEvidenceValidator = v.object({
+    ...modelDateEvidenceValidator.fields,
+    origin: v.union(
+        v.object({
+            kind: v.union(v.literal("metadata"), v.literal("dateline")),
+            ...dateOriginFields,
+        }),
+        v.object({
+            kind: v.literal("sec_field"),
+            ...dateOriginFields,
+            fetchId: v.optional(v.id("secFilingIndexFetches")),
+        }),
+    ),
 });
 const dateGroupValidator = v.object({
     status: v.union(
@@ -28,6 +42,15 @@ const dateGroupValidator = v.object({
     ),
     evidence: v.array(dateEvidenceValidator),
 });
+const modelDateGroupValidator = v.object({
+    ...dateGroupValidator.fields,
+    evidence: v.array(modelDateEvidenceValidator),
+});
+export const modelDocumentDatesValidator = v.object({
+    publication: modelDateGroupValidator,
+    filing: modelDateGroupValidator,
+    event: modelDateGroupValidator,
+});
 export const documentDatesValidator = v.object({
     publication: dateGroupValidator,
     filing: dateGroupValidator,
@@ -36,6 +59,25 @@ export const documentDatesValidator = v.object({
 export type DateEvidence = Infer<typeof dateEvidenceValidator>;
 export type DocumentDates = Infer<typeof documentDatesValidator>;
 export type SecReportSource = "sec" | "exa" | "replay";
+
+/** Exposes the date evidence while keeping the SEC fetch identity in persistence. */
+export function modelDateEvidence({ origin, ...evidence }: DateEvidence) {
+    const { kind, label, raw } = origin;
+    return { ...evidence, origin: { kind, label, raw } };
+}
+
+export function modelDocumentDates(dates: DocumentDates) {
+    const project = ({ status, evidence }: DocumentDates["filing"]) => ({
+        status,
+        evidence: evidence.map(modelDateEvidence),
+    });
+    return {
+        publication: project(dates.publication),
+        filing: project(dates.filing),
+        event: project(dates.event),
+    };
+}
+
 const months = [
     "january",
     "february",

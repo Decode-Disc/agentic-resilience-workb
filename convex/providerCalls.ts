@@ -44,6 +44,7 @@ import {
 import {
     framingProviderInputHash,
     framingSecReadInput,
+    requireFramingProviderAllowance,
     requirePublicContextRequest,
 } from "@convex/workbenchPublicContext";
 import { ConvexError, type Infer, v } from "convex/values";
@@ -67,12 +68,14 @@ import { sha256Hex, stableStringify } from "./domain/sourcePassages";
 import {
     assertPreparationComparisonFence,
     assertPreparationExecutionFence,
+    earliestRetryAt,
     MAX_PREPARATION_ATTEMPT_HISTORY,
     nextPreparationAttempt,
     preparationBudgetBlock,
     preparationFailureClass,
     readPreparationBudget,
     readPreparationLimits,
+    requireSecRetryAdmission,
     sourcePreparationError,
 } from "./domain/sourcePreparationAuthority";
 import {
@@ -95,6 +98,7 @@ import {
 } from "./resourcePolicy";
 import type { readWorkbenchQualification } from "./runWorkspace";
 import schema from "./schema";
+import { recordFilingIndexAttempt } from "./secFilingIndex";
 
 /** Known observations settle independently; only qualification-funded results carry this adoption deadline. */
 const billingResult = v.object({ scheduled: v.boolean() });
@@ -483,6 +487,8 @@ export const recordAttempt = internalMutation({
         ctx,
         args,
     ): Promise<Infer<typeof recordAttemptResultValidator>> => {
+        if (args.operation === "refresh_filing_index")
+            return recordFilingIndexAttempt(ctx, args);
         if (
             args.status === "started" &&
             args.service === "model" &&
@@ -1021,35 +1027,36 @@ export const recordAttempt = internalMutation({
                     throw sourcePreparationError("attempt_identity_conflict");
                 return existingProviderAttempt(ctx, args, existing, now);
             }
-
             if (
-                framingAuthority &&
-                !(framingAuthority.secWithinMission && framingSecStep)
+                args.service === "sec" &&
+                !args.preparationId &&
+                args.attempt !== 1
             ) {
-                const limit =
-                    args.operation === "framing_context_search"
-                        ? framingAuthority.allowance.searches
-                        : framingAuthority.allowance.readings;
-                if (limit <= 0)
-                    throw sourcePreparationError(
-                        "public_context_allowance_exhausted",
-                    );
-                const admitted = await ctx.db
-                    .query("providerCalls")
-                    .withIndex("by_run_operation_step", (q) => {
-                        const range = q
-                            .eq("runId", framingAuthority.run._id)
-                            .eq("operation", args.operation);
-                        return framingAuthority.secWithinMission
-                            ? range.eq("stepKey", args.operation)
-                            : range;
-                    })
-                    .take(limit);
-                if (admitted.length >= limit)
-                    throw sourcePreparationError(
-                        "public_context_allowance_exhausted",
-                    );
+                const previous = matches.find(
+                    (call) =>
+                        call.service === "sec" &&
+                        call.attempt === 1 &&
+                        call.operation === args.operation &&
+                        call.runId === args.runId &&
+                        call.executionGeneration === args.executionGeneration &&
+                        call.workflowVersion === args.workflowVersion &&
+                        call.corpusRevisionId === args.corpusRevisionId &&
+                        call.sourceId === args.sourceId &&
+                        call.stepKey === args.stepKey &&
+                        call.inputHash === args.inputHash,
+                );
+                requireSecRetryAdmission(args.attempt, previous, now);
             }
+
+            if (framingAuthority)
+                await requireFramingProviderAllowance(
+                    ctx,
+                    framingAuthority,
+                    args.operation === "framing_context_search"
+                        ? args.operation
+                        : "framing_context_read",
+                    framingSecStep,
+                );
             let recoveryOfProviderCallId: Id<"providerCalls"> | undefined;
             let structuredOutputPolicy: Doc<"providerCalls">["structuredOutputPolicy"];
             let remainingModelAuthorityMs: number | undefined;
@@ -1440,6 +1447,11 @@ export const recordAttempt = internalMutation({
             providerCallId: existing._id,
             shouldExecute: false,
             status: args.status,
+            ...(args.service === "sec" &&
+            args.status === "failed" &&
+            preparationFailureClass({ ...existing, ...update }) === "transient"
+                ? { retryAt: earliestRetryAt({ ...existing, ...update }) }
+                : {}),
         };
     },
 });

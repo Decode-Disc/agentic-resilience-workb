@@ -26,10 +26,10 @@ import {
 import { cn } from "@/lib/utils";
 
 type PreflightResult = FunctionReturnType<
-    typeof api.companyResolution.preflight
+    typeof api.companyResolutionActions.preflight
 >;
 type CompanyCandidate = FunctionReturnType<
-    typeof api.companyResolution.search
+    typeof api.companyResolutionActions.search
 >[number];
 
 /** Controlled composer presentation; search, admission and launch remain with its consumer. */

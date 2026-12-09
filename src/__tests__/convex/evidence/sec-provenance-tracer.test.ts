@@ -1,5 +1,6 @@
-import "@convex/evidenceActions";
 /// <reference types="vite/client" />
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
@@ -12,7 +13,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-
+import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
 
@@ -449,7 +450,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 });
             },
         );
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -552,7 +553,7 @@ describe("SEC HTML Provenance Tracer", () => {
                     headers: { "Content-Type": "text/html" },
                 }),
         );
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
         const scenario = await createSecApprovedCorpusScenario(t);
         const { executionGeneration } = await scenario.asOwner.mutation(
             startPhase5,
@@ -631,7 +632,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html; charset=utf-8" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -721,7 +722,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -850,7 +851,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const actionResult = await t.action(retrieveAndNormalizeSecSource, {
             runId: scenario.runId,
@@ -910,7 +911,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const actionResult = await t.action(retrieveAndNormalizeSecSource, {
             runId: scenario.runId,
@@ -1043,7 +1044,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html; charset=utf-8" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -1118,7 +1119,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t, {
             sources: [
@@ -1238,8 +1239,7 @@ describe("SEC HTML Provenance Tracer", () => {
         expect(versions.length).toBe(0);
     });
 
-    test("timeout retries up to 2 attempts then marks source status failed", async () => {
-        vi.stubEnv("SEC_TIMEOUT_MS", "10");
+    test("a timeout settles the source without dispatching another attempt", async () => {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         rateLimiterTest.register(t);
@@ -1252,7 +1252,7 @@ describe("SEC HTML Provenance Tracer", () => {
                     );
                 }),
         );
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -1262,7 +1262,7 @@ describe("SEC HTML Provenance Tracer", () => {
 
         const secSource = getRequiredSource(scenario, 0);
         await t.finishAllScheduledFunctions(vi.runAllTimers);
-        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
 
         const statusDoc = await t.run(async (ctx) => {
             return await ctx.db
@@ -1296,7 +1296,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -1322,7 +1322,22 @@ describe("SEC HTML Provenance Tracer", () => {
         expect(versions.length).toBe(0);
     });
 
-    test("resolves primary document from SEC submissions when canonicalUrl is root accession URL", async () => {
+    test.each([
+        {
+            filename: "cccs-20231231.htm",
+            mediaType: "text/html",
+            body: SAMPLE_10K_HTML,
+        },
+        {
+            filename: "cccs-20231231.xml",
+            mediaType: "application/xml",
+            body: "<filing><section>CCC operates a software platform for claims processing.</section></filing>",
+        },
+    ])("resolves and captures the SEC primary document $filename from the accession root", async ({
+        filename,
+        mediaType,
+        body,
+    }) => {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         rateLimiterTest.register(t);
@@ -1341,22 +1356,22 @@ describe("SEC HTML Provenance Tracer", () => {
                                 accessionNumber: ["0001818201-24-000010"],
                                 form: ["10-K"],
                                 filingDate: ["2024-02-29"],
-                                primaryDocument: ["cccs-20231231.htm"],
+                                primaryDocument: [filename],
                             },
                         },
                     }),
-                    { status: 200 },
+                    { headers: { "content-type": "application/json" } },
                 );
             }
-            if (url.includes("cccs-20231231.htm")) {
-                return new Response(SAMPLE_10K_HTML, {
+            if (url.endsWith(filename)) {
+                return new Response(body, {
                     status: 200,
-                    headers: { "Content-Type": "text/html" },
+                    headers: { "Content-Type": mediaType },
                 });
             }
             throw new Error(`Unexpected SEC URL: ${url}`);
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t, {
             sources: [
@@ -1394,8 +1409,67 @@ describe("SEC HTML Provenance Tracer", () => {
 
         const versionDoc = await t.run(async (ctx) => ctx.db.get(versionId));
         expect(versionDoc?.canonicalUrl).toBe(
-            "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/cccs-20231231.htm",
+            `https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/${filename}`,
         );
+    });
+
+    test.each([
+        { status: 403, media: "text/html", errorCode: "http_403" },
+        {
+            status: 200,
+            media: "application/msword",
+            errorCode: "source_read_unavailable",
+        },
+    ])("a refused SEC filing with HTTP $status and $media retains telemetry without retry", async ({
+        status,
+        media,
+        errorCode,
+    }) => {
+        const t = convexTest(schema, modules);
+        workflowTest.register(t);
+        rateLimiterTest.register(t);
+        const external = vi.fn(
+            async () =>
+                new Response("<p>Fixture response</p>", {
+                    status,
+                    headers: {
+                        "content-type": media,
+                        "retry-after": "20",
+                    },
+                }),
+        );
+        simulatePublisher(external);
+        const scenario = await createSecApprovedCorpusScenario(t);
+        const start = await scenario.asOwner.mutation(startPhase5, {
+            runId: scenario.runId,
+            requestKey: "sec-tracer-forbidden",
+        });
+        const secSource = getRequiredSource(scenario, 0);
+        vi.setSystemTime(new Date("2026-08-06T00:00:00.000Z"));
+        const before = Date.now();
+        const result = await t.action(retrieveAndNormalizeSecSource, {
+            runId: scenario.runId,
+            corpusRevisionId: scenario.corpusRevisionId,
+            sourceId: secSource.sourceId,
+            acceptedDecisionId: secSource.lastDecisionId,
+            executionGeneration: start.executionGeneration,
+        });
+        expect(result.status).toBe("failed");
+        expect(external).toHaveBeenCalledOnce();
+        expect(
+            await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+        ).toMatchObject([
+            {
+                service: "sec",
+                operation: "retrieve_filing_html",
+                status: "failed",
+                httpStatus: status,
+                errorCode,
+                retryAfterAt: before + 20_000,
+                dispatchOutcome: "response_received",
+                attempt: 1,
+            },
+        ]);
     });
 
     test("end-to-end: workflow execution drives SEC provenance tracer to terminal source status and clears handle on success", async () => {
@@ -1410,7 +1484,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {

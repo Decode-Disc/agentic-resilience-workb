@@ -168,6 +168,7 @@ export default defineSchema({
         companyId: v.id("companies"),
         companySnapshot: v.optional(companySnapshotValidator),
         resolverVersion: v.string(),
+        filingIndexDeferred: v.optional(v.boolean()),
         status: v.union(v.literal("resolved"), v.literal("consumed")),
         expiresAt: v.number(),
         createdAt: v.number(),
@@ -1041,6 +1042,27 @@ export default defineSchema({
         ])
         .index("by_passage_key", ["passageKey"]),
     providerCalls: providerCallsTable,
+    secFilingIndexRows: defineTable({
+        cik: v.string(),
+        accessionNumber: v.string(),
+        form: v.string(),
+        filingDate: v.string(),
+        primaryDocument: v.string(),
+        fetchId: v.id("secFilingIndexFetches"),
+        settledAt: v.number(),
+    }).index("by_cik_and_accession", ["cik", "accessionNumber"]),
+    secFilingIndexFetches: defineTable({
+        providerCallId: v.optional(v.id("providerCalls")),
+        cik: v.string(),
+        source: v.union(v.literal("recent"), v.literal("annex")),
+        url: v.string(),
+        parentFetchId: v.optional(v.id("secFilingIndexFetches")),
+        annexNames: v.optional(v.array(v.string())),
+        rowCount: v.number(),
+        settledAt: v.number(),
+    })
+        .index("by_provider_call", ["providerCallId"])
+        .index("by_cik_and_url_and_settled_at", ["cik", "url", "settledAt"]),
     paidWorkControls: defineTable({
         key: v.literal("global"),
         enabled: v.boolean(),

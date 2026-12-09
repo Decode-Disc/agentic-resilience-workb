@@ -1,9 +1,12 @@
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import {
     createAdmittedPreflight,
     seedHistoricalResearch,
@@ -104,6 +107,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    vi.unstubAllGlobals();
     globalThis.fetch = originalFetch;
     if (originalSecUserAgent === undefined) {
         delete process.env.SEC_USER_AGENT;
@@ -575,13 +579,20 @@ test("revalidates the confirmed CIK with an SEC identity request", async () => {
                     name: "CCC Intelligent Solutions Holdings Inc.",
                     tickers: ["CCCS"],
                     exchanges: ["Nasdaq"],
-                    filings: { recent: { accessionNumber: ["0001"] } },
+                    filings: {
+                        recent: {
+                            accessionNumber: ["0000950170-25-000001"],
+                            form: ["8-K"],
+                            filingDate: ["2025-04-15"],
+                            primaryDocument: ["filing.htm"],
+                        },
+                    },
                 }),
-                { status: 200 },
+                { headers: { "content-type": "application/json" } },
             ),
         ),
     );
-    globalThis.fetch = fetchImplementation;
+    simulatePublisher(fetchImplementation);
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     workflowTest.register(t);
@@ -592,7 +603,30 @@ test("revalidates the confirmed CIK with an SEC identity request", async () => {
         idempotencyKey: "revalidate-cccs",
         coveragePreset: "balanced",
     });
-    await t.action(internal.companyResolution.revalidateRun, { runId });
+    await expect(
+        t.action(internal.companyResolutionActions.revalidateRun, { runId }),
+    ).resolves.toMatchObject({
+        cik: "1818201",
+        secFilingCount: 1,
+        filings: [
+            {
+                accessionNumber: "0000950170-25-000001",
+                primaryDocument: "filing.htm",
+            },
+        ],
+    });
+    const receipt = await t.run((ctx) =>
+        ctx.db
+            .query("providerCalls")
+            .withIndex("by_run", (q) => q.eq("runId", runId))
+            .unique(),
+    );
+    expect(receipt).toMatchObject({
+        operation: "refresh_filing_index",
+        stepKey: "filing_index_revalidation",
+        runId,
+        operationKey: `run:${runId}:workflow:2:generation:${receipt?.executionGeneration}:revalidate:refresh_filing_index:https://data.sec.gov/submissions/CIK0001818201.json`,
+    });
 
     expect(fetchImplementation).toHaveBeenCalledWith(
         "https://data.sec.gov/submissions/CIK0001818201.json",
@@ -606,17 +640,19 @@ test("revalidates the confirmed CIK with an SEC identity request", async () => {
 
 test("accepts mutable SEC metadata for the same confirmed CIK", async () => {
     process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
-    globalThis.fetch = vi.fn(async () =>
-        Promise.resolve(
-            new Response(
-                JSON.stringify({
-                    cik: "0001818201",
-                    name: "CCC Intelligent Solutions Inc.",
-                    tickers: ["CCCX"],
-                    exchanges: ["NYSE"],
-                    filings: { recent: { accessionNumber: ["0001"] } },
-                }),
-                { status: 200 },
+    simulatePublisher(
+        vi.fn(async () =>
+            Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        cik: "0001818201",
+                        name: "CCC Intelligent Solutions Inc.",
+                        tickers: ["CCCX"],
+                        exchanges: ["NYSE"],
+                        filings: { recent: { accessionNumber: ["0001"] } },
+                    }),
+                    { headers: { "content-type": "application/json" } },
+                ),
             ),
         ),
     );
@@ -653,7 +689,7 @@ test("accepts mutable SEC metadata for the same confirmed CIK", async () => {
         idempotencyKey: "revalidate-mutable-metadata",
         coveragePreset: "balanced",
     });
-    await t.action(internal.companyResolution.revalidateRun, { runId });
+    await t.action(internal.companyResolutionActions.revalidateRun, { runId });
 
     await expect(analyst.query(getMine, { runId })).resolves.toMatchObject({
         company: {

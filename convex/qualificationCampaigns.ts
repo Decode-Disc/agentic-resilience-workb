@@ -8,6 +8,7 @@ export { requireCampaignLot } from "./qualificationCampaignAccess";
 import { readResponseControlPolicy } from "@convex/execution/modelConfigurationCore";
 import {
     exceededQualificationAllowance,
+    isUndispatchedFilingIndexReceipt,
     qualificationCategory,
     qualificationModelReservationUsd,
     qualificationModelScopes,
@@ -884,6 +885,7 @@ export const reconcile = internalMutation({
                 if (receipts.length > MAX_SOURCES_QUALIFICATION_RECEIPTS)
                     throw new Error("Campaign receipt capacity exceeded");
                 for (const call of receipts) {
+                    if (isUndispatchedFilingIndexReceipt(call)) continue;
                     if (
                         call.status === "started" ||
                         preparationFailureClass(call) === "unknown" ||

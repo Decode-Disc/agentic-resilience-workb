@@ -1,3 +1,5 @@
+import "@/__tests__/setup/public-dns";
+
 import { api, internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { displayedQuestionCondition } from "@convex/domain/framingCondition";
@@ -40,8 +42,6 @@ import {
 restoreTestGlobalsAfterEach();
 
 /**
- * Workbench v14 framing attribution and conditional containment.
- *
  * The v14 request contract classifies every question once, allows only public
  * condition bases, and unfolds grouped conditions into the per-question stored
  * shape. These tests drive the real tool boundary, operation dispatch, direct

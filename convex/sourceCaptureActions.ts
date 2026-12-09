@@ -29,6 +29,7 @@ import {
 import { prepareQualificationInput } from "@convex/domain/sourceQualification";
 import {
     capturedDocumentMetadata,
+    modelSourceDocumentMetadata,
     sourceDocumentMetadata,
 } from "@convex/domain/sourceRetrievalPolicy";
 import {
@@ -60,7 +61,6 @@ import {
     EXA_RETRIEVAL_VERSION,
     retrieveAndNormalizeExaFiling,
 } from "@convex/integrations/exaEvidence";
-import { secFilingPublicationTime } from "@convex/integrations/sec";
 import { retrieveAndNormalizeSecFiling } from "@convex/integrations/secEvidence";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
@@ -72,7 +72,13 @@ import {
     MAX_REDIRECTS,
     nodeActionGenerationDeadline,
 } from "@convex/resourcePolicy";
+import { findSecFiling } from "@convex/secFilingIndexActions";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
+import {
+    requestPinnedSec,
+    SecGrantRefused,
+    secUserAgentOrDefault,
+} from "@convex/sources/pinnedSecRequest";
 import {
     simulatedSourceCandidate,
     simulatedSourceText,
@@ -935,7 +941,7 @@ function documentaryCaptureOutcome(
             captureId: capture._id,
             contentHash: capture.contentHash,
             canonicalUrl: capture.requestedUrl,
-            document: capture.document,
+            document: modelSourceDocumentMetadata(capture.document),
             representationCompleteness: capture.representationCompleteness,
             retrievedAt: capture.retrievedAt,
             indexStatus: indexed ? "indexed" : "not_indexed",
@@ -1082,11 +1088,44 @@ async function readPinnedPublisher(
     ctx: ActionCtx,
     { requestId, expectedGeneration }: Request,
     url: string,
-    confirmedSec: boolean,
     signal: AbortSignal,
     observeDispatch: ObserveProviderDispatch,
-    media: "document" | "json" = "document",
+    sec?: { deadlineAt: number },
 ) {
+    if (sec) {
+        let response: Response;
+        try {
+            response = await requestPinnedSec(url, "document", {
+                checkAuthority: () =>
+                    ctx.runQuery(internal.workbenchPublicContext.forExecution, {
+                        requestId,
+                        expectedGeneration,
+                    }),
+                reserveGrant: () =>
+                    ctx.runMutation(
+                        internal.providerCalls.reserveSecRateLimit,
+                        {},
+                    ),
+                signal,
+                deadlineAt: sec.deadlineAt,
+                observeDispatch,
+                userAgent: secUserAgentOrDefault(),
+            });
+        } catch (error) {
+            if (error instanceof SecGrantRefused)
+                throw executionFailure("sec_rate_limit");
+            throw error;
+        }
+        if (!response.ok) {
+            await response.body?.cancel();
+            throw executionFailure(
+                response.status === 429
+                    ? "sec_rate_limit"
+                    : "source_read_unavailable",
+            );
+        }
+        return { url, text: await response.text() };
+    }
     let current = url;
     for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
         await ctx.runQuery(internal.workbenchPublicContext.forExecution, {
@@ -1108,18 +1147,6 @@ async function readPinnedPublisher(
             expectedGeneration,
         });
         signal.throwIfAborted();
-        if (confirmedSec) {
-            const { retryAfter } = await ctx.runMutation(
-                internal.providerCalls.reserveSecRateLimit,
-                {},
-            );
-            if (retryAfter) throw executionFailure("sec_rate_limit");
-            await ctx.runQuery(internal.workbenchPublicContext.forExecution, {
-                requestId,
-                expectedGeneration,
-            });
-            signal.throwIfAborted();
-        }
         const response = await requestPinnedPublicSource(
             destination.canonicalUrl,
             address,
@@ -1127,29 +1154,11 @@ async function readPinnedPublisher(
                 signal,
                 observeDispatch,
                 maxBytes: MAX_APPROVED_SOURCE_BYTES,
-                ...(confirmedSec
-                    ? {
-                          headers: {
-                              ...(media === "json"
-                                  ? { Accept: "application/json" }
-                                  : {}),
-                              "User-Agent":
-                                  process.env.SEC_USER_AGENT?.trim() ||
-                                  "Evidence Workbench research@evidence-workbench.org",
-                          },
-                      }
-                    : {}),
             },
         );
-        if (confirmedSec && response.status === 429) {
-            await response.body?.cancel();
-            throw executionFailure("sec_rate_limit");
-        }
         if ([301, 302, 303, 307, 308].includes(response.status)) {
             const location = response.headers.get("location");
             await response.body?.cancel();
-            if (confirmedSec)
-                throw executionFailure("sec_filing_identity_changed");
             if (!location)
                 throw executionFailure("source_redirect_unavailable");
             current = new URL(location, destination.canonicalUrl).toString();
@@ -1161,11 +1170,9 @@ async function readPinnedPublisher(
             ?.trim();
         if (
             !response.ok ||
-            !(
-                media === "json"
-                    ? ["application/json"]
-                    : ["text/html", "application/xhtml+xml", "text/plain"]
-            ).includes(mediaType ?? "")
+            !["text/html", "application/xhtml+xml", "text/plain"].includes(
+                mediaType ?? "",
+            )
         ) {
             await response.body?.cancel();
             throw executionFailure("source_read_unavailable");
@@ -1173,7 +1180,6 @@ async function readPinnedPublisher(
         return {
             url: destination.canonicalUrl,
             text: await response.text(),
-            mediaType,
         };
     }
     throw executionFailure("source_redirect_unavailable");
@@ -1199,63 +1205,33 @@ export async function acquireWorkbenchSuppliedReference(
                         raw: String(supplied.publishedAt),
                     }),
                 ];
-        const submissions = framingSecReadInput(supplied, "sec_submissions");
-        if (submissions) {
-            const metadata = await observeWorkbenchDocumentaryProvider(
-                ctx,
-                args,
-                "framing_context_read",
-                submissions,
-                deadlineAt,
-                DEFAULT_SEC_TIMEOUT_MS,
-                async (signal, observeDispatch) => {
-                    const page = await readPinnedPublisher(
-                        ctx,
-                        args,
-                        submissions.url,
-                        true,
-                        signal,
-                        observeDispatch,
-                        "json",
-                    );
-                    return {
-                        value: secFilingPublicationTime(
-                            JSON.parse(page.text),
-                            submissions,
-                        ),
-                    };
+        const saved = await ctx.runQuery(internal.secFilingIndex.filingFacts, {
+            cik: filingInput.cik,
+            accessionNumber: filingInput.accession,
+        });
+        const date = saved
+            ? {
+                  status: "found" as const,
+                  filing: saved,
+                  fetchId: saved.fetchId,
+              }
+            : await findSecFiling(ctx, args, filingInput, deadlineAt);
+        if (date.status === "unavailable")
+            return { kind: "unavailable" as const, code: date.code };
+        if (date.status === "found") {
+            const raw = date.filing.filingDate;
+            publishedAt = Date.parse(raw);
+            dateEvidence.push({
+                kind: "filing",
+                precision: "day",
+                value: raw,
+                origin: {
+                    kind: "sec_field",
+                    label: "filingDate",
+                    raw,
+                    fetchId: date.fetchId,
                 },
-                "sec",
-                "sec_submissions",
-            );
-            if (metadata.kind === "observed") {
-                publishedAt = metadata.value;
-                if (publishedAt !== undefined) {
-                    const raw = new Date(publishedAt)
-                        .toISOString()
-                        .slice(0, 10);
-                    dateEvidence.push({
-                        kind: "filing",
-                        precision: "day",
-                        value: raw,
-                        origin: { kind: "sec_field", label: "filingDate", raw },
-                    });
-                }
-            } else if (
-                ![
-                    "operation_outcome_unknown",
-                    "source_url_unavailable",
-                    "source_url_not_public",
-                    "source_read_unavailable",
-                    "framing_provider_failed",
-                    "sec_filing_identity_changed",
-                    "response_too_large",
-                    "request_timeout",
-                    "connection_failed",
-                    "upstream_unavailable",
-                ].includes(metadata.code)
-            )
-                return metadata;
+            });
         }
         return observeWorkbenchDocumentaryProvider(
             ctx,
@@ -1269,9 +1245,9 @@ export async function acquireWorkbenchSuppliedReference(
                     ctx,
                     args,
                     filingInput.url,
-                    true,
                     signal,
                     observeDispatch,
+                    { deadlineAt },
                 );
                 const filing = await retrieveAndNormalizeSecFiling(
                     { retrieveDocumentHtml: async () => page.text },
@@ -1304,7 +1280,6 @@ export async function acquireWorkbenchSuppliedReference(
                 ctx,
                 args,
                 supplied.url,
-                false,
                 signal,
                 observeDispatch,
             );

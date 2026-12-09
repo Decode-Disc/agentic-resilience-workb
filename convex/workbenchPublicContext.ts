@@ -12,6 +12,7 @@ import {
     dateEvidenceValidator,
 } from "@convex/domain/documentDates";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { sourcePreparationError } from "@convex/domain/sourcePreparationAuthority";
 import { authorizeDocumentaryDiscovery } from "@convex/domain/sources";
 import {
     adoptedPublicRead,
@@ -32,6 +33,10 @@ import {
 import { executionError } from "@convex/execution/errors";
 import { historyTextFragment } from "@convex/execution/journal";
 import { missionScope } from "@convex/execution/missionData";
+import {
+    piDispatchLeaseValidator,
+    requirePiDispatchLease,
+} from "@convex/execution/piSession";
 import { operationObservationRange } from "@convex/execution/retainedText";
 import { secSubmissionsUrl } from "@convex/integrations/sec";
 import {
@@ -379,10 +384,46 @@ export async function requirePublicContextRequest(
     };
 }
 
+/** Requires allowance for the next reading or search, including in-flight calls. */
+export async function requireFramingProviderAllowance(
+    ctx: QueryCtx,
+    authority: Awaited<ReturnType<typeof requirePublicContextRequest>>,
+    operation: "framing_context_search" | "framing_context_read",
+    sec: boolean,
+) {
+    if (authority.secWithinMission && sec) return;
+    const limit =
+        operation === "framing_context_search"
+            ? authority.allowance.searches
+            : authority.allowance.readings;
+    const exhausted = () =>
+        sourcePreparationError("public_context_allowance_exhausted");
+    if (limit <= 0) throw exhausted();
+    const admitted = await ctx.db
+        .query("providerCalls")
+        .withIndex("by_run_operation_step", (q) => {
+            const range = q
+                .eq("runId", authority.run._id)
+                .eq("operation", operation);
+            return authority.secWithinMission
+                ? range.eq("stepKey", operation)
+                : range;
+        })
+        .filter((q) =>
+            q.or(
+                q.neq(q.field("service"), "sec"),
+                q.neq(q.field("dispatchOutcome"), "not_dispatched"),
+            ),
+        )
+        .take(limit);
+    if (admitted.length >= limit) throw exhausted();
+}
+
 export const forExecution = internalQuery({
     args: {
         requestId: v.id("agentOperationRequests"),
         expectedGeneration: v.number(),
+        piLease: v.optional(piDispatchLeaseValidator),
     },
     returns: v.object({
         replay: v.optional(zodToConvex(framingReplaySchema)),
@@ -431,6 +472,13 @@ export const forExecution = internalQuery({
             args.requestId,
             args.expectedGeneration,
         );
+        if (args.piLease)
+            await requirePiDispatchLease(
+                ctx,
+                mission,
+                args.expectedGeneration,
+                args.piLease,
+            );
         return {
             ...(replay ? { replay } : {}),
             missionId: mission._id,

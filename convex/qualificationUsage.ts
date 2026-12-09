@@ -46,9 +46,9 @@ export function exceededQualificationAllowance(
         return { resource: "costUsd" as const, required, available };
 }
 
-export const qualificationCategory = (
-    call: Pick<Doc<"providerCalls">, "service" | "operation">,
-) =>
+type QualificationCall = Pick<Doc<"providerCalls">, "service" | "operation">;
+
+export const qualificationCategory = (call: QualificationCall) =>
     call.service === "model"
         ? "model"
         : ["source_need_search", "framing_context_search"].includes(
@@ -70,8 +70,18 @@ const empty = () => ({
     overruns: 0,
     conflicts: 0,
 });
+
+export function isUndispatchedFilingIndexReceipt(call: Doc<"providerCalls">) {
+    return (
+        call.operation === "refresh_filing_index" &&
+        call.status !== "started" &&
+        call.dispatchOutcome === "not_dispatched"
+    );
+}
+
 export function qualificationReceiptUsage(call: Doc<"providerCalls">) {
     const value = empty();
+    if (isUndispatchedFilingIndexReceipt(call)) return value;
     const kind = qualificationCategory(call);
     if (kind === "technical") value.technical++;
     else value.usage[kind]++;
@@ -211,7 +221,7 @@ export async function assertQualificationAllowance(
     ctx: MutationCtx,
     contextId: Id<"browserTestContexts">,
     runId: Id<"researchRuns">,
-    call: Pick<Doc<"providerCalls">, "service" | "operation">,
+    call: QualificationCall,
     reservationUsd: number,
 ) {
     const context = await ctx.db.get(contextId);

@@ -166,6 +166,7 @@ const providerCallStatusValidator = v.union(
 
 export const recordAttemptResultValidator = v.object({
     deadlineAt: v.optional(v.number()),
+    retryAt: v.optional(v.number()),
     providerCallId: v.id("providerCalls"),
     shouldExecute: v.boolean(),
     status: providerCallStatusValidator,

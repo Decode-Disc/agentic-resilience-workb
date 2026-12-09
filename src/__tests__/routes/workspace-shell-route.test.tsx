@@ -64,7 +64,7 @@ test("the real workspace shell follows the routed dossier when the analyst switc
                 : dossiers.find((dossier) => dossier.runId === args.runId),
         );
     convexReactHarness
-        .action(api.companyResolution.ensureRunCompanyWebsite)
+        .action(api.companyResolutionActions.ensureRunCompanyWebsite)
         .uses(vi.fn());
     convexReactHarness.action(api.invitations.claim).uses(vi.fn());
     const root = createRootRoute({

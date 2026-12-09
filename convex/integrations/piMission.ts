@@ -1828,7 +1828,11 @@ export async function runPiMission(
                     preparationChanges++;
                     return message;
                 }
-                if (adopted.code === "stale_instructions") return message;
+                // An attempt refused before dispatch has no model output; an error turn would end the loop before onYield resumes with the newer instructions.
+                if (adopted.code === "stale_instructions")
+                    return message.stopReason === "error"
+                        ? fauxAssistantMessage([])
+                        : message;
                 throw executionError(
                     adopted.code ?? "continuation_unavailable",
                 );

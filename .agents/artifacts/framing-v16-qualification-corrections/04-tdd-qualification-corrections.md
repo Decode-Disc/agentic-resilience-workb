@@ -314,6 +314,8 @@ Test seams, RED first, one boundary each:
 
 Moved out of this batch on 2026-12-03 (user decision). Kept as the starting design of that slice; not part of this batch's implementation or tests.
 
+Superseded 2026-12-08 by `.agents/artifacts/sec-filing-index-slice/04-tdd-sec-filing-index-slice.md`, which now owns this design. Replaced there: the durable payload bound to the receipt and the staging or cursor fill (fill jobs scheduled by the action after settlement; an incomplete index is completed on the next miss); the annex year filter (every listed annex may be read, the year sets the order); retries (exact `TECH.md` list and cooldown, no retry after an unknown outcome). The text below is kept as history.
+
 #### From B2: cache, annexes and annex authorization
 
 - **B2b. A shared table of SEC filing facts**, keyed by `(cik, accessionNumber)`, holds `form`, `filingDate`, `fetchedAt` and the provider receipt. An accession's filing date never changes, so a hit is always valid and needs no refresh.

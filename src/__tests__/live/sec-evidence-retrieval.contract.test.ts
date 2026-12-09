@@ -45,7 +45,6 @@ test("retrieves and normalizes one frozen CCC SEC filing through the production 
         },
         now: Date.now,
         userAgent,
-        reserveRequest: async () => undefined,
         recordAttempt: async () => ({ shouldExecute: true }),
         operationScope: "live-contract",
     });

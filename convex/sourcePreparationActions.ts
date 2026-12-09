@@ -12,6 +12,7 @@ import {
 } from "@convex/domain/sourceComparison";
 import { extractPassagesFromNormalizedText } from "@convex/domain/sourcePassages";
 import {
+    isTransientProviderHttpStatus,
     preparationFailureCode,
     sourcePreparationError,
     sourcePreparationOutcomeValidator,
@@ -27,7 +28,7 @@ import {
     sourceComparisonQuery,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { isOpenRouterConfigured } from "@convex/integrations/openRouterConfiguration";
-import { SecRetryableError } from "@convex/integrations/sec";
+import { SecHttpError } from "@convex/integrations/sec";
 import {
     compareSourceContributions,
     qualifySourceDocument,
@@ -158,6 +159,16 @@ export const searchSupplement = internalAction({
             operationKey: reservation.operationKey,
             attempt: reservation.attempt ?? 1,
         };
+        let secObservation:
+            | {
+                  dispatchOutcome?:
+                      | "not_dispatched"
+                      | "response_received"
+                      | "unknown";
+                  httpStatus?: number;
+                  retryAfterAt?: number;
+              }
+            | undefined;
         try {
             await verifyActive();
             const signal = AbortSignal.timeout(
@@ -166,7 +177,16 @@ export const searchSupplement = internalAction({
             if (regulatory && reservation.companyCik) {
                 const resolver = preparationSecResolver(ctx, preparation, {
                     maxAttempts: 1,
-                    recordAttempt: async () => ({ shouldExecute: true }),
+                    recordAttempt: async (receipt) => {
+                        if (receipt.status !== "started") {
+                            secObservation = {
+                                dispatchOutcome: receipt.dispatchOutcome,
+                                httpStatus: receipt.httpStatus,
+                                retryAfterAt: receipt.retryAfterAt,
+                            };
+                        }
+                        return { shouldExecute: receipt.status === "started" };
+                    },
                 });
                 const result = await resolver.inspectEvidence(
                     reservation.companyCik,
@@ -213,6 +233,8 @@ export const searchSupplement = internalAction({
                             latencyMs: Date.now() - startedAt,
                             accepted: candidates.length,
                             rejected: filings.length - candidates.length,
+                            httpStatus: secObservation?.httpStatus,
+                            retryAfterAt: secObservation?.retryAfterAt,
                         },
                     },
                 );
@@ -268,32 +290,34 @@ export const searchSupplement = internalAction({
             return { status: "searched" };
         } catch (error) {
             const failure =
-                error instanceof SecRetryableError
+                error instanceof SecHttpError
                     ? {
-                          code:
-                              error.httpStatus !== undefined
-                                  ? `http_${error.httpStatus}`
-                                  : error.name === "SecTimeoutError"
-                                    ? "timeout"
-                                    : "sec_unavailable",
-                          retryable: true,
+                          code: `http_${error.httpStatus}`,
                           retryAfterAt: error.retryAfterAt,
+                          retryable: isTransientProviderHttpStatus(
+                              error.httpStatus,
+                          ),
                       }
                     : discoveryFailure(error);
             await ctx.runMutation(internal.providerCalls.recordAttempt, {
                 ...attempt,
                 status: "failed",
                 errorCode: failure.code,
-                dispatchOutcome: /^http_\d{3}$/.test(failure.code)
-                    ? "response_received"
-                    : "unknown",
-                httpStatus: /^http_\d{3}$/.test(failure.code)
-                    ? Number(failure.code.slice(5))
-                    : undefined,
+                dispatchOutcome:
+                    secObservation?.dispatchOutcome ??
+                    (/^http_\d{3}$/.test(failure.code)
+                        ? "response_received"
+                        : "unknown"),
+                httpStatus:
+                    secObservation?.httpStatus ??
+                    (/^http_\d{3}$/.test(failure.code)
+                        ? Number(failure.code.slice(5))
+                        : undefined),
                 retryAfterAt:
-                    "retryAfterAt" in failure
+                    secObservation?.retryAfterAt ??
+                    ("retryAfterAt" in failure
                         ? failure.retryAfterAt
-                        : undefined,
+                        : undefined),
                 retryable: false,
                 latencyMs: Date.now() - startedAt,
             });

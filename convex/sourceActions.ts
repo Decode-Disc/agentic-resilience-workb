@@ -517,6 +517,16 @@ export function requestPinnedPublicSource(
                     );
                     return;
                 }
+                const status = response.statusCode ?? 500;
+                if (status < 200 || status > 599) {
+                    safeReject(
+                        manualSourceIntakeError("upstream_unavailable", {
+                            field: "url",
+                        }),
+                    );
+                    response.destroy();
+                    return;
+                }
                 const headers = new Headers();
                 for (const [name, value] of Object.entries(response.headers)) {
                     if (Array.isArray(value)) {
@@ -527,8 +537,8 @@ export function requestPinnedPublicSource(
                         headers.set(name, String(value));
                     }
                 }
-                if (response.statusCode === 429) {
-                    safeResolve(new Response(null, { status: 429, headers }));
+                if (status === 429) {
+                    safeResolve(new Response(null, { status, headers }));
                     response.destroy();
                     return;
                 }
@@ -549,12 +559,7 @@ export function requestPinnedPublicSource(
                 if (contentType.startsWith("application/pdf")) {
                     if (!allowPdfBody) {
                         response.destroy();
-                        safeResolve(
-                            new Response(null, {
-                                status: response.statusCode ?? 500,
-                                headers,
-                            }),
-                        );
+                        safeResolve(new Response(null, { status, headers }));
                         return;
                     }
                 }
@@ -587,12 +592,10 @@ export function requestPinnedPublicSource(
                 });
                 response.on("error", safeReject);
                 response.on("end", () => {
-                    safeResolve(
-                        new Response(Buffer.concat(chunks), {
-                            status: response.statusCode ?? 500,
-                            headers,
-                        }),
-                    );
+                    const body = [204, 205, 304].includes(status)
+                        ? null
+                        : Buffer.concat(chunks);
+                    safeResolve(new Response(body, { status, headers }));
                 });
             },
         );

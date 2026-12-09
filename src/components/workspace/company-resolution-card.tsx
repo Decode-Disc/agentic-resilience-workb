@@ -4,7 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { CompanyFaviconAvatar } from "@/components/company-favicon-avatar";
 
 type ResolvedCompany = FunctionReturnType<
-    typeof api.companyResolution.preflight
+    typeof api.companyResolutionActions.preflight
 >["company"];
 
 /** Shows the public company record the analyst is about to confirm. */

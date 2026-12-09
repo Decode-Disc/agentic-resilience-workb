@@ -3,6 +3,10 @@ import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import schema from "@convex/schema";
 import {
+    filingIndexRequestIdentity,
+    filingIndexScope,
+} from "@convex/secFilingIndex";
+import {
     framingProviderInputHash,
     framingSecReadInput,
 } from "@convex/workbenchPublicContext";
@@ -18,7 +22,7 @@ import {
     enqueueLookup,
     providerReceipts,
 } from "@/__tests__/setup/framing-lookup";
-import { secFiling } from "@/__tests__/setup/framing-publisher";
+import { secFiling, secSubmissions } from "@/__tests__/setup/framing-publisher";
 import {
     claimFixtureOperation,
     claimFixturePiLease,
@@ -26,6 +30,8 @@ import {
     recordFixtureAttempt,
 } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
+import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 import rateLimiterTest from "./rate-limiter-test-register.js";
 
@@ -154,6 +160,7 @@ test("completes one persisted provider attempt", async () => {
 });
 
 test("separates runs and retry attempts", async () => {
+    vi.useFakeTimers();
     const t = convexTest(schema, modules);
     const [runA, runB] = await t.run(async (ctx) =>
         Promise.all([
@@ -197,7 +204,24 @@ test("separates runs and retry attempts", async () => {
             status: "started",
             attempt: 1,
         }),
-        t.mutation(recordAttempt, {
+    ]);
+    const settlement = await t.mutation(internal.providerCalls.recordAttempt, {
+        runId: runA,
+        executionGeneration: 1,
+        service: "sec",
+        operation: "revalidate_company",
+        operationKey: "shared-logical-key",
+        status: "failed",
+        attempt: 1,
+        httpStatus: 503,
+        dispatchOutcome: "response_received",
+    });
+    expect(settlement.retryAt).toBeDefined();
+    if (settlement.retryAt === undefined)
+        throw new Error("Missing SEC cooldown");
+    vi.setSystemTime(settlement.retryAt);
+    starts.push(
+        await t.mutation(recordAttempt, {
             runId: runA,
             executionGeneration: 1,
             service: "sec",
@@ -206,7 +230,7 @@ test("separates runs and retry attempts", async () => {
             status: "started",
             attempt: 2,
         }),
-    ]);
+    );
 
     expect(
         new Set(starts.map(({ providerCallId }) => providerCallId)).size,
@@ -241,7 +265,7 @@ test("refuses a new provider lease after execution cancellation", async () => {
     ).rejects.toThrow("no longer active");
 });
 
-test("reclaims an expired provider lease without creating a duplicate", async () => {
+test("settles an expired SEC attempt without granting another dispatch", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-08-06T00:00:00.000Z"));
     const t = convexTest(schema, modules);
@@ -259,17 +283,153 @@ test("reclaims an expired provider lease without creating a duplicate", async ()
 
     expect(reclaimed).toEqual({
         providerCallId: first.providerCallId,
-        shouldExecute: true,
-        status: "started",
+        shouldExecute: false,
+        status: "failed",
+        errorCode: "attempt_outcome_unknown",
     });
     await expect(
         t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).resolves.toEqual([
         expect.objectContaining({
             _id: first.providerCallId,
-            leaseExpiresAt: Date.parse("2026-08-06T00:00:30.001Z"),
+            status: "failed",
+            errorCode: "attempt_outcome_unknown",
+            retryable: false,
         }),
     ]);
+});
+
+test.each([
+    {
+        httpStatus: 503,
+        dispatchOutcome: "response_received",
+        errorCode: "http_503",
+        retryAfter: 19_750,
+        retryDelay: 19_750,
+    },
+    {
+        httpStatus: 408,
+        dispatchOutcome: "response_received",
+        errorCode: "http_408",
+        retryDelay: 15_000,
+    },
+    {
+        httpStatus: 501,
+        dispatchOutcome: "response_received",
+        errorCode: "http_501",
+    },
+    {
+        httpStatus: undefined,
+        dispatchOutcome: "unknown",
+        errorCode: "request_timeout",
+    },
+] as const)("SEC retry admission honors the persisted failure $errorCode", async ({
+    httpStatus,
+    dispatchOutcome,
+    errorCode,
+    ...timing
+}) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-06T00:00:00.000Z"));
+    const t = convexTest(schema, modules);
+    const receipt = {
+        service: "sec" as const,
+        operation: "resolve_company",
+        operationKey: "retry:resolve:CCCS",
+    };
+    await t.mutation(internal.providerCalls.recordAttempt, {
+        ...receipt,
+        attempt: 1,
+        status: "started",
+    });
+    const settledAt = Date.now();
+    const settlement = await t.mutation(internal.providerCalls.recordAttempt, {
+        ...receipt,
+        attempt: 1,
+        status: "failed",
+        httpStatus,
+        dispatchOutcome,
+        errorCode,
+        retryAfterAt:
+            typeof timing.retryAfter === "number"
+                ? settledAt + timing.retryAfter
+                : undefined,
+    });
+    const admitRetry = () =>
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...receipt,
+            attempt: 2,
+            status: "started",
+        });
+    if (typeof timing.retryDelay !== "number") {
+        vi.setSystemTime(settledAt + 30_000);
+        await expect(admitRetry()).rejects.toThrow("sec_retry_not_admitted");
+        return;
+    }
+    const retryAt = settledAt + timing.retryDelay;
+    expect(settlement).toMatchObject({ retryAt });
+    vi.setSystemTime(retryAt - 1);
+    await expect(admitRetry()).rejects.toThrow("recovery_cooldown");
+    vi.setSystemTime(retryAt);
+    await expect(admitRetry()).resolves.toMatchObject({ shouldExecute: true });
+});
+
+test.each([
+    { service: "sec", operation: "retrieve_filing_html", rejectsEarly: true },
+    { service: "exa", operation: "retrieve_exa_contents", rejectsEarly: false },
+] as const)("preparation retry applies the SEC cooldown only to $service", async ({
+    service,
+    operation,
+    rejectsEarly,
+}) => {
+    vi.useFakeTimers();
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        {
+            runId,
+            corpusRevisionId,
+            expectedExecutionGeneration: 3,
+        },
+    );
+    const preparation = await t.run((ctx) => ctx.db.get(preparationId));
+    assert(preparation);
+    const args = {
+        runId,
+        corpusRevisionId,
+        sourceId,
+        preparationId,
+        executionGeneration: 3,
+        workflowVersion: preparation.workflowVersion,
+        stepKey: "source_preparation",
+        service,
+        operation,
+        inputHash: "retry-boundary",
+    };
+    const admit = (attempt: number) =>
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...args,
+            operationKey: `prepare:${operation}:attempt:${attempt}`,
+            attempt,
+            status: "started",
+        });
+    await admit(1);
+    const failedAt = Date.now();
+    await t.mutation(internal.providerCalls.recordAttempt, {
+        ...args,
+        operationKey: `prepare:${operation}:attempt:1`,
+        attempt: 1,
+        status: "failed",
+        dispatchOutcome: "response_received",
+        httpStatus: 503,
+    });
+    if (rejectsEarly) {
+        vi.setSystemTime(failedAt + 14_999);
+        await expect(admit(2)).rejects.toThrow("recovery_cooldown");
+        vi.setSystemTime(failedAt + 15_000);
+    }
+    await expect(admit(2)).resolves.toMatchObject({ shouldExecute: true });
 });
 
 test("limits Exa website enrichment to twelve calls per session window", async () => {
@@ -1388,4 +1548,258 @@ test.each([
         }),
     ).rejects.toThrow("attempt_identity_conflict");
     expect(await providerReceipts(f)).toEqual([]);
+});
+
+const indexCik = "1818201";
+const filingIndexAttempt = {
+    service: "sec" as const,
+    operation: "refresh_filing_index",
+    attempt: 1,
+};
+
+test("SEC index preflight authenticates the receipt key before admitting a dispatch", async () => {
+    const t = convexTest(schema, modules);
+    const { userId } = await createAdmittedPreflight(t);
+    const actor = t.withIdentity({ subject: `${userId}|index-preflight` });
+    const started = {
+        ...filingIndexAttempt,
+        stepKey: "filing_index_preflight",
+        ...filingIndexRequestIdentity(
+            filingIndexScope({
+                kind: "preflight",
+                authUserId: userId,
+                cik: indexCik,
+                startedAt: "11",
+            }),
+            indexCik,
+            secSubmissions,
+        ),
+        status: "started" as const,
+    };
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, started),
+    ).rejects.toThrow("Not authenticated");
+    await expect(
+        actor.mutation(internal.providerCalls.recordAttempt, {
+            ...started,
+            operationKey: started.operationKey.replace(
+                userId,
+                "different-user",
+            ),
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    const anonymousId = await t.run((ctx) =>
+        ctx.db.insert("users", { isAnonymous: true }),
+    );
+    const anonymous = t.withIdentity({
+        subject: `${anonymousId}|index-preflight`,
+    });
+    await expect(
+        anonymous.mutation(internal.providerCalls.recordAttempt, {
+            ...started,
+            operationKey: started.operationKey.replace(userId, anonymousId),
+        }),
+    ).rejects.toThrow("not_authorized");
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
+    const admitted = await actor.mutation(
+        internal.providerCalls.recordAttempt,
+        started,
+    );
+    expect(admitted).toMatchObject({ shouldExecute: true });
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toMatchObject([
+        {
+            _id: admitted.providerCallId,
+            stepKey: "filing_index_preflight",
+            status: "started",
+        },
+    ]);
+});
+
+test("SEC index revalidation rejects mixed authority and settles one immutable receipt", async () => {
+    const { t, runId, companyId, corpusRevisionId } =
+        await seedSourcePreparation();
+    await t.run((ctx) => ctx.db.patch(companyId, { cik: "1818201" }));
+    vi.useFakeTimers();
+    const started = {
+        ...filingIndexAttempt,
+        stepKey: "filing_index_revalidation",
+        ...filingIndexRequestIdentity(
+            filingIndexScope({
+                kind: "revalidation",
+                runId,
+                executionGeneration: 3,
+            }),
+            indexCik,
+            secSubmissions,
+        ),
+        status: "started" as const,
+        runId,
+        executionGeneration: 3,
+        workflowVersion: 2,
+    };
+    const admitted = await t.mutation(
+        internal.providerCalls.recordAttempt,
+        started,
+    );
+    const mixed = {
+        ...started,
+        stepKey: "filing_index_preflight",
+        corpusRevisionId,
+    };
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, mixed),
+    ).rejects.toThrow("attempt_identity_conflict");
+    const settled = {
+        ...started,
+        status: "succeeded" as const,
+        dispatchOutcome: "response_received" as const,
+        httpStatus: 200,
+    };
+    await t.mutation(internal.providerCalls.recordAttempt, settled);
+    const before = await t.run((ctx) => ctx.db.get(admitted.providerCallId));
+    vi.setSystemTime(Date.now() + 1);
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, settled),
+    ).resolves.toMatchObject({
+        providerCallId: admitted.providerCallId,
+        shouldExecute: false,
+    });
+    expect(await t.run((ctx) => ctx.db.get(admitted.providerCallId))).toEqual(
+        before,
+    );
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...settled,
+            httpStatus: 201,
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(await t.run((ctx) => ctx.db.get(admitted.providerCallId))).toEqual(
+        before,
+    );
+});
+
+test("SEC index revalidation refuses an unqualified browser dossier", async () => {
+    const { t, runId, companyId } = await seedSourcePreparation();
+    await t.run(async (ctx) => {
+        await ctx.db.patch(runId, { purpose: "browser_test" });
+        await ctx.db.patch(companyId, { cik: "1818201" });
+    });
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...filingIndexAttempt,
+            stepKey: "filing_index_revalidation",
+            ...filingIndexRequestIdentity(
+                filingIndexScope({
+                    kind: "revalidation",
+                    runId,
+                    executionGeneration: 3,
+                }),
+                indexCik,
+                secSubmissions,
+            ),
+            runId,
+            executionGeneration: 3,
+            workflowVersion: 2,
+            status: "started",
+        }),
+    ).rejects.toThrow("paid_work_disabled");
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
+});
+
+test.each([
+    {
+        changed: "generation",
+        companyCik: indexCik,
+        executionGeneration: 2,
+        code: "stale_execution",
+    },
+    {
+        changed: "CIK",
+        companyCik: "320193",
+        executionGeneration: 3,
+        code: "attempt_identity_conflict",
+    },
+])("SEC index revalidation refuses a mismatched $changed before recording an attempt", async ({
+    companyCik,
+    executionGeneration,
+    code,
+}) => {
+    const { t, runId, companyId } = await seedSourcePreparation();
+    await t.run((ctx) => ctx.db.patch(companyId, { cik: companyCik }));
+    const identity = filingIndexRequestIdentity(
+        filingIndexScope({ kind: "revalidation", runId, executionGeneration }),
+        indexCik,
+        secSubmissions,
+    );
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...filingIndexAttempt,
+            ...identity,
+            stepKey: "filing_index_revalidation",
+            runId,
+            executionGeneration,
+            workflowVersion: 2,
+            status: "started",
+        }),
+    ).rejects.toThrow(code);
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
+});
+
+test("a framing miss can settle under its mission and cannot take a second SEC attempt", async () => {
+    const f = await enqueueLookup(secFiling, 2, "read_public_context");
+    await f.t.run((ctx) => ctx.db.patch(f.requestId, { status: "running" }));
+    const piLease = await claimFixturePiLease(f.t, f.missionId, 1);
+    const authority = await f.t.query(
+        internal.workbenchPublicContext.forExecution,
+        {
+            requestId: f.requestId,
+            expectedGeneration: 1,
+        },
+    );
+    const started = {
+        ...filingIndexAttempt,
+        stepKey: "filing_index_framing_miss",
+        ...filingIndexRequestIdentity(
+            filingIndexScope({ kind: "framing_miss", requestId: f.requestId }),
+            indexCik,
+            secSubmissions,
+        ),
+        status: "started" as const,
+        operationRequestId: f.requestId,
+        runId: f.runId,
+        missionId: f.missionId,
+        corpusRevisionId: authority.corpusRevisionId,
+        executionGeneration: 1,
+        workflowVersion: authority.workflowVersion,
+    };
+    const admitted = await f.t.mutation(internal.providerCalls.recordAttempt, {
+        ...started,
+        piLease,
+    });
+    expect(admitted).toMatchObject({ shouldExecute: true });
+    await f.t.mutation(internal.providerCalls.recordAttempt, {
+        ...started,
+        status: "failed",
+        httpStatus: 503,
+        dispatchOutcome: "response_received",
+    });
+    vi.setSystemTime(Date.now() + 15_000);
+    await expect(
+        f.t.mutation(internal.providerCalls.recordAttempt, {
+            ...started,
+            piLease,
+            attempt: 2,
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(await providerReceipts(f)).toMatchObject([
+        { _id: admitted.providerCallId, status: "failed", httpStatus: 503 },
+    ]);
 });

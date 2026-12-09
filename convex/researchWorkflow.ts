@@ -94,11 +94,11 @@ export const run = workflow
             throw executionError("sources_configuration_unavailable");
         await checkpoint();
         const availability = await step.runAction(
-            internal.companyResolution.revalidateRun,
+            internal.companyResolutionActions.revalidateRun,
             {
                 runId: args.runId,
             },
-            { retry: false },
+            { retry: false, name: "companyResolution:revalidateRun" },
         );
         await checkpoint();
         await step.runMutation(internal.researchRuns.transition, {

@@ -17,7 +17,7 @@ export default defineConfig({
                     name: "node",
                     environment: "node",
                     include: ["src/__tests__/**/*.test.ts"],
-                    setupFiles: [],
+                    setupFiles: ["./src/__tests__/setup/offline-network.ts"],
                 },
             },
             {
@@ -28,7 +28,10 @@ export default defineConfig({
                     // Browser storage belongs to jsdom, not Node's optional disk-backed globals.
                     execArgv: ["--no-experimental-webstorage"],
                     include: ["src/__tests__/**/*.test.tsx"],
-                    setupFiles: ["./src/__tests__/setup/cleanup.ts"],
+                    setupFiles: [
+                        "./src/__tests__/setup/offline-network.ts",
+                        "./src/__tests__/setup/cleanup.ts",
+                    ],
                 },
             },
         ],

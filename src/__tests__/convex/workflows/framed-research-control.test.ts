@@ -1,12 +1,15 @@
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
 import { api, internal } from "@convex/_generated/api";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
+import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "./workflow-test-register.js";
 
 restoreTestGlobalsAfterEach();
@@ -52,18 +55,25 @@ test("the durable framed workflow drains SEC revalidation, waits for Resume, the
                 name: "CCC Intelligent Solutions Holdings Inc.",
                 tickers: ["CCCS"],
                 exchanges: ["Nasdaq"],
-                filings: { recent: { accessionNumber: [] } },
+                filings: {
+                    recent: {
+                        accessionNumber: [],
+                        form: [],
+                        filingDate: [],
+                        primaryDocument: [],
+                    },
+                },
             }),
-            { status: 200 },
+            { headers: { "content-type": "application/json" } },
         );
     });
-    vi.stubGlobal("fetch", request);
+    simulatePublisher(request);
     await client.mutation(api.framing.startResearch, {
         runId,
         expectedRevision: 2,
         requestKey: "start",
     });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(100));
     expect(await t.run((ctx) => ctx.db.get(runId))).toMatchObject({
         executionStatus: "paused",
         pauseReason: "analyst",

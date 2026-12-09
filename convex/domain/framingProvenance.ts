@@ -37,6 +37,7 @@ import { stableStringify } from "./sourcePassages";
 import { hasSourcesLibrary } from "./sourcePreparationAuthority";
 import {
     findCaptureIndex,
+    modelSourceDocumentMetadata,
     storedCaptureDocument,
 } from "./sourceRetrievalPolicy";
 import {
@@ -224,16 +225,20 @@ async function requireFreshDocumentaryReferences(
                     ],
                 );
             const capture = await resolveDocumentaryPinCapture(ctx, pin.target);
+            const document = capture && storedCaptureDocument(capture);
             if (
                 capture?.runId !== args.current.runId ||
                 capture?.status !== "committed" ||
                 capture._id !== passage.value.captureId ||
                 capture.sourceId !== passage.value.sourceId ||
                 capture.contentHash !== passage.value.contentHash ||
-                (stableStringify(capture.document) !==
+                !document ||
+                (stableStringify(modelSourceDocumentMetadata(document)) !==
                     stableStringify(passage.value.document) &&
-                    stableStringify(storedCaptureDocument(capture)) !==
-                        stableStringify(passage.value.document))
+                    (!capture.document ||
+                        stableStringify(
+                            modelSourceDocumentMetadata(capture.document),
+                        ) !== stableStringify(passage.value.document)))
             )
                 throw executionError("framing_public_lookup_invalid", [
                     {

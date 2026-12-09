@@ -7,6 +7,8 @@ import {
     type DateEvidence,
     type DocumentDates,
     documentDates,
+    modelDateEvidence,
+    modelDocumentDates,
     recordedDocumentDate,
     type SecReportSource,
     unambiguousDocumentTime,
@@ -57,7 +59,9 @@ type Request = FunctionArgs<
     typeof internal.workbenchPublicContext.forExecution
 >;
 type PublicContext = Infer<typeof publicContextResultValidator>;
-type Readings = PublicContext["references"];
+type FramingReading = Omit<PublicContext["references"][number], "dates"> & {
+    dates: DocumentDates;
+};
 /** Only explicit document labels and retained metadata establish documentary dates. */
 function framingReading(
     url: string,
@@ -66,7 +70,7 @@ function framingReading(
     previous?: DocumentDates,
     metadata: readonly DateEvidence[] = [],
     secReportSource?: SecReportSource,
-): Readings[number] {
+): FramingReading {
     const dates = documentDates({
         metadata: [
             ...metadata,
@@ -103,7 +107,7 @@ function framingReading(
     };
 }
 
-function publicContextOutcome(references: Readings) {
+function publicContextOutcome(references: FramingReading[]) {
     const value: PublicContext = {
         status: references.some(
             (reference) =>
@@ -112,7 +116,10 @@ function publicContextOutcome(references: Readings) {
         )
             ? "observed"
             : "inconclusive",
-        references,
+        references: references.map(({ dates, ...reading }) => ({
+            ...reading,
+            dates: modelDocumentDates(dates),
+        })),
     };
     return { kind: "success" as const, valueJson: JSON.stringify(value) };
 }
@@ -123,7 +130,7 @@ function publicReadPageOutcome(
     page: FunctionReturnType<
         typeof internal.workbenchPublicContext.readingPage
     >,
-    reading: Readings[number],
+    reading: FramingReading,
     acquisitionCompleteness: NonNullable<
         Infer<typeof publicReadResultValidator>["document"]
     >["acquisitionCompleteness"],
@@ -134,7 +141,7 @@ function publicReadPageOutcome(
               url: reading.url,
               publisher: reading.publisher,
               excerpt: reading.excerpt,
-              dates: reading.dates,
+              dates: modelDocumentDates(reading.dates),
               ...(reading.publishedAt === undefined
                   ? {}
                   : {
@@ -191,7 +198,9 @@ function publicSearchOutcome(
         ...(supportsFramingUncertainty(definitionVersion)
             ? { publishedAt: candidate.publishedAt ?? null }
             : {}),
-        ...(exposeEvidence && publishedDate ? { publishedDate } : {}),
+        ...(exposeEvidence && publishedDate
+            ? { publishedDate: modelDateEvidence(publishedDate) }
+            : {}),
     }));
     return {
         kind: "success" as const,
@@ -351,6 +360,14 @@ export const execute = internalAction({
                 if (acquisition.kind === "unavailable") return acquisition;
                 const { text, url, publishedAt, dateEvidence } =
                     acquisition.value;
+                const reading = framingReading(
+                    url,
+                    text,
+                    publishedAt,
+                    undefined,
+                    dateEvidence,
+                    secReportSource,
+                );
                 const retained = retainedTextParts(text);
                 for (const [index, content] of retained.parts.entries())
                     await ctx.runMutation(
@@ -358,6 +375,9 @@ export const execute = internalAction({
                         {
                             ...args,
                             fragment: { ...retained.manifest, index, content },
+                            ...(index === retained.parts.length - 1
+                                ? { documentDates: reading.dates }
+                                : {}),
                         },
                     );
                 const page = await ctx.runQuery(
@@ -367,17 +387,7 @@ export const execute = internalAction({
                 return publicReadPageOutcome(
                     args.requestId,
                     page,
-                    {
-                        ...framingReading(
-                            url,
-                            text,
-                            publishedAt,
-                            undefined,
-                            dateEvidence,
-                            secReportSource,
-                        ),
-                        excerpt: page.excerpt,
-                    },
+                    { ...reading, excerpt: page.excerpt },
                     authority.replay
                         ? "complete"
                         : authority.selectedCandidate && !reference.confirmedSec
@@ -479,7 +489,7 @@ export const execute = internalAction({
                     authority.workflowVersion,
                 );
             }
-            const references: Readings = [];
+            const references: FramingReading[] = [];
             if (candidates.length && read) {
                 const urls = [
                     ...new Set(

@@ -11,6 +11,7 @@ import {
 } from "@convex/domain/documentaryAccess";
 import {
     documentDates,
+    documentDatesAtUrl,
     recordedDocumentDate,
 } from "@convex/domain/documentDates";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
@@ -31,6 +32,7 @@ import {
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
     capturedDocumentMetadata,
+    modelSourceDocumentMetadata,
     readCaptureIndexState,
     sourceDocumentMetadata,
     storedCaptureDocument,
@@ -145,6 +147,7 @@ export async function retainedDocumentRoot(
         {
             ...metadata,
             dates:
+                documentDatesAtUrl(manifest.documentDates, canonicalUrl) ??
                 result.reference.dates ??
                 documentDates({
                     previous: metadata.dates,
@@ -320,9 +323,10 @@ export async function documentaryInventory(
             captureId: capture._id,
             contentHash: capture.contentHash,
             canonicalUrl: capture.resolvedUrl ?? capture.requestedUrl,
-            document:
+            document: modelSourceDocumentMetadata(
                 storedCaptureDocument(capture) ??
-                sourceDocumentMetadata(source),
+                    sourceDocumentMetadata(source),
+            ),
             retrievedAt: capture.retrievedAt ?? null,
             representationCompleteness:
                 capture.representationCompleteness ??
@@ -424,7 +428,7 @@ export async function documentaryInventory(
             retainedMaterials.push({
                 canonicalUrl: root.canonicalUrl,
                 contentHash: root.contentHash,
-                document: root.document,
+                document: modelSourceDocumentMetadata(root.document),
                 representationCompleteness: root.representationCompleteness,
                 retrievedAt: root.retrievedAt ?? null,
                 readingReferences: instructions
@@ -821,7 +825,7 @@ export async function executeReferencedMaterialOperation(
             contentHash: capture.contentHash,
             canonicalUrl: capture.resolvedUrl ?? capture.requestedUrl,
             retrievedAt: capture.retrievedAt ?? null,
-            document: capture.document,
+            document: modelSourceDocumentMetadata(capture.document),
             representationCompleteness: capture.representationCompleteness,
         };
         const scope = sha256Hex(
@@ -1182,7 +1186,7 @@ async function searchAvailableMaterial(
         sourceId: args.sourceId,
         captureId: result.captureId,
         contentHash: result.contentHash,
-        document: result.document,
+        document: modelSourceDocumentMetadata(result.document),
         canonicalUrl: result.canonicalUrl,
         retrievedAt: result.retrievedAt,
     };
@@ -1325,7 +1329,7 @@ async function readInContext(
         continuation,
         captureOmittedPassageCount: result.captureOmittedPassageCount ?? null,
         kind: "read_in_context",
-        document: result.document,
+        document: modelSourceDocumentMetadata(result.document),
         sourceId: args.sourceId,
         captureId: result.captureId,
         contentHash: result.contentHash,

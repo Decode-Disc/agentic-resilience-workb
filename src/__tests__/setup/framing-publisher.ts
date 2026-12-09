@@ -6,15 +6,29 @@ export const secSubmissions =
 export const secFiling =
     "https://www.sec.gov/Archives/edgar/data/1818201/000095017025000001/filing.htm";
 
-export function simulatePublisher(responseFor: (url: string) => Response) {
+export function simulatePublisher(
+    responseFor: (
+        url: string,
+        init?: RequestInit,
+    ) => Response | Promise<Response>,
+) {
     vi.mocked(requestPinnedPublicSource).mockImplementation(
         async (url, _address, options) => {
             options?.observeDispatch?.("unknown");
-            const response = responseFor(url);
+            const response = await responseFor(url, {
+                headers: options?.headers,
+                signal: options?.signal,
+            });
             options?.observeDispatch?.("response_received");
             return response;
         },
     );
+}
+
+/** Installs the same offline SEC response for the legacy and pinned transports. */
+export function simulateSecRequests(fetch: typeof globalThis.fetch) {
+    vi.stubGlobal("fetch", fetch);
+    simulatePublisher(fetch);
 }
 
 export function simulateSec(filingStatus = 200) {
@@ -31,6 +45,7 @@ export function simulateSec(filingStatus = 200) {
                             "0000950170-25-000002",
                             "0000950170-25-000001",
                         ],
+                        form: ["8-K", "8-K"],
                         filingDate: ["2025-05-01", "2025-04-15"],
                         primaryDocument: ["filing.htm", "filing.htm"],
                     },

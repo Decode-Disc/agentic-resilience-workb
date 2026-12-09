@@ -32,7 +32,10 @@ import {
     searchAvailableMaterialInputValidator,
 } from "./savedMaterialOperations";
 import { stableStringify } from "./sourcePassages";
-import { sourceMaterialReferenceValidator } from "./sourceRetrievalPolicy";
+import {
+    modelSourceDocumentMetadata,
+    sourceMaterialReferenceValidator,
+} from "./sourceRetrievalPolicy";
 
 export const acquireDocumentOperation: AgentOperationDefinition = {
     effectKind: "durable_effect",
@@ -86,7 +89,8 @@ export const acquireDocumentOperation: AgentOperationDefinition = {
             capture.retrievedAt !== value.retrievedAt ||
             capture.representationCompleteness !==
                 value.representationCompleteness ||
-            stableStringify(capture.document) !==
+            !capture.document ||
+            stableStringify(modelSourceDocumentMetadata(capture.document)) !==
                 stableStringify(value.document) ||
             value.readingReference !==
                 documentaryReference({

@@ -14,7 +14,6 @@ test("SEC submissions contract returns one bounded known-company snapshot", asyn
         },
         now: Date.now,
         userAgent,
-        reserveRequest: async () => undefined,
         recordAttempt: async () => ({ shouldExecute: true }),
         operationScope: "live-contract",
     });

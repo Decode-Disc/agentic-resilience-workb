@@ -329,7 +329,9 @@ test("the reserved browser principal cannot initiate unscoped company search", a
     );
     const actor = f.t.withIdentity({ subject: `${f.userId}|browser-search` });
     await expect(
-        actor.action(api.companyResolution.search, { query: "ServiceNow" }),
+        actor.action(api.companyResolutionActions.search, {
+            query: "ServiceNow",
+        }),
     ).rejects.toThrow("paid_work_disabled");
     expect(
         await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),

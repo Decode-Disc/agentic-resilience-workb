@@ -292,6 +292,17 @@ const steps: Record<
             .query("providerCalls")
             .withIndex("by_run", (q) => q.eq("runId", runId))
             .paginate(purgeParentPage);
+        for (const call of page) {
+            if (call.operation !== "refresh_filing_index") continue;
+            const fetch = await ctx.db
+                .query("secFilingIndexFetches")
+                .withIndex("by_provider_call", (q) =>
+                    q.eq("providerCallId", call._id),
+                )
+                .unique();
+            if (fetch)
+                await ctx.db.patch(fetch._id, { providerCallId: undefined });
+        }
         await drop(ctx, page);
         return !isDone;
     },

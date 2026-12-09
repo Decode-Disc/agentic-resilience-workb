@@ -1,3 +1,4 @@
+import "@/__tests__/setup/mock-framing-publisher";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
@@ -15,6 +16,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { simulateSecRequests } from "@/__tests__/setup/framing-publisher";
 import { SOURCES_TEST_WINDOW_MINUTES } from "@/__tests__/setup/sources-mission";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
@@ -207,7 +209,7 @@ test("keeps the retrieval fixture compact while preserving evidence beyond the i
     const fetchSpy = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", fetchSpy);
+    simulateSecRequests(fetchSpy);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     await createAdmittedVisitor(t);
@@ -380,7 +382,7 @@ test("seeds an explicitly illustrative inspected source for the admitted owner's
     const fetchSpy = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", fetchSpy);
+    simulateSecRequests(fetchSpy);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     const { userId } = await createAdmittedVisitor(t);
@@ -462,7 +464,7 @@ test.each([
     const request = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", request);
+    simulateSecRequests(request);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     const { userId } = await createAdmittedVisitor(t);
@@ -557,7 +559,7 @@ test("source approval starts real extraction with explicit fixture failures and 
     const fetchSpy = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", fetchSpy);
+    simulateSecRequests(fetchSpy);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     rateLimiterTest.register(t);
@@ -736,7 +738,7 @@ test("approving an illustrative inspected corpus materializes the same captured 
     const request = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", request);
+    simulateSecRequests(request);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     rateLimiterTest.register(t);
@@ -908,7 +910,7 @@ test.each([
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
     const fetchSpy = vi.fn().mockRejectedValue(new Error("No external I/O"));
-    vi.stubGlobal("fetch", fetchSpy);
+    simulateSecRequests(fetchSpy);
     const { prepareQualificationInput } = await import(
         "@convex/domain/sourceQualification"
     );
@@ -1041,7 +1043,7 @@ test.each([
     vi.useFakeTimers();
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     const request = vi.fn().mockRejectedValue(new Error("No provider I/O"));
-    vi.stubGlobal("fetch", request);
+    simulateSecRequests(request);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     const { userId } = await createAdmittedVisitor(t);
