@@ -1563,6 +1563,64 @@ test("changed facts require a new bounded check and never adopt the stale score"
     ).toHaveLength(2);
 });
 
+test.each([
+    "before admission",
+    "after model verification",
+] as const)("dossier facts changed %s refuse the pending check without a paid model call", async (moment) => {
+    const { t, runId, missionId, row, response, requestId } =
+        await pendingReviewFixture();
+    const changeFacts = () =>
+        t.run((ctx) =>
+            ctx.db.patch(runId, { researchAngle: "Changed before the check" }),
+        );
+    const decisions = decisionFetch();
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: unknown) => {
+            if (
+                moment === "after model verification" &&
+                String(url).includes("/models?")
+            )
+                await changeFacts();
+            return decisions(url);
+        }),
+    );
+    if (moment === "before admission") await changeFacts();
+    await dispatchFixtureOperation(t, { requestId, expectedGeneration: 1 });
+    expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "unavailable", code: "response_review_stale" },
+    });
+    expect(
+        decisions.mock.calls.filter((c) => String(c[0]).endsWith("/decisions")),
+    ).toEqual([]);
+    const receipts = await t.run(async (ctx) =>
+        (await ctx.db.query("providerCalls").collect()).filter(
+            (call) => call.operationRequestId === requestId,
+        ),
+    );
+    expect(receipts).toMatchObject(
+        moment === "before admission"
+            ? []
+            : [
+                  {
+                      status: "failed",
+                      dispatchOutcome: "not_dispatched",
+                      errorCode: "response_review_stale",
+                  },
+              ],
+    );
+    // The stale score is never adopted: finishing the turn queues a check bound to the current facts.
+    expect(
+        await t.mutation(internal.execution.invocations.finish, {
+            invocationId: row._id,
+            expectedGeneration: 1,
+            response,
+        }),
+    ).toMatchObject({ kind: "blocked", code: "pending_operations" });
+    expect((await latestReview(t, missionId))?.requestId).not.toBe(requestId);
+});
+
 test("cancellation retains received review facts without publishing or adopting the assessment", async () => {
     const { t, client, runId, missionId, requestId } =
         await pendingReviewFixture();

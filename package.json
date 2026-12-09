@@ -47,6 +47,7 @@
         "dev:status": "node --experimental-strip-types scripts/local-dev.ts dev:status",
         "dev:stop": "node --experimental-strip-types scripts/local-dev.ts dev:stop",
         "dev:restart": "node --experimental-strip-types scripts/local-dev.ts dev:restart",
+        "dev:repair": "node --experimental-strip-types scripts/local-dev.ts dev:repair",
         "agent-skills:sync": "node --experimental-strip-types scripts/sync-agent-skills.ts",
         "agent-skills:check": "node --experimental-strip-types scripts/sync-agent-skills.ts --check"
     },
