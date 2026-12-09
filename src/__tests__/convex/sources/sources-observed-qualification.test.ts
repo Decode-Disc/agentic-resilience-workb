@@ -75,12 +75,12 @@ test("the offered Sources tool states its existing contribution capacity before 
 });
 
 test("Sources v11 matches acquire_document and qualification guidance to runtime acceptance while preserving v10", () => {
-    expect(sourcesDefinition.version).toBe(11);
+    const v11 = getAgentDefinition("sources_v1", 11);
     expect(getNativeOperation("acquire_document")).toBe(
-        sourcesDefinition.operations.acquire_document,
+        v11.operations.acquire_document,
     );
     const v11AcquireDescription =
-        agentToolSchemas(sourcesDefinition).acquire_document?.description;
+        agentToolSchemas(v11).acquire_document?.description;
     expect(v11AcquireDescription).toContain(
         "issued acquisition, refresh, or observed destination reference",
     );
@@ -98,7 +98,7 @@ test("Sources v11 matches acquire_document and qualification guidance to runtime
         { activeWork: { qualificationInputVersion: "observed_v1" } },
     ]) {
         const observedTool = agentToolSchemas(
-            sourcesDefinition,
+            v11,
             snapshot,
         ).submit_documentary_qualification;
         assert(observedTool?.inputValidator.kind === "object");
@@ -110,7 +110,7 @@ test("Sources v11 matches acquire_document and qualification guidance to runtime
         );
     }
 
-    const unmarkedTool = agentToolSchemas(sourcesDefinition, {
+    const unmarkedTool = agentToolSchemas(v11, {
         activeWork: {},
     }).submit_documentary_qualification;
     assert(unmarkedTool?.inputValidator.kind === "object");
@@ -126,23 +126,19 @@ test("Sources v11 matches acquire_document and qualification guidance to runtime
     );
     expect(unmarkedTool.description).not.toContain("The harness binds");
 
-    expect(sourcesDefinition.instructions).toContain(
+    expect(v11.instructions).toContain(
         "follow the version-field contract exposed by submit_documentary_qualification",
     );
-    expect(sourcesDefinition.instructions).not.toContain(
+    expect(v11.instructions).not.toContain(
         "The harness binds qualification and contribution versions",
     );
     expect(
-        sourcesDefinition.operationDiagnostic?.(
-            "qualification_version_conflict",
-        ),
+        v11.operationDiagnostic?.("qualification_version_conflict"),
     ).toContain(
         "following the version-field contract exposed by submit_documentary_qualification",
     );
     expect(
-        sourcesDefinition.operationDiagnostic?.(
-            "qualification_version_conflict",
-        ),
+        v11.operationDiagnostic?.("qualification_version_conflict"),
     ).not.toContain("do not supply bookkeeping fields");
 
     expect(v10.instructions).toContain(

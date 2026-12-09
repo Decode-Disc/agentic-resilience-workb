@@ -95,7 +95,10 @@
         },
         {
             "includes": ["src/__tests__/**"],
-            "plugins": ["./tools/biome/no-chained-type-assertions.grit"]
+            "plugins": [
+                "./tools/biome/no-chained-type-assertions.grit",
+                "./tools/biome/no-current-definition-version-literal.grit"
+            ]
         },
         {
             "includes": ["src/**/*.{js,jsx,ts,tsx}"],

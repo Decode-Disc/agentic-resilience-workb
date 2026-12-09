@@ -352,24 +352,14 @@ test("current documentary definitions preserve native completion and referenced 
         "@convex/execution/agentDefinition"
     );
     // Sources and inspection use native completion, while Workbench publishes text.
-    expect(getAgentDefinition("sources_v1")).toMatchObject({
-        version: 10,
-        completionTransport: "native_tool",
-    });
-    expect(getAgentDefinition("saved_material_inspection_v1")).toMatchObject({
-        version: 5,
-        completionTransport: "native_tool",
-    });
-    expect(getAgentDefinition("conversation_validation_v1")).toMatchObject({
-        version: 3,
-        completionTransport: "native_tool",
-    });
-    expect(getAgentDefinition("execution_validation_v1")).toMatchObject({
-        version: 3,
-        completionTransport: "native_tool",
-    });
+    for (const id of [
+        "sources_v1",
+        "saved_material_inspection_v1",
+        "conversation_validation_v1",
+        "execution_validation_v1",
+    ] as const)
+        expect(getAgentDefinition(id).completionTransport).toBe("native_tool");
     const workbench = getAgentDefinition("workbench_v1");
-    expect(workbench.version).toBe(21);
     expect(workbench.completionTransport).toBeUndefined();
     expect(typeof workbench.textCompletion).toBe("function");
 

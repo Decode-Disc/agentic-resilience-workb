@@ -1,6 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { completeSources } from "@convex/domain/sources";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { completionFeedbackValidator } from "@convex/execution/operationContracts";
 import {
@@ -474,7 +475,9 @@ test("all maximum-need accounting defects fit one correction without omitting af
 test("directed framing selects the current method while retaining explicit historical definitions", () => {
     const retained = getAgentDefinition("workbench_v1", 4);
     const directed = getAgentDefinition("workbench_v1", 5);
-    expect(getAgentDefinition("workbench_v1").version).toBe(21);
+    expect(getAgentDefinition("workbench_v1").version).toBe(
+        currentVersions.workbench_v1,
+    );
     for (const version of [6, 7, 8, 9])
         expect(getAgentDefinition("workbench_v1", version).version).toBe(
             version,

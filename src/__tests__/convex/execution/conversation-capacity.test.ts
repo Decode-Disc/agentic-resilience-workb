@@ -11,12 +11,19 @@ import {
 } from "@convex/execution/retainedText";
 import { agentToolSetKey } from "@convex/integrations/modelInput";
 import { preparePiReply } from "@convex/integrations/piInvocation";
+import {
+    MAX_OPERATION_RESULT_BYTES,
+    RESPONSE_CONTROL_MAX_INPUT_BYTES,
+} from "@convex/resourcePolicy";
 import { projectWorkbenchCompletionAdmission } from "@convex/responseControl";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { seedConversation } from "@/__tests__/setup/agent-harness";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
-import { readMessageBodies } from "@/__tests__/setup/retained-messages";
+import {
+    readMessageBodies,
+    retainFixtureDelivery,
+} from "@/__tests__/setup/retained-messages";
 
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
@@ -180,6 +187,16 @@ test.each([
     false,
     true,
 ])("native reply preparation and adoption fit a transaction budget smaller than the analyst body (framing correction: %s)", async (framingCorrection) => {
+    // Two maximum-size bodies transmitted in earlier turns push the wording past response-control review capacity, so it carries hashes only.
+    const wording = "w".repeat(42_000);
+    const previousWordings = ["p", "q"].map((character) =>
+        character.repeat(MAX_OPERATION_RESULT_BYTES),
+    );
+    expect(wording.length + previousWordings.join("").length).toBeGreaterThan(
+        RESPONSE_CONTROL_MAX_INPUT_BYTES,
+    );
+    const adoptionLimits = { bytesRead: 40 * 1024 };
+    expect(adoptionLimits.bytesRead).toBeLessThan(wording.length);
     const { t, runId, client } = await seedWorkbench(
         true,
         undefined,
@@ -193,7 +210,7 @@ test.each([
         {
             runId,
             requestKey: "retained-analysis-question",
-            text: "w".repeat(40_000),
+            text: wording,
             delivery: "queue",
         },
     );
@@ -215,7 +232,7 @@ test.each([
             : {}),
     } as const;
     const responseJson = stableStringify(response);
-    const invocationId = await t.run(async (ctx) => {
+    const { invocationId, previous } = await t.run(async (ctx) => {
         const turn = await ctx.db.get(active.turnId);
         assert(turn);
         for await (const delivery of ctx.db
@@ -240,33 +257,22 @@ test.each([
             origin: "analyst",
             createdAt: 1,
         });
-        const previousWording = "p".repeat(42_000);
-        const previousId = await ctx.db.insert("agentMessageDeliveries", {
-            runId,
-            conversationId: turn.conversationId,
-            requestKey: "prior-transmitted-wording",
-            contentHash: sha256Hex(previousWording),
-            role: "user",
-            delivery: "queue",
-            status: "processed",
-            createdAt: 1,
-        });
-        const { manifest, parts } = retainedTextParts(previousWording);
-        assert(parts[0] && parts.length === 1);
-        const bodyTextId = await stageRetainedText(
-            ctx,
-            `delivery:${previousId}`,
-            {
-                ...manifest,
-                index: 0,
-                content: parts[0],
-            },
+        const previous = await Promise.all(
+            previousWordings.map(async (text, index) => ({
+                text,
+                id: await ctx.db.insert("agentMessageDeliveries", {
+                    runId,
+                    conversationId: turn.conversationId,
+                    requestKey: `prior-transmitted-wording-${index}`,
+                    contentHash: sha256Hex(text),
+                    role: "user",
+                    delivery: "queue",
+                    status: "processed",
+                    createdAt: 1,
+                }),
+            })),
         );
-        await ctx.db.patch(previousId, {
-            bodyTextId,
-            bodyContentHash: manifest.contentHash,
-        });
-        for (const originalId of [messageId, previousId]) {
+        for (const originalId of [messageId, ...previous.map(({ id }) => id)]) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
                 runId,
                 actor: "agent",
@@ -301,7 +307,7 @@ test.each([
                 checks: [],
             },
         });
-        return ctx.db.insert("agentInvocations", {
+        const invocationId = await ctx.db.insert("agentInvocations", {
             runId,
             missionId: active.missionId,
             generation: 1,
@@ -319,7 +325,10 @@ test.each([
             ),
             createdAt: 1,
         });
+        return { invocationId, previous };
     });
+    for (const { id, text } of previous)
+        await retainFixtureDelivery(t, id, text);
     const replyScope = {
         invocationId,
         expectedGeneration: 1,
@@ -349,7 +358,6 @@ test.each([
             { transactionLimits: { bytesRead: 16 * 1024 } },
         ),
     );
-    const wording = "w".repeat(40_000);
     expect(secondPage?.page).toEqual([
         { messageId, contentHash: sha256Hex(wording) },
     ]);
@@ -416,7 +424,7 @@ test.each([
                     },
                     correctionWording: preparedReply.correctionWording,
                 },
-                { transactionLimits: { bytesRead: 38 * 1024 } },
+                { transactionLimits: adoptionLimits },
             ),
         );
         expect(corrected).toMatchObject({
@@ -458,7 +466,7 @@ test.each([
         ctx.runQuery(
             internal.execution.invocationLifecycle.replyPreparation,
             { ...replyScope, wording: preparedReply.wording },
-            { transactionLimits: { bytesRead: 38 * 1024 } },
+            { transactionLimits: adoptionLimits },
         ),
     );
     expect(basis).toMatchObject({
@@ -469,7 +477,7 @@ test.each([
         ctx.runMutation(
             internal.execution.invocations.finish,
             { invocationId, expectedGeneration: 1, preparedReply },
-            { transactionLimits: { bytesRead: 38 * 1024 } },
+            { transactionLimits: adoptionLimits },
         ),
     );
     expect(finished).toMatchObject({ kind: "completed" });

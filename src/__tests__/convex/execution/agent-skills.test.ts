@@ -62,12 +62,11 @@ afterEach(() => {
 });
 
 test("current bindings expose only their native mission catalogue and preserve retained bindings", () => {
-    for (const [id, version, retainedVersion, name] of [
-        ["workbench_v1", 21, 6, "workbench-framing"],
-        ["sources_v1", 11, 4, "source-preparation"],
+    for (const [id, retainedVersion, name] of [
+        ["workbench_v1", 6, "workbench-framing"],
+        ["sources_v1", 4, "source-preparation"],
     ] as const) {
         const current = getAgentDefinition(id);
-        expect(current.version).toBe(version);
         expect(current.instructions).toContain(`<name>${name}</name>`);
         expect(current.instructions).not.toContain("# Worked");
         expect(current.operations.read).toBeDefined();
@@ -104,10 +103,6 @@ test("the current framing method leaves launch readiness to the research status 
     expect(current.skill).toMatch(
         /event chronology method[^\n]*before[^.]*asking the analyst to choose/i,
     );
-    expect(current).toMatchObject({
-        version: 21,
-        packageId: "research-methods-v13",
-    });
     expect(current.skill).not.toContain(
         "declare the common questions, and ask one focused clarification",
     );
@@ -488,7 +483,7 @@ test("native provider requests retain consulted method and annex text", async ()
 
 test.each([
     {
-        selected: null,
+        selected: 21 as const,
         version: 21,
         packageId: "research-methods-v13",
         candidate: true,

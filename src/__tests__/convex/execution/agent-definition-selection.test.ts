@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
@@ -27,7 +28,7 @@ test("confirmation and the first turn use the named current Workbench binding", 
     );
     expect(conversation).toMatchObject({
         definitionId: "workbench_v1",
-        definitionVersion: 21,
+        definitionVersion: currentVersions.workbench_v1,
     });
     await client.mutation(api.execution.conversations.submit, {
         runId,
@@ -50,7 +51,7 @@ test("confirmation and the first turn use the named current Workbench binding", 
     });
     expect(await t.run((ctx) => ctx.db.get(missionId))).toMatchObject({
         definitionId: "workbench_v1",
-        definitionVersion: 21,
+        definitionVersion: currentVersions.workbench_v1,
         objectiveKey: `workbench:${turnId}`,
     });
 });

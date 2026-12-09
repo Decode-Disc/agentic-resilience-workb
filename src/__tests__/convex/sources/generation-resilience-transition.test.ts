@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
@@ -22,11 +23,13 @@ afterEach(() => {
 });
 
 test.each([
-    ["sources_v1", 8, 11],
-    ["workbench_v1", 12, 21],
-    ["saved_material_inspection_v1", 4, 5],
-] as const)("%s accepts its current runtime and profile binding without registering the replaced version", (definitionId, replaced, current) => {
-    expect(getAgentDefinition(definitionId).version).toBe(current);
+    ["sources_v1", 8],
+    ["workbench_v1", 12],
+    ["saved_material_inspection_v1", 4],
+] as const)("%s accepts its current runtime and profile binding without registering the replaced version", (definitionId, replaced) => {
+    expect(getAgentDefinition(definitionId).version).toBe(
+        currentVersions[definitionId],
+    );
     expect(() => getAgentDefinition(definitionId, replaced)).toThrow(
         "definition_version_conflict",
     );
