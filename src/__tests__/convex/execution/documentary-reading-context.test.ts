@@ -1,6 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { secSubmissionsUrl } from "@convex/integrations/sec";
 import { assert, expect, test } from "vitest";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import {
@@ -11,6 +12,46 @@ import {
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
+
+const framingFilingDate = {
+    kind: "filing",
+    value: "2026-02-24",
+    precision: "day",
+    origin: {
+        kind: "sec_field",
+        label: "filingDate",
+        raw: "2026-02-24",
+    },
+} as const;
+
+async function seedFramingFiling({
+    t,
+    sourceId,
+}: Pick<Awaited<ReturnType<typeof seedInspectedEvidence>>, "t" | "sourceId">) {
+    return t.run(async (ctx) => {
+        const cik = "1373715";
+        const publishedAt = Date.UTC(2026, 1, 24);
+        const fetchId = await ctx.db.insert("secFilingIndexFetches", {
+            cik,
+            source: "recent",
+            url: secSubmissionsUrl(cik),
+            rowCount: 1,
+            settledAt: publishedAt,
+        });
+        await ctx.db.patch(sourceId, {
+            origin: "sec",
+            category: "public_context",
+            title: "Annual filing",
+            secForm: "10-K",
+            publishedAt,
+            publishedDate: {
+                ...framingFilingDate,
+                origin: { ...framingFilingDate.origin, fetchId },
+            },
+        });
+        return fetchId;
+    });
+}
 
 test.each([
     {
@@ -127,16 +168,9 @@ test.each([
     );
 });
 
-test("Sources candidate context uses the same qualified document metadata as saved reads", async () => {
+test("Sources candidate context keeps the framing filing date without exposing the fetch ID", async () => {
     const f = await seedCapturedSources();
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.sourceId, {
-            origin: "sec",
-            title: "Annual filing",
-            secForm: "10-K",
-            publishedAt: 1771891200000,
-        }),
-    );
+    const fetchId = await seedFramingFiling(f);
     const context = await f.t.query(internal.execution.context.build, {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -150,8 +184,51 @@ test("Sources candidate context uses the same qualified document metadata as sav
             publishedAt: 1771891200000,
             date: "2026-02-24T00:00:00.000Z",
             dateKind: "filing",
+            dates: expect.objectContaining({
+                filing: { status: "known", evidence: [framingFilingDate] },
+            }),
         }),
     );
+    expect(await f.t.run((ctx) => ctx.db.get(f.sourceId))).toMatchObject({
+        publishedDate: { origin: { fetchId } },
+    });
+});
+
+test("Workbench and saved-material inspection list the framing filing date without exposing the fetch ID", async () => {
+    const f = await seedInspectedEvidence();
+    const fetchId = await seedFramingFiling(f);
+    const missionId = await startRetainedInspection(f.t, {
+        runId: f.runId,
+        corpusRevisionId: f.corpusRevisionId,
+        requestKey: "framing-filing-date",
+        expectedGeneration: 4,
+    });
+    const inspection = await f.t.query(internal.execution.context.build, {
+        missionId,
+        expectedGeneration: 4,
+    });
+    const workbench = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        const mission = await ctx.db.get(missionId);
+        assert(run && mission);
+        return readWorkbenchFacts(ctx, run, mission);
+    });
+    assert(inspection.kind === "ready" && workbench.kind === "ready");
+    const expectedMaterial = expect.objectContaining({
+        sourceId: f.sourceId,
+        dates: expect.objectContaining({
+            filing: { status: "known", evidence: [framingFilingDate] },
+        }),
+    });
+    expect
+        .soft(JSON.parse(inspection.inputJson).domain.availableMaterials)
+        .toContainEqual(expectedMaterial);
+    expect
+        .soft(workbench.context.availableMaterials)
+        .toContainEqual(expectedMaterial);
+    expect(await f.t.run((ctx) => ctx.db.get(f.sourceId))).toMatchObject({
+        publishedDate: { origin: { fetchId } },
+    });
 });
 
 test("shared reading exposes acquisition destinations only to capable missions and keeps Sources target resolution", async () => {

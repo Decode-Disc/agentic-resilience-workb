@@ -1,9 +1,9 @@
+import type { Id } from "@convex/_generated/dataModel";
 import { parseProviderDate } from "@convex/domain/documentDates";
+import { sourcePreparationError } from "@convex/domain/sourcePreparationAuthority";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
-import type { SourceCoverageRole } from "./domain/sourceSelectionPolicy";
-
 import { isExaConfigured } from "./integrations/exaConfiguration";
 
 type SecFiling = {
@@ -28,11 +28,12 @@ function filingDay(filing: SecFiling) {
     return date?.precision === "day" ? date.value : undefined;
 }
 
-/** Keeps SEC document identity and provenance identical across initial and targeted discovery. */
+/** Carries the SEC index download's document identity and filing date into discovery. */
 export function secFilingCandidate(
     cik: string,
     filing: SecFiling,
     providerResultPosition: number,
+    fetchId: Id<"secFilingIndexFetches">,
 ) {
     const accession = filing.accessionNumber.replaceAll("-", "");
     const day = filingDay(filing);
@@ -42,9 +43,25 @@ export function secFilingCandidate(
         origin: "sec" as const,
         category: "regulatory",
         publishedAt: day ? Date.parse(day) : undefined,
+        ...(day
+            ? {
+                  publishedDate: {
+                      kind: "filing",
+                      value: day,
+                      precision: "day",
+                      origin: {
+                          kind: "sec_field",
+                          label: "filingDate",
+                          raw: day,
+                          fetchId,
+                      },
+                  } as const,
+              }
+            : {}),
         providerReference: filing.accessionNumber,
         secForm: filing.form,
         secAccessionNumber: filing.accessionNumber,
+        secPrimaryDocument: filing.primaryDocument,
         providerResultPosition,
         discoveryQueryIndex: -1,
     };
@@ -54,24 +71,11 @@ export function selectSecFilingsForDiscovery(
     filings: ReadonlyArray<SecFiling>,
     limit: number,
     researchAngle?: string,
-    role?: SourceCoverageRole,
 ): Array<SecFiling> {
     const sorted = filings
         .map((filing) => ({ filing, day: filingDay(filing) ?? "" }))
         .sort((a, b) => b.day.localeCompare(a.day))
         .map((item) => item.filing);
-    const forms =
-        role === "regulatory_annual"
-            ? ANNUAL_FORMS
-            : role === "regulatory_interim"
-              ? INTERIM_FORMS
-              : role === "regulatory_material_event"
-                ? MATERIAL_FORMS
-                : undefined;
-    if (forms)
-        return sorted
-            .filter((filing) => forms.has(normalizedBaseForm(filing.form)))
-            .slice(0, limit);
     const selected: Array<SecFiling> = [];
     const addFirst = (forms: ReadonlySet<string>) => {
         const filing = sorted.find((candidate) =>
@@ -131,6 +135,7 @@ export const discoverForRun = internalAction({
         runId: v.id("researchRuns"),
         skipWeb: v.optional(v.boolean()),
         cik: v.string(),
+        fetchId: v.optional(v.id("secFilingIndexFetches")),
         filings: v.array(
             v.object({
                 accessionNumber: v.string(),
@@ -142,6 +147,9 @@ export const discoverForRun = internalAction({
     },
     returns: v.object({ total: v.number() }),
     handler: async (ctx, args): Promise<{ total: number }> => {
+        const { fetchId } = args;
+        if (args.filings.length && !fetchId)
+            throw sourcePreparationError("discovery_result_invalid");
         const context = await ctx.runQuery(
             internal.researchPlanning.getDiscoveryContext,
             { runId: args.runId },
@@ -153,11 +161,15 @@ export const discoverForRun = internalAction({
                 executionGeneration: context.executionGeneration,
             },
         );
-        const candidates = selectSecFilingsForDiscovery(
-            args.filings,
-            Math.min(8, initialCapacity.remaining),
-            context.researchAngle,
-        ).map((filing, index) => secFilingCandidate(args.cik, filing, index));
+        const candidates = fetchId
+            ? selectSecFilingsForDiscovery(
+                  args.filings,
+                  Math.min(8, initialCapacity.remaining),
+                  context.researchAngle,
+              ).map((filing, index) =>
+                  secFilingCandidate(args.cik, filing, index, fetchId),
+              )
+            : [];
         const result = await ctx.runMutation(
             internal.sourceDiscovery.persistCandidates,
             {

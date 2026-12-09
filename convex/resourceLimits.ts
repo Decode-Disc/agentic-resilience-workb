@@ -34,7 +34,7 @@ export function sourceCandidateLimit(): number {
     );
 }
 
-/** Preparation reserves a finite supplement without increasing initial discovery. */
+/** A prepared dossier keeps the historical candidate limit; initial discovery uses the configured one. */
 export function sourceDossierCandidateLimit(
     preparationId?: Id<"sourceSelectionProposalRebuilds">,
 ): number {

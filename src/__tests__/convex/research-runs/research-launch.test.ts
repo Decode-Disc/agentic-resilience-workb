@@ -5,8 +5,12 @@ import type { Id } from "@convex/_generated/dataModel";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
+import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import {
+    secSubmissions,
+    simulatePublisher,
+    simulateSec,
+} from "@/__tests__/setup/framing-publisher";
 import {
     createAdmittedPreflight,
     seedHistoricalResearch,
@@ -28,6 +32,13 @@ const researchProgram = {
             rationale: "Distinguish orchestration from supplying modules.",
         },
     ],
+};
+const malformedSecSubmission = {
+    cik: "0001818201",
+    name: "CCC Intelligent Solutions Inc.",
+    tickers: ["CCCX"],
+    exchanges: ["NYSE"],
+    filings: { recent: { accessionNumber: ["0001"] } },
 };
 
 test("confirmation refuses a reservation key belonging to a historical dossier", async () => {
@@ -569,6 +580,114 @@ test("explicit research start atomically admits one workflow per visitor and per
     ).toMatchObject({ analysesReserved: 2 });
 });
 
+test.each([
+    "valid",
+    "malformed",
+] as const)("research start carries SEC filing provenance through the durable workflow with %s filings", async (filings) => {
+    activateSourcesMission();
+    vi.stubEnv("SEC_USER_AGENT", "Evidence Workbench test@example.com");
+    if (filings === "valid") {
+        simulateSec();
+    } else {
+        simulatePublisher((url) => {
+            expect(url).toBe(secSubmissions);
+            return Response.json(malformedSecSubmission);
+        });
+    }
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    workflowTest.register(t);
+    const { userId, preflightId } = await createAdmittedPreflight(t);
+    const analyst = t.withIdentity({ subject: userId });
+    const { runId } = await analyst.mutation(api.framing.confirmCompany, {
+        preflightId,
+        idempotencyKey: "sec-filing-discovery",
+        coveragePreset: "balanced",
+    });
+    const expectedRevision = await analyst.mutation(api.framing.save, {
+        runId,
+        expectedRevision: 1,
+        requestKey: "prepare-sec-discovery",
+        content: researchProgram,
+    });
+    await analyst.mutation(api.framing.startResearch, {
+        runId,
+        expectedRevision,
+        requestKey: "start-sec-discovery",
+    });
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(100), 100);
+    const { sources, receipt, fetches, rows, run } = await t.run(
+        async ({ db }) => ({
+            sources: await db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) => q.eq("runId", runId))
+                .collect(),
+            receipt: (
+                await db
+                    .query("providerCalls")
+                    .withIndex("by_run", (q) => q.eq("runId", runId))
+                    .collect()
+            ).find(({ stepKey }) => stepKey === "filing_index_revalidation"),
+            fetches: await db.query("secFilingIndexFetches").collect(),
+            rows: await db
+                .query("secFilingIndexRows")
+                .withIndex("by_cik_and_accession", (q) =>
+                    q.eq("cik", "1818201"),
+                )
+                .collect(),
+            run: await db.get(runId),
+        }),
+    );
+    assert(receipt);
+    if (filings === "malformed") {
+        expect(sources).toEqual([]);
+        expect(fetches).toEqual([]);
+        expect(rows).toEqual([]);
+        expect(run?.companySnapshot).toMatchObject({
+            cik: "1818201",
+            ticker: "CCCX",
+        });
+        return;
+    }
+
+    const fetch = fetches.find(
+        ({ providerCallId }) => providerCallId === receipt._id,
+    );
+    assert(fetch);
+    expect(fetch).toMatchObject({ cik: "1818201", rowCount: 2 });
+    const expectedFilings = [
+        ["0000950170-25-000001", "2025-04-15", Date.UTC(2025, 3, 15)],
+        ["0000950170-25-000002", "2025-05-01", Date.UTC(2025, 4, 1)],
+    ] as const;
+    expect(rows).toMatchObject(
+        expectedFilings.map(([accessionNumber, filingDate]) => ({
+            accessionNumber,
+            filingDate,
+            fetchId: fetch._id,
+            primaryDocument: "filing.htm",
+        })),
+    );
+    expect(sources).toMatchObject(
+        expectedFilings.map(([secAccessionNumber, day, publishedAt]) => ({
+            origin: "sec",
+            secAccessionNumber,
+            secPrimaryDocument: "filing.htm",
+            publishedAt,
+            publishedDate: {
+                kind: "filing",
+                value: day,
+                precision: "day",
+                origin: {
+                    kind: "sec_field",
+                    label: "filingDate",
+                    raw: day,
+                    fetchId: fetch._id,
+                },
+            },
+        })),
+    );
+});
+
 test("revalidates the confirmed CIK with an SEC identity request", async () => {
     process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
     const fetchImplementation = vi.fn(async () =>
@@ -603,9 +722,11 @@ test("revalidates the confirmed CIK with an SEC identity request", async () => {
         idempotencyKey: "revalidate-cccs",
         coveragePreset: "balanced",
     });
-    await expect(
-        t.action(internal.companyResolutionActions.revalidateRun, { runId }),
-    ).resolves.toMatchObject({
+    const result = await t.action(
+        internal.companyResolutionActions.revalidateRun,
+        { runId },
+    );
+    expect(result).toMatchObject({
         cik: "1818201",
         secFilingCount: 1,
         filings: [
@@ -627,6 +748,17 @@ test("revalidates the confirmed CIK with an SEC identity request", async () => {
         runId,
         operationKey: `run:${runId}:workflow:2:generation:${receipt?.executionGeneration}:revalidate:refresh_filing_index:https://data.sec.gov/submissions/CIK0001818201.json`,
     });
+    assert(receipt);
+    const fetch = await t.run((ctx) =>
+        ctx.db
+            .query("secFilingIndexFetches")
+            .withIndex("by_provider_call", (q) =>
+                q.eq("providerCallId", receipt._id),
+            )
+            .unique(),
+    );
+    assert(fetch);
+    expect(result).toHaveProperty("fetchId", fetch._id);
 
     expect(fetchImplementation).toHaveBeenCalledWith(
         "https://data.sec.gov/submissions/CIK0001818201.json",
@@ -640,22 +772,7 @@ test("revalidates the confirmed CIK with an SEC identity request", async () => {
 
 test("accepts mutable SEC metadata for the same confirmed CIK", async () => {
     process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
-    simulatePublisher(
-        vi.fn(async () =>
-            Promise.resolve(
-                new Response(
-                    JSON.stringify({
-                        cik: "0001818201",
-                        name: "CCC Intelligent Solutions Inc.",
-                        tickers: ["CCCX"],
-                        exchanges: ["NYSE"],
-                        filings: { recent: { accessionNumber: ["0001"] } },
-                    }),
-                    { headers: { "content-type": "application/json" } },
-                ),
-            ),
-        ),
-    );
+    simulatePublisher(() => Response.json(malformedSecSubmission));
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     workflowTest.register(t);
@@ -689,7 +806,17 @@ test("accepts mutable SEC metadata for the same confirmed CIK", async () => {
         idempotencyKey: "revalidate-mutable-metadata",
         coveragePreset: "balanced",
     });
-    await t.action(internal.companyResolutionActions.revalidateRun, { runId });
+    await expect(
+        t.action(internal.companyResolutionActions.revalidateRun, { runId }),
+    ).resolves.toEqual({
+        cik: "1818201",
+        secFilingCount: 0,
+        investorRelationsPresent: false,
+        filings: [],
+    });
+    expect(
+        await t.run((ctx) => ctx.db.query("secFilingIndexFetches").collect()),
+    ).toEqual([]);
 
     await expect(analyst.query(getMine, { runId })).resolves.toMatchObject({
         company: {

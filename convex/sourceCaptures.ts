@@ -660,7 +660,7 @@ export const reserveUpload = internalMutation({
                     shouldExecute: false,
                 };
             }
-            let calls = await ctx.db
+            const calls = await ctx.db
                 .query("providerCalls")
                 .withIndex("by_run_source_operation", (q) =>
                     q
@@ -674,16 +674,6 @@ export const reserveUpload = internalMutation({
                         ),
                 )
                 .take(4);
-            if (!calls.length && source.origin === "sec")
-                calls = await ctx.db
-                    .query("providerCalls")
-                    .withIndex("by_run_source_operation", (q) =>
-                        q
-                            .eq("runId", run._id)
-                            .eq("sourceId", source._id)
-                            .eq("operation", "revalidate_company"),
-                    )
-                    .take(4);
             const plan = nextPreparationAttempt(
                 calls.filter(
                     (c) => !c.inputHash || c.inputHash === requestInputHash,

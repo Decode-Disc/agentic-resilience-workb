@@ -58,6 +58,7 @@ import {
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { preparationFailureCode } from "./sourcePreparationAuthority";
 import {
+    modelSourceDocumentMetadata,
     sourceDocumentMetadata,
     sourceMaterialReferenceValidator,
 } from "./sourceRetrievalPolicy";
@@ -676,7 +677,9 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                     allowance: sourcesResourceStatus(state.data),
                     candidates: candidates.map((candidate) => ({
                         sourceId: candidate._id,
-                        ...sourceDocumentMetadata(candidate),
+                        ...modelSourceDocumentMetadata(
+                            sourceDocumentMetadata(candidate),
+                        ),
                         canonicalUrl: candidate.canonicalUrl,
                         family: candidate.origin,
                         category: candidate.category,

@@ -1,10 +1,16 @@
 import { api, internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { secSubmissionsUrl } from "@convex/integrations/sec";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
+import {
+    dispatchSourcesOperation,
+    sourcesTestEnvelope,
+} from "@/__tests__/setup/sources-mission";
 
 const { lookupMock } = vi.hoisted(() => ({
     lookupMock: vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]),
@@ -700,6 +706,118 @@ test("SEC preparation connects to the validated public address before retaining 
     );
 });
 
+test("capturing a discovered SEC filing retains its index fetch provenance", async () => {
+    vi.useFakeTimers();
+    const { t, runId, corpusRevisionId } = await seedSourcePreparation();
+    rateLimiterTest.register(t);
+    const cik = "1373715";
+    const accessionNumber = "0001373715-26-000001";
+    const filingDate = "2026-02-01";
+    const primaryDocument = "now-20251231.htm";
+    const canonicalUrl =
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/now-20251231.htm";
+    const fetchId = await t.run(({ db }) =>
+        db.insert("secFilingIndexFetches", {
+            cik,
+            url: secSubmissionsUrl(cik),
+            source: "recent",
+            rowCount: 1,
+            settledAt: Date.UTC(2026, 1, 2),
+        }),
+    );
+    await t.mutation(internal.researchPlanning.createForRun, {
+        runId,
+        expectedExecutionGeneration: 3,
+    });
+    await t.action(internal.sourceDiscoveryActions.discoverForRun, {
+        runId,
+        cik,
+        filings: [
+            { accessionNumber, filingDate, primaryDocument, form: "10-K" },
+        ],
+        fetchId,
+        skipWeb: true,
+    });
+    const source = await t.run(({ db }) =>
+        db
+            .query("sources")
+            .withIndex("by_run_and_url", (q) =>
+                q.eq("runId", runId).eq("canonicalUrl", canonicalUrl),
+            )
+            .unique(),
+    );
+    assert(source);
+    await t.run(({ db }) =>
+        db.patch(runId, { sourcesProtocol: "sources_mission_v1" }),
+    );
+    const preparationId = await t.mutation(internal.sourcesMission.claim, {
+        runId,
+        corpusRevisionId,
+        expectedGeneration: 3,
+        envelope: sourcesTestEnvelope,
+    });
+    const missionId = await t.mutation(internal.execution.missions.start, {
+        runId,
+        definitionId: "sources_v1",
+        scope: { kind: "sources_v1", preparationId },
+        requestKey: "capture-discovered-filing",
+        expectedGeneration: 3,
+    });
+    simulatePublisher((url) => {
+        expect(url).toBe(canonicalUrl);
+        return new Response(
+            "<html><body><p>ServiceNow provides enterprise workflow software.</p></body></html>",
+            { headers: { "content-type": "text/html" } },
+        );
+    });
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId,
+        expectedGeneration: 3,
+        cause: "acquire-discovered-filing",
+        input: {
+            kind: "acquire_document",
+            reference: documentaryReference({
+                issuer: "source",
+                sourceId: source._id,
+            }),
+        },
+    });
+    const acquisition = await dispatchSourcesOperation(t, {
+        requestId,
+        expectedGeneration: 3,
+    });
+    assert(acquisition.kind === "success", JSON.stringify(acquisition));
+    const capture = await t.run(({ db }) =>
+        db
+            .query("sourceCaptures")
+            .withIndex("by_preparation_and_source", (q) =>
+                q.eq("preparationId", preparationId).eq("sourceId", source._id),
+            )
+            .unique(),
+    );
+    expect(capture).toMatchObject({
+        status: "committed",
+        document: {
+            dates: {
+                filing: {
+                    status: "known",
+                    evidence: [
+                        {
+                            value: filingDate,
+                            origin: {
+                                kind: "sec_field",
+                                label: "filingDate",
+                                raw: filingDate,
+                                fetchId,
+                            },
+                        },
+                    ],
+                },
+            },
+        },
+    });
+});
+
 test("SEC capture receipts remain distinct for two filing inputs in the same dossier", async () => {
     const { t, runId, corpusRevisionId, sourceId } =
         await seedSourcePreparation();
@@ -717,12 +835,14 @@ test("SEC capture receipts remain distinct for two filing inputs in the same dos
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/",
             secAccessionNumber: "0001373715-26-000001",
+            secPrimaryDocument: "now-20251231.htm",
         });
         const other = await ctx.db.insert("sources", {
             ...fields,
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/000137371525000001/",
             secAccessionNumber: "0001373715-25-000001",
+            secPrimaryDocument: "now-20241231.htm",
         });
         return [sourceId, other];
     });
@@ -734,34 +854,14 @@ test("SEC capture receipts remain distinct for two filing inputs in the same dos
             expectedExecutionGeneration: 3,
         },
     );
-    const request = vi.fn<typeof fetch>(async (url) =>
-        String(url).includes("submissions")
-            ? Response.json({
-                  cik: "1373715",
-                  name: "ServiceNow, Inc.",
-                  tickers: ["NOW"],
-                  exchanges: ["NYSE"],
-                  filings: {
-                      recent: {
-                          accessionNumber: [
-                              "0001373715-26-000001",
-                              "0001373715-25-000001",
-                          ],
-                          form: ["10-K", "10-K"],
-                          filingDate: ["2026-02-01", "2025-02-01"],
-                          primaryDocument: [
-                              "now-20251231.htm",
-                              "now-20241231.htm",
-                          ],
-                      },
-                  },
-              })
-            : new Response(
-                  "<html><body><p>Enterprise workflow software.</p></body></html>",
-                  {
-                      headers: { "content-type": "text/html" },
-                  },
-              ),
+    const request = vi.fn<typeof fetch>(
+        async () =>
+            new Response(
+                "<html><body><p>Enterprise workflow software.</p></body></html>",
+                {
+                    headers: { "content-type": "text/html" },
+                },
+            ),
     );
     simulatePublisher(request);
     for (const filingSourceId of sourceIds) {
@@ -772,5 +872,8 @@ test("SEC capture receipts remain distinct for two filing inputs in the same dos
             }),
         ).toMatchObject({ status: "complete" });
     }
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/now-20251231.htm",
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371525000001/now-20241231.htm",
+    ]);
 });

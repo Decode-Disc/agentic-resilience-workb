@@ -392,6 +392,7 @@ export const revalidateRun = internalAction({
         cik: v.string(),
         secFilingCount: v.number(),
         investorRelationsPresent: v.boolean(),
+        fetchId: v.optional(v.id("secFilingIndexFetches")),
         filings: v.array(
             v.object({
                 accessionNumber: v.string(),
@@ -408,6 +409,7 @@ export const revalidateRun = internalAction({
         cik: string;
         secFilingCount: number;
         investorRelationsPresent: boolean;
+        fetchId?: Id<"secFilingIndexFetches">;
         filings: Array<{
             accessionNumber: string;
             form?: string;
@@ -463,6 +465,7 @@ export const revalidateRun = internalAction({
                 evidence.company.investorRelationsUrl,
             ),
             filings: evidence.filings,
+            fetchId: evidence.fetchId,
         };
     },
 });

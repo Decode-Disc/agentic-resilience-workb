@@ -16,12 +16,13 @@ import {
 import {
     capturedDocumentMetadata,
     fuseRetrievalRanks,
+    modelSourceDocumentMetadata,
+    modelSourceDocumentMetadataValidator,
     retrievalMetadataValidator,
     retrievalModeValidator,
     SOURCE_RETRIEVAL_VERSION,
     type SourcePassageRankIdentity,
     shortRetrievalQuery,
-    sourceDocumentMetadataValidator,
     sourceEmbeddingScopeKey,
     storedCaptureDocument,
 } from "@convex/domain/sourceRetrievalPolicy";
@@ -599,7 +600,7 @@ const approvedContextReadResult = v.object({
     kind: v.literal("context"),
     captureId: v.id("sourceCaptures"),
     contentHash: v.string(),
-    document: sourceDocumentMetadataValidator,
+    document: modelSourceDocumentMetadataValidator,
     captureOmittedPassageCount: v.optional(v.union(v.number(), v.null())),
     passage: v.object({
         ...approvedPassageResult.fields,
@@ -618,7 +619,7 @@ const approvedMaterialReadResult = v.union(
     v.object({
         status: v.literal("ready"),
         kind: v.literal("search"),
-        document: sourceDocumentMetadataValidator,
+        document: modelSourceDocumentMetadataValidator,
         captureId: v.id("sourceCaptures"),
         contentHash: v.string(),
         canonicalUrl: v.string(),
@@ -1070,15 +1071,16 @@ export const readApprovedMaterialForMission = internalAction({
                 reason: "capture_unavailable",
             };
 
-        const document =
+        const document = modelSourceDocumentMetadata(
             storedCaptureDocument(current.capture) ??
-            capturedDocumentMetadata(
-                current.document,
-                stored.text,
-                current.capture.retrievalVersion === SEC_RETRIEVAL_VERSION
-                    ? "sec"
-                    : undefined,
-            );
+                capturedDocumentMetadata(
+                    current.document,
+                    stored.text,
+                    current.capture.retrievalVersion === SEC_RETRIEVAL_VERSION
+                        ? "sec"
+                        : undefined,
+                ),
+        );
         if (args.request.kind === "search") {
             const result: FunctionReturnType<
                 typeof internal.sourceRetrieval.searchApprovedSourceForMission

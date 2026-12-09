@@ -9,6 +9,8 @@ import {
     preparePassageReproduction,
     sha256Hex,
 } from "@convex/domain/sourcePassages";
+import { createSecCompanyResolver } from "@convex/integrations/sec";
+import { retrieveAndNormalizeSecFiling } from "@convex/integrations/secEvidence";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
@@ -1324,6 +1326,65 @@ describe("SEC HTML Provenance Tracer", () => {
 
     test.each([
         {
+            missing: "primary document",
+            accession: "0001818201-24-000010",
+            errorCode: "sec_primary_document_not_found",
+        },
+        {
+            missing: "accession",
+            accession: undefined,
+            errorCode: "sec_missing_identity",
+        },
+    ])("refuses a non-direct SEC URL without a $missing before dispatch", async ({
+        accession,
+        errorCode,
+    }) => {
+        const canonicalUrl =
+            "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/";
+        const fetchSpy = vi.fn(async (input: string | URL | Request) => {
+            if (String(input).includes("/submissions/CIK")) {
+                return Response.json({
+                    cik: "1818201",
+                    name: "CCC Intelligent Solutions Holdings Inc.",
+                    tickers: ["CCCS"],
+                    exchanges: ["Nasdaq"],
+                    filings: {
+                        recent: {
+                            accessionNumber: ["0001818201-24-000010"],
+                            form: ["10-K"],
+                            filingDate: ["2024-02-29"],
+                            primaryDocument: ["cccs-20231231.htm"],
+                        },
+                    },
+                });
+            }
+            return new Response(SAMPLE_10K_HTML, {
+                headers: { "Content-Type": "text/html" },
+            });
+        });
+        const resolver = createSecCompanyResolver({
+            fetch: fetchSpy,
+            now: () => 1_000,
+            userAgent: "Evidence Workbench test@example.com",
+            recordAttempt: async () => ({ shouldExecute: true }),
+        });
+        const result = await retrieveAndNormalizeSecFiling(resolver, {
+            canonicalUrl,
+            origin: "sec",
+            companyCik: "1818201",
+            secAccessionNumber: accession,
+        });
+
+        expect.soft(fetchSpy).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+            status: "failed",
+            canonicalUrl,
+            errorCode,
+        });
+    });
+
+    test.each([
+        {
             filename: "cccs-20231231.htm",
             mediaType: "text/html",
             body: SAMPLE_10K_HTML,
@@ -1342,45 +1403,27 @@ describe("SEC HTML Provenance Tracer", () => {
         workflowTest.register(t);
         rateLimiterTest.register(t);
 
+        const accessionRoot =
+            "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/";
+        const documentUrl = `${accessionRoot}${filename}`;
         const fetchSpy = vi.fn(async (input: string | URL | Request) => {
-            const url = String(input);
-            if (url.includes("/submissions/CIK")) {
-                return new Response(
-                    JSON.stringify({
-                        cik: "0001818201",
-                        name: "CCC Intelligent Solutions Holdings Inc.",
-                        tickers: ["CCCS"],
-                        exchanges: ["Nasdaq"],
-                        filings: {
-                            recent: {
-                                accessionNumber: ["0001818201-24-000010"],
-                                form: ["10-K"],
-                                filingDate: ["2024-02-29"],
-                                primaryDocument: [filename],
-                            },
-                        },
-                    }),
-                    { headers: { "content-type": "application/json" } },
-                );
-            }
-            if (url.endsWith(filename)) {
-                return new Response(body, {
-                    status: 200,
-                    headers: { "Content-Type": mediaType },
-                });
-            }
-            throw new Error(`Unexpected SEC URL: ${url}`);
+            expect(String(input)).toBe(documentUrl);
+            return new Response(body, {
+                status: 200,
+                headers: { "Content-Type": mediaType },
+            });
         });
         simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t, {
             sources: [
                 {
-                    url: "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/",
+                    url: accessionRoot,
                     title: "10-K · 2024-02-29",
                     origin: "sec",
                     secAccessionNumber: "0001818201-24-000010",
                     secForm: "10-K",
+                    secPrimaryDocument: filename,
                     decisions: ["accepted"],
                 },
             ],
@@ -1408,9 +1451,8 @@ describe("SEC HTML Provenance Tracer", () => {
         if (!versionId) throw new Error("Expected versionId");
 
         const versionDoc = await t.run(async (ctx) => ctx.db.get(versionId));
-        expect(versionDoc?.canonicalUrl).toBe(
-            `https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/${filename}`,
-        );
+        expect(versionDoc?.canonicalUrl).toBe(documentUrl);
+        expect(fetchSpy).toHaveBeenCalledOnce();
     });
 
     test.each([

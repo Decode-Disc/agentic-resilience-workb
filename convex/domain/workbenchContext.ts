@@ -18,7 +18,10 @@ import { formatResearchSummary, readResearchState } from "./researchState";
 import { documentaryInventory as documentaryInventoryForMission } from "./savedMaterial";
 import { savedMaterialBinding } from "./savedMaterialOperations";
 import { sha256Hex, stableStringify } from "./sourcePassages";
-import { sourceDocumentMetadata } from "./sourceRetrievalPolicy";
+import {
+    modelSourceDocumentMetadata,
+    sourceDocumentMetadata,
+} from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";
 import {
     controlledSourcesContributions,
@@ -84,7 +87,7 @@ export async function readWorkbenchFacts(
         return { kind: "blocked", code: "context_capacity" };
     let availableMaterials = sources.map((s) => ({
         sourceId: s._id,
-        ...sourceDocumentMetadata(s),
+        ...modelSourceDocumentMetadata(sourceDocumentMetadata(s)),
         url: s.canonicalUrl,
     }));
     let captureMetadata: Awaited<

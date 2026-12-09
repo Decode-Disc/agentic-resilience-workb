@@ -423,6 +423,8 @@ export async function refreshCompanyFilings(
                 company: result.parsed.company,
                 filings:
                     result.status === "downloaded" ? result.parsed.rows : [],
+                fetchId:
+                    result.status === "downloaded" ? result.fetchId : undefined,
             };
         }
         if (result.status === "downloaded")

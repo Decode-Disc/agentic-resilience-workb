@@ -30,10 +30,7 @@ export type SecFetchInit = RequestInit & {
 };
 
 type ProviderAttempt = {
-    operation:
-        | "resolve_company"
-        | "revalidate_company"
-        | "retrieve_filing_html";
+    operation: "resolve_company" | "retrieve_filing_html";
     operationKey: string;
     status: "started" | "succeeded" | "failed";
     attempt: number;
@@ -127,7 +124,7 @@ export function secHttpFailureCode(status: number): string {
     return status === 429 ? "sec_rate_limit" : `http_${status}`;
 }
 
-export class SecHttpError extends Error {
+class SecHttpError extends Error {
     constructor(
         message: string,
         readonly httpStatus: number,
@@ -166,19 +163,7 @@ export function resetSecCompanyIndexCache(): void {
     inFlightCompanyIndex = null;
 }
 
-export type SecEvidenceSnapshot = {
-    company: SecCompanyMatch;
-    filingCount: number;
-    filings: ReadonlyArray<{
-        accessionNumber: string;
-        form?: string;
-        filingDate?: string;
-        primaryDocument?: string;
-    }>;
-};
-
 export type SecCompanyEvidenceResolver = Pick<SecCompanyResolver, "search"> & {
-    inspectEvidence(cik: string): Promise<SecEvidenceSnapshot>;
     retrieveDocumentHtml(
         url: string,
         options?: { maxBytes?: number },
@@ -517,9 +502,9 @@ function parseAnnexes(value: unknown, cik: string): SecAnnex[] {
     return [...annexes.values()];
 }
 
-function parseRecentSubmissions(value: unknown, expectedCik?: string) {
+function parseRecentSubmissions(value: unknown, expectedCik: string) {
     const company = parseSubmission(value);
-    if (expectedCik !== undefined && company.cik !== normalizeCik(expectedCik))
+    if (company.cik !== normalizeCik(expectedCik))
         throw new Error("sec_identity_mismatch");
     const filings = secObject(secObject(value)?.filings);
     return {
@@ -537,29 +522,6 @@ export function parseSubmissionsFile(
     return expected.kind === "recent"
         ? parseRecentSubmissions(value, expected.cik)
         : { ...parseFilingColumns(value), annexes: [] };
-}
-
-function parseEvidenceSnapshot(value: unknown): SecEvidenceSnapshot {
-    const { company, rows: filings } = parseRecentSubmissions(value);
-    return {
-        company,
-        filingCount: filings.length,
-        filings,
-    };
-}
-
-/** The SEC filing date belongs to the matching accession, not the event described in the filing. */
-export function secFilingPublicationTime(
-    value: unknown,
-    identity: { cik: string; accession: string },
-): number | undefined {
-    const { company, filings } = parseEvidenceSnapshot(value);
-    if (company.cik !== identity.cik) return undefined;
-    const accession = canonicalSecAccession(identity.accession);
-    const date = filings.find(
-        ({ accessionNumber }) => accessionNumber === accession,
-    )?.filingDate;
-    return date === undefined ? undefined : Date.parse(date);
 }
 
 /** SEC submissions for the same CIK used to identify a filing. */
@@ -778,17 +740,6 @@ export function createSecCompanyResolver(
         throw new Error("SEC request exhausted its retry budget");
     }
 
-    async function inspectEvidence(cik: string): Promise<SecEvidenceSnapshot> {
-        const value = await request(
-            "revalidate_company",
-            secSubmissionsUrl(cik),
-            "json",
-            MAX_APPROVED_SOURCE_BYTES,
-            (text): unknown => JSON.parse(text),
-        );
-        return parseEvidenceSnapshot(value);
-    }
-
     function retrieveDocumentHtml(
         url: string,
         options: { maxBytes?: number } = {},
@@ -857,7 +808,6 @@ export function createSecCompanyResolver(
     }
 
     return {
-        inspectEvidence,
         retrieveDocumentHtml,
         async search(query) {
             const { companies, fuse } = await loadCompanyIndex();

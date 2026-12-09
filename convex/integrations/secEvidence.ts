@@ -28,8 +28,7 @@ export function resolveDirectFilingUrl(canonicalUrl: string): string | null {
 }
 
 export async function retrieveAndNormalizeSecFiling(
-    resolver: Pick<SecCompanyEvidenceResolver, "retrieveDocumentHtml"> &
-        Partial<Pick<SecCompanyEvidenceResolver, "inspectEvidence">>,
+    resolver: Pick<SecCompanyEvidenceResolver, "retrieveDocumentHtml">,
     input: SourceDocumentRetrievalInput | ApprovedSourceRetrievalInput,
     retainResolvedUrl?: (url: string) => Promise<void>,
 ): Promise<ApprovedSourceRetrievalResult> {
@@ -53,15 +52,7 @@ export async function retrieveAndNormalizeSecFiling(
                 "",
             );
 
-            let primaryDocument = input.secPrimaryDocument;
-            if (!primaryDocument) {
-                const snapshot = await resolver.inspectEvidence?.(cleanCik);
-                const matchedFiling = snapshot?.filings.find(
-                    (f) => f.accessionNumber === input.secAccessionNumber,
-                );
-                primaryDocument = matchedFiling?.primaryDocument;
-            }
-
+            const primaryDocument = input.secPrimaryDocument;
             if (!primaryDocument) {
                 return {
                     status: "failed",

@@ -1186,7 +1186,7 @@ async function searchAvailableMaterial(
         sourceId: args.sourceId,
         captureId: result.captureId,
         contentHash: result.contentHash,
-        document: modelSourceDocumentMetadata(result.document),
+        document: result.document,
         canonicalUrl: result.canonicalUrl,
         retrievedAt: result.retrievedAt,
     };
@@ -1329,7 +1329,7 @@ async function readInContext(
         continuation,
         captureOmittedPassageCount: result.captureOmittedPassageCount ?? null,
         kind: "read_in_context",
-        document: modelSourceDocumentMetadata(result.document),
+        document: result.document,
         sourceId: args.sourceId,
         captureId: result.captureId,
         contentHash: result.contentHash,

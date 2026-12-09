@@ -59,11 +59,6 @@ import {
 import { requireAdmin } from "./administrationAuthority";
 import { assertEvidenceExecutionFence } from "./domain/evidenceAuthority";
 import { manualSourceIntakeError } from "./domain/manualSourceIntake";
-import {
-    readSupplementalSearchAttempts,
-    supplementalSearchInputHash,
-    supplementalSearchOperationKey,
-} from "./domain/sourceDiscoveryRecovery";
 import { sha256Hex, stableStringify } from "./domain/sourcePassages";
 import {
     assertPreparationComparisonFence,
@@ -428,12 +423,7 @@ export const nextPreparationAttemptForInput = internalQuery({
                 .take(MAX_PREPARATION_ATTEMPT_HISTORY);
             calls = [...calls, ...legacy.filter((c) => !c.inputHash)];
         }
-        const plan = nextPreparationAttempt(
-            calls,
-            preparation,
-            args.now,
-            args.operation === "source_supplement_search" ? 1 : 2,
-        );
+        const plan = nextPreparationAttempt(calls, preparation, args.now);
         if (
             !plan.attempt ||
             ![
@@ -708,7 +698,6 @@ export const recordAttempt = internalMutation({
                         !(
                             (args.service === "sec" &&
                                 [
-                                    "revalidate_company",
                                     "resolve_company",
                                     "retrieve_filing_html",
                                 ].includes(args.operation)) ||
@@ -833,10 +822,7 @@ export const recordAttempt = internalMutation({
                 (!args.sourceId &&
                     !(
                         (args.service === "exa" || args.service === "sec") &&
-                        [
-                            "source_supplement_search",
-                            "source_need_search",
-                        ].includes(args.operation)
+                        args.operation === "source_need_search"
                     )) ||
                 args.stepKey !== "source_preparation"
             ) {
@@ -1068,7 +1054,7 @@ export const recordAttempt = internalMutation({
                 const preparation = await ctx.db.get(args.preparationId);
                 if (!preparation)
                     throw sourcePreparationError("stale_execution");
-                let calls = await ctx.db
+                const calls = await ctx.db
                     .query("providerCalls")
                     .withIndex("by_run_operation_input_and_attempt", (q) =>
                         q
@@ -1078,34 +1064,7 @@ export const recordAttempt = internalMutation({
                     )
                     .order("desc")
                     .take(MAX_PREPARATION_ATTEMPT_HISTORY);
-                if (args.operation === "source_supplement_search") {
-                    const run = args.runId
-                        ? await ctx.db.get(args.runId)
-                        : null;
-                    const supplement = run?.automaticSupplementOperationId
-                        ? await ctx.db.get(run.automaticSupplementOperationId)
-                        : null;
-                    const queryIndex =
-                        supplement?.supplementQueries?.findIndex(
-                            (query, index) =>
-                                args.operationKey ===
-                                    supplementalSearchOperationKey(
-                                        supplement._id,
-                                        index,
-                                        args.attempt,
-                                    ) &&
-                                args.inputHash ===
-                                    supplementalSearchInputHash(query),
-                        ) ?? -1;
-                    if (!supplement || queryIndex < 0)
-                        throw sourcePreparationError("supplement_invalid");
-                    calls = await readSupplementalSearchAttempts(
-                        ctx.db,
-                        preparation.runId,
-                        supplement,
-                        queryIndex,
-                    );
-                } else if (!args.operation.startsWith("source_")) {
+                if (!args.operation.startsWith("source_")) {
                     const legacy = await ctx.db
                         .query("providerCalls")
                         .withIndex("by_run_source_operation", (q) =>
@@ -1118,20 +1077,12 @@ export const recordAttempt = internalMutation({
                         .take(MAX_PREPARATION_ATTEMPT_HISTORY);
                     calls.push(...legacy.filter((c) => !c.inputHash));
                 }
-                const plan = nextPreparationAttempt(
-                    calls,
-                    preparation,
-                    now,
-                    args.operation === "source_supplement_search" ? 1 : 2,
-                );
+                const plan = nextPreparationAttempt(calls, preparation, now);
                 if (plan.attempt !== args.attempt)
                     throw sourcePreparationError(
                         plan.errorCode ?? "qualification_attempt_invalid",
                     );
-                if (
-                    args.attempt >
-                    (args.operation === "source_supplement_search" ? 1 : 2)
-                )
+                if (args.attempt > 2)
                     recoveryOfProviderCallId = [...calls].sort(
                         (a, b) => b.attempt - a.attempt,
                     )[0]?._id;

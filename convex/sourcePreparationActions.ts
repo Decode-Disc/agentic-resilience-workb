@@ -1,6 +1,5 @@
 "use node";
 
-import { lookup } from "node:dns/promises";
 import {
     materializeSourceComparisonOutput,
     prepareSourceComparisonInput,
@@ -12,11 +11,9 @@ import {
 } from "@convex/domain/sourceComparison";
 import { extractPassagesFromNormalizedText } from "@convex/domain/sourcePassages";
 import {
-    isTransientProviderHttpStatus,
     preparationFailureCode,
     sourcePreparationError,
     sourcePreparationOutcomeValidator,
-    sourcePreparationStopCodeValidator,
 } from "@convex/domain/sourcePreparationAuthority";
 import {
     prepareQualificationInput,
@@ -28,7 +25,6 @@ import {
     sourceComparisonQuery,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { isOpenRouterConfigured } from "@convex/integrations/openRouterConfiguration";
-import { SecHttpError } from "@convex/integrations/sec";
 import {
     compareSourceContributions,
     qualifySourceDocument,
@@ -37,18 +33,14 @@ import {
     MAX_NORMALIZED_ARTIFACT_BYTES,
     SOURCE_COMPARISON_MAX_PRIMARY_CAPTURES,
 } from "@convex/resourcePolicy";
-import type { FunctionReturnType } from "convex/server";
 import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, internalAction } from "./_generated/server";
-import { discoveryFailure } from "./domain/sourceDiscoveryRecovery";
 import {
     SOURCE_COVERAGE_ROLES,
     SOURCE_ROLE_REQUIREMENTS,
 } from "./domain/sourceSelectionPolicy";
-import { validateExaCandidates } from "./integrations/exaCandidateValidation";
-import { configuredExaHttpDiscovery } from "./integrations/exaSearchClient";
 import { SOURCE_EMBEDDING_PROFILE } from "./integrations/sourceEmbeddings";
 import { nodeActionGenerationDeadline } from "./resourcePolicy";
 import {
@@ -56,29 +48,14 @@ import {
     sourcePreparationArgsValidator,
 } from "./sourceCaptureActions";
 import {
-    secFilingCandidate,
-    selectSecFilingsForDiscovery,
-} from "./sourceDiscoveryActions";
-import {
     ensureSourceCaptureIndex,
     readVerifiedCaptureText,
     retrieveSourcePassages,
 } from "./sourceRetrievalActions";
 import { executePreparationModel } from "./sources/preparationModel";
-import { preparationSecResolver } from "./sources/preparationSec";
 
 // Retained function path for persisted Workflow handles.
 export { inspectSource } from "./sourceCaptureActions";
-
-const supplementResultValidator = v.union(
-    v.object({ status: v.literal("searched") }),
-    v.object({ status: v.literal("complete") }),
-    v.object({
-        status: v.literal("blocked"),
-        reasonCode: sourcePreparationStopCodeValidator,
-        retryAt: v.optional(v.number()),
-    }),
-);
 
 /** Checks the invocation environment before acquisition, without contacting a provider. */
 export const checkConfiguration = internalAction({
@@ -95,250 +72,6 @@ export const checkConfiguration = internalAction({
             { ...args, available },
         );
         return available;
-    },
-});
-
-export const searchSupplement = internalAction({
-    args: { preparationId: v.id("sourceSelectionProposalRebuilds") },
-    returns: supplementResultValidator,
-    handler: async (
-        ctx,
-        args,
-    ): Promise<Infer<typeof supplementResultValidator>> => {
-        const verifyActive = () =>
-            ctx.runQuery(internal.sourcePreparation.getForExecution, {
-                ...args,
-                now: Date.now(),
-            });
-        const preparation = await verifyActive();
-        if (preparation.target && preparation.insertedCount !== undefined)
-            return { status: "complete" };
-        const searchExa = configuredExaHttpDiscovery();
-        const userAgent = process.env.SEC_USER_AGENT?.trim();
-        let reservation: FunctionReturnType<
-            typeof internal.sourcePreparation.reserveNextSupplementSearch
-        >;
-        try {
-            reservation = await ctx.runMutation(
-                internal.sourcePreparation.reserveNextSupplementSearch,
-                {
-                    ...args,
-                    configuration: {
-                        sec: Boolean(userAgent),
-                        exa: Boolean(searchExa),
-                    },
-                },
-            );
-        } catch (error) {
-            const code = preparationFailureCode(error);
-            if (
-                code === "missing_configuration" ||
-                code === "paid_work_disabled"
-            )
-                return { status: "blocked", reasonCode: code };
-            throw error;
-        }
-        if (!reservation) return { status: "complete" };
-        if (!reservation.shouldExecute)
-            return {
-                status: "blocked",
-                reasonCode: reservation.reasonCode ?? "transport_unavailable",
-                retryAt: reservation.retryAt,
-            };
-        const regulatory = reservation.query.discoveryIntent === "regulatory";
-        const startedAt = Date.now();
-        const attempt = {
-            runId: preparation.runId,
-            corpusRevisionId: preparation.corpusRevisionId,
-            preparationId: preparation._id,
-            executionGeneration: preparation.executionGeneration,
-            workflowVersion: preparation.workflowVersion,
-            stepKey: "source_preparation",
-            service: regulatory ? ("sec" as const) : ("exa" as const),
-            operation: "source_supplement_search",
-            operationKey: reservation.operationKey,
-            attempt: reservation.attempt ?? 1,
-        };
-        let secObservation:
-            | {
-                  dispatchOutcome?:
-                      | "not_dispatched"
-                      | "response_received"
-                      | "unknown";
-                  httpStatus?: number;
-                  retryAfterAt?: number;
-              }
-            | undefined;
-        try {
-            await verifyActive();
-            const signal = AbortSignal.timeout(
-                Math.max(1, (preparation.deadlineAt ?? startedAt) - Date.now()),
-            );
-            if (regulatory && reservation.companyCik) {
-                const resolver = preparationSecResolver(ctx, preparation, {
-                    maxAttempts: 1,
-                    recordAttempt: async (receipt) => {
-                        if (receipt.status !== "started") {
-                            secObservation = {
-                                dispatchOutcome: receipt.dispatchOutcome,
-                                httpStatus: receipt.httpStatus,
-                                retryAfterAt: receipt.retryAfterAt,
-                            };
-                        }
-                        return { shouldExecute: receipt.status === "started" };
-                    },
-                });
-                const result = await resolver.inspectEvidence(
-                    reservation.companyCik,
-                );
-                if (
-                    result.company.cik !==
-                    reservation.companyCik.replace(/^0+/, "")
-                )
-                    throw sourcePreparationError("request_invalid");
-                await verifyActive();
-                const filings = selectSecFilingsForDiscovery(
-                    result.filings,
-                    4,
-                    undefined,
-                    preparation.target?.kind === "coverage"
-                        ? preparation.target.role
-                        : undefined,
-                );
-                const candidates = filings
-                    .filter(
-                        (f) =>
-                            /^\d{10}-\d{2}-\d{6}$/.test(f.accessionNumber) &&
-                            (!f.primaryDocument ||
-                                /^[\w.-]+$/.test(f.primaryDocument)),
-                    )
-                    .map((filing, index) =>
-                        secFilingCandidate(result.company.cik, filing, index),
-                    );
-                await ctx.runMutation(
-                    internal.sourceDiscovery.persistCandidates,
-                    {
-                        ...args,
-                        runId: preparation.runId,
-                        corpusRevisionId: preparation.corpusRevisionId,
-                        executionGeneration: preparation.executionGeneration,
-                        operationKey: reservation.operationKey,
-                        candidates,
-                        providerCompletion: {
-                            providerCallId: reservation.providerCallId,
-                            status:
-                                candidates.length === filings.length
-                                    ? "succeeded"
-                                    : "partial",
-                            latencyMs: Date.now() - startedAt,
-                            accepted: candidates.length,
-                            rejected: filings.length - candidates.length,
-                            httpStatus: secObservation?.httpStatus,
-                            retryAfterAt: secObservation?.retryAfterAt,
-                        },
-                    },
-                );
-                return { status: "searched" };
-            }
-            if (!searchExa)
-                throw sourcePreparationError("missing_configuration");
-            const batch = await searchExa(
-                reservation.query.query,
-                4,
-                reservation.query.includeDomains,
-                signal,
-            );
-            const validated = await validateExaCandidates(
-                batch.candidates.slice(0, 4),
-                async (hostname) => {
-                    await verifyActive();
-                    signal.throwIfAborted();
-                    return (
-                        await lookup(hostname, { all: true, verbatim: true })
-                    ).map(({ address }) => address);
-                },
-                signal,
-            );
-            await verifyActive();
-            const rejected =
-                batch.rejected +
-                validated.rejected +
-                Math.max(0, batch.candidates.length - 4);
-            await ctx.runMutation(internal.sourceDiscovery.persistCandidates, {
-                ...args,
-                runId: preparation.runId,
-                corpusRevisionId: preparation.corpusRevisionId,
-                executionGeneration: preparation.executionGeneration,
-                operationKey: reservation.operationKey,
-                candidates: validated.candidates.map((candidate) => ({
-                    ...candidate,
-                    origin: "exa" as const,
-                    category:
-                        reservation.query.discoveryIntent ??
-                        reservation.query.category,
-                })),
-                providerCompletion: {
-                    providerCallId: reservation.providerCallId,
-                    status: rejected > 0 ? "partial" : "succeeded",
-                    latencyMs: Date.now() - startedAt,
-                    accepted: validated.candidates.length,
-                    rejected,
-                    searchTime: batch.searchTime,
-                    reportedCost: batch.costDollars,
-                },
-            });
-            return { status: "searched" };
-        } catch (error) {
-            const failure =
-                error instanceof SecHttpError
-                    ? {
-                          code: `http_${error.httpStatus}`,
-                          retryAfterAt: error.retryAfterAt,
-                          retryable: isTransientProviderHttpStatus(
-                              error.httpStatus,
-                          ),
-                      }
-                    : discoveryFailure(error);
-            await ctx.runMutation(internal.providerCalls.recordAttempt, {
-                ...attempt,
-                status: "failed",
-                errorCode: failure.code,
-                dispatchOutcome:
-                    secObservation?.dispatchOutcome ??
-                    (/^http_\d{3}$/.test(failure.code)
-                        ? "response_received"
-                        : "unknown"),
-                httpStatus:
-                    secObservation?.httpStatus ??
-                    (/^http_\d{3}$/.test(failure.code)
-                        ? Number(failure.code.slice(5))
-                        : undefined),
-                retryAfterAt:
-                    secObservation?.retryAfterAt ??
-                    ("retryAfterAt" in failure
-                        ? failure.retryAfterAt
-                        : undefined),
-                retryable: false,
-                latencyMs: Date.now() - startedAt,
-            });
-            const code = preparationFailureCode(error);
-            if (
-                code &&
-                code !== "request_invalid" &&
-                code !== "source_url_unavailable"
-            )
-                throw error;
-            return {
-                status: "blocked",
-                reasonCode: failure.retryable
-                    ? "transport_unavailable"
-                    : "request_invalid",
-                retryAt:
-                    "retryAfterAt" in failure
-                        ? failure.retryAfterAt
-                        : undefined,
-            };
-        }
     },
 });
 

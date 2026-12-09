@@ -1,47 +1,32 @@
+import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { secSubmissionsUrl } from "@convex/integrations/sec";
 import schema from "@convex/schema";
 import {
     secFilingCandidate,
     selectSecFilingsForDiscovery,
 } from "@convex/sourceDiscoveryActions";
-import { makeFunctionReference } from "convex/server";
-import { convexTest } from "convex-test";
-import { afterEach, expect, test } from "vitest";
+import { convexTest, type TestConvex } from "convex-test";
+import { afterEach, assert, expect, test, vi } from "vitest";
+import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
 const modules = import.meta.glob("/convex/**/*.ts");
-const persistCandidates = makeFunctionReference<
-    "mutation",
-    {
-        runId: Id<"researchRuns">;
-        corpusRevisionId: Id<"corpusRevisions">;
-        executionGeneration: number;
-        operationKey: string;
-        candidates: Array<{
-            canonicalUrl: string;
-            title: string;
-            origin: "sec" | "exa";
-            category: string;
-            providerReference?: string;
-        }>;
-    },
-    { inserted: number; total: number }
->("sourceDiscovery:persistCandidates");
-const discoverForRun = makeFunctionReference<
-    "action",
-    {
-        runId: Id<"researchRuns">;
-        cik: string;
-        filings: Array<{
-            accessionNumber: string;
-            form: string;
-            filingDate: string;
-            primaryDocument: string;
-        }>;
-    },
-    { total: number }
->("sourceDiscoveryActions:discoverForRun");
+const persistCandidates = internal.sourceDiscovery.persistCandidates;
+const discoverForRun = internal.sourceDiscoveryActions.discoverForRun;
 const originalExaApiKey = process.env.EXA_API_KEY;
 const originalSourceCandidateLimit = process.env.SOURCE_CANDIDATE_LIMIT;
+
+function insertFilingFetch(t: TestConvex<typeof schema>, cik: string) {
+    return t.run(({ db }) =>
+        db.insert("secFilingIndexFetches", {
+            cik,
+            source: "recent",
+            url: secSubmissionsUrl(cik),
+            rowCount: 1,
+            settledAt: 1,
+        }),
+    );
+}
 
 afterEach(() => {
     if (originalExaApiKey === undefined) {
@@ -54,6 +39,7 @@ afterEach(() => {
     } else {
         process.env.SOURCE_CANDIDATE_LIMIT = originalSourceCandidateLimit;
     }
+    vi.unstubAllEnvs();
 });
 
 test("persists unique candidates with pending decisions", async () => {
@@ -168,6 +154,175 @@ test("rejects candidates from a stale or cancelled generation", async () => {
     await expect(
         t.run(async (ctx) => ctx.db.query("sources").collect()),
     ).resolves.toHaveLength(0);
+});
+
+test("rejects discovery results for a preparation without a Sources mission before writing records", async () => {
+    const { t, runId, corpusRevisionId } = await seedSourcePreparation();
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    const readDiscoveryRecords = () =>
+        t.run(async ({ db }) => ({
+            sources: await db.query("sources").collect(),
+            decisions: await db.query("sourceDecisions").collect(),
+            reviewItems: await db.query("sourceReviewItems").collect(),
+            events: await db.query("runEvents").collect(),
+        }));
+    const before = await readDiscoveryRecords();
+
+    await expect(
+        t.mutation(internal.sourceDiscovery.persistCandidates, {
+            runId,
+            corpusRevisionId,
+            preparationId,
+            executionGeneration: 3,
+            operationKey: "discovery-without-sources-mission",
+            candidates: [
+                {
+                    canonicalUrl: "https://example.com/research-lead",
+                    title: "Research lead",
+                    origin: "exa",
+                    category: "research_lead",
+                },
+            ],
+        }),
+    ).rejects.toThrow("discovery_result_invalid");
+    expect(await readDiscoveryRecords()).toEqual(before);
+});
+
+function secCandidate(
+    fetchId: Id<"secFilingIndexFetches">,
+    canonicalUrl = "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/filing.htm",
+) {
+    return {
+        canonicalUrl,
+        title: "Annual filing",
+        origin: "sec" as const,
+        category: "regulatory",
+        publishedDate: {
+            kind: "filing" as const,
+            value: "2026-02-24",
+            precision: "day" as const,
+            origin: {
+                kind: "sec_field" as const,
+                label: "filingDate",
+                raw: "2026-02-24",
+                fetchId,
+            },
+        },
+    };
+}
+
+test.each([
+    "another issuer",
+    "missing",
+] as const)("rejects an entire discovery batch when a candidate's SEC fetch record is %s", async (reference) => {
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    const validFetchId = await insertFilingFetch(t, "1373715");
+    const invalidFetchId = await insertFilingFetch(
+        t,
+        reference === "another issuer" ? "1818201" : "1373715",
+    );
+    if (reference === "missing")
+        await t.run(({ db }) => db.delete(invalidFetchId));
+
+    await expect(
+        t.mutation(persistCandidates, {
+            runId,
+            corpusRevisionId,
+            executionGeneration: 3,
+            operationKey: "invalid-filing-provenance",
+            candidates: [
+                secCandidate(validFetchId),
+                secCandidate(invalidFetchId, "https://www.sec.gov/filing"),
+            ],
+        }),
+    ).rejects.toThrow("discovery_result_invalid");
+    expect(
+        await t.run(async ({ db }) => ({
+            sources: await db.query("sources").collect(),
+            decisions: await db.query("sourceDecisions").collect(),
+            reviewItems: await db.query("sourceReviewItems").collect(),
+            events: await db.query("runEvents").collect(),
+        })),
+    ).toMatchObject({
+        sources: [{ _id: sourceId }],
+        decisions: [{ sourceId }],
+        reviewItems: [{ sourceId }],
+        events: [],
+    });
+});
+
+test.each([
+    "padded run CIK",
+    "fetch record without a receipt link",
+] as const)("retains a discovered SEC date with a %s", async (provenance) => {
+    const { t, runId, corpusRevisionId, companyId } =
+        await seedSourcePreparation();
+    const fetchId = await insertFilingFetch(t, "1373715");
+    if (provenance === "padded run CIK")
+        await t.run(async ({ db }) => {
+            const company = await db.get(companyId);
+            assert(company);
+            await db.patch(runId, {
+                companySnapshot: {
+                    cik: "0001373715",
+                    legalName: company.legalName,
+                    ticker: company.ticker,
+                    exchange: company.exchange,
+                },
+            });
+        });
+    else {
+        const fetch = await t.run(({ db }) => db.get(fetchId));
+        assert(fetch);
+        expect(fetch).not.toHaveProperty("providerCallId");
+    }
+
+    const candidate = secCandidate(fetchId);
+    await expect(
+        t.mutation(persistCandidates, {
+            runId,
+            corpusRevisionId,
+            executionGeneration: 3,
+            operationKey: "retained-filing-provenance",
+            candidates: [candidate],
+        }),
+    ).resolves.toEqual({ inserted: 1, total: 2 });
+    expect(
+        await t.run(({ db }) =>
+            db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) =>
+                    q
+                        .eq("runId", runId)
+                        .eq("canonicalUrl", candidate.canonicalUrl),
+                )
+                .unique(),
+        ),
+    ).toMatchObject({ publishedDate: candidate.publishedDate });
+});
+
+test("rejects SEC rows without the identity of the fetch that supplied them", async () => {
+    const { t, runId, sourceId } = await seedSourcePreparation();
+    await t.mutation(internal.researchPlanning.createForRun, {
+        runId,
+        expectedExecutionGeneration: 3,
+    });
+
+    await expect(
+        t.action(discoverForRun, {
+            runId,
+            cik: "1373715",
+            filings: [filing("10-K", "2026-02-24", "0001373715-26-000001")],
+            skipWeb: true,
+        }),
+    ).rejects.toThrow("discovery_result_invalid");
+    expect(
+        await t.run(({ db }) => db.query("sources").collect()),
+    ).toMatchObject([{ _id: sourceId }]);
 });
 
 test("atomically truncates new discovery candidates to the remaining dossier capacity", async () => {
@@ -409,9 +564,11 @@ test("prioritizes material SEC filings over recent ownership and equity forms", 
         return runId;
     });
 
+    const fetchId = await insertFilingFetch(t, "1373715");
     await t.action(discoverForRun, {
         runId,
         cik: "1373715",
+        fetchId,
         filings: [
             filing("4", "2026-08-06", "0001"),
             filing("144", "2026-08-05", "0002"),
@@ -481,9 +638,11 @@ test("admits relevant specialized SEC forms only for an explicit research angle"
         return runId;
     });
 
+    const fetchId = await insertFilingFetch(t, "1373715");
     await t.action(discoverForRun, {
         runId,
         cik: "1373715",
+        fetchId,
         filings: [
             filing("10-K", "2026-01-29", "annual"),
             filing("DEF 14A", "2026-04-10", "proxy"),
@@ -509,19 +668,20 @@ function filing(form: string, filingDate: string, accessionNumber: string) {
     };
 }
 
-test("a malformed filing day cannot displace a dated filing or appear in its title", () => {
+test("a malformed filing day cannot displace a dated filing or appear in its title", async () => {
     const invalid = filing("8-K", "2026-02-30", "0000000001-26-000001");
     const valid = filing("8-K", "2026-02-28", "0000000001-26-000002");
-    expect(
-        selectSecFilingsForDiscovery(
-            [invalid, valid],
-            1,
-            undefined,
-            "regulatory_material_event",
-        ),
-    ).toEqual([valid]);
-    expect(secFilingCandidate("1", invalid, 0)).toMatchObject({
+    expect(selectSecFilingsForDiscovery([invalid, valid], 1)).toEqual([valid]);
+    const candidate = secFilingCandidate(
+        "1",
+        invalid,
+        0,
+        "unused-fetch" as Id<"secFilingIndexFetches">,
+    );
+    expect(candidate).toMatchObject({
         title: "8-K · 0000000001-26-000001",
         publishedAt: undefined,
+        secPrimaryDocument: invalid.primaryDocument,
     });
+    expect(candidate).not.toHaveProperty("publishedDate");
 });

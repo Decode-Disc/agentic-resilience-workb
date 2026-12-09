@@ -8,6 +8,7 @@ import {
 
 import { internal } from "@convex/_generated/api";
 import type { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
+import { sourceDocumentMetadata } from "@convex/domain/sourceRetrievalPolicy";
 import { runPiMission } from "@convex/integrations/piMission";
 import {
     nodeActionGenerationDeadline,
@@ -712,6 +713,75 @@ test("a real documentary examination retains exact evidence through the Sources 
             reservedMaxOutputTokens: 8192,
         }),
     ]);
+});
+
+test("documentary control sends the filing date to the model without its SEC fetch identity", async () => {
+    const f = await fixture();
+    const fetchId = await f.t.run((ctx) =>
+        ctx.db.insert("secFilingIndexFetches", {
+            cik: "1818201",
+            source: "recent",
+            url: "https://data.sec.gov/submissions/CIK0001818201.json",
+            rowCount: 1,
+            settledAt: Date.now(),
+        }),
+    );
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.captureId, {
+            document: sourceDocumentMetadata({
+                origin: "sec",
+                category: "regulatory",
+                title: "10-K",
+                secForm: "10-K",
+                publishedAt: undefined,
+                publishedDate: {
+                    kind: "filing",
+                    value: "2026-02-24",
+                    precision: "day",
+                    origin: {
+                        kind: "sec_field",
+                        label: "filingDate",
+                        raw: "2026-02-24",
+                        fetchId,
+                    },
+                },
+            }),
+        }),
+    );
+    const bodies: string[] = [];
+    vi.stubGlobal(
+        "fetch",
+        async (_url: unknown, init: RequestInit | undefined) => {
+            bodies.push(String(init?.body));
+            return documentaryReply(init);
+        },
+    );
+    const result = await dispatchSourcesOperation(f.t, {
+        requestId: f.requestId,
+        expectedGeneration: 4,
+    });
+    expect(result.kind).toBe("success");
+    expect(bodies).toHaveLength(1);
+    const wire = JSON.parse(bodies[0] ?? "");
+    const examination = JSON.parse(wire.messages.at(-1).content);
+    expect(examination.evidence[0].document.dates.filing.evidence).toEqual([
+        {
+            kind: "filing",
+            value: "2026-02-24",
+            precision: "day",
+            origin: {
+                kind: "sec_field",
+                label: "filingDate",
+                raw: "2026-02-24",
+            },
+        },
+    ]);
+    expect(bodies[0]).not.toContain(fetchId);
+    const capture = await f.t.run((ctx) => ctx.db.get(f.captureId));
+    expect(capture?.document?.dates?.filing.evidence[0]?.origin).toHaveProperty(
+        "fetchId",
+        fetchId,
+    );
 });
 
 test.each([

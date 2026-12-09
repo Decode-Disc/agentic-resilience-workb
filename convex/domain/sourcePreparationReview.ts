@@ -427,17 +427,6 @@ export async function readPreparationRecovery(
             )
             .order("desc")
             .take(121);
-        if (!calls.length && operation === "retrieve_filing_html")
-            calls = await db
-                .query("providerCalls")
-                .withIndex("by_run_source_operation", (q) =>
-                    q
-                        .eq("runId", input.runId)
-                        .eq("sourceId", source._id)
-                        .eq("operation", "revalidate_company"),
-                )
-                .order("desc")
-                .take(121);
         if (reading.qualification)
             calls = calls.filter((call) => {
                 const task = comparisonTasks.find(

@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import { dateEvidenceValidator } from "@convex/domain/documentDates";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import {
@@ -12,17 +13,16 @@ import {
 } from "@convex/sourcesSimulation";
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
+import {
+    mergeRunCompanyMetadata,
+    normalizedCik,
+} from "./domain/companyMetadata";
 import { readSourceCandidateCapacity } from "./domain/sourceCandidateCapacity";
-import { supplementalSearchOperationKey } from "./domain/sourceDiscoveryRecovery";
 import {
     assertPreparationExecutionFence,
     sourcePreparationError,
 } from "./domain/sourcePreparationAuthority";
 import { upsertSourceReviewItem } from "./domain/sourceReviewProjection";
-import {
-    MAX_SUPPLEMENT_CANDIDATES,
-    MAX_SUPPLEMENT_SEARCHES,
-} from "./resourcePolicy";
 
 const candidateValidator = v.object({
     canonicalUrl: v.string(),
@@ -34,6 +34,7 @@ const candidateValidator = v.object({
     providerReference: v.optional(v.string()),
     secForm: v.optional(v.string()),
     secAccessionNumber: v.optional(v.string()),
+    secPrimaryDocument: v.optional(v.string()),
     providerResultPosition: v.optional(v.number()),
     discoveryQueryIndex: v.optional(v.number()),
 });
@@ -84,55 +85,27 @@ export const persistCandidates = internalMutation({
                   now: Date.now(),
               })
             : null;
-        const supplement =
-            preparationState && run.automaticSupplementOperationId
-                ? await ctx.db.get(run.automaticSupplementOperationId)
-                : null;
-        let recoveredFamily: string | undefined;
-        if (preparationState && !preparationState.preparation.sourcesMission) {
-            const call = args.providerCompletion
-                ? await ctx.db.get(args.providerCompletion.providerCallId)
-                : null;
-            const queryIndex =
-                supplement?.supplementQueries?.findIndex(
-                    (_, index) =>
-                        call?.operationKey ===
-                        supplementalSearchOperationKey(
-                            supplement._id,
-                            index,
-                            call?.attempt,
-                        ),
-                ) ?? -1;
-            if (
-                preparationState.run._id !== run._id ||
-                supplement?.runId !== run._id ||
-                queryIndex < 0 ||
-                queryIndex >= MAX_SUPPLEMENT_SEARCHES ||
-                !supplement.supplementClaimedQueryIndexes?.includes(
-                    queryIndex,
-                ) ||
-                call?.runId !== run._id ||
-                call.preparationId !== args.preparationId ||
-                call.corpusRevisionId !== revision._id ||
-                call.executionGeneration !== args.executionGeneration ||
-                call.service !==
-                    (supplement.supplementQueries?.[queryIndex]
-                        ?.discoveryIntent === "regulatory"
-                        ? "sec"
-                        : "exa") ||
-                call.operation !== "source_supplement_search" ||
-                call.operationKey !== args.operationKey ||
-                call.attempt > 2 ||
-                (supplement.supplementClaimedQueryIndexes?.filter(
-                    (index) => index === queryIndex,
-                ).length ?? 0) < call.attempt ||
-                call.status !== "started" ||
-                args.candidates.length > 4
-            )
-                throw sourcePreparationError("supplement_result_invalid");
-            if (args.providerCompletion?.status === "succeeded")
-                recoveredFamily =
-                    supplement.supplementQueries?.[queryIndex]?.discoveryIntent;
+        if (preparationState && !preparationState.preparation.sourcesMission)
+            throw sourcePreparationError("discovery_result_invalid");
+        const fetchIds = new Set<Id<"secFilingIndexFetches">>();
+        for (const candidate of args.candidates) {
+            const origin = candidate.publishedDate?.origin;
+            if (origin?.kind === "sec_field" && origin.fetchId)
+                fetchIds.add(origin.fetchId);
+        }
+        if (fetchIds.size) {
+            const company = mergeRunCompanyMetadata(
+                run.companySnapshot,
+                run.companyId ? await ctx.db.get(run.companyId) : null,
+            );
+            if (!company)
+                throw sourcePreparationError("discovery_result_invalid");
+            const cik = normalizedCik(company.cik);
+            for (const fetchId of fetchIds) {
+                const fetch = await ctx.db.get(fetchId);
+                if (!fetch || normalizedCik(fetch.cik) !== cik)
+                    throw sourcePreparationError("discovery_result_invalid");
+            }
         }
         const replay = preparationState?.preparation.sourcesMission
             ? await readSourcesReplay(ctx, run._id)
@@ -200,13 +173,7 @@ export const persistCandidates = internalMutation({
                 ? "dossier"
                 : "initial_discovery",
         );
-        const remaining = supplement
-            ? Math.min(
-                  capacity.remaining,
-                  MAX_SUPPLEMENT_CANDIDATES -
-                      (supplement.supplementSourceIds?.length ?? 0),
-              )
-            : capacity.remaining;
+        const remaining = capacity.remaining;
         const insertedIds = [];
         let inserted = 0;
         const seen = new Set<string>();
@@ -259,24 +226,8 @@ export const persistCandidates = internalMutation({
             inserted += 1;
         }
         const total = capacity.total + inserted;
-        if (supplement)
-            await ctx.db.patch(supplement._id, {
-                supplementSourceIds: [
-                    ...(supplement.supplementSourceIds ?? []),
-                    ...insertedIds,
-                ],
-            });
         if (preparationState?.preparation.target) {
             await ctx.db.patch(preparationState.preparation._id, {
-                ...(preparationState.preparation.target.kind ===
-                    "failed_discovery" && recoveredFamily
-                    ? {
-                          failedDiscoveryFamilies:
-                              preparationState.preparation.failedDiscoveryFamilies.filter(
-                                  (family) => family !== recoveredFamily,
-                              ),
-                      }
-                    : {}),
                 readingSourceIds: [
                     ...(preparationState.preparation.readingSourceIds ?? []),
                     ...insertedIds,

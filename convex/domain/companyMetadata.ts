@@ -8,7 +8,7 @@ type CompanyMetadata = {
     websiteUrlSource?: "sec_ir" | "exa" | "probe";
 };
 
-function normalizedCik(cik: string): string {
+export function normalizedCik(cik: string): string {
     return cik.replace(/^0+/, "") || "0";
 }
 

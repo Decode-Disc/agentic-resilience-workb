@@ -3,7 +3,6 @@ import { internal } from "@convex/_generated/api";
 import {
     createSecCompanyResolver,
     parseSubmissionsFile,
-    secFilingPublicationTime,
 } from "@convex/integrations/sec";
 import { PREPARATION_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
@@ -31,6 +30,36 @@ const recentSubmission = {
 
 describe("parseSubmissionsFile", () => {
     const expected = { kind: "recent", cik: "1818201" } as const;
+
+    test("parses the company and complete filing metadata from a recent file", () => {
+        expect(parseSubmissionsFile(recentSubmission, expected)).toEqual({
+            company: {
+                cik: "1818201",
+                legalName: "Fixture issuer",
+                ticker: "FIX",
+                exchange: "NASDAQ",
+                investorRelationsUrl: undefined,
+                websiteUrl: undefined,
+                websiteUrlSource: undefined,
+            },
+            rows: [
+                {
+                    accessionNumber: "0001818201-24-000011",
+                    form: "8-K",
+                    filingDate: "2024-03-01",
+                    primaryDocument: "report.htm",
+                },
+                {
+                    accessionNumber: "0001818201-24-000010",
+                    form: "10-K",
+                    filingDate: "2024-02-29",
+                    primaryDocument: "annual.htm",
+                },
+            ],
+            annexes: [],
+            conflictingAccessions: [],
+        });
+    });
 
     test.each([
         {
@@ -196,26 +225,10 @@ describe("parseSubmissionsFile", () => {
     });
 });
 
-describe("secFilingPublicationTime", () => {
-    const filing = { cik: "1818201", accession: "000181820124000010" };
-
-    test("returns the filing day for the matching archive accession", () => {
-        expect(secFilingPublicationTime(recentSubmission, filing)).toBe(
-            Date.UTC(2024, 1, 29),
-        );
-    });
-
-    test("returns no filing date when the submission CIK differs", () => {
-        expect(
-            secFilingPublicationTime(recentSubmission, {
-                ...filing,
-                cik: "320193",
-            }),
-        ).toBeUndefined();
-    });
-});
-
 describe("createSecCompanyResolver", () => {
+    const filingUrl =
+        "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/annual.htm";
+
     beforeEach(() => {
         process.env.COMPANY_SEARCH_RESULT_LIMIT = "40";
     });
@@ -249,18 +262,12 @@ describe("createSecCompanyResolver", () => {
 
     test.each([
         408, 501,
-    ])("SEC JSON HTTP %s only retries a confirmed transient response", async (status) => {
+    ])("SEC filing HTTP %s only retries a confirmed transient response", async (status) => {
+        const filingHtml = "<p>Annual report</p>";
         const external = vi
             .fn()
             .mockResolvedValueOnce(new Response(null, { status }))
-            .mockResolvedValueOnce(
-                Response.json({
-                    cik: "1818201",
-                    name: "Fixture Company",
-                    tickers: ["FIX"],
-                    exchanges: ["NYSE"],
-                }),
-            );
+            .mockResolvedValueOnce(new Response(filingHtml));
         const resolver = createSecCompanyResolver({
             fetch: external,
             now: () => 1_000,
@@ -272,13 +279,13 @@ describe("createSecCompanyResolver", () => {
         });
         if (status === 408) {
             await expect(
-                resolver.inspectEvidence("1818201"),
-            ).resolves.toMatchObject({ company: { cik: "1818201" } });
+                resolver.retrieveDocumentHtml(filingUrl),
+            ).resolves.toBe(filingHtml);
             expect(external).toHaveBeenCalledTimes(2);
         } else {
-            await expect(resolver.inspectEvidence("1818201")).rejects.toThrow(
-                "501",
-            );
+            await expect(
+                resolver.retrieveDocumentHtml(filingUrl),
+            ).rejects.toThrow("501");
             expect(external).toHaveBeenCalledOnce();
         }
     });
@@ -655,63 +662,6 @@ describe("createSecCompanyResolver", () => {
         ]);
     });
 
-    test.each([
-        {
-            scenario: "reports complete filing metadata",
-            submission: recentSubmission,
-            filings: [
-                {
-                    accessionNumber: "0001818201-24-000011",
-                    form: "8-K",
-                    filingDate: "2024-03-01",
-                    primaryDocument: "report.htm",
-                },
-                {
-                    accessionNumber: "0001818201-24-000010",
-                    form: "10-K",
-                    filingDate: "2024-02-29",
-                    primaryDocument: "annual.htm",
-                },
-            ],
-        },
-        {
-            scenario: "keeps the company when filing columns are missing",
-            submission: {
-                ...issuerSubmission,
-                filings: {
-                    recent: {
-                        accessionNumber: recentFilingColumns.accessionNumber,
-                        filingDate: recentFilingColumns.filingDate,
-                    },
-                },
-            },
-            filings: [],
-        },
-    ])("$scenario", async ({ submission, filings }) => {
-        const resolver = createSecCompanyResolver({
-            fetch: vi.fn(async () => Response.json(submission)),
-            now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
-            recordAttempt: vi.fn(async (attempt: { status: string }) => ({
-                shouldExecute: attempt.status === "started",
-            })),
-        });
-
-        await expect(resolver.inspectEvidence("1818201")).resolves.toEqual({
-            company: {
-                cik: "1818201",
-                legalName: "Fixture issuer",
-                ticker: "FIX",
-                exchange: "NASDAQ",
-                investorRelationsUrl: undefined,
-                websiteUrl: undefined,
-                websiteUrlSource: undefined,
-            },
-            filingCount: filings.length,
-            filings,
-        });
-    });
-
     test("does not repeat an already-recorded external attempt", async () => {
         const fetchImplementation = vi.fn();
         const resolver = createSecCompanyResolver({
@@ -722,7 +672,7 @@ describe("createSecCompanyResolver", () => {
             operationScope: "run:one:generation:1",
         });
 
-        await expect(resolver.inspectEvidence("1818201")).rejects.toThrow(
+        await expect(resolver.retrieveDocumentHtml(filingUrl)).rejects.toThrow(
             "already recorded",
         );
         expect(fetchImplementation).not.toHaveBeenCalled();
@@ -732,18 +682,7 @@ describe("createSecCompanyResolver", () => {
         const fetchImplementation = vi
             .fn()
             .mockRejectedValueOnce(new TypeError("temporary network failure"))
-            .mockResolvedValueOnce(
-                new Response(
-                    JSON.stringify({
-                        cik: "0001818201",
-                        name: "CCC Intelligent Solutions Holdings Inc.",
-                        tickers: ["CCCS"],
-                        exchanges: ["Nasdaq"],
-                        filings: { recent: { accessionNumber: ["0001"] } },
-                    }),
-                    { status: 200 },
-                ),
-            );
+            .mockResolvedValueOnce(new Response("<p>Unexpected retry</p>"));
         const recordAttempt = vi.fn(async (attempt: { status: string }) => ({
             shouldExecute: attempt.status === "started",
         }));
@@ -755,7 +694,7 @@ describe("createSecCompanyResolver", () => {
             operationScope: "run:one:generation:1",
         });
 
-        await expect(resolver.inspectEvidence("1818201")).rejects.toThrow(
+        await expect(resolver.retrieveDocumentHtml(filingUrl)).rejects.toThrow(
             "temporary network failure",
         );
         expect(fetchImplementation).toHaveBeenCalledTimes(1);
@@ -769,19 +708,11 @@ describe("createSecCompanyResolver", () => {
     });
 
     test("bounds SEC requests with an abort signal", async () => {
+        const filingHtml = "<p>Annual report</p>";
         const fetchImplementation = vi.fn(
             async (_input: string | URL | Request, init?: RequestInit) => {
                 expect(init?.signal).toBeInstanceOf(AbortSignal);
-                return new Response(
-                    JSON.stringify({
-                        cik: "0001818201",
-                        name: "CCC Intelligent Solutions Holdings Inc.",
-                        tickers: ["CCCS"],
-                        exchanges: ["Nasdaq"],
-                        filings: { recent: { accessionNumber: [] } },
-                    }),
-                    { status: 200 },
-                );
+                return new Response(filingHtml);
             },
         );
         const resolver = createSecCompanyResolver({
@@ -793,9 +724,9 @@ describe("createSecCompanyResolver", () => {
             })),
         });
 
-        await expect(
-            resolver.inspectEvidence("1818201"),
-        ).resolves.toMatchObject({ company: { cik: "1818201" } });
+        await expect(resolver.retrieveDocumentHtml(filingUrl)).resolves.toBe(
+            filingHtml,
+        );
     });
 
     test("aborts timed-out SEC requests within the bounded retry budget", async () => {
@@ -818,7 +749,7 @@ describe("createSecCompanyResolver", () => {
             timeoutMs: 5,
         });
 
-        await expect(resolver.inspectEvidence("1818201")).rejects.toThrow(
+        await expect(resolver.retrieveDocumentHtml(filingUrl)).rejects.toThrow(
             "application timeout",
         );
         expect(fetchImplementation).toHaveBeenCalledTimes(1);

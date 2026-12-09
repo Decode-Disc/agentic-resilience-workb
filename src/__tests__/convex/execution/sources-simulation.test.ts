@@ -97,7 +97,7 @@ test("a zero-provider Sources campaign enables only its active owned local fixtu
         f.t.action(internal.companyResolutionActions.revalidateRun, {
             runId: f.runId,
         }),
-    ).resolves.toEqual({
+    ).resolves.toStrictEqual({
         cik: run.companySnapshot?.cik,
         secFilingCount: 0,
         investorRelationsPresent: true,

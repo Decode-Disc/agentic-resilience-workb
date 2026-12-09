@@ -126,6 +126,7 @@ export const run = workflow
                 runId: args.runId,
                 cik: availability.cik,
                 filings: availability.filings,
+                fetchId: availability.fetchId,
                 skipWeb: true,
             },
             { retry: false },
