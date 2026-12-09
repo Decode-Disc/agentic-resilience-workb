@@ -493,12 +493,8 @@ async function sourcesCanStillSettle(
     ctx: QueryCtx,
     sources: Doc<"agentMissions">,
 ) {
-    if (
-        sources.piActiveWriter ||
-        sources.piWakeId ||
-        sources.piResultWakePending ||
-        sources.piRebinding
-    )
+    // A pending result wake is ignored: Pi preparation refuses a blocked mission, so it never runs.
+    if (sources.piActiveWriter || sources.piWakeId || sources.piRebinding)
         return true;
     if (
         sources.lastInvocationId &&

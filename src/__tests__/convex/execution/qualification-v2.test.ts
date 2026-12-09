@@ -1653,6 +1653,14 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
             )
         ).terminalModelBudgetStop;
     expect(await observe()).toBe(true);
+    // A result wake on a blocked mission is never prepared, so it cannot settle the scenario.
+    await f.t.run((ctx) =>
+        ctx.db.patch(state.mission._id, { piResultWakePending: true }),
+    );
+    expect(await observe()).toBe(true);
+    await f.t.run((ctx) =>
+        ctx.db.patch(state.mission._id, { piResultWakePending: undefined }),
+    );
     await f.t.run((ctx) =>
         ctx.db.patch(state.total._id, {
             usage: { ...state.total.usage, model: state.limit - 1 },
