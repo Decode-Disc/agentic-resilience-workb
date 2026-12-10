@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { ConvexHttpClient } from "convex/browser";
+import type { ConvexHttpClient } from "convex/browser";
 import {
     type FunctionArgs,
     type FunctionReference,
@@ -28,8 +28,21 @@ import {
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
 import { openQualificationJournal } from "./journal.ts";
+import { qualificationClient } from "./model-preparation.ts";
 import { sha256 } from "./protocol.ts";
+import {
+    QualificationFailure,
+    type QualificationFailureCode,
+    qualificationFailureCode,
+} from "./qualification.ts";
 import { readRelayContinuation } from "./relay.mjs";
+import {
+    beforeObservationDeadline,
+    type ObservationDeadline,
+    observeUntil,
+    scenarioWaitDeadline,
+    type WaitState,
+} from "./scenario-observation.ts";
 import {
     hydrateSourcesTranscriptPage,
     readVerifiedQualificationText,
@@ -423,7 +436,7 @@ export async function runCampaignScenarios(
                 : null;
         });
         assert(token, "Admitted session required");
-        admitted = new ConvexHttpClient(convex, { logger: false });
+        admitted = qualificationClient(convex);
         admitted.setAuth(token);
     }
     assert(admitted, "Admitted backend session required");
@@ -434,6 +447,7 @@ export async function runCampaignScenarios(
         .toMatchObject({ status: "active" });
     assert.equal(errors.length, 0, "Browser initialization failed");
     const failedScenarios: string[] = [];
+    let firstFailure: QualificationFailure | undefined;
     try {
         for (const c of prepared(root).cases) {
             const scenario = manifest.scenarios.find((s) => s.id === c.id);
@@ -460,16 +474,29 @@ export async function runCampaignScenarios(
             let latestSnapshot: Snapshot | undefined;
             let savedFraming: string | undefined;
             const hydratedInputs = new Set<string>();
-            const inspect = async (
-                includePublishedReply = false,
-            ): Promise<Snapshot> => {
-                const snapshot = await client.query(
-                    ref(internal.execution.fixtures.qualificationSnapshot),
-                    {
-                        runId: c.runId,
-                        fixtureKey: c.fixtureKey,
-                        includePublishedReply,
-                    },
+            const inspect = async ({
+                includePublishedReply,
+                analystMessageAfter,
+                deadline,
+            }: {
+                includePublishedReply?: true;
+                analystMessageAfter?: number;
+                deadline?: ObservationDeadline;
+            } = {}): Promise<Snapshot> => {
+                const read = <T>(request: () => Promise<T>) =>
+                    deadline
+                        ? beforeObservationDeadline(deadline, request)
+                        : request();
+                const snapshot = await read(() =>
+                    client.query(
+                        ref(internal.execution.fixtures.qualificationSnapshot),
+                        {
+                            runId: c.runId,
+                            fixtureKey: c.fixtureKey,
+                            includePublishedReply,
+                            analystMessageAfter,
+                        },
+                    ),
                 );
                 latestSnapshot = snapshot;
                 if (
@@ -494,17 +521,22 @@ export async function runCampaignScenarios(
                         first.contentHash &&
                         !hydratedInputs.has(key)
                     ) {
-                        const transcript = await client.query(
-                            ref(
-                                internal.execution.fixtures
-                                    .inspectSourcesInvocations,
+                        const transcript = await read(() =>
+                            client.query(
+                                ref(
+                                    internal.execution.fixtures
+                                        .inspectSourcesInvocations,
+                                ),
+                                {
+                                    runId: c.runId,
+                                    fixtureKey: c.fixtureKey,
+                                    invocationId: first.invocationId,
+                                    paginationOpts: {
+                                        cursor: null,
+                                        numItems: 1,
+                                    },
+                                },
                             ),
-                            {
-                                runId: c.runId,
-                                fixtureKey: c.fixtureKey,
-                                invocationId: first.invocationId,
-                                paginationOpts: { cursor: null, numItems: 1 },
-                            },
                         );
                         assert(
                             transcript.page.length === 1 &&
@@ -528,16 +560,18 @@ export async function runCampaignScenarios(
                                 payloads: [request],
                             },
                             (args) =>
-                                client.query(
-                                    ref(
-                                        internal.execution.fixtures
-                                            .inspectSourcesTextFragments,
+                                read(() =>
+                                    client.query(
+                                        ref(
+                                            internal.execution.fixtures
+                                                .inspectSourcesTextFragments,
+                                        ),
+                                        {
+                                            ...args,
+                                            runId: c.runId,
+                                            fixtureKey: c.fixtureKey,
+                                        },
                                     ),
-                                    {
-                                        ...args,
-                                        runId: c.runId,
-                                        fixtureKey: c.fixtureKey,
-                                    },
                                 ),
                         );
                         save(directory, "actual-start-input", {
@@ -554,32 +588,56 @@ export async function runCampaignScenarios(
                 !s.conversation?.activeTurnId &&
                 !s.conversation?.queuedCount;
             const wait = async (
-                state:
-                    | "conversation_settled"
-                    | "sources_prepared"
-                    | "sources_material_available"
-                    | "paused"
-                    | "running",
+                state: WaitState,
+                declaredDeadline?: ObservationDeadline,
             ) => {
-                let deadlineAt =
-                    manifest.mode === "deterministic"
-                        ? Math.min(
-                              manifest.expiresAt,
-                              Date.now() +
-                                  TOOLING_POLICY.deterministicObservationTimeoutMs,
-                          )
-                        : manifest.expiresAt;
-                let contextExpiresAt: number | undefined;
-                const ready = async () => {
-                    assert(!interrupted(), "Campaign interrupted");
-                    const s = await inspect();
-                    contextExpiresAt = s.contextExpiresAt;
+                const startedAt = Date.now();
+                const deadline = declaredDeadline ?? {
+                    step: activeStep,
+                    at: scenarioWaitDeadline(
+                        manifest,
+                        state,
+                        startedAt,
+                        latestSnapshot,
+                    ),
+                };
+                if (!declaredDeadline)
+                    journal.step(
+                        c.id,
+                        activeStep,
+                        state,
+                        deadline.at,
+                        "wait_started",
+                    );
+                await observeUntil(deadline, interrupted, async () => {
+                    const s = await inspect({ deadline });
+                    const at = scenarioWaitDeadline(
+                        manifest,
+                        state,
+                        startedAt,
+                        s,
+                    );
+                    if (at < deadline.at) {
+                        deadline.at = at;
+                        journal.step(
+                            c.id,
+                            activeStep,
+                            state,
+                            at,
+                            "deadline_updated",
+                        );
+                        if (Date.now() >= at)
+                            throw new QualificationFailure(
+                                `step_deadline_exceeded:${activeStep}`,
+                            );
+                    }
                     if (
                         state !== "conversation_settled" &&
-                        ["failed", "cancelled"].includes(s.run.executionStatus)
+                        (s.run.executionStatus === "failed" ||
+                            s.run.executionStatus === "cancelled")
                     )
-                        throw new Error(
-                            `Research ${s.run.executionStatus} before ${state} (phase: ${s.run.lifecycleState})`,
+                        throw new QualificationFailure(
+                            `research_${s.run.executionStatus}`,
                         );
                     if (
                         (state === "conversation_settled" ||
@@ -588,8 +646,8 @@ export async function runCampaignScenarios(
                         s.conversation.admissionFailure &&
                         !s.conversation.activeTurnId
                     )
-                        throw new Error(
-                            `Conversation admission blocked before ${state}: ${s.conversation.admissionFailure.code}`,
+                        throw new QualificationFailure(
+                            `conversation_admission_blocked:${s.conversation.admissionFailure.code}`,
                         );
                     if (
                         (state === "conversation_settled" ||
@@ -598,8 +656,8 @@ export async function runCampaignScenarios(
                         s.mission?.status === "blocked" &&
                         !s.mission.piActiveWriter
                     )
-                        throw new Error(
-                            `Conversation blocked before native settlement: ${s.mission.blockCode ?? "mission_blocked"}`,
+                        throw new QualificationFailure(
+                            `conversation_blocked:${s.mission.blockCode ?? "mission_blocked"}`,
                         );
                     if (
                         state === "sources_prepared" &&
@@ -610,16 +668,18 @@ export async function runCampaignScenarios(
                             s.sourcesMission.status,
                         )
                     ) {
-                        await client.mutation(
-                            ref(
-                                internal.qualificationInitialFixtureSetup
-                                    .finish,
+                        await beforeObservationDeadline(deadline, () =>
+                            client.mutation(
+                                ref(
+                                    internal.qualificationInitialFixtureSetup
+                                        .finish,
+                                ),
+                                {
+                                    runId: c.runId,
+                                    fixtureKey: c.fixtureKey,
+                                    scenarioId: c.id,
+                                },
                             ),
-                            {
-                                runId: c.runId,
-                                fixtureKey: c.fixtureKey,
-                                scenarioId: c.id,
-                            },
                         );
                         return false;
                     }
@@ -633,20 +693,24 @@ export async function runCampaignScenarios(
                             (s.sourcesMission.blockCode ===
                                 "qualification_budget_exhausted" &&
                                 (
-                                    await client.query(
-                                        ref(
-                                            internal.execution.fixtures
-                                                .qualificationContinuation,
-                                        ),
-                                        {
-                                            runId: c.runId,
-                                            fixtureKey: c.fixtureKey,
-                                        },
+                                    await beforeObservationDeadline(
+                                        deadline,
+                                        () =>
+                                            client.query(
+                                                ref(
+                                                    internal.execution.fixtures
+                                                        .qualificationContinuation,
+                                                ),
+                                                {
+                                                    runId: c.runId,
+                                                    fixtureKey: c.fixtureKey,
+                                                },
+                                            ),
                                     )
                                 ).terminalModelBudgetStop))
                     )
-                        throw new Error(
-                            `Sources blocked before sources_prepared: ${s.sourcesMission.blockCode ?? "mission_blocked"}`,
+                        throw new QualificationFailure(
+                            `sources_blocked:${s.sourcesMission.blockCode ?? "mission_blocked"}`,
                         );
                     if (state === "conversation_settled") return settled(s);
                     if (state === "sources_material_available") {
@@ -661,8 +725,8 @@ export async function runCampaignScenarios(
                                 s.sourcesMission.status,
                             )
                         )
-                            throw new Error(
-                                "Sources ended before retained material was available",
+                            throw new QualificationFailure(
+                                "sources_material_unavailable",
                             );
                         return false;
                     }
@@ -680,29 +744,7 @@ export async function runCampaignScenarios(
                             ].includes(s.sourcesMission.status)
                         );
                     return s.run.executionStatus === state;
-                };
-                const intervals =
-                    TOOLING_POLICY.observationIntervalsMs.values();
-                let interval: number = TOOLING_POLICY.observationIntervalsMs[0];
-                while (!(await ready())) {
-                    if (manifest.mode === "live") {
-                        assert(
-                            typeof contextExpiresAt === "number" &&
-                                Number.isFinite(contextExpiresAt),
-                            "Qualification observation authority unavailable",
-                        );
-                        deadlineAt = Math.min(deadlineAt, contextExpiresAt);
-                    }
-                    const remainingMs = deadlineAt - Date.now();
-                    assert(
-                        remainingMs > 0,
-                        `Qualification observation authority expired before ${state}`,
-                    );
-                    interval = intervals.next().value ?? interval;
-                    await new Promise((resolve) =>
-                        setTimeout(resolve, Math.min(interval, remainingMs)),
-                    );
-                }
+                });
                 if (state === "sources_prepared")
                     save(
                         directory,
@@ -720,17 +762,58 @@ export async function runCampaignScenarios(
                         },
                     );
             };
+            const verifyEffect = async (
+                deadline: ObservationDeadline,
+                code: QualificationFailureCode,
+                probe: () => Promise<boolean>,
+            ) => {
+                try {
+                    await observeUntil(deadline, interrupted, probe);
+                } catch (error) {
+                    if (
+                        error instanceof QualificationFailure &&
+                        !error.code.startsWith("step_deadline_exceeded:")
+                    )
+                        throw error;
+                    throw new QualificationFailure(code, { cause: error });
+                }
+            };
             const framing = async (
                 content: QualificationScenario["framing"],
+                before: Snapshot,
+                deadline: ObservationDeadline,
             ) => {
-                const before = await inspect();
                 assert(before.framing);
-                await admitted.mutation(api.framing.save, {
-                    runId: c.runId,
-                    expectedRevision: before.framing.revision,
-                    requestKey: requestKey(),
-                    content,
-                });
+                const request = requestKey();
+                const previousRevision = before.framing.revision;
+                let revision: number;
+                try {
+                    revision = await beforeObservationDeadline(deadline, () =>
+                        admitted.mutation(api.framing.save, {
+                            runId: c.runId,
+                            expectedRevision: previousRevision,
+                            requestKey: request,
+                            content,
+                        }),
+                    );
+                } catch (cause) {
+                    throw new QualificationFailure(
+                        `framing_save_refused:${qualificationFailureCode(cause)}`,
+                        { cause },
+                    );
+                }
+                await verifyEffect(
+                    deadline,
+                    "framing_save_refused:effect_unobserved",
+                    async () => {
+                        const { framing } = await inspect({ deadline });
+                        return (
+                            revision > previousRevision &&
+                            framing?.revision === revision &&
+                            framing.requestKey === request
+                        );
+                    },
+                );
                 const question = content.questions[0];
                 assert(question);
                 if (page)
@@ -820,17 +903,53 @@ export async function runCampaignScenarios(
                 for (const step of scenario.steps) {
                     activeStep = step.id;
                     assert(!interrupted(), "Campaign interrupted");
-                    save(directory, `${step.id}-before`, await inspect());
+                    const startedAt = Date.now();
+                    const deadline = {
+                        step: step.id,
+                        at:
+                            step.action === "wait_for"
+                                ? scenarioWaitDeadline(
+                                      manifest,
+                                      step.state,
+                                      startedAt,
+                                      latestSnapshot,
+                                  )
+                                : Math.min(
+                                      startedAt +
+                                          TOOLING_POLICY.browserInteractionTimeoutMs,
+                                      manifest.expiresAt,
+                                      latestSnapshot?.contextExpiresAt ??
+                                          Infinity,
+                                  ),
+                    };
+                    journal.step(
+                        c.id,
+                        step.id,
+                        step.action,
+                        deadline.at,
+                        "step_started",
+                    );
+                    const before = await inspect({ deadline });
+                    save(directory, `${step.id}-before`, before);
                     switch (step.action) {
                         case "save_framing":
                             assert(
                                 !scenario.framingRequest,
                                 "Fresh framing cannot use a scripted save",
                             );
-                            await framing(step.content ?? scenario.framing);
+                            await framing(
+                                step.content ?? scenario.framing,
+                                before,
+                                deadline,
+                            );
                             break;
                         case "send_message": {
-                            const previous = (await inspect()).lastMessage?._id;
+                            const contentHash = sha256(
+                                step.text.replace(/\r\n?/g, "\n").trim(),
+                            );
+                            let submitted:
+                                | Id<"agentMessageDeliveries">
+                                | undefined;
                             controlKey = `${c.id}-${step.id}`;
                             save(root, "control", {
                                 runId: c.runId,
@@ -894,26 +1013,56 @@ export async function runCampaignScenarios(
                                     })
                                     .click();
                             } else {
-                                await admitted.mutation(
-                                    api.execution.conversations.submit,
-                                    {
-                                        runId: c.runId,
-                                        requestKey: requestKey(),
-                                        text: step.text,
-                                        delivery: "queue",
-                                    },
-                                );
+                                try {
+                                    submitted = await beforeObservationDeadline(
+                                        deadline,
+                                        () =>
+                                            admitted.mutation(
+                                                api.execution.conversations
+                                                    .submit,
+                                                {
+                                                    runId: c.runId,
+                                                    requestKey: requestKey(),
+                                                    text: step.text,
+                                                    delivery: "queue",
+                                                },
+                                            ),
+                                    );
+                                } catch (cause) {
+                                    throw new QualificationFailure(
+                                        `message_not_admitted:${qualificationFailureCode(cause)}`,
+                                        { cause },
+                                    );
+                                }
                             }
-                            await expect
-                                .poll(
-                                    async () =>
-                                        (await inspect()).lastMessage?._id,
-                                    {
-                                        timeout:
-                                            TOOLING_POLICY.browserInteractionTimeoutMs,
-                                    },
-                                )
-                                .not.toBe(previous);
+                            await verifyEffect(
+                                deadline,
+                                "message_not_admitted:effect_unobserved",
+                                async () => {
+                                    const snapshot = await inspect({
+                                        deadline,
+                                        analystMessageAfter:
+                                            before.lastMessage?._creationTime ??
+                                            0,
+                                    });
+                                    const message = snapshot.lastAnalystMessage;
+                                    return (
+                                        !!message &&
+                                        message._id !==
+                                            before.lastMessage?._id &&
+                                        (page
+                                            ? message.bodyContentHash ===
+                                              contentHash
+                                            : message._id === submitted) &&
+                                        message.status !== "removed" &&
+                                        (step.wait !== "started" ||
+                                            (!!message.turnId &&
+                                                snapshot.conversation
+                                                    ?.activeTurnId ===
+                                                    message.turnId))
+                                    );
+                                },
+                            );
                             if (step.wait !== "started") {
                                 assert(
                                     expectedFault !== "concurrent_edit",
@@ -921,17 +1070,6 @@ export async function runCampaignScenarios(
                                 );
                                 await wait("conversation_settled");
                             } else {
-                                await expect
-                                    .poll(
-                                        async () =>
-                                            !!(await inspect()).conversation
-                                                ?.activeTurnId,
-                                        {
-                                            timeout:
-                                                TOOLING_POLICY.browserInteractionTimeoutMs,
-                                        },
-                                    )
-                                    .toBe(true);
                                 if (expectedFault === "concurrent_edit")
                                     await expect
                                         .poll(
@@ -951,30 +1089,85 @@ export async function runCampaignScenarios(
                             }
                             break;
                         }
-                        case "start_research":
-                            if (page)
-                                await page
-                                    .getByRole("button", {
-                                        name: "Start research",
-                                        exact: true,
-                                    })
-                                    .click();
-                            else {
-                                const framing = (await inspect()).framing;
-                                assert(
-                                    framing,
-                                    "Current framing required before research start",
-                                );
-                                await admitted.mutation(
-                                    api.framing.startResearch,
-                                    {
-                                        runId: c.runId,
-                                        expectedRevision: framing.revision,
-                                        requestKey: requestKey(),
+                        case "start_research": {
+                            const readStartBlock = async () => {
+                                const snapshot =
+                                    await beforeObservationDeadline(
+                                        deadline,
+                                        () =>
+                                            admitted.query(
+                                                api.workbench.snapshot,
+                                                { runId: c.runId },
+                                            ),
+                                    );
+                                const reason =
+                                    snapshot.research.actions.start.reason;
+                                if (reason && !snapshot.research.started)
+                                    throw new QualificationFailure(
+                                        `start_refused:${reason}`,
+                                    );
+                            };
+                            if (page) await readStartBlock();
+                            try {
+                                await beforeObservationDeadline(
+                                    deadline,
+                                    async () => {
+                                        if (page) {
+                                            await page
+                                                .getByRole("button", {
+                                                    name: "Start research",
+                                                    exact: true,
+                                                })
+                                                .click({
+                                                    timeout: Math.max(
+                                                        1,
+                                                        deadline.at -
+                                                            Date.now(),
+                                                    ),
+                                                });
+                                            return;
+                                        }
+                                        assert(
+                                            before.framing,
+                                            "Current framing required before research start",
+                                        );
+                                        await admitted.mutation(
+                                            api.framing.startResearch,
+                                            {
+                                                runId: c.runId,
+                                                expectedRevision:
+                                                    before.framing.revision,
+                                                requestKey: requestKey(),
+                                            },
+                                        );
                                     },
                                 );
+                            } catch (cause) {
+                                if (Date.now() < deadline.at)
+                                    await readStartBlock();
+                                throw new QualificationFailure(
+                                    "start_refused:effect_unobserved",
+                                    { cause },
+                                );
                             }
+                            await verifyEffect(
+                                deadline,
+                                "start_refused:effect_unobserved",
+                                async () => {
+                                    const state = await inspect({ deadline });
+                                    if (
+                                        state.run.lifecycleState !==
+                                            "framing" &&
+                                        (state.run.fixedFramingRevisionId ||
+                                            state.preparation)
+                                    )
+                                        return true;
+                                    await readStartBlock();
+                                    return false;
+                                },
+                            );
                             break;
+                        }
                         case "pause_research":
                             if (page)
                                 await page
@@ -988,8 +1181,8 @@ export async function runCampaignScenarios(
                                     api.execution.researchControl.pause,
                                     {
                                         runId: c.runId,
-                                        expectedGeneration: (await inspect())
-                                            .run.executionGeneration,
+                                        expectedGeneration:
+                                            before.run.executionGeneration,
                                     },
                                 );
                             await wait("paused");
@@ -1007,12 +1200,30 @@ export async function runCampaignScenarios(
                                     api.execution.researchControl.resume,
                                     {
                                         runId: c.runId,
-                                        expectedGeneration: (await inspect())
-                                            .run.executionGeneration,
+                                        expectedGeneration:
+                                            before.run.executionGeneration,
                                     },
                                 );
+                            await verifyEffect(
+                                deadline,
+                                "resume_refused:effect_unobserved",
+                                async () => {
+                                    const { run } = await inspect({ deadline });
+                                    return (
+                                        run.executionGeneration >
+                                            before.run.executionGeneration &&
+                                        (run.executionStatus === "running" ||
+                                            run.executionStatus === "idle")
+                                    );
+                                },
+                            );
                             break;
-                        case "stop_response":
+                        case "stop_response": {
+                            const turnId = before.conversation?.activeTurnId;
+                            if (!turnId)
+                                throw new QualificationFailure(
+                                    "stop_refused:active_turn_required",
+                                );
                             if (page)
                                 await page
                                     .getByRole("button", {
@@ -1020,18 +1231,27 @@ export async function runCampaignScenarios(
                                         exact: true,
                                     })
                                     .click();
-                            else {
-                                const turnId = (await inspect()).conversation
-                                    ?.activeTurnId;
-                                assert(
-                                    turnId,
-                                    "Active turn required before stopping a response",
-                                );
+                            else
                                 await admitted.mutation(
                                     api.execution.conversations.stopResponse,
                                     { runId: c.runId, turnId },
                                 );
-                            }
+                            await verifyEffect(
+                                deadline,
+                                "stop_refused:effect_unobserved",
+                                async () => {
+                                    const { turn } =
+                                        await beforeObservationDeadline(
+                                            deadline,
+                                            () =>
+                                                admitted.query(
+                                                    api.workbench.turnWork,
+                                                    { runId: c.runId, turnId },
+                                                ),
+                                        );
+                                    return turn.status === "interrupted";
+                                },
+                            );
                             if (held) {
                                 await client.mutation(
                                     ref(
@@ -1045,6 +1265,7 @@ export async function runCampaignScenarios(
                             release();
                             await wait("conversation_settled");
                             break;
+                        }
                         case "reload":
                             assert(page, "Reload requires browser execution");
                             await page.reload();
@@ -1087,12 +1308,13 @@ export async function runCampaignScenarios(
                         case "wait_for":
                             if (step.state === "conversation_settled")
                                 release();
-                            await wait(step.state);
+                            await wait(step.state, deadline);
                             if (
                                 step.state === "sources_prepared" &&
                                 scenario.framingRequest
                             ) {
-                                const handoff = await inspect();
+                                const handoff = latestSnapshot;
+                                assert(handoff);
                                 const fixed = handoff.framing;
                                 const sources =
                                     handoff.preparation?.sourcesMission;
@@ -1103,11 +1325,14 @@ export async function runCampaignScenarios(
                                             fixed._id,
                                     "The actual Start must fix the agent-saved revision",
                                 );
-                                assert.equal(
-                                    sources.coveragePolicy?.preset,
-                                    scenario.coveragePreset ??
-                                        handoff.run.coveragePreset,
-                                );
+                                if (
+                                    sources.coveragePolicy?.preset !==
+                                    (scenario.coveragePreset ??
+                                        handoff.run.coveragePreset)
+                                )
+                                    throw new QualificationFailure(
+                                        "start_handoff_mismatch",
+                                    );
                                 for (const question of fixed.content
                                     .questions) {
                                     // Sources renders the fixed revision's
@@ -1117,18 +1342,20 @@ export async function runCampaignScenarios(
                                             fixed.eventBasis,
                                             question.id,
                                         )?.hypothesis;
-                                    assert.equal(
+                                    if (
                                         sources.needs.find((need) =>
                                             need.questionIds.includes(
                                                 question.id,
                                             ),
-                                        )?.information,
+                                        )?.information !==
                                         formatConditionalQuestion(
                                             question.text,
                                             condition,
-                                        ),
-                                        `Start handoff need for ${question.id} does not match the fixed framing condition`,
-                                    );
+                                        )
+                                    )
+                                        throw new QualificationFailure(
+                                            "start_handoff_mismatch",
+                                        );
                                 }
                                 assert(
                                     sources.needs.some(
@@ -1205,7 +1432,9 @@ export async function runCampaignScenarios(
                     save(directory, "published-ui", {
                         text: await page.locator("body").innerText(),
                     });
-                const published = await inspect(true);
+                const published = await inspect({
+                    includePublishedReply: true,
+                });
                 const reply = published.publishedReply;
                 const publishedReply = reply && {
                     ...reply,
@@ -1242,9 +1471,16 @@ export async function runCampaignScenarios(
                 });
             } catch (error) {
                 failed = true;
+                if (
+                    !failedScenarios.length &&
+                    error instanceof QualificationFailure
+                )
+                    firstFailure = error;
+                const code = qualificationFailureCode(error);
                 journal.finish(c.id, {
                     executionIntegrity: "failed",
                     semanticTask: "not_assessed",
+                    failure: code,
                 });
                 failedScenarios.push(c.id);
                 if (latestSnapshot)
@@ -1252,10 +1488,7 @@ export async function runCampaignScenarios(
                 save(directory, "failure", {
                     step: activeStep,
                     errors: errors.slice(errorStart),
-                    reason:
-                        error instanceof Error
-                            ? error.message
-                            : "Scenario failed",
+                    reason: code,
                 });
                 if (page)
                     await page.screenshot({
@@ -1327,7 +1560,7 @@ export async function runCampaignScenarios(
             prepared(root).cases.map((c) => c.id),
             "independent_continuation_refused",
         );
-        throw error;
+        throw firstFailure ?? error;
     }
     await inspectCampaignScenarios(client, root);
     if (manifest.mode === "deterministic")
@@ -1342,6 +1575,7 @@ export async function runCampaignScenarios(
                 "Simulation dispatched a provider",
             );
         }
+    if (firstFailure) throw firstFailure;
     assert.equal(
         failedScenarios.length,
         0,

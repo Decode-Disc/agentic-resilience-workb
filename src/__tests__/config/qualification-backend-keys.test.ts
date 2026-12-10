@@ -58,6 +58,7 @@ test("backend message keys accept the longest step identity, retain retry identi
             conversation: { activeTurnId: null, queuedCount: 0 },
             run: { executionStatus: "idle" },
             lastMessage: null as null | { _id: string; text: string },
+            lastAnalystMessage: null as null | { _id: string },
         };
         let key = "";
         // Only HTTP is simulated; the real client, interpreter and production validator run.
@@ -88,6 +89,8 @@ test("backend message keys accept the longest step identity, retain retry identi
                     _id: "reply",
                     text: "Scope explanation retained",
                 };
+                snapshot.lastAnalystMessage = { _id: "analyst" };
+                value = "analyst";
             } else if (request.path !== "execution/fixtures:activateWorkbench")
                 value = {
                     page: [],

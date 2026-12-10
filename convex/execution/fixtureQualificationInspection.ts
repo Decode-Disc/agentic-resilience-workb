@@ -85,6 +85,9 @@ export const qualificationSnapshotReturns = v.object({
         }),
     ),
     lastMessage: v.union(schema.doc("agentMessageDeliveries"), v.null()),
+    lastAnalystMessage: v.optional(
+        v.union(schema.doc("agentMessageDeliveries"), v.null()),
+    ),
     preparation: v.union(
         schema.doc("sourceSelectionProposalRebuilds"),
         v.null(),
@@ -410,6 +413,7 @@ export async function qualificationSnapshotHandler(
         runId: Id<"researchRuns">;
         fixtureKey: string;
         includePublishedReply?: boolean;
+        analystMessageAfter?: number;
     },
 ) {
     const { run, context } = await readLocalFixtureRun(ctx, args);
@@ -422,6 +426,18 @@ export async function qualificationSnapshotHandler(
         .withIndex("by_run", (q) => q.eq("runId", run._id))
         .order("desc")
         .first();
+    const after = args.analystMessageAfter;
+    const lastAnalystMessage =
+        after === undefined
+            ? undefined
+            : await ctx.db
+                  .query("agentMessageDeliveries")
+                  .withIndex("by_run", (q) =>
+                      q.eq("runId", run._id).gt("_creationTime", after),
+                  )
+                  .order("desc")
+                  .filter((q) => q.eq(q.field("role"), "user"))
+                  .first();
     const publishedTurn = args.includePublishedReply
         ? await ctx.db
               .query("agentConversationTurns")
@@ -466,6 +482,7 @@ export async function qualificationSnapshotHandler(
         mission,
         sourcesMission,
         lastMessage,
+        lastAnalystMessage,
         ...(publishedTurn?.publishedMessageId && publishedTurn.publicationHash
             ? {
                   publishedReply: {

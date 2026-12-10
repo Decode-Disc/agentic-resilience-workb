@@ -20,8 +20,9 @@ import {
     relative,
     resolve,
 } from "node:path";
+import { parseEnv } from "node:util";
 import { type Browser, chromium, expect, type Page } from "@playwright/test";
-import { ConvexHttpClient } from "convex/browser";
+import type { ConvexHttpClient } from "convex/browser";
 import {
     type FunctionArgs,
     type FunctionReference,
@@ -45,6 +46,7 @@ import {
     RESOURCE_POLICY_VERSION,
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
+import { SOURCES_START_SETTINGS } from "../../../convex/sourcesStartSettings.ts";
 import {
     type RuntimeOrigins,
     resolveLocalRuntime,
@@ -57,6 +59,7 @@ import {
 import { openQualificationJournal } from "./journal.ts";
 import {
     openQualificationSession,
+    qualificationClient,
     withQualificationAdministrator,
 } from "./model-preparation.ts";
 import {
@@ -72,7 +75,12 @@ import {
     sourcesBatterySchema,
     verifyQualificationCandidate,
 } from "./protocol.ts";
-import { type Diagnostic, qualificationDiagnostic } from "./qualification.ts";
+import {
+    type Diagnostic,
+    QualificationFailure,
+    qualificationDiagnostic,
+    qualificationFailureCode,
+} from "./qualification.ts";
 import { createQualificationRelay } from "./relay.mjs";
 import {
     inspectCampaignScenarios,
@@ -422,9 +430,7 @@ async function executeCampaign(
                   requiredOrigins: ["convex"],
                   verificationScope: backend ? "required" : "all",
               });
-              const client = new ConvexHttpClient(runtime.origins.convex, {
-                  logger: false,
-              });
+              const client = qualificationClient(runtime.origins.convex);
               const config = read(".convex/local/default/config.json") as {
                   adminKey: string;
               };
@@ -1051,14 +1057,9 @@ async function executeCampaign(
             (!publication.held && !publication.hasActiveWorkers),
         "Quiet unheld local execution required",
     );
-    const previousFlags = new Map(
-        command(["env", "list", "--include-values"])
-            .split("\n")
-            .map((line) => {
-                const i = line.indexOf("=");
-                return [line.slice(0, i), line.slice(i + 1)];
-            }),
-    );
+    const readSettings = () =>
+        parseEnv(command(["env", "list", "--include-values"]));
+    const previousFlags = readSettings();
     if (action === "run" && !recovering && manifest.mode === "live") {
         const startsResearch =
             manifest.version === 1
@@ -1074,23 +1075,33 @@ async function executeCampaign(
                 ? [
                       "SEC_USER_AGENT",
                       "EXA_API_KEY",
-                      "SOURCES_PREPARATION_WINDOW_MINUTES",
+                      ...Object.keys(SOURCES_START_SETTINGS),
                   ]
                 : []),
         ];
-        const missing = required.filter(
-            (name) => !previousFlags.get(name)?.trim(),
-        );
+        const missing = required.filter((name) => !previousFlags[name]?.trim());
+        const invalid = startsResearch
+            ? Object.entries(SOURCES_START_SETTINGS).flatMap(
+                  ([name, parse]) => {
+                      const value = previousFlags[name];
+                      return value?.trim() && parse(value) === undefined
+                          ? [name]
+                          : [];
+                  },
+              )
+            : [];
+        const failures = [
+            ...missing.map((name) => `configuration_missing:${name}` as const),
+            ...invalid.map((name) => `configuration_invalid:${name}` as const),
+        ];
         save(root, "configuration-readiness", {
             checkedAt: Date.now(),
             required,
             missing,
+            invalid,
+            failures,
         });
-        assert.equal(
-            missing.length,
-            0,
-            `Live qualification configuration missing: ${missing.join(", ")}`,
-        );
+        if (failures[0]) throw new QualificationFailure(failures[0]);
     }
     const flagNames = ["E2E_FIXTURES_ENABLED", "WORKBENCH_AGENT_ENABLED"];
     // Intent survives process death; never replace a retained flag snapshot during recovery.
@@ -1108,7 +1119,7 @@ async function executeCampaign(
               }>)
             : flagNames.map((name) => ({
                   name,
-                  previous: previousFlags.get(name) ?? null,
+                  previous: previousFlags[name] ?? null,
               }));
     save(root, "flags", flags);
     save(root, "cleanup", {
@@ -1163,7 +1174,7 @@ async function executeCampaign(
     process.on("SIGTERM", onSignal);
     try {
         for (const flag of flags)
-            if (previousFlags.get(flag.name) !== "true")
+            if (previousFlags[flag.name] !== "true")
                 command(["env", "set", flag.name, "true"]);
         const analyst = material.invitations.find(
             (i) => i.slotKey === "analyst-4",
@@ -1363,7 +1374,7 @@ async function executeCampaign(
             ) {
                 relay = createQualificationRelay(
                     lotRoot,
-                    previousFlags.get("OPENROUTER_API_KEY"),
+                    previousFlags.OPENROUTER_API_KEY,
                 );
                 relay.listen(0, "127.0.0.1");
                 await once(relay, "listening");
@@ -1620,22 +1631,14 @@ async function executeCampaign(
         }
         for (const flag of flags) {
             try {
-                const current = new Map(
-                    command(["env", "list", "--include-values"])
-                        .split("\n")
-                        .map((line) => {
-                            const i = line.indexOf("=");
-                            return [line.slice(0, i), line.slice(i + 1)];
-                        }),
-                );
+                const current = readSettings()[flag.name];
                 if (
-                    current.get(flag.name) === flag.previous ||
-                    (current.get(flag.name) === undefined &&
-                        flag.previous === null)
+                    current === flag.previous ||
+                    (current === undefined && flag.previous === null)
                 )
                     continue;
                 assert(
-                    current.get(flag.name) === "true",
+                    current === "true",
                     "Temporary flag changed concurrently",
                 );
                 command(
@@ -1671,7 +1674,7 @@ async function executeCampaign(
                 failure: previous
                     ? previous.failure
                     : failure
-                      ? "Inspect preserved scenario evidence; sensitive exception text withheld"
+                      ? qualificationFailureCode(failure)
                       : null,
                 diagnostics: [
                     ...new Set([
@@ -1717,8 +1720,10 @@ async function executeCampaign(
     if (lotRoot) reportLot(lotRoot, reviewOutcome);
     if (failure) {
         process.exitCode = 1;
+        if (failure instanceof QualificationFailure) throw failure;
         throw new Error(
             "Campaign stopped; inspect retained evidence and cleanup diagnostics",
+            { cause: failure },
         );
     }
 }
@@ -1762,7 +1767,7 @@ async function runSourcesBrowser(
                 : null;
         });
         assert(token);
-        const admitted = new ConvexHttpClient(convex, { logger: false });
+        const admitted = qualificationClient(convex);
         admitted.setAuth(token);
         await expect
             .poll(() => admitted.query(api.visitors.current), {

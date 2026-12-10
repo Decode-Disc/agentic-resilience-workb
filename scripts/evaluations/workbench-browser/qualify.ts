@@ -14,7 +14,7 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, parseEnv } from "node:util";
 import { chromium, expect } from "@playwright/test";
-import { ConvexHttpClient } from "convex/browser";
+import type { ConvexHttpClient } from "convex/browser";
 import {
     type FunctionArgs,
     type FunctionReference,
@@ -34,6 +34,7 @@ import {
     malformedOutcome,
     qualificationDecision,
     qualificationDiagnostic,
+    qualificationFailureCode,
 } from "./qualification.ts";
 
 function localReference<
@@ -58,7 +59,10 @@ type Snapshot = FunctionReturnType<
 
 import { closeCampaignContext, runCampaign } from "./campaign.ts";
 import { openQualificationJournal } from "./journal.ts";
-import { prepareBrowserQualificationModel } from "./model-preparation.ts";
+import {
+    prepareBrowserQualificationModel,
+    qualificationClient,
+} from "./model-preparation.ts";
 import {
     assessQualification,
     candidateHash,
@@ -70,23 +74,6 @@ import {
 } from "./protocol.ts";
 import { createQualificationRelay } from "./relay.mjs";
 import { sourcesQualificationPhase } from "./sources.ts";
-
-const { values } = parseArgs({
-    options: {
-        mode: { type: "string", default: "deterministic" },
-        output: { type: "string" },
-        help: { type: "boolean" },
-        locked: { type: "boolean" },
-        assess: { type: "string" },
-        review: { type: "string" },
-        "maximum-requests": { type: "string", default: "20" },
-        "sources-phase": { type: "string" },
-        campaign: { type: "string" },
-        manifest: { type: "string" },
-        correction: { type: "string" },
-        configuration: { type: "string" },
-    },
-});
 
 function command(
     binary: string,
@@ -128,10 +115,10 @@ export async function runWorkbenchQualification(
         "maximum-requests"?: string;
         campaignLotId?: Id<"qualificationLots">;
         maximumCostUsd?: number;
-    } = values,
+    } = {},
 ) {
     const values = options;
-    const maximumRequests = Number(values["maximum-requests"]);
+    const maximumRequests = Number(values["maximum-requests"] ?? "20");
     assert(
         Number.isInteger(maximumRequests) &&
             maximumRequests >= 1 &&
@@ -249,9 +236,7 @@ export async function runWorkbenchQualification(
             cause: error,
         });
     }
-    const client = new ConvexHttpClient(runtime.origins.convex, {
-        logger: false,
-    });
+    const client = qualificationClient(runtime.origins.convex);
     (
         client as ConvexHttpClient & { setAdminAuth(key: string): void }
     ).setAdminAuth(config.adminKey);
@@ -1095,16 +1080,30 @@ export async function runWorkbenchQualification(
     if (failure) process.exitCode = 1;
 }
 
-if (
-    process.argv[1] &&
-    import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
-    if (values.help) {
-        console.log(
-            "Campaign: --campaign prepare|authorize|run|status|assess|close --output ABSOLUTE_DIRECTORY [--manifest FILE] [--configuration ID] [--correction DESCRIPTION] [--review FILE]. Prepare has no authorization effects. Authorize requires the user-approved immutable mandate. Run retains a lot and reports the acknowledged assessment or the pending state. It leaves code and unfinished scenario calls untouched.\n\npnpm workbench:qualify [--sources-phase prepare|inspect|close --output ABSOLUTE_DIRECTORY] [--mode deterministic|live] [--output ABSOLUTE_DIRECTORY] [--maximum-requests 1..20]\nUses the verified running local backend and web server. Real anonymous admission is required. Version-2 campaign manifests declare scenarios, ordered steps, configurations and budgets; executionSurface=backend uses public authenticated backend operations without a browser or web service and requires explicit targeted scenarios; new preparation defaults to backend; select executionSurface=browser explicitly for UI qualification. Previously prepared manifests keep their retained surface. Backend evidence does not qualify UI behavior; run selects the next configuration or --configuration ID. Historical standalone Workbench mode retains 20 requests / USD0.50. Historical standalone Sources phases retain the two-dossier manifest, 40 model attempts / 4 searches / 12 acquisitions / USD2; Start research stays in the admitted browser. An existing output directory cannot renew a closed or interrupted lot.\nOffline assessment: --assess DIRECTORY [--review FILE]. Without --review, print the evidence-bound review template.",
-        );
-    } else {
-        try {
+export async function runQualificationCommand(args: string[]) {
+    try {
+        const { values } = parseArgs({
+            args,
+            options: {
+                mode: { type: "string", default: "deterministic" },
+                output: { type: "string" },
+                help: { type: "boolean" },
+                locked: { type: "boolean" },
+                assess: { type: "string" },
+                review: { type: "string" },
+                "maximum-requests": { type: "string", default: "20" },
+                "sources-phase": { type: "string" },
+                campaign: { type: "string" },
+                manifest: { type: "string" },
+                correction: { type: "string" },
+                configuration: { type: "string" },
+            },
+        });
+        if (values.help) {
+            console.log(
+                "Campaign: --campaign prepare|authorize|run|status|assess|close --output ABSOLUTE_DIRECTORY [--manifest FILE] [--configuration ID] [--correction DESCRIPTION] [--review FILE]. Prepare has no authorization effects. Authorize requires the user-approved immutable mandate. Run retains a lot and reports the acknowledged assessment or the pending state. It leaves code and unfinished scenario calls untouched.\n\npnpm workbench:qualify [--sources-phase prepare|inspect|close --output ABSOLUTE_DIRECTORY] [--mode deterministic|live] [--output ABSOLUTE_DIRECTORY] [--maximum-requests 1..20]\nUses the verified running local backend and web server. Real anonymous admission is required. Version-2 campaign manifests declare scenarios, ordered steps, configurations and budgets; executionSurface=backend uses public authenticated backend operations without a browser or web service and requires explicit targeted scenarios; new preparation defaults to backend; select executionSurface=browser explicitly for UI qualification. Previously prepared manifests keep their retained surface. Backend evidence does not qualify UI behavior; run selects the next configuration or --configuration ID. Historical standalone Workbench mode retains 20 requests / USD0.50. Historical standalone Sources phases retain the two-dossier manifest, 40 model attempts / 4 searches / 12 acquisitions / USD2; Start research stays in the admitted browser. An existing output directory cannot renew a closed or interrupted lot.\nOffline assessment: --assess DIRECTORY [--review FILE]. Without --review, print the evidence-bound review template.",
+            );
+        } else {
             if (values.campaign) {
                 assert(
                     values.output,
@@ -1137,13 +1136,19 @@ if (
                     process.exitCode = result.status === "inconclusive" ? 2 : 1;
             } else {
                 assert(!values.review, "--review requires --assess");
-                await runWorkbenchQualification();
+                await runWorkbenchQualification(values);
             }
-        } catch {
-            console.error(
-                "Workbench qualification could not complete. If an evidence directory was printed, inspect its report; otherwise local prerequisites failed before setup. Sensitive diagnostics are excluded.",
-            );
-            process.exitCode = 1;
         }
+    } catch (error) {
+        console.error(
+            `Workbench qualification failed: ${qualificationFailureCode(error)}`,
+        );
+        process.exitCode = 1;
     }
 }
+
+if (
+    process.argv[1] &&
+    import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+)
+    await runQualificationCommand(process.argv.slice(2));

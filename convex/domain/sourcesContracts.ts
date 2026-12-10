@@ -11,6 +11,7 @@ export {
 } from "./sourcesScope";
 
 import { commonOperationSuccessValidator } from "@convex/execution/operationContracts";
+import { sourcesEnvelopeValidator } from "@convex/sourcesStartSettings";
 import { type Infer, v } from "convex/values";
 import { sourceMaterialReferenceValidator } from "./sourceRetrievalPolicy";
 import {
@@ -19,6 +20,8 @@ import {
     preparedMaterialOutcomeValidator,
     sourcesPreparationProgressValidator,
 } from "./validators";
+
+export { sourcesEnvelopeValidator };
 
 export const observedDestinationValidator = v.object({
     url: v.string(),
@@ -43,14 +46,6 @@ export const authorizedDiscovery = v.object({
     focus: v.optional(discoveryFocus),
 });
 
-export const sourcesEnvelopeValidator = v.object({
-    version: v.literal(1),
-    maxNeeds: v.number(),
-    initialSearches: v.number(),
-    complementSearches: v.number(),
-    acquisitions: v.number(),
-    controls: v.number(),
-});
 export const documentaryNeedValidator = v.object({
     id: v.string(),
     version: v.number(),

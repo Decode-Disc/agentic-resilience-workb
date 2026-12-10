@@ -1875,6 +1875,7 @@ export const qualificationSnapshot = internalQuery({
         runId: v.id("researchRuns"),
         fixtureKey: v.string(),
         includePublishedReply: v.optional(v.boolean()),
+        analystMessageAfter: v.optional(v.number()),
     },
     handler: (ctx, args) => qualificationSnapshotHandler(ctx, args),
 });

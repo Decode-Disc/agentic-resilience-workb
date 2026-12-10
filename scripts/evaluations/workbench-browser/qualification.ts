@@ -10,6 +10,39 @@ export type Diagnostic = {
     expectation?: string;
 };
 
+export type QualificationFailureCode =
+    | "qualification_failed"
+    | "model_unavailable"
+    | "interrupted"
+    | "sources_material_unavailable"
+    | "start_handoff_mismatch"
+    | `configuration_${"missing" | "invalid"}:${string}`
+    | `step_deadline_exceeded:${string}`
+    | `start_refused:${string}`
+    | `framing_save_refused:${string}`
+    | `message_not_admitted:${string}`
+    | `resume_refused:${string}`
+    | `stop_refused:${string}`
+    | `research_${"failed" | "cancelled"}`
+    | `conversation_${"admission_blocked" | "blocked"}:${string}`
+    | `sources_blocked:${string}`;
+
+export class QualificationFailure extends Error {
+    readonly code: QualificationFailureCode;
+
+    constructor(code: QualificationFailureCode, options?: ErrorOptions) {
+        super(code, options);
+        this.code = code;
+    }
+}
+
+export function qualificationFailureCode(error: unknown) {
+    return (
+        qualificationDiagnostic("qualification", error).code ??
+        "qualification_failed"
+    );
+}
+
 /** Retains actionable classifications without persisting arbitrary exception text or credentials. */
 export function qualificationDiagnostic(
     step: string,
@@ -20,6 +53,7 @@ export function qualificationDiagnostic(
         "model_unavailable",
         "model_not_compatible",
         "qualification_budget_exhausted",
+        "qualification_prerequisite_unfunded",
         "evaluation_dossier_not_authorized",
         "missing_configuration",
         "paid_work_disabled",
@@ -52,6 +86,9 @@ export function qualificationDiagnostic(
                 ? domainData.code
                 : undefined;
         code =
+            (current instanceof QualificationFailure
+                ? current.code
+                : undefined) ??
             typedCode ??
             ("code" in current &&
             typeof current.code === "string" &&
