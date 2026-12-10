@@ -118,13 +118,14 @@ export const PREVIEW_POLICY = {
 export const MAX_APPROVED_SOURCE_BYTES = 16 * 1024 * 1024;
 /**
  * Bounds parse5 memory for direct publisher publication tags, in UTF-8 bytes of decoded HTML.
- * In the Node 26 warmed full-capture benchmark on 2026-12-10, the worst RSS
- * increase was 312 MiB at 3 MiB and 402 MiB at 4 MiB. Adding the 121 MiB
- * cold action module baseline puts 3 MiB within Convex's 512 MiB default
- * with at least 64 MiB reserved for runtime and workload variation.
+ * Source: peak RSS increase of one page read inside a freshly started local Convex
+ * Node executor (Node 26, 2026-12-10, worst profile: deeply nested elements), 228 MiB at
+ * 2 MiB and 341 MiB at 3 MiB. Adding the 121 MiB cold action module baseline and a
+ * 64 MiB reserve for runtime and workload variation keeps 2 MiB within Convex's
+ * 512 MiB default Node action memory; 3 MiB does not.
  * Over the limit, the capture retains its text and the reading receipt records the skipped scan.
  */
-export const MAX_HTML_PUBLICATION_EVIDENCE_BYTES = 3 * 1024 * 1024;
+export const MAX_HTML_PUBLICATION_EVIDENCE_BYTES = 2 * 1024 * 1024;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
 export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
