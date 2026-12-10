@@ -8,13 +8,20 @@ import {
 } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
 import { requireSourcesReadingCapture } from "@convex/domain/documentaryAccess";
-import { readingPlan } from "@convex/domain/documentReadingPlan";
 import { parseProviderDate } from "@convex/domain/documentDates";
-import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import {
+    filingIndexRequestIdentity,
+    filingIndexOperation as operation,
+    readingLedgerMatches,
+    readingPlan,
+    readingStepIdentity,
+} from "@convex/domain/documentReadingPlan";
+import { stableStringify } from "@convex/domain/sourcePassages";
 import {
     earliestRetryAt,
     preparationFailureClass,
     requireSecRetryAdmission,
+    reservedSourcesCaptures,
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
 import { hasTransactionRoom } from "@convex/domain/sourceRevisionHistory";
@@ -50,7 +57,7 @@ import {
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { type Infer, v } from "convex/values";
 
-const operation = "refresh_filing_index";
+export { filingIndexRequestIdentity };
 
 function filingIndexSource(url: string) {
     const name = url.slice(url.lastIndexOf("/") + 1);
@@ -72,9 +79,7 @@ type FilingIndexAuthority =
           kind: "revalidation";
           runId: Id<"researchRuns">;
           executionGeneration: number;
-      }
-    | { kind: "framing_miss"; requestId: Id<"agentOperationRequests"> }
-    | { kind: "sources_miss"; captureId: Id<"sourceCaptures"> };
+      };
 
 /** Names the authority that owns all receipts from one filing index walk. */
 export function filingIndexScope(authority: FilingIndexAuthority): string {
@@ -85,23 +90,7 @@ export function filingIndexScope(authority: FilingIndexAuthority): string {
             return `run:${authority.runId}:dossier-creation`;
         case "revalidation":
             return `run:${authority.runId}:workflow:2:generation:${authority.executionGeneration}:revalidate`;
-        case "framing_miss":
-            return `workbench:${authority.requestId}`;
-        case "sources_miss":
-            return `sources:capture:${authority.captureId}`;
     }
-}
-
-/** Pins each receipt to the exact file and to the authority that admitted it. */
-export function filingIndexRequestIdentity(
-    scope: string,
-    cik: string,
-    url: string,
-) {
-    return {
-        operationKey: `${scope}:${operation}:${url}`,
-        inputHash: sha256Hex(stableStringify({ cik, url })),
-    };
 }
 
 function filingIndexRequest(
@@ -205,21 +194,32 @@ async function requireIndexAuthority(
 ) {
     switch (args.stepKey) {
         case "filing_index_sources_miss": {
-            const captureId = ctx.db.normalizeId(
-                "sourceCaptures",
-                request.scope.slice("sources:capture:".length),
-            );
             if (
-                !captureId ||
-                request.scope !==
-                    filingIndexScope({ kind: "sources_miss", captureId }) ||
+                !args.preparationId ||
+                !args.sourceId ||
                 args.missionId ||
                 args.piLease
             )
                 throw sourcePreparationError("attempt_identity_conflict");
+            const captures = await reservedSourcesCaptures(ctx.db, {
+                preparationId: args.preparationId,
+                sourceId: args.sourceId,
+            });
+            const capture = captures.find(({ _id }) =>
+                readingLedgerMatches(
+                    args,
+                    readingStepIdentity(
+                        { captureId: _id },
+                        "index_download_on_miss",
+                        request.url,
+                    ),
+                ),
+            );
+            if (!capture)
+                throw sourcePreparationError("attempt_identity_conflict");
             const { run, target } = await requireSourcesReadingCapture(
                 ctx,
-                captureId,
+                capture._id,
                 args,
             );
             if (
@@ -336,11 +336,14 @@ async function requireIndexAuthority(
                 !args.corpusRevisionId ||
                 args.executionGeneration === undefined ||
                 args.workflowVersion === undefined ||
-                request.scope !==
-                    filingIndexScope({
-                        kind: "framing_miss",
-                        requestId: args.operationRequestId,
-                    })
+                !readingLedgerMatches(
+                    args,
+                    readingStepIdentity(
+                        { requestId: args.operationRequestId },
+                        "index_download_on_miss",
+                        request.url,
+                    ),
+                )
             )
                 throw sourcePreparationError("attempt_identity_conflict");
             const authority = await requirePublicContextRequest(

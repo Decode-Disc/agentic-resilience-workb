@@ -1,20 +1,22 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
 import {
+    type DateEvidence,
     type DocumentDates,
     dateEvidenceKey,
-    modelDateEvidence,
     documentDates,
-    documentDatesAtUrl,
     documentDatesValidator,
     flattenDateEvidence,
+    modelDateEvidence,
     modelDocumentDates,
     modelDocumentDatesValidator,
-    recordedDocumentDate,
-    type DateEvidence,
     unambiguousDocumentTime,
 } from "@convex/domain/documentDates";
+import {
+    CONVEX_MAX_ARRAY_VALUES,
+    CONVEX_MAX_DOCUMENT_BYTES,
+} from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
-import { type Infer, v } from "convex/values";
+import { getDocumentSize, type Infer, v } from "convex/values";
 /** Persisted embedding format identity; changing it requires rebuilding derived indexes. */
 export const SOURCE_EMBEDDING_PROFILE_VERSION = "evidence-embedding-v1";
 export const SOURCE_RETRIEVAL_VERSION = "structured-v1";
@@ -31,8 +33,8 @@ const sourceDocumentFields = {
 };
 
 export const storedCaptureDocumentValidator = v.object({
-    dates: v.optional(documentDatesValidator),
-    ...sourceDocumentFields,
+    title: sourceDocumentFields.title,
+    form: sourceDocumentFields.form,
 });
 
 export const documentMetadataValidator = v.object({
@@ -45,12 +47,25 @@ export const modelSourceDocumentMetadataValidator = v.object({
     ...sourceDocumentFields,
 });
 
-/** Projects capture metadata to the shape retained by documentary operations. */
+/** Projects computed metadata to the shape retained by documentary operations. */
 export function modelSourceDocumentMetadata({
     dates,
     ...document
-}: Infer<typeof storedCaptureDocumentValidator>) {
-    return dates ? { ...document, dates: modelDocumentDates(dates) } : document;
+}: Infer<typeof documentMetadataValidator>) {
+    return { ...document, dates: modelDocumentDates(dates) };
+}
+
+/** Check capture metadata before serialization and again before persistence. */
+export function captureDateEvidenceFits(
+    dateEvidence: DateEvidence[],
+    displayedDateEvidence: DateEvidence[] = [],
+) {
+    return (
+        dateEvidence.length <= CONVEX_MAX_ARRAY_VALUES &&
+        displayedDateEvidence.length <= CONVEX_MAX_ARRAY_VALUES &&
+        getDocumentSize({ dateEvidence, displayedDateEvidence }) <=
+            CONVEX_MAX_DOCUMENT_BYTES
+    );
 }
 
 function documentDateTime(dates: DocumentDates) {
@@ -74,7 +89,7 @@ export function documentMetadata(
     source: Pick<Doc<"sources">, "title" | "secForm" | "dateEvidence">,
     capture?: Pick<Doc<"sourceCaptures">, "document">,
 ): Infer<typeof documentMetadataValidator> {
-    const dates = documentDates(source.dateEvidence ?? []);
+    const dates = documentDates(source.dateEvidence);
     return {
         title: capture?.document?.title ?? source.title,
         form: capture?.document
@@ -88,7 +103,7 @@ export function documentMetadata(
 export function sourcePublishedAt(
     source: Pick<Doc<"sources">, "dateEvidence">,
 ) {
-    return documentDateTime(documentDates(source.dateEvidence ?? [])).timestamp;
+    return documentDateTime(documentDates(source.dateEvidence)).timestamp;
 }
 
 /** A settled result is a projection of the evidence it displayed at the time. */
@@ -123,82 +138,6 @@ export function shownDatesValid(
             )
         );
     });
-}
-
-/** Converts legacy numeric and explicit date fields to their original evidence. */
-export function legacySourceDateEvidence(
-    source: Pick<
-        Doc<"sources">,
-        "origin" | "category" | "publishedDate" | "publishedAt"
-    >,
-): DateEvidence[] {
-    if (source.publishedDate) return [source.publishedDate];
-    const legacySec = source.origin === "sec";
-    if (
-        source.publishedAt === undefined ||
-        (legacySec && source.category === "public_context")
-    )
-        return [];
-    return [
-        recordedDocumentDate(
-            legacySec ? "filing" : "publication",
-            source.publishedAt,
-            {
-                kind: legacySec ? "sec_field" : "metadata",
-                label: legacySec ? "filingDate" : "publishedAt",
-                raw: String(source.publishedAt),
-            },
-        ),
-    ];
-}
-
-/** A framing candidate's URL identifies the document, not the authority for its date. */
-export function sourceDocumentMetadata(
-    source: Pick<
-        Doc<"sources">,
-        | "origin"
-        | "category"
-        | "publishedDate"
-        | "publishedAt"
-        | "secForm"
-        | "title"
-    >,
-    dates = documentDates(legacySourceDateEvidence(source)),
-) {
-    return {
-        dates,
-        title: source.title,
-        ...documentDateAliases(dates),
-        form: source.secForm ?? null,
-    };
-}
-
-/** Read-time projection for stored captures predating source-bound report fields. */
-export function storedCaptureDocument(
-    capture: Pick<
-        Doc<"sourceCaptures">,
-        "document" | "requestedUrl" | "resolvedUrl"
-    >,
-) {
-    const document = capture.document;
-    if (!document?.dates) return document;
-    const dates = documentDatesAtUrl(
-        document.dates,
-        capture.resolvedUrl ?? capture.requestedUrl,
-    );
-    return dates === document.dates ? document : { ...document, dates };
-}
-
-/** Adds evidence from the captured text and derives compatibility fields from the reconciled dates. */
-export function capturedDocumentMetadata(
-    document: ReturnType<typeof sourceDocumentMetadata>,
-    evidence: readonly DateEvidence[],
-) {
-    const dates = documentDates([
-        ...flattenDateEvidence(document.dates),
-        ...evidence,
-    ]);
-    return { ...document, dates, ...documentDateAliases(dates) };
 }
 
 export type SourcePassageRankIdentity = {

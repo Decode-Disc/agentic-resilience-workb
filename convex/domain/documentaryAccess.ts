@@ -18,9 +18,10 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import {
-    readingEntryForOrigin,
+    originForReadingEntry,
     type ReadingEntry,
     type ReadingTarget,
+    readingEntryForOrigin,
 } from "@convex/domain/documentReadingPlan";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import { referencedContextResult } from "@convex/domain/savedMaterialOperationResults";
@@ -825,12 +826,7 @@ export async function resolveFramingAcquisition(
         entry === "sec_filing"
             ? confirmedFramingFiling(canonicalUrl, company.cik)
             : undefined;
-    const origin: Doc<"sources">["origin"] =
-        entry === "sec_filing"
-            ? "sec"
-            : entry === "exa_candidate"
-              ? "exa"
-              : "analyst_url";
+    const origin: Doc<"sources">["origin"] = originForReadingEntry(entry);
     const retrievalVersion =
         origin === "sec"
             ? SEC_RETRIEVAL_VERSION

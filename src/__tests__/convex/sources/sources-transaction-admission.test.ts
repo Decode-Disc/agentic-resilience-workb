@@ -73,6 +73,7 @@ test("admission stops before control I/O while every previously admitted qualifi
                 i === 0
                     ? f.sourceId
                     : await ctx.db.insert("sources", {
+                          dateEvidence: [],
                           runId: f.runId,
                           canonicalUrl: `https://example.com/${i}`,
                           title: `Document ${i}`,

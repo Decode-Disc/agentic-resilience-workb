@@ -11,11 +11,14 @@ import {
     storedReadingTarget,
 } from "@convex/domain/documentaryAccess";
 import {
-    documentDates,
     documentDatesAtUrl,
     flattenDateEvidence,
     recordedDocumentDate,
 } from "@convex/domain/documentDates";
+import {
+    originForReadingEntry,
+    readingStepIdentity,
+} from "@convex/domain/documentReadingPlan";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import {
     acquireDocumentResult,
@@ -33,11 +36,9 @@ import {
 } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
-    capturedDocumentMetadata,
     documentMetadata,
     modelSourceDocumentMetadata,
     readCaptureIndexState,
-    sourceDocumentMetadata,
 } from "@convex/domain/sourceRetrievalPolicy";
 import type { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
@@ -131,67 +132,57 @@ export async function retainedDocumentRoot(
             : "exa_candidate",
     );
     const origin: Doc<"sources">["origin"] =
-        access.source?.origin ??
-        (entry === "sec_filing"
-            ? "sec"
-            : entry === "exa_candidate"
-              ? "exa"
-              : "analyst_url");
+        access.source?.origin ?? originForReadingEntry(entry);
     const sec = storedReadingTarget({ canonicalUrl, origin }, cik).sec;
-    const reported = result.reference.publishedAt
-        ? Date.parse(result.reference.publishedAt)
-        : undefined;
-    const metadata = sourceDocumentMetadata({
+    const displayedDates =
+        documentDatesAtUrl(manifest.documentDates, canonicalUrl) ??
+        result.reference.dates;
+    const dateEvidence = flattenDateEvidence(displayedDates);
+    if (!displayedDates) {
+        const publishedAt = Date.parse(result.reference.publishedAt ?? "");
+        if (origin !== "sec" && Number.isFinite(publishedAt)) {
+            dateEvidence.push(
+                recordedDocumentDate("publication", publishedAt, {
+                    kind: "metadata",
+                    label: "publishedAt",
+                    raw: String(publishedAt),
+                }),
+            );
+        }
+        const eventAt = Date.parse(result.reference.eventAt ?? "");
+        if (Number.isFinite(eventAt)) {
+            dateEvidence.push(
+                recordedDocumentDate("event", eventAt, {
+                    kind: "metadata",
+                    label: "eventAt",
+                    raw: result.reference.eventAt ?? "",
+                }),
+            );
+        }
+    }
+    const document = documentMetadata({
         title: access.source?.title ?? result.reference.publisher,
-        origin,
-        category: "public_context",
-        publishedAt:
-            reported !== undefined && Number.isFinite(reported)
-                ? reported
-                : undefined,
         secForm: access.source?.secForm,
+        dateEvidence,
     });
-    const dateEvidence = result.reference.eventAt
-        ? Date.parse(result.reference.eventAt)
-        : NaN;
-    const document = capturedDocumentMetadata(
-        {
-            ...metadata,
-            dates:
-                documentDatesAtUrl(manifest.documentDates, canonicalUrl) ??
-                result.reference.dates ??
-                documentDates([
-                    ...flattenDateEvidence(metadata.dates),
-                    ...(Number.isFinite(dateEvidence)
-                        ? [
-                              recordedDocumentDate("event", dateEvidence, {
-                                  kind: "metadata",
-                                  label: "eventAt",
-                                  raw: result.reference.eventAt ?? "",
-                              }),
-                          ]
-                        : []),
-                ]),
-        },
-        [],
-    );
     let retrievedAt: number | undefined;
     for (const step of [
         "reading_exa_fallback",
         "reading_direct",
-        "framing_context_read",
-        "sec_filing",
-    ]) {
+        "exa_contents",
+        "sec_filing_read",
+    ] as const) {
+        const identity = readingStepIdentity({ requestId: root._id }, step);
         const receipt = await ctx.db
             .query("providerCalls")
             .withIndex("by_operation_key", (q) =>
-                q.eq("operationKey", `workbench:${root._id}:${step}`),
+                q.eq("operationKey", identity.operationKey),
             )
             .first();
         if (
             receipt?.status === "succeeded" &&
             receipt.operationRequestId === root._id &&
-            receipt.operation === "framing_context_read" &&
+            receipt.operation === identity.operation &&
             receipt.completedAt !== undefined
         ) {
             retrievedAt = receipt.completedAt;
@@ -208,7 +199,6 @@ export async function retainedDocumentRoot(
         representationCompleteness: record.acquisitionCompleteness,
         retrievedAt,
         document,
-        // Older readings preserve their displayed dates without attributing them to a capture.
         observedDateEvidence: manifest.observedDateEvidence ?? [],
         origin,
         sec,

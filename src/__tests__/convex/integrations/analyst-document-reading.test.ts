@@ -2,18 +2,32 @@ import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
+import type { Doc } from "@convex/_generated/dataModel";
+import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
-import { MAX_EXA_TEXT_CHARACTERS } from "@convex/resourcePolicy";
-import { framingProviderInputHash } from "@convex/workbenchPublicContext";
+import { secSubmissionsUrl } from "@convex/integrations/sec";
+import {
+    CONVEX_MAX_ARRAY_VALUES,
+    CONVEX_MAX_DOCUMENT_BYTES,
+    MAX_EXA_TEXT_CHARACTERS,
+    MAX_HTML_PUBLICATION_EVIDENCE_BYTES,
+    RATE_LIMITS,
+} from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
+import { framingProviderInputHash } from "@convex/workbenchPublicContext";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import {
     dispatchLookup,
     enqueueLookup,
     providerReceipts,
 } from "@/__tests__/setup/framing-lookup";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
-import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
+import {
+    dispatchFixtureOperation,
+    recordFixtureAttempt,
+} from "@/__tests__/setup/pi-mission";
+import { pinnedLookup } from "@/__tests__/setup/public-dns";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 import {
     dispatchSourcesOperation,
@@ -26,6 +40,8 @@ const contentHash = createHash("sha256").update(text).digest("hex");
 const html = `<html><head><script type="application/ld+json">{"datePublished":"2026-11-17"}</script></head><body><p>${text}</p></body></html>`;
 
 afterEach(() => {
+    pinnedLookup.mockReset();
+    vi.useRealTimers();
     vi.clearAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -70,7 +86,19 @@ async function framingPage(mode: FramingMode, readings = 2) {
     };
 }
 
-async function sourcesPage() {
+async function sourcesAcquisition(
+    source: Partial<
+        Pick<
+            Doc<"sources">,
+            | "canonicalUrl"
+            | "origin"
+            | "category"
+            | "secAccessionNumber"
+            | "secPrimaryDocument"
+            | "secForm"
+        >
+    > = {},
+) {
     const fixture = await seedSourcePreparation();
     const { t, sourceId, runId, corpusRevisionId } = fixture;
     await t.run(async ({ db }) => {
@@ -78,6 +106,7 @@ async function sourcesPage() {
             canonicalUrl: url,
             origin: "analyst_url",
             category: "analyst_supplied",
+            ...source,
         });
         await db.patch(runId, { sourcesProtocol: "sources_mission_v1" });
     });
@@ -110,6 +139,157 @@ async function sourcesPage() {
             dispatchSourcesOperation(t, { requestId, expectedGeneration: 3 }),
     };
 }
+
+test.each([
+    ["HTTP 403", 403, "source_read_unavailable"],
+    ["HTTP 429", 429, "sec_rate_limit"],
+    ["grant refusal", undefined, "sec_rate_limit"],
+] as const)("Sources records the typed SEC filing failure on %s", async (_failure, status, code) => {
+    const cik = "1373715";
+    const accessionNumber = "0001373715-26-000001";
+    const primaryDocument = "filing.htm";
+    const canonicalUrl =
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/filing.htm";
+    const f = await sourcesAcquisition({
+        canonicalUrl,
+        origin: "sec",
+        category: "regulatory",
+        secAccessionNumber: accessionNumber,
+        secPrimaryDocument: primaryDocument,
+        secForm: "10-K",
+    });
+    rateLimiterTest.register(f.t);
+    const fetchId = await f.t.run(({ db }) =>
+        db.insert("secFilingIndexFetches", {
+            cik,
+            url: secSubmissionsUrl(cik),
+            source: "recent",
+            rowCount: 1,
+            settledAt: Date.UTC(2026, 1, 2),
+        }),
+    );
+    await f.t.mutation(internal.secFilingIndex.fill, {
+        fetchId,
+        rows: [
+            {
+                accessionNumber,
+                filingDate: "2026-02-01",
+                primaryDocument,
+                form: "10-K",
+            },
+        ],
+    });
+    if (status === undefined) {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        for (let i = 0; i < RATE_LIMITS.secRequests.rate; i++)
+            await f.t.mutation(internal.providerCalls.reserveSecRateLimit, {});
+    } else {
+        simulatePublisher(
+            () =>
+                new Response(null, {
+                    status,
+                    headers: { "retry-after": "3600" },
+                }),
+        );
+    }
+    expect(await f.execute()).toMatchObject({ kind: "unavailable", code });
+    expect(
+        vi
+            .mocked(requestPinnedPublicSource)
+            .mock.calls.map(([target]) => target),
+    ).toEqual(status === undefined ? [] : [canonicalUrl]);
+    expect(await providerReceipts(f)).toMatchObject([
+        {
+            status: "failed",
+            ...(status === undefined
+                ? { dispatchOutcome: "not_dispatched" }
+                : { dispatchOutcome: "response_received", httpStatus: status }),
+            errorCode: code,
+        },
+    ]);
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({ status: "unavailable", failureCode: code });
+});
+
+test("Sources revalidates the publisher URL before admitting Exa fallback", async () => {
+    const f = await sourcesAcquisition();
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const exa = vi.fn(async () =>
+        Response.json({ results: [{ id: "report", url, text }] }),
+    );
+    vi.stubGlobal("fetch", exa);
+    simulatePublisher(() => {
+        pinnedLookup.mockResolvedValueOnce([
+            { address: "127.0.0.1", family: 4 },
+        ]);
+        return new Response(null, { status: 403 });
+    });
+
+    expect(await f.execute()).toMatchObject({
+        kind: "unavailable",
+        code: "source_url_not_public",
+    });
+    expect(exa).not.toHaveBeenCalled();
+    expect(await providerReceipts(f)).toMatchObject([
+        {
+            stepKey: "reading_direct",
+            dispatchOutcome: "response_received",
+            errorCode: "publisher_refused",
+        },
+    ]);
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({
+        status: "unavailable",
+        failureCode: "source_url_not_public",
+    });
+});
+
+test("Sources retains the exact Exa link origin from the matching result", async () => {
+    const f = await sourcesAcquisition({
+        origin: "exa",
+        category: "official_product",
+    });
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const link = "https://example.org/issuer-policy";
+    const body = `${text} ${link}`;
+    const hash = createHash("sha256").update(body).digest("hex");
+    vi.stubGlobal("fetch", async () =>
+        Response.json({
+            results: [
+                {
+                    id: "other",
+                    url: "https://example.org/other",
+                    text: "Unrelated publication.",
+                },
+                { id: "report", url, text: `  ${body}  \r\n` },
+            ],
+        }),
+    );
+
+    const result = await f.execute();
+    assert(result.kind === "success", JSON.stringify(result));
+    expect(JSON.parse(result.valueJson)).toMatchObject({ contentHash: hash });
+    const capture = await f.t.run(({ db }) =>
+        db.query("sourceCaptures").unique(),
+    );
+    assert(capture?.storageId);
+    const storageId = capture.storageId;
+    expect(
+        await f.t.run(async ({ storage }) =>
+            (await storage.get(storageId))?.text(),
+        ),
+    ).toBe(body);
+    expect(capture.observedDestinations).toEqual([
+        {
+            url: link,
+            originText: link,
+            startOffset: text.length + 1,
+            representationHash: hash,
+        },
+    ]);
+});
 
 test.each([
     "acquire_document",
@@ -172,8 +352,74 @@ test.each([
             status: "succeeded",
             attempt: 1,
             dispatchOutcome: "response_received",
+            ...(mode !== "acquire_document" && {
+                inputHash: createHash("sha256")
+                    .update(JSON.stringify(url))
+                    .digest("hex"),
+            }),
         },
     ]);
+});
+
+test.each([
+    { workflow: "framing", bytesFromLimit: -1, suffix: "aa" },
+    { workflow: "framing", bytesFromLimit: 0, suffix: "aé" },
+    { workflow: "framing", bytesFromLimit: 1, suffix: "éé" },
+    { workflow: "Sources", bytesFromLimit: 1, suffix: "éé" },
+] as const)("$workflow preserves the capture at publication-scan byte offset $bytesFromLimit", async ({
+    workflow,
+    bytesFromLimit,
+    suffix,
+}) => {
+    const extractionLimit = MAX_HTML_PUBLICATION_EVIDENCE_BYTES;
+    const overLimit = bytesFromLimit > 0;
+    // The accent changes the UTF-8 byte count without changing the string length.
+    const emptyCommentBytes = Buffer.byteLength("<!--aa-->");
+    const padding = " ".repeat(
+        extractionLimit - 1 - Buffer.byteLength(html) - emptyCommentBytes,
+    );
+    const comment = `<!--${padding}${suffix}-->`;
+    const page = `${comment}${html}`;
+    expect(Buffer.byteLength(page)).toBe(extractionLimit + bytesFromLimit);
+    simulatePublisher(
+        () => new Response(page, { headers: { "content-type": "text/html" } }),
+    );
+    const f =
+        workflow === "framing"
+            ? await framingPage("acquire_document")
+            : await sourcesAcquisition();
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(JSON.parse(result.valueJson)).toMatchObject({
+        contentHash,
+        representationCompleteness: "complete",
+        document: { publishedAt: overLimit ? null : Date.UTC(2026, 10, 17) },
+    });
+    const capture = await f.t.run(({ db }) =>
+        db.query("sourceCaptures").unique(),
+    );
+    assert(capture?.storageId);
+    const { storageId } = capture;
+    expect(
+        await f.t.run(async ({ storage }) =>
+            (await storage.get(storageId))?.text(),
+        ),
+    ).toBe(text);
+    const receipt = (await providerReceipts(f)).find(
+        ({ stepKey }) => stepKey === "reading_direct",
+    );
+    expect(receipt?.status).toBe("succeeded");
+    expect(receipt?.diagnostic).toEqual(
+        overLimit
+            ? {
+                  reason: "html_publication_tags_not_examined_size_limit",
+                  originalBytes: extractionLimit + bytesFromLimit,
+                  truncated: false,
+              }
+            : undefined,
+    );
 });
 
 test("Sources retains the Exa representation for a supplied PDF", async () => {
@@ -190,7 +436,7 @@ test("Sources retains the Exa representation for a supplied PDF", async () => {
                 headers: { "content-type": "application/pdf" },
             }),
     );
-    const f = await sourcesPage();
+    const f = await sourcesAcquisition();
     const result = await f.execute();
     assert(result.kind === "success", JSON.stringify(result));
     expect(JSON.parse(result.valueJson)).toMatchObject({
@@ -240,7 +486,7 @@ test("a Sources acquisition reads a supplied page directly and retains its publi
         throw new Error("Exa is outside this read");
     });
     vi.stubGlobal("fetch", fetch);
-    const f = await sourcesPage();
+    const f = await sourcesAcquisition();
     simulatePublisher(
         () =>
             new Response(html.replace(text, `<a href="/policy">${text}</a>`), {
@@ -441,9 +687,7 @@ test.each([
     };
     const direct = {
         ...base,
-        service: "url_metadata" as const,
-        stepKey: "reading_direct",
-        operationKey: `workbench:${f.requestId}:reading_direct`,
+        ...readingStepIdentity(f, "reading_direct"),
         inputHash: framingProviderInputHash(
             url,
             authority.acquisitionInputHash,
@@ -451,9 +695,7 @@ test.each([
     };
     const fallback = {
         ...base,
-        service: "exa" as const,
-        stepKey: "reading_exa_fallback",
-        operationKey: `workbench:${f.requestId}:reading_exa_fallback`,
+        ...readingStepIdentity(f, "reading_exa_fallback"),
         inputHash: framingProviderInputHash(
             {
                 urls: [url],
@@ -519,7 +761,7 @@ test("a stale Sources generation cannot fall back after a publisher refusal", as
         throw new Error("Fallback must not dispatch");
     });
     vi.stubGlobal("fetch", exa);
-    const f = await sourcesPage();
+    const f = await sourcesAcquisition();
     simulatePublisher(async () => {
         await f.t.run(({ db }) =>
             db.patch(f.runId, { executionGeneration: 4 }),
@@ -539,6 +781,168 @@ test("a stale Sources generation cannot fall back after a publisher refusal", as
             errorCode: "publisher_refused",
             dispatchOutcome: "response_received",
             status: "failed",
+        },
+    ]);
+});
+
+test("a pre-change publisher receipt settles without admitting a new attempt under its old identity", async () => {
+    const f = await framingPage("read_public_context");
+    await f.t.run(({ db }) => db.patch(f.requestId, { status: "running" }));
+    const authority = await f.t.query(
+        internal.workbenchPublicContext.forExecution,
+        {
+            requestId: f.requestId,
+            expectedGeneration: 1,
+        },
+    );
+    const legacy = {
+        runId: f.runId,
+        missionId: authority.missionId,
+        corpusRevisionId: authority.corpusRevisionId,
+        workflowVersion: authority.workflowVersion,
+        executionGeneration: 1,
+        operationRequestId: f.requestId,
+        service: "url_metadata" as const,
+        operation: "framing_context_read",
+        stepKey: "framing_context_read",
+        operationKey: `workbench:${f.requestId}:framing_context_read`,
+        inputHash: framingProviderInputHash({ url }),
+        attempt: 1,
+    };
+    await expect(
+        recordFixtureAttempt(f.t, {
+            ...legacy,
+            inputHash: framingProviderInputHash(url),
+            status: "started",
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(await providerReceipts(f)).toEqual([]);
+
+    const providerCallId = await f.t.run(({ db }) =>
+        db.insert("providerCalls", {
+            ...legacy,
+            status: "started",
+            createdAt: Date.now(),
+        }),
+    );
+    await expect(
+        recordFixtureAttempt(f.t, {
+            ...legacy,
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+        }),
+    ).resolves.toMatchObject({
+        providerCallId,
+        status: "succeeded",
+        shouldExecute: false,
+    });
+    expect(await providerReceipts(f)).toMatchObject([
+        {
+            _id: providerCallId,
+            ...legacy,
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+        },
+    ]);
+});
+
+test.each([
+    ["private address", "source_url_not_public"],
+    ["DNS failure", "source_url_unavailable"],
+] as const)("Sources retains the typed refusal when a publisher redirects to a host with %s", async (cause, code) => {
+    const f = await sourcesAcquisition();
+    pinnedLookup.mockResolvedValueOnce([
+        { address: "93.184.216.34", family: 4 },
+    ]);
+    if (cause === "private address")
+        pinnedLookup.mockResolvedValueOnce([
+            { address: "10.0.0.1", family: 4 },
+        ]);
+    else pinnedLookup.mockRejectedValueOnce(new Error("DNS lookup failed"));
+    simulatePublisher(
+        () =>
+            new Response(null, {
+                status: 302,
+                headers: { location: "https://redirect.example.org/report" },
+            }),
+    );
+    expect(await f.execute()).toMatchObject({ kind: "unavailable", code });
+    expect(await providerReceipts(f)).toMatchObject([
+        { stepKey: "reading_direct", status: "failed", errorCode: code },
+    ]);
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({ status: "unavailable", failureCode: code });
+    expect(requestPinnedPublicSource).toHaveBeenCalledOnce();
+});
+
+test.each([
+    { workflow: "framing", capacity: "array values" },
+    { workflow: "Sources", capacity: "array values" },
+    { workflow: "Sources", capacity: "document bytes" },
+] as const)("$workflow refuses excess publication $capacity before storing a capture", async ({
+    workflow,
+    capacity,
+}) => {
+    const f =
+        workflow === "framing"
+            ? await framingPage("acquire_document")
+            : await sourcesAcquisition();
+    const tag = (value: string) =>
+        `<meta property="article:published_time" content="${value}">`;
+    const tags =
+        capacity === "array values"
+            ? Array.from({ length: CONVEX_MAX_ARRAY_VALUES + 1 }, (_, index) =>
+                  tag(
+                      new Date(Date.UTC(2000, 0, index + 1))
+                          .toISOString()
+                          .slice(0, 10),
+                  ),
+              ).join("")
+            : tag(`2026-11-17${" ".repeat(CONVEX_MAX_DOCUMENT_BYTES)}`);
+    const page = `${tags}<p>${text}</p>`;
+    expect(Buffer.byteLength(page)).toBeLessThan(
+        MAX_HTML_PUBLICATION_EVIDENCE_BYTES,
+    );
+    simulatePublisher(
+        () => new Response(page, { headers: { "content-type": "text/html" } }),
+    );
+    expect(await f.execute()).toMatchObject({
+        kind: "unavailable",
+        code: "capture_invalid",
+    });
+    const capture = await f.t.run(({ db }) =>
+        db.query("sourceCaptures").unique(),
+    );
+    expect(capture).toMatchObject({
+        status: "unavailable",
+        failureCode: "capture_invalid",
+    });
+    expect(capture?.storageId).toBeUndefined();
+    expect(await providerReceipts(f)).toMatchObject([
+        { stepKey: "reading_direct", status: "succeeded" },
+    ]);
+});
+
+test("Sources deduplicates repeated publication tags before applying capture capacity", async () => {
+    const f = await sourcesAcquisition();
+    const tag = '<meta property="article:published_time" content="2026-11-17">';
+    const page = `${tag.repeat(CONVEX_MAX_ARRAY_VALUES + 1)}<p>${text}</p>`;
+    simulatePublisher(
+        () => new Response(page, { headers: { "content-type": "text/html" } }),
+    );
+    const outcome = await f.execute();
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const saved = await f.t.run(async ({ db }) => ({
+        capture: await db.query("sourceCaptures").unique(),
+        source: await db.get(f.sourceId),
+    }));
+    expect(saved.capture).toMatchObject({ status: "committed", contentHash });
+    expect(saved.source?.dateEvidence).toMatchObject([
+        {
+            kind: "publication",
+            value: "2026-11-17",
+            captureId: saved.capture?._id,
         },
     ]);
 });

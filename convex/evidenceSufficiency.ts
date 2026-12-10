@@ -1,3 +1,4 @@
+import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import { recordContextObservation } from "@convex/execution/journal";
 import type { WorkflowId } from "@convex-dev/workflow";
 import { v } from "convex/values";
@@ -44,9 +45,8 @@ export const evaluateForRun = internalMutation({
         const evaluation = evaluatePublicEvidenceAvailability({
             secFilingCount: args.secFilingCount,
             investorRelationsPresent: args.investorRelationsPresent,
-            manualCandidateCount: sources.filter(
-                (source) => source.origin === "analyst_url",
-            ).length,
+            manualCandidateCount: sources.filter(hasAnalystSourceProvenance)
+                .length,
         });
         const now = Date.now();
         await ctx.db.insert("evidenceAvailabilityEvaluations", {

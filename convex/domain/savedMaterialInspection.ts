@@ -34,8 +34,8 @@ import {
 import { savedMaterialSimulation } from "./savedMaterialSimulation";
 import { readPreparationSourceDecision } from "./sourcePreparationAuthority";
 import {
-    modelSourceDocumentMetadata,
     documentMetadata,
+    modelSourceDocumentMetadata,
 } from "./sourceRetrievalPolicy";
 
 export const savedMaterialInspectionDefinition: AgentDefinition & {

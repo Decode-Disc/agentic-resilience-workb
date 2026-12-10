@@ -42,6 +42,7 @@ test("historical preparations keep two when deployment concurrency changes", asy
         });
         for (let i = 0; i < 3; i++)
             await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId,
                 canonicalUrl: `https://example.com/legacy-${i}`,
                 title: "Legacy",
@@ -68,6 +69,7 @@ test.each([
     await t.run(async (ctx) => {
         for (let i = 1; i < 10; i++)
             await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId,
                 canonicalUrl: `https://example.com/source-${i}`,
                 title: `Candidate ${i}`,

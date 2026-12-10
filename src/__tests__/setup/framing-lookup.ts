@@ -93,7 +93,7 @@ export function dispatchLookup(f: Lookup) {
     });
 }
 
-export function providerReceipts(f: Lookup) {
+export function providerReceipts(f: Pick<Lookup, "t" | "runId">) {
     return f.t.run((ctx) =>
         ctx.db
             .query("providerCalls")

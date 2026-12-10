@@ -1,11 +1,11 @@
+import { api, internal } from "@convex/_generated/api";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import {
     anotherPublicationDate,
     seedFramingDateCapture,
     shownPublicationDate,
 } from "@/__tests__/setup/framing-date-capture";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
-import { api, internal } from "@convex/_generated/api";
-import { afterEach, assert, expect, test, vi } from "vitest";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
@@ -140,7 +140,7 @@ test.each([
     "forged alias",
 ] as const)("a fresh framing citation verifies %s against the source row", async (variant) => {
     const known = shownPublicationDate();
-    const f = await seedFramingDateCapture(known);
+    const f = await seedFramingDateCapture();
     expect(await f.settle(known)).toMatchObject({ kind: "success" });
     const readId = await f.t.mutation(internal.execution.operations.enqueue, {
         missionId: f.active.missionId,
@@ -181,17 +181,7 @@ test.each([
             await ctx.db.patch(source._id, {
                 dateEvidence: [...source.dateEvidence, anotherPublicationDate],
             });
-            await ctx.db.patch(f.capture._id, {
-                document: {
-                    ...known,
-                    dates: undefined,
-                    publishedAt: null,
-                    date: null,
-                    dateKind: null,
-                },
-            });
         } else {
-            await ctx.db.patch(f.capture._id, { document });
             await ctx.db.patch(readId, {
                 outcome: {
                     ...read,

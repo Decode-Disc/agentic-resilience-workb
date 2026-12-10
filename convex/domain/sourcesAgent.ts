@@ -58,8 +58,8 @@ import {
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { preparationFailureCode } from "./sourcePreparationAuthority";
 import {
-    modelSourceDocumentMetadata,
     documentMetadata,
+    modelSourceDocumentMetadata,
     sourceMaterialReferenceValidator,
 } from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";

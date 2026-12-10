@@ -14,6 +14,17 @@ import type { SourceComparisonDisposition } from "./sourceComparison";
 import type { SourceQualification } from "./sourceQualification";
 import type { sourceDecisionValidator } from "./validators";
 
+/** An analyst-supplied filing retains its analyst provenance after SEC confirmation. */
+export function hasAnalystSourceProvenance(source: {
+    origin: string;
+    category: string;
+}) {
+    return (
+        source.origin === "analyst_url" ||
+        source.category === "analyst_supplied"
+    );
+}
+
 export const SOURCE_SELECTION_POLICY_VERSION = "source-selection-v14";
 export const SOURCE_PUBLISHER_REGISTRY_VERSION = "source-publishers-v4";
 
@@ -1780,10 +1791,9 @@ export function classifySourceCandidate(
             inspection.status === "unavailable"
                 ? "unavailable"
                 : inspection.readingCompleteness,
-        eligible:
-            candidate.origin === "analyst_url"
-                ? base.eligible
-                : useful.length > 0,
+        eligible: hasAnalystSourceProvenance(candidate)
+            ? base.eligible
+            : useful.length > 0,
         alternativeReason: !subject
             ? "company_identity_unverified"
             : kind === "search_or_index"
@@ -2465,4 +2475,3 @@ export function buildSourceSelectionProposal(input: {
         },
     };
 }
-import { hasAnalystSourceProvenance } from "@convex/domain/documentReadingPlan";

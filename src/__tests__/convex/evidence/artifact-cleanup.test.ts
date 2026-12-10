@@ -126,6 +126,7 @@ test("expired unreferenced storage is deleted; referenced object is kept", async
             createdAt: now,
         });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/doc",
             origin: "sec",

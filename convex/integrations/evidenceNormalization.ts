@@ -4,7 +4,11 @@ import {
 } from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { MAX_NORMALIZED_ARTIFACT_BYTES } from "@convex/resourcePolicy";
-import { defaultTreeAdapter, parse } from "parse5";
+import {
+    type DefaultTreeAdapterTypes,
+    defaultTreeAdapter,
+    parse,
+} from "parse5";
 
 export const SEC_NORMALIZER_VERSION = "sec-html-v1";
 export const EXA_NORMALIZER_VERSION = "exa-text-v1";
@@ -15,6 +19,17 @@ const publicationMetaLabels = new Map([
     ["article:published_time", "article:published_time"],
     ["dcterms.issued", "dcterms.issued"],
     ["dc.issued", "DC.issued"],
+]);
+
+/** schema.org properties whose values are other documents (listed items, posts, parts, reviews, comments). */
+const containedDocumentProperties = new Set([
+    "itemListElement",
+    "blogPost",
+    "blogPosts",
+    "hasPart",
+    "review",
+    "reviews",
+    "comment",
 ]);
 
 function* jsonLdPublicationDates(text: string): Generator<string> {
@@ -39,7 +54,12 @@ function* jsonLdPublicationDates(text: string): Generator<string> {
             ) {
                 yield node.datePublished;
             }
-            if ("@graph" in node) pending.push(node["@graph"]);
+            const entries = Object.entries(node);
+            for (let index = entries.length - 1; index >= 0; index--) {
+                const entry = entries[index];
+                if (entry && !containedDocumentProperties.has(entry[0]))
+                    pending.push(entry[1]);
+            }
         }
     }
 }
@@ -57,17 +77,39 @@ export function htmlPublicationEvidence(html: string): DateEvidence[] {
         if (date) evidence.push(date);
     };
 
-    const pending = [...parse(html).childNodes].reverse();
-    for (let node = pending.pop(); node; node = pending.pop()) {
+    type MicrodataScope = "page" | "list" | "listed_item";
+    const pending: Array<[DefaultTreeAdapterTypes.ChildNode, MicrodataScope]> =
+        parse(html).childNodes.map((node) => [node, "page"]);
+    pending.reverse();
+    for (let next = pending.pop(); next; next = pending.pop()) {
+        const [node, inheritedScope] = next;
         if (!defaultTreeAdapter.isElementNode(node)) continue;
 
+        const attribute = (name: string) =>
+            node.attrs.find((attr) => attr.name === name)?.value;
+        let scope = inheritedScope;
+        if (attribute("itemscope") !== undefined) {
+            if (
+                scope === "list" ||
+                (attribute("itemprop") ?? "")
+                    .split(/\s+/)
+                    .some((name) => containedDocumentProperties.has(name))
+            )
+                scope = "listed_item";
+            if (
+                scope === "page" &&
+                /(?:^|\s)https?:\/\/schema\.org\/ItemList(?:\s|$)/.test(
+                    attribute("itemtype") ?? "",
+                )
+            ) {
+                scope = "list";
+            }
+        }
         // Template contents live in a separate, inert fragment.
         for (let index = node.childNodes.length - 1; index >= 0; index--) {
             const child = node.childNodes[index];
-            if (child) pending.push(child);
+            if (child) pending.push([child, scope]);
         }
-        const attribute = (name: string) =>
-            node.attrs.find((attr) => attr.name === name)?.value;
         if (node.tagName === "meta") {
             const label =
                 publicationMetaLabels.get(
@@ -90,7 +132,10 @@ export function htmlPublicationEvidence(html: string): DateEvidence[] {
                 record("JSON-LD datePublished", raw);
             }
         }
-        if (attribute("itemprop") === "datePublished") {
+        if (
+            scope !== "listed_item" &&
+            attribute("itemprop") === "datePublished"
+        ) {
             record(
                 "itemprop=datePublished",
                 attribute("content") ?? attribute("datetime"),
@@ -113,6 +158,37 @@ export type NormalizedArtifact = {
     }>;
 };
 
+function replaceClosedHtml(
+    text: string,
+    open: RegExp,
+    close: RegExp,
+    heading?: string,
+): string {
+    let cursor = 0;
+    const chunks: string[] = [];
+    for (let opening = open.exec(text); opening; opening = open.exec(text)) {
+        let contentStart = open.lastIndex;
+        if (heading) {
+            const openingEnd = text.indexOf(">", contentStart);
+            if (openingEnd === -1) break;
+            contentStart = openingEnd + 1;
+        }
+        close.lastIndex = contentStart;
+        const closing = close.exec(text);
+        // A later opener cannot match once the remaining text has no closer.
+        if (!closing) break;
+        chunks.push(text.slice(cursor, opening.index));
+        if (heading)
+            chunks.push(
+                `\n\n${heading} ${text.slice(contentStart, closing.index)}\n\n`,
+            );
+        cursor = open.lastIndex = close.lastIndex;
+    }
+    if (cursor === 0) return text;
+    chunks.push(text.slice(cursor));
+    return chunks.join("");
+}
+
 /**
  * Normalizes raw SEC filing HTML into a clean, deterministic, UTF-8 text representation.
  * - Strips script, style, noscript, svg, canvas, and comment elements.
@@ -129,25 +205,16 @@ export function normalizeSecHtml(
     const normalizerVersion =
         options.normalizerVersion ?? SEC_NORMALIZER_VERSION;
 
-    // 1. Remove non-content tags and their contents
-    let text = rawHtml
-        .replace(/<!--[\s\S]*?-->/g, "")
-        .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-        .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
-        .replace(
-            /<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi,
-            "",
-        )
-        .replace(/<svg\b[^<]*(?:(?!<\/svg>)<[^<]*)*<\/svg>/gi, "");
+    let text = replaceClosedHtml(rawHtml, /<!--/g, /-->/g);
+    text = replaceClosedHtml(text, /<script\b/gi, /<\/script>/gi);
+    text = replaceClosedHtml(text, /<style\b/gi, /<\/style>/gi);
+    text = replaceClosedHtml(text, /<noscript\b/gi, /<\/noscript>/gi);
+    text = replaceClosedHtml(text, /<svg\b/gi, /<\/svg>/gi);
 
-    // 2. Convert headings to markdown-style markers
-    text = text.replace(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi, "\n\n# $1\n\n");
-    text = text.replace(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi, "\n\n## $1\n\n");
-    text = text.replace(/<h3\b[^>]*>([\s\S]*?)<\/h3>/gi, "\n\n### $1\n\n");
-    text = text.replace(
-        /<h[4-6]\b[^>]*>([\s\S]*?)<\/h[4-6]>/gi,
-        "\n\n### $1\n\n",
-    );
+    text = replaceClosedHtml(text, /<h1\b/gi, /<\/h1>/gi, "#");
+    text = replaceClosedHtml(text, /<h2\b/gi, /<\/h2>/gi, "##");
+    text = replaceClosedHtml(text, /<h3\b/gi, /<\/h3>/gi, "###");
+    text = replaceClosedHtml(text, /<h[4-6]\b/gi, /<\/h[4-6]>/gi, "###");
 
     // 3. Block elements to newlines
     text = text.replace(/<br\s*\/?>/gi, "\n");
@@ -157,8 +224,12 @@ export function normalizeSecHtml(
     );
     text = text.replace(/<\/(td|th)>/gi, " | ");
 
-    // 4. Strip all remaining HTML tags
-    text = text.replace(/<[^>]+>/g, " ");
+    // The unclosed suffix cannot contain a tag, and scanning each "<" in it
+    // for a missing ">" would revisit the same suffix.
+    const lastTagEnd = text.lastIndexOf(">") + 1;
+    text =
+        text.slice(0, lastTagEnd).replace(/<[^>]+>/g, " ") +
+        text.slice(lastTagEnd);
 
     // 5. Decode common HTML entities
     text = text
@@ -172,27 +243,12 @@ export function normalizeSecHtml(
         .replace(/&ndash;/gi, "–")
         .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)));
 
-    // 6. Clean up whitespace per line and collapse excessive blank lines
-    const lines = text
-        .split("\n")
-        .map((line) => line.replace(/[ \t]+/g, " ").trim());
-
-    const resultLines: string[] = [];
-    let consecutiveBlanks = 0;
-
-    for (const line of lines) {
-        if (line.length === 0) {
-            consecutiveBlanks += 1;
-            if (consecutiveBlanks <= 1 && resultLines.length > 0) {
-                resultLines.push("");
-            }
-        } else {
-            consecutiveBlanks = 0;
-            resultLines.push(line);
-        }
-    }
-
-    const normalizedText = resultLines.join("\n").trim();
+    // Match trailing whitespace from the preceding non-space to scan each run once.
+    const normalizedText = text
+        .replace(/[ \t]{2,}|\t/g, " ")
+        .trim()
+        .replace(/(?<=\n)[^\S\n]+|(\S)[^\S\n]+(?=\n)/g, "$1")
+        .replace(/\n{3,}/g, "\n\n");
 
     // Check byte limit
     const encoder = new TextEncoder();

@@ -2,9 +2,9 @@ import { internal } from "@convex/_generated/api";
 import type { DateEvidence } from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/hashing";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import type { modelSourceDocumentMetadataValidator } from "@convex/domain/sourceRetrievalPolicy";
 import type { Infer } from "convex/values";
 import { assert, vi } from "vitest";
-import type { storedCaptureDocumentValidator } from "@convex/domain/sourceRetrievalPolicy";
 import { dispatchFixtureOperation } from "./pi-mission";
 import { nativePiFixtureRoute } from "./pi-native";
 import { seedWorkbench, startWorkbenchTurn } from "./workbench";
@@ -26,6 +26,13 @@ export const anotherPublicationDate = {
     origin: { ...publicationDate.origin, raw: "2026-05-08" },
 } as const satisfies DateEvidence;
 
+export const framingFilingDate = {
+    kind: "filing",
+    value: "2026-02-24",
+    precision: "day",
+    origin: { kind: "sec_field", label: "filingDate", raw: "2026-02-24" },
+} as const satisfies DateEvidence;
+
 export function shownPublicationDate(evidence: DateEvidence = publicationDate) {
     const publishedAt = Date.parse(evidence.value);
     return {
@@ -42,9 +49,7 @@ export function shownPublicationDate(evidence: DateEvidence = publicationDate) {
     };
 }
 
-export async function seedFramingDateCapture(
-    document: Infer<typeof storedCaptureDocumentValidator>,
-) {
+export async function seedFramingDateCapture() {
     const url = "https://example.com/filing-date";
     const angle = `Investigate insurer estimate review using ${url}`;
     vi.stubEnv(
@@ -97,6 +102,7 @@ export async function seedFramingDateCapture(
     });
     const contentHash = sha256Hex(text);
     const retrievedAt = Date.now();
+    const { title, form } = shownPublicationDate();
     await t.mutation(internal.sourceCaptures.finalize, {
         ...owner,
         contentHash,
@@ -105,7 +111,7 @@ export async function seedFramingDateCapture(
         retrievalVersion: "framing-date-fixture",
         normalizerVersion: capture.normalizerVersion,
         representationCompleteness: "complete",
-        document,
+        document: { title, form },
         dateEvidence: [publicationDate],
         retrievedAt,
     });
@@ -124,7 +130,9 @@ export async function seedFramingDateCapture(
             item: "document",
         }),
     };
-    const settle = (shown: typeof document) =>
+    const settle = (
+        shown: Infer<typeof modelSourceDocumentMetadataValidator>,
+    ) =>
         t.mutation(internal.execution.operations.recordResult, {
             ...scheduled,
             epoch: 1,

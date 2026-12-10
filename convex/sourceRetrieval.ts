@@ -14,13 +14,13 @@ import {
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
 import {
-    readCaptureIndexState,
-    SOURCE_RETRIEVAL_VERSION,
     captureIndexAtScope,
-    findCaptureIndex,
-    sourceCaptureScopeKey,
     documentMetadata,
     documentMetadataValidator,
+    findCaptureIndex,
+    readCaptureIndexState,
+    SOURCE_RETRIEVAL_VERSION,
+    sourceCaptureScopeKey,
     sourceEmbeddingScopeKey,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";

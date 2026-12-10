@@ -2,8 +2,10 @@ import "@/__tests__/setup/public-dns";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { api, internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { documentaryMaterialContext } from "@convex/domain/documentaryAccess";
+import { documentDates } from "@convex/domain/documentDates";
 import { retainedDocumentRoot } from "@convex/domain/savedMaterial";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import {
@@ -13,7 +15,10 @@ import {
 import { buildMissionContext } from "@convex/execution/context";
 import { examineDocumentaryContributions } from "@convex/integrations/documentaryControl";
 import { piToolMetadata } from "@convex/integrations/piModelAdapter";
-import { SOURCE_CONTEXT_PAGE_CHARACTERS } from "@convex/resourcePolicy";
+import {
+    MAX_APPROVED_SOURCE_BYTES,
+    SOURCE_CONTEXT_PAGE_CHARACTERS,
+} from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { acquireDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
@@ -178,9 +183,9 @@ async function documentaryTurn(
 }
 
 test.each([
-    "new",
-    "historical",
-] as const)("a copied SEC report label in a %s capture cannot supply dated evidence for a framing write", async (captureAge) => {
+    "unmodified",
+    "stored passage with forged SEC provenance",
+] as const)("a third-party SEC report label cannot date a framing citation: %s", async (captureState) => {
     const { t, dispatch, message, excerpt, client, runId } =
         await documentaryTurn(null);
     const url = "https://example.com/commentary";
@@ -219,35 +224,6 @@ test.each([
     expect
         .soft(document.document.dates.event)
         .toEqual({ status: "unknown", evidence: [] });
-    if (captureAge === "historical") {
-        await t.run(async (ctx) => {
-            const capture = await ctx.db.query("sourceCaptures").unique();
-            assert(capture?.document?.dates);
-            await ctx.db.patch(capture._id, {
-                document: {
-                    ...capture.document,
-                    dates: {
-                        ...capture.document.dates,
-                        event: {
-                            status: "known",
-                            evidence: [
-                                {
-                                    kind: "event",
-                                    value: "2025-04-09",
-                                    precision: "day",
-                                    origin: {
-                                        kind: "sec_field",
-                                        label: "Date of Report (Date of earliest event reported)",
-                                        raw: quoted,
-                                    },
-                                },
-                            ],
-                        },
-                    },
-                },
-            });
-        });
-    }
     const read = await dispatch("read-commentary", {
         kind: "read_in_context",
         reference: document.readingReference,
@@ -259,6 +235,32 @@ test.each([
         status: "unknown",
         evidence: [],
     });
+    if (captureState === "stored passage with forged SEC provenance") {
+        const evidence = {
+            kind: "event",
+            value: "2025-04-09",
+            precision: "day",
+            origin: {
+                kind: "sec_field",
+                label: "Date of Report (Date of earliest event reported)",
+                raw: quoted,
+            },
+        } as const;
+        await t.run(async ({ db }) => {
+            const source = await db.get(opened.sourceId as Id<"sources">);
+            const request = await db.get(read.id);
+            assert(source && request?.outcome?.kind === "success");
+            // Store the same observation on the row and issued passage so citation validation reaches date provenance.
+            await db.patch(source._id, { dateEvidence: [evidence] });
+            opened.document.dates = documentDates([evidence]);
+            await db.patch(read.id, {
+                outcome: {
+                    ...request.outcome,
+                    valueJson: JSON.stringify(opened),
+                },
+            });
+        });
+    }
     const write = await dispatch("cite-commentary", {
         kind: "adjust_framing",
         expectedRevision: 1,
@@ -919,6 +921,7 @@ test("Workbench exposes each retained capture and issues references for each act
             const sourceId = sameSource
                 ? capture.sourceId
                 : await ctx.db.insert("sources", {
+                      dateEvidence: [],
                       runId,
                       canonicalUrl: url,
                       title: `Retained document ${index}`,
@@ -1307,10 +1310,21 @@ test.each([
         },
     });
     const filingValue = JSON.parse(filingResult.valueJson);
-    const filingEvidence = await t.run(async (ctx) => {
-        const row = await ctx.db.get("sources", filingValue.sourceId);
-        return row?.dateEvidence;
+    const filing = await t.run(async (ctx) => {
+        const source = await ctx.db.get("sources", filingValue.sourceId);
+        const capture = await ctx.db.get(
+            "sourceCaptures",
+            filingValue.captureId,
+        );
+        return { source, capture };
     });
+    expect(filing.source).not.toHaveProperty("publishedAt");
+    expect(filing.source).not.toHaveProperty("publishedDate");
+    expect(filing.capture?.document).toEqual({
+        title: filing.source?.title,
+        form: filing.source?.secForm ?? null,
+    });
+    const filingEvidence = filing.source?.dateEvidence;
     expect(filingEvidence).toContainEqual({
         kind: "filing",
         value: "2025-04-15",
@@ -2021,6 +2035,7 @@ test("framing refuses a new source when it would overflow the eventual Sources l
     await t.run(async (ctx) => {
         for (let count = 0; count < 60; count++)
             await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId,
                 canonicalUrl: `https://example.com/source/${count}`,
                 title: `Retained source ${count}`,
@@ -2237,33 +2252,56 @@ test("a new ordinary dossier acquires a direct SEC filing and retains its separa
 });
 
 test.each([
-    "one match",
-    "foreign URL",
-    "duplicate URL",
-] as const)("capture adoption uses only unambiguous Contents evidence: %s", async (mode) => {
+    ["one match", null],
+    ["foreign URL", "url_mismatch"],
+    ["duplicate URL", "unexpected_result_count"],
+    ["no results", "no_contents_returned"],
+    ["blank text", "no_text_returned"],
+    ["oversized UTF-8 text", "response_too_large"],
+] as const)("capture adoption uses only unambiguous Contents evidence: %s", async (mode, code) => {
     const f = await documentaryTurn(null);
     const url = "https://example.com/issuer";
     const item = { id: url, url, title: "Issuer publication" };
     vi.stubGlobal("fetch", async (target: string) => {
+        if (String(target).endsWith("/search"))
+            return Response.json({ results: [item] });
+        if (mode === "oversized UTF-8 text") {
+            // Each invalid byte decodes to a three-byte replacement character.
+            // The response fits the wire limit, but its decoded text exceeds it.
+            const bytes = new Uint8Array(
+                Math.floor(MAX_APPROVED_SOURCE_BYTES / 3) + 1,
+            ).fill(0x80);
+            return new Response(
+                new Blob([
+                    `{"results":[{"id":"issuer","url":"${url}","text":"`,
+                    bytes,
+                    '"}]}',
+                ]),
+            );
+        }
         const contents = {
             ...item,
-            text: "  The company  disclosed its new policy.  \r\n",
+            text:
+                mode === "blank text"
+                    ? "  \r\n"
+                    : "  The company  disclosed its new policy.  \r\n",
             publishedDate: "2026-09-01",
         };
         return Response.json({
-            results: String(target).endsWith("/search")
-                ? [item]
-                : mode === "duplicate URL"
-                  ? [contents, contents]
-                  : [
-                        {
-                            ...contents,
-                            url:
-                                mode === "foreign URL"
-                                    ? "https://example.com/other"
-                                    : url,
-                        },
-                    ],
+            results:
+                mode === "no results"
+                    ? []
+                    : mode === "duplicate URL"
+                      ? [contents, contents]
+                      : [
+                            {
+                                ...contents,
+                                url:
+                                    mode === "foreign URL"
+                                        ? "https://example.com/other"
+                                        : url,
+                            },
+                        ],
         });
     });
     const search = await f.dispatch("search", {
@@ -2323,26 +2361,40 @@ test.each([
             },
         ]);
         expect(state.op?.adoptedAt).toBeTypeOf("number");
-        expect(state.captures[0]?.document?.dates?.publication).toMatchObject({
-            status: "known",
-            evidence: [
-                {
-                    value: "2026-09-01",
-                    origin: {
-                        kind: "metadata",
-                        label: "Exa contents publishedDate",
-                    },
-                },
-            ],
-        });
+        const expectedPublication = {
+            kind: "publication",
+            value: "2026-09-01",
+            precision: "day",
+            origin: {
+                kind: "metadata",
+                label: "Exa contents publishedDate",
+                raw: "2026-09-01",
+            },
+        } as const;
+        const source = await f.t.run((ctx) => ctx.db.get(capture.sourceId));
+        expect(source?.dateEvidence).toEqual([
+            { ...expectedPublication, captureId: capture._id },
+        ]);
         expect(
             JSON.parse(outcome.valueJson).document.dates.publication,
-        ).toEqual(state.captures[0]?.document?.dates?.publication);
+        ).toEqual({
+            status: "known",
+            evidence: [expectedPublication],
+        });
     } else {
-        expect(outcome).toMatchObject({ kind: "unavailable" });
+        expect(outcome).toMatchObject({ kind: "unavailable", code });
         expect(
             state.captures.filter((row) => row.status === "committed"),
         ).toEqual([]);
+        expect(state.receipts).toMatchObject([
+            {
+                service: "exa",
+                attempt: 1,
+                status: "failed",
+                errorCode: code,
+                dispatchOutcome: "response_received",
+            },
+        ]);
     }
 });
 

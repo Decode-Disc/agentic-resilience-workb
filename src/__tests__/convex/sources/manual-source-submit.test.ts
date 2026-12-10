@@ -189,24 +189,34 @@ test("stops a rate-limited preparation before inspection with structured data", 
     ).toHaveLength(0);
 });
 
-test("replays an active-run request with persisted canonical metadata", async () => {
+test.each([
+    ["web page", metadata.canonicalUrl, "analyst_url"],
+    [
+        "SEC filing",
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/annual.htm",
+        "sec",
+    ],
+] as const)("replays an active-run request for a %s", async (_, url, origin) => {
     const { t, owned, userId, runId, corpusRevisionId } =
         await seedManualSource();
-    const inspect = vi.fn(async () => metadata);
+    const inspected = { ...metadata, canonicalUrl: url };
+    const inspect = vi.fn(async () => inspected);
     const args = {
         requestKey: "request-1",
-        url: metadata.canonicalUrl,
+        url,
         target: { kind: "run" as const, runId, corpusRevisionId },
     };
     const first = await owned.action((ctx) =>
         submitManualUrlWithInspector(ctx, userId, args, inspect),
     );
-    expect(first).toMatchObject({ kind: "persisted", ...metadata });
+    expect(first).toMatchObject({ kind: "persisted", ...inspected });
     if (first.kind !== "persisted")
         throw new Error("Expected persisted source");
     expect(await t.run((ctx) => ctx.db.get(first.sourceId))).toMatchObject({
         runId,
-        ...metadata,
+        ...inspected,
+        origin,
+        category: "analyst_supplied",
         providerReference: expect.stringContaining(
             `corpus:${corpusRevisionId}:manual-source:request:`,
         ),

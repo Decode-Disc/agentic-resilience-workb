@@ -70,6 +70,7 @@ async function seedVisitorAndRun(t: TestCtx) {
             runId,
             canonicalUrl: "https://example.com/report",
             title: "Test Report",
+            dateEvidence: [],
             origin: "exa",
             category: "independent_analysis",
             createdAt: Date.now(),
@@ -240,6 +241,7 @@ describe("browserPreviewInternals", () => {
             });
             const otherSourceId = await t.run(async (ctx) => {
                 return await ctx.db.insert("sources", {
+                    dateEvidence: [],
                     runId: runB,
                     canonicalUrl: "https://other.example/report",
                     title: "Other Report",

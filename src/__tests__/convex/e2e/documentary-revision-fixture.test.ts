@@ -50,6 +50,7 @@ async function minimalIds(t: ReturnType<typeof convexTest>) {
             updatedAt: 1,
         });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/e2e/gate",
             title: "Gate fixture",
@@ -149,6 +150,7 @@ test("a fixture receipt refuses an invalid payload and a foreign run owner", asy
             createdAt: 1,
         });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/e2e/gate",
             title: "Gate fixture",

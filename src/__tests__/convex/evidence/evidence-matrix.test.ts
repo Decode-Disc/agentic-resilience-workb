@@ -157,6 +157,7 @@ async function createFixture(
                 runId,
                 canonicalUrl,
                 title: `Source ${sIdx}`,
+                dateEvidence: [],
                 origin: sIdx % 2 === 0 ? "sec" : "exa",
                 category: "regulatory_filing",
                 createdAt: seq,

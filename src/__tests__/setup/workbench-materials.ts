@@ -60,7 +60,7 @@ export async function seedWorkbenchMaterials(
                 captureKey: `material-${index}`,
             });
             await ctx.db.patch(nextSource, {
-                dateEvidence: (dateEvidence ?? []).flatMap((item) =>
+                dateEvidence: dateEvidence.flatMap((item) =>
                     !item.captureId
                         ? [item]
                         : item.captureId === capture._id

@@ -133,7 +133,18 @@ test("persists one versioned source-selection proposal after discovery", async (
             secForm: "10-K",
             providerResultPosition: 0,
             discoveryQueryIndex: 0,
-            publishedAt: 20,
+            dateEvidence: [
+                {
+                    kind: "filing",
+                    value: "1970-01-01T00:00:00.020Z",
+                    precision: "instant",
+                    origin: {
+                        kind: "sec_field",
+                        label: "filingDate",
+                        raw: "1970-01-01T00:00:00.020Z",
+                    },
+                },
+            ],
             createdAt: 1,
         });
         await ctx.db.insert("sources", {
@@ -144,7 +155,18 @@ test("persists one versioned source-selection proposal after discovery", async (
             category: "counter_evidence",
             providerResultPosition: 0,
             discoveryQueryIndex: 4,
-            publishedAt: 30,
+            dateEvidence: [
+                {
+                    kind: "publication",
+                    value: "1970-01-01T00:00:00.030Z",
+                    precision: "instant",
+                    origin: {
+                        kind: "metadata",
+                        label: "Exa search publishedDate",
+                        raw: "1970-01-01T00:00:00.030Z",
+                    },
+                },
+            ],
             createdAt: 2,
         });
         return { runId, corpusRevisionId };
@@ -246,6 +268,7 @@ test("uses current company website metadata when a legacy run snapshot is stale"
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://www.servicenow.com/lpgp/pricing.html",
             title: "Pricing",
@@ -332,6 +355,7 @@ test("marks and refreshes a proposal after current company website enrichment", 
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://www.servicenow.com/lpgp/pricing.html",
             title: "Pricing",
@@ -613,6 +637,7 @@ test("creates a missing proposal for an authorized legacy draft idempotently", a
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://www.sec.gov/legacy-filing",
             title: "Legacy filing",
@@ -699,6 +724,7 @@ test("hydrates legacy proposal items without automatic role metadata", async () 
             createdAt: 1,
         });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/legacy.htm",
@@ -857,6 +883,7 @@ test("projects recommendation pages and adjustment sets through analyst decision
             const sourceId = await ctx.db.insert("sources", {
                 runId,
                 ...candidate,
+                dateEvidence: [],
                 providerResultPosition: index,
                 discoveryQueryIndex: index,
                 createdAt: index + 1,
@@ -1150,6 +1177,7 @@ test("creates a new draft revision and reopens the source checkpoint", async () 
             createdAt: 1,
         });
         await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/now-20251231.htm",

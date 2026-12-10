@@ -2,79 +2,80 @@
 
 import { lookup } from "node:dns/promises";
 import { addAbortListener } from "node:events";
-import { PINNED_PUBLIC_RETRIEVAL_VERSION } from "@convex/domain/documentaryAccess";
-import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
+import { PINNED_PUBLIC_RETRIEVAL_VERSION } from "@convex/domain/documentaryAccess";
+import {
+    type DateEvidence,
+    providerDateEvidence,
+} from "@convex/domain/documentDates";
+import {
+    filingIndexInputHash,
+    qualifiesForExaFallback,
+    type ReadingTarget,
+    type ReadingTransportStep,
+    readingPlan,
+    readingStepIdentity,
+    readingStepInput,
+    secReadingUrl,
+    sourcesReadingInputHash,
+} from "@convex/domain/documentReadingPlan";
+import { SEC_RETRIEVAL_VERSION } from "@convex/domain/evidenceArtifacts";
 import { ManualSourceIntakeError } from "@convex/domain/manualSourceIntake";
 import {
     PublicSourceUrlError,
     validatePublicSourceUrl,
 } from "@convex/domain/publicSourceUrl";
 import {
-    type ObserveProviderDispatch,
     INITIAL_PREPARATION_ATTEMPTS,
     isTransientProviderHttpStatus,
+    type ObserveProviderDispatch,
     preparationFailureCode,
 } from "@convex/domain/sourcePreparationAuthority";
+import { executionError, executionFailureCode } from "@convex/execution/errors";
+import type { PiDispatchLease } from "@convex/execution/piSession";
+import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
 import {
-    type DateEvidence,
-    providerDateEvidence,
-} from "@convex/domain/documentDates";
-import {
-    analystReadingInput,
-    analystReadingProvider,
-    isAnalystReadingStep,
-    qualifiesForExaFallback,
-    readingPlan,
-    type ReadingTarget,
-    type ReadingStep,
-} from "@convex/domain/documentReadingPlan";
-import { SEC_RETRIEVAL_VERSION } from "@convex/domain/evidenceArtifacts";
-import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
-import {
-    extractObservedDestinations,
-    normalizeSecHtml,
-    htmlPublicationEvidence,
     EXA_NORMALIZER_VERSION,
+    extractObservedDestinations,
+    htmlPublicationEvidence,
+    normalizeSecHtml,
     SEC_NORMALIZER_VERSION,
 } from "@convex/integrations/evidenceNormalization";
+import {
+    createExaContentsAdapter,
+    ExaContentsError,
+    exaPublicationDate,
+    readExaContentsResult,
+} from "@convex/integrations/exa";
+import { validateExaCandidates } from "@convex/integrations/exaCandidateValidation";
 import { configuredExaContentsClient } from "@convex/integrations/exaContentsClient";
+import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
+import { DiscoveryRequestError } from "@convex/integrations/exaSearchClient";
 import {
     createSecCompanyResolver,
     type SecFetchInit,
     waitForSecRetry,
 } from "@convex/integrations/sec";
-import { resolveDirectFilingUrl } from "@convex/integrations/secEvidence";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     DEFAULT_SEC_TIMEOUT_MS,
+    DOCUMENT_READING_DNS_TIMEOUT_MS,
     MANUAL_SOURCE_METADATA_TIMEOUT_MS,
     MAX_APPROVED_SOURCE_BYTES,
+    MAX_HTML_PUBLICATION_EVIDENCE_BYTES,
     MAX_REDIRECTS,
     nodeActionGenerationDeadline,
+    SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS,
 } from "@convex/resourcePolicy";
-import {
-    filingIndexRequestIdentity,
-    filingIndexScope,
-} from "@convex/secFilingIndex";
 import { findSecFiling } from "@convex/secFilingIndexActions";
+import { requestPinnedPublicSource } from "@convex/sourceActions";
 import {
-    pinnedSecFetch,
     requestPinnedSec,
     SecGrantRefused,
     secUserAgentOrDefault,
 } from "@convex/sources/pinnedSecRequest";
-import { executionError, executionFailureCode } from "@convex/execution/errors";
-import type { PiDispatchLease } from "@convex/execution/piSession";
-import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
-import {
-    createExaContentsAdapter,
-    ExaContentsError,
-    exaPublicationDate,
-} from "@convex/integrations/exa";
-import { DiscoveryRequestError } from "@convex/integrations/exaSearchClient";
 import { framingProviderInputHash } from "@convex/workbenchPublicContext";
 import type { Infer } from "convex/values";
 
@@ -84,48 +85,66 @@ type DocumentaryProviderRequest = {
     piLease?: PiDispatchLease;
 };
 
-export async function observeWorkbenchDocumentaryProvider<T>(
+type FramingProviderObservation<T> = {
+    value: T;
+    cost?: number;
+    diagnostic?: Attempt["diagnostic"];
+};
+
+function publicSourceUrlFailureCode(error: PublicSourceUrlError) {
+    return error.data.code === "dns_failed"
+        ? "source_url_unavailable"
+        : "source_url_not_public";
+}
+
+export async function observeFramingDocumentaryProvider<T>(
     ctx: ActionCtx,
     { piLease, ...request }: DocumentaryProviderRequest,
-    operation: "framing_context_search" | "framing_context_read",
+    step: "framing_context_search" | ReadingTransportStep,
     input: unknown,
     deadlineAt: number,
     timeout: number,
     dispatch: (
         signal: AbortSignal,
         observeDispatch: ObserveProviderDispatch,
-    ) => Promise<{ value: T; cost?: number }>,
-    service: "exa" | "sec" | "url_metadata" = "exa",
-    stepKey: string = operation,
+    ) => Promise<FramingProviderObservation<T>>,
+    batchUrls?: string[],
 ) {
     const authority = await ctx.runQuery(
         internal.workbenchPublicContext.forExecution,
         request,
     );
+    const ledger =
+        step === "framing_context_search"
+            ? {
+                  service: "exa" as const,
+                  operation: step,
+                  stepKey: step,
+                  operationKey: `workbench:${request.requestId}:${step}`,
+              }
+            : readingStepIdentity(request, step);
     const attempt = {
+        ...ledger,
         missionId: authority.missionId,
         runId: authority.runId,
         corpusRevisionId: authority.corpusRevisionId,
         workflowVersion: authority.workflowVersion,
         executionGeneration: request.expectedGeneration,
         operationRequestId: request.requestId,
-        service,
-        operation,
-        stepKey,
         attempt: 1,
         inputHash: framingProviderInputHash(
             input,
             authority.acquisitionInputHash,
         ),
-        ...(operation === "framing_context_search"
+        ...(step === "framing_context_search"
             ? { searchQuery: authority.query }
             : {}),
-        operationKey: `workbench:${request.requestId}:${stepKey}`,
     };
     let admitted: { shouldExecute: boolean };
     try {
         admitted = await ctx.runMutation(internal.providerCalls.recordAttempt, {
             ...attempt,
+            batchUrls,
             status: "started",
             piLease,
         });
@@ -160,7 +179,7 @@ export async function observeWorkbenchDocumentaryProvider<T>(
     const attemptObservation: {
         outcome: "not_dispatched" | "unknown" | "response_received";
     } = { outcome: "not_dispatched" };
-    let observation: { value: T; cost?: number };
+    let observation: FramingProviderObservation<T>;
     try {
         observation = await dispatch(
             AbortSignal.timeout(Math.min(available, timeout)),
@@ -171,9 +190,7 @@ export async function observeWorkbenchDocumentaryProvider<T>(
     } catch (error) {
         const code =
             error instanceof PublicSourceUrlError
-                ? error.data.code === "dns_failed"
-                    ? "source_url_unavailable"
-                    : "source_url_not_public"
+                ? publicSourceUrlFailureCode(error)
                 : error instanceof DiscoveryRequestError
                   ? error.code
                   : error instanceof ExaContentsError
@@ -199,13 +216,14 @@ export async function observeWorkbenchDocumentaryProvider<T>(
         ...attempt,
         status: "succeeded",
         reportedCost: observation.cost,
+        diagnostic: observation.diagnostic,
         dispatchOutcome: "response_received",
         latencyMs: Date.now() - startedAt,
     });
     return { kind: "observed" as const, value: observation.value };
 }
 
-export async function resolvePublicDocumentAddresses(hostname: string) {
+async function resolvePublicDocumentAddresses(hostname: string) {
     return (await lookup(hostname, { all: true, verbatim: true })).map(
         ({ address }) => address,
     );
@@ -226,6 +244,7 @@ type AdapterTelemetry = Pick<
     | "httpStatus"
     | "retryAfterAt"
     | "errorCode"
+    | "diagnostic"
     | "dispatchOutcome"
     | "usage"
     | "reportedCost"
@@ -237,24 +256,17 @@ type ReadDispatch<T> = (
     telemetry: AdapterTelemetry,
 ) => Promise<T>;
 
-type TransportStep = Exclude<
-    ReadingStep,
-    "index_lookup" | "index_download_on_miss"
->;
-
 type TransportInput = {
     hashInput: unknown;
-    url: string;
     timeoutMs: number;
-};
+} & ({ url: string; batchUrls?: never } | { url?: never; batchUrls: string[] });
 
 export type ReadingAuthority = {
-    kind: "framing" | "sources";
     deadlineAt: number;
     check(): Promise<void>;
     indexAttempt(cik: string, url: string): Attempt;
     attempt<T>(
-        step: TransportStep,
+        step: ReadingTransportStep,
         input: TransportInput,
         dispatch: ReadDispatch<T>,
     ): Promise<ReadingOutcome<T>>;
@@ -263,6 +275,7 @@ export type ReadingAuthority = {
 type DocumentTarget = ReadingTarget & {
     copiedDateEvidence?: DateEvidence[];
     retainResolvedUrl?: (url: string) => Promise<void>;
+    storedSourceUrl?: string;
     frozenDocument?: {
         text: string;
         version: string;
@@ -272,6 +285,14 @@ type DocumentTarget = ReadingTarget & {
     };
 };
 
+type DocumentBatchTarget = {
+    entry: "exa_batch";
+    candidates: ReadonlyArray<{
+        canonicalUrl: string;
+        publishedDate?: DateEvidence;
+    }>;
+};
+
 export type DocumentReading = {
     url: string;
     text: string;
@@ -279,7 +300,7 @@ export type DocumentReading = {
     normalizerVersion: string;
     retrievalVersion: string;
     representationCompleteness: "complete" | "partial" | "unknown";
-    observedDestinations: ReturnType<typeof extractObservedDestinations>;
+    observedDestinations?: ReturnType<typeof extractObservedDestinations>;
     evidence: DateEvidence[];
     copiedDateEvidence: DateEvidence[];
 };
@@ -296,7 +317,6 @@ export function framingReadingAuthority(
     deadlineAt: number,
 ): ReadingAuthority {
     return {
-        kind: "framing",
         deadlineAt,
         async check() {
             await ctx.runQuery(
@@ -305,18 +325,14 @@ export function framingReadingAuthority(
             );
         },
         indexAttempt(cik, url) {
+            const index = readingStepIdentity(
+                request,
+                "index_download_on_miss",
+                url,
+            );
             return {
-                ...filingIndexRequestIdentity(
-                    filingIndexScope({
-                        kind: "framing_miss",
-                        requestId: request.requestId,
-                    }),
-                    cik,
-                    url,
-                ),
-                service: "sec",
-                operation: "refresh_filing_index",
-                stepKey: "filing_index_framing_miss",
+                ...index,
+                inputHash: filingIndexInputHash(cik, url),
                 attempt: 1,
                 missionId: state.missionId,
                 runId: state.runId,
@@ -328,13 +344,11 @@ export function framingReadingAuthority(
             };
         },
         async attempt(step, input, dispatch) {
-            const sec = step === "sec_filing_read";
-            const analyst = isAnalystReadingStep(step);
             let dispatchOutcome: Attempt["dispatchOutcome"] = "not_dispatched";
-            const outcome = await observeWorkbenchDocumentaryProvider(
+            const outcome = await observeFramingDocumentaryProvider(
                 ctx,
                 request,
-                "framing_context_read",
+                step,
                 input.hashInput,
                 deadlineAt,
                 input.timeoutMs,
@@ -348,14 +362,13 @@ export function framingReadingAuthority(
                         },
                         telemetry,
                     );
-                    return { value, cost: telemetry.reportedCost };
+                    return {
+                        value,
+                        cost: telemetry.reportedCost,
+                        diagnostic: telemetry.diagnostic,
+                    };
                 },
-                analyst
-                    ? analystReadingProvider(step).service
-                    : sec
-                      ? "sec"
-                      : "exa",
-                analyst ? step : sec ? "sec_filing" : "framing_context_read",
+                input.batchUrls,
             );
             return outcome.kind === "unavailable"
                 ? { ...outcome, dispatchOutcome }
@@ -393,58 +406,42 @@ export function sourcesReadingAuthority(
             now: Date.now(),
         });
     };
-    const operationScope = `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${capture._id}`;
+    const scope = {
+        preparationKey: preparation.operationKey,
+        sourceId,
+        captureId: capture._id,
+    };
     return {
-        kind: "sources",
         deadlineAt,
         check,
         indexAttempt(cik, url) {
             return {
                 ...identity,
-                ...filingIndexRequestIdentity(
-                    filingIndexScope({
-                        kind: "sources_miss",
-                        captureId: capture._id,
-                    }),
-                    cik,
-                    url,
-                ),
-                service: "sec",
-                operation: "refresh_filing_index",
-                stepKey: "filing_index_sources_miss",
+                ...readingStepIdentity(scope, "index_download_on_miss", url),
+                inputHash: filingIndexInputHash(cik, url),
                 attempt: 1,
             };
         },
         async attempt<T>(
-            step: TransportStep,
+            step: ReadingTransportStep,
             input: TransportInput,
             dispatch: ReadDispatch<T>,
         ): Promise<ReadingOutcome<T>> {
-            const sec = step === "sec_filing_read";
-            const analyst = isAnalystReadingStep(step);
-            const {
-                service,
-                operation,
-            }: Pick<Attempt, "service" | "operation"> = analyst
-                ? analystReadingProvider(step)
-                : {
-                      service: sec ? "sec" : "exa",
-                      operation: sec ? "retrieve_filing_html" : "get_contents",
-                  };
-            const inputHash = analyst
-                ? framingProviderInputHash(
-                      input.hashInput,
-                      capture.requestInputHash,
-                  )
-                : capture.requestInputHash;
-            const operationKey = `${operationScope}:${operation}:${input.url}`;
+            if (input.url === undefined)
+                return {
+                    kind: "unavailable",
+                    code: "attempt_identity_conflict",
+                };
+            const reading = readingStepIdentity(scope, step, input.url);
+            const inputHash = sourcesReadingInputHash(
+                step,
+                input.url,
+                capture.requestInputHash,
+            );
             const ledger = {
                 ...identity,
+                ...reading,
                 inputHash,
-                operationKey,
-                operation,
-                service,
-                stepKey: analyst ? step : "source_preparation",
             };
             let previousFailure: ReadingFailure | undefined;
             for (;;) {
@@ -455,7 +452,7 @@ export function sourcesReadingAuthority(
                         preparationId,
                         sourceId,
                         inputHash,
-                        operation,
+                        operation: reading.operation,
                         now: Date.now(),
                     },
                 );
@@ -472,6 +469,7 @@ export function sourcesReadingAuthority(
                         previousFailure ?? {
                             kind: "unavailable",
                             code: plan.errorCode ?? "retrieval_unavailable",
+                            dispatchOutcome: plan.dispatchOutcome,
                         }
                     );
                 }
@@ -512,9 +510,11 @@ export function sourcesReadingAuthority(
                         preparationFailureCode(error) ??
                         executionFailureCode(error) ??
                         telemetry.errorCode ??
-                        (error instanceof ExaContentsError
-                            ? error.errorCode
-                            : "retrieval_unavailable");
+                        (error instanceof PublicSourceUrlError
+                            ? publicSourceUrlFailureCode(error)
+                            : error instanceof ExaContentsError
+                              ? error.errorCode
+                              : "retrieval_unavailable");
                     const settled = await ctx.runMutation(
                         internal.providerCalls.recordAttempt,
                         {
@@ -561,6 +561,56 @@ export function sourcesReadingAuthority(
     };
 }
 
+async function resolveReadingDestination(
+    url: string,
+    signal: AbortSignal,
+    resolveAddresses = resolvePublicDocumentAddresses,
+) {
+    let abort: ReturnType<typeof addAbortListener> | undefined;
+    return Promise.race([
+        validatePublicSourceUrl(url, resolveAddresses),
+        new Promise<never>((_, reject) => {
+            abort = addAbortListener(signal, () => reject(signal.reason));
+        }),
+    ]).finally(() => abort?.[Symbol.dispose]());
+}
+
+async function resolvePublicReadingUrl(
+    url: string,
+    authority: ReadingAuthority,
+    frozen = false,
+): Promise<ReadingOutcome<string>> {
+    await authority.check();
+    const controller = new AbortController();
+    const timer = setTimeout(
+        () => controller.abort(executionError("source_url_unavailable")),
+        Math.max(
+            1,
+            Math.min(
+                DOCUMENT_READING_DNS_TIMEOUT_MS,
+                authority.deadlineAt - Date.now(),
+            ),
+        ),
+    );
+    try {
+        const destination = await resolveReadingDestination(
+            url,
+            controller.signal,
+            frozen ? async () => ["93.184.216.34"] : undefined,
+        );
+        return { kind: "observed", value: destination.canonicalUrl };
+    } catch (error) {
+        const code =
+            error instanceof PublicSourceUrlError
+                ? publicSourceUrlFailureCode(error)
+                : executionFailureCode(error);
+        if (code) return { kind: "unavailable", code };
+        throw error;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function readPinnedPublisher(
     authority: ReadingAuthority,
     url: string,
@@ -571,13 +621,7 @@ async function readPinnedPublisher(
     for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
         await authority.check();
         signal.throwIfAborted();
-        let abort: ReturnType<typeof addAbortListener> | undefined;
-        const destination = await Promise.race([
-            validatePublicSourceUrl(current, resolvePublicDocumentAddresses),
-            new Promise<never>((_, reject) => {
-                abort = addAbortListener(signal, () => reject(signal.reason));
-            }),
-        ]).finally(() => abort?.[Symbol.dispose]());
+        const destination = await resolveReadingDestination(current, signal);
         const address = destination.addresses[0];
         if (!address) throw executionError("source_url_not_public");
         await authority.check();
@@ -626,15 +670,162 @@ async function readPinnedPublisher(
     throw executionError("source_redirect_unavailable");
 }
 
+function exaDocumentReading(
+    url: string,
+    contents: {
+        text: string;
+        publishedDate?: string;
+        textLimitReached?: boolean;
+    },
+    copiedDateEvidence: DateEvidence[],
+): DocumentReading {
+    const publication = exaPublicationDate(contents.publishedDate, "contents");
+    return {
+        url,
+        text: contents.text,
+        channel: "exa",
+        retrievalVersion: EXA_RETRIEVAL_VERSION,
+        normalizerVersion: EXA_NORMALIZER_VERSION,
+        representationCompleteness: contents.textLimitReached
+            ? "partial"
+            : "unknown",
+        evidence: publication ? [publication] : [],
+        copiedDateEvidence,
+    };
+}
+
+/** Both discovery and batch retrieval validate public destinations within the caller's remaining time. */
+export async function validateDocumentarySearchCandidates<
+    Candidate extends { canonicalUrl: string },
+>(
+    candidates: readonly Candidate[],
+    deadlineAt: number,
+): Promise<ReadingOutcome<Candidate[]>> {
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0)
+        return { kind: "unavailable", code: "execution_deadline" };
+    const validated = await validateExaCandidates(
+        candidates,
+        resolvePublicDocumentAddresses,
+        AbortSignal.timeout(
+            Math.min(remaining, SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS),
+        ),
+    );
+    return { kind: "observed", value: validated.candidates };
+}
+
+async function readExaBatch(
+    authority: ReadingAuthority,
+    target: DocumentBatchTarget,
+): Promise<ReadingOutcome<ReadingOutcome<DocumentReading>[]>> {
+    const client = configuredExaContentsClient();
+    if (!client) return { kind: "unavailable", code: "missing_configuration" };
+    await authority.check();
+    const validated = await validateDocumentarySearchCandidates(
+        target.candidates,
+        authority.deadlineAt,
+    );
+    if (validated.kind === "unavailable") return validated;
+    const dateEvidenceByUrl = new Map<string, DateEvidence[]>();
+    for (const { canonicalUrl, publishedDate } of validated.value)
+        if (!dateEvidenceByUrl.has(canonicalUrl))
+            dateEvidenceByUrl.set(
+                canonicalUrl,
+                publishedDate ? [publishedDate] : [],
+            );
+    if (!dateEvidenceByUrl.size) return { kind: "observed", value: [] };
+
+    const [step] = readingPlan(target);
+    if (step !== "exa_contents_batch")
+        return { kind: "unavailable", code: "attempt_identity_conflict" };
+    const input = readingStepInput(step, {
+        urls: [...dateEvidenceByUrl.keys()],
+    });
+    const result = await authority.attempt(
+        step,
+        {
+            batchUrls: input.urls,
+            hashInput: input,
+            timeoutMs: DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
+        },
+        async (signal, observeDispatch, telemetry) => {
+            const response = await client.getContents(
+                input.urls,
+                input.options,
+                {
+                    signal,
+                    observeDispatch,
+                },
+            );
+            telemetry.reportedCost = response.costDollars?.total;
+            return Array.from(
+                dateEvidenceByUrl,
+                ([
+                    url,
+                    copiedDateEvidence,
+                ]): ReadingOutcome<DocumentReading> => {
+                    try {
+                        const contents = readExaContentsResult(
+                            response.results,
+                            url,
+                        );
+                        return {
+                            kind: "observed",
+                            value: exaDocumentReading(
+                                url,
+                                {
+                                    ...contents,
+                                    textLimitReached:
+                                        contents.text.length >=
+                                        input.options.text.maxCharacters,
+                                },
+                                copiedDateEvidence,
+                            ),
+                        };
+                    } catch (error) {
+                        if (!(error instanceof ExaContentsError)) throw error;
+                        return { kind: "unavailable", code: error.errorCode };
+                    }
+                },
+            );
+        },
+    );
+    return result.kind === "unavailable"
+        ? { kind: "unavailable", code: result.code }
+        : result;
+}
+
 /** Executes the admitted channel and returns its representation before caller-specific storage. */
 export async function readDocument(
     ctx: ActionCtx,
     authority: ReadingAuthority,
+    target: DocumentBatchTarget,
+): Promise<ReadingOutcome<ReadingOutcome<DocumentReading>[]>>;
+export async function readDocument(
+    ctx: ActionCtx,
+    authority: ReadingAuthority,
     target: DocumentTarget,
-): Promise<ReadingOutcome<DocumentReading>> {
+): Promise<ReadingOutcome<DocumentReading>>;
+export async function readDocument(
+    ctx: ActionCtx,
+    authority: ReadingAuthority,
+    target: DocumentTarget | DocumentBatchTarget,
+): Promise<
+    ReadingOutcome<DocumentReading | ReadingOutcome<DocumentReading>[]>
+> {
+    if (target.entry === "exa_batch") return readExaBatch(authority, target);
     const copiedDateEvidence = target.copiedDateEvidence ?? [];
-    const url = target.url;
+    let url = target.url;
     const plan = readingPlan(target);
+    if (target.storedSourceUrl !== undefined) {
+        const resolved = await resolvePublicReadingUrl(
+            target.storedSourceUrl,
+            authority,
+            !!target.frozen,
+        );
+        if (resolved.kind === "unavailable") return resolved;
+        if (url === target.storedSourceUrl) url = resolved.value;
+    }
     if (target.frozen) {
         const frozen = target.frozenDocument;
         if (!frozen)
@@ -665,9 +856,9 @@ export async function readDocument(
         const sec = target.sec;
         if (!sec)
             return { kind: "unavailable", code: "source_read_unavailable" };
-        const resolvedUrl =
-            resolveDirectFilingUrl(url) ??
-            `https://www.sec.gov/Archives/edgar/data/${sec.cik.replace(/^0+/u, "")}/${sec.accession.replaceAll("-", "")}/${sec.primaryDocument}`;
+        const resolvedUrl = secReadingUrl(target);
+        if (!resolvedUrl)
+            return { kind: "unavailable", code: "source_read_unavailable" };
         const facts = await ctx.runQuery(internal.secFilingIndex.filingFacts, {
             cik: sec.cik,
             accessionNumber: sec.accession,
@@ -690,55 +881,46 @@ export async function readDocument(
                       fetchId: lookup.fetchId,
                   })
                 : undefined;
-        if (
-            authority.kind === "sources" &&
-            target.retainResolvedUrl &&
-            resolvedUrl !== url
-        )
-            await target.retainResolvedUrl(resolvedUrl);
+        if (resolvedUrl !== url) await target.retainResolvedUrl?.(resolvedUrl);
         return authority.attempt(
             "sec_filing_read",
             {
                 url: resolvedUrl,
-                hashInput: {
-                    cik: sec.cik,
-                    accession: sec.accession,
+                hashInput: readingStepInput("sec_filing_read", {
                     url: resolvedUrl,
-                },
+                    sec,
+                }),
                 timeoutMs: DEFAULT_SEC_TIMEOUT_MS,
             },
             async (signal, observeDispatch, telemetry) => {
                 const userAgent = secUserAgentOrDefault();
-                const reserveGrant = () =>
-                    ctx.runMutation(
-                        internal.providerCalls.reserveSecRateLimit,
-                        {},
-                    );
                 const guard = {
                     userAgent,
                     signal,
                     checkAuthority: authority.check,
                     deadlineAt: authority.deadlineAt,
-                    reserveGrant,
+                    reserveGrant: () =>
+                        ctx.runMutation(
+                            internal.providerCalls.reserveSecRateLimit,
+                            {},
+                        ),
                 };
-                const fetch =
-                    authority.kind === "framing"
-                        ? async (
-                              _input: RequestInfo | URL,
-                              init?: SecFetchInit,
-                          ) => {
-                              return requestPinnedSec(resolvedUrl, "document", {
-                                  ...guard,
-                                  signal: init?.signal ?? signal,
-                                  observeDispatch: init?.observeDispatch,
-                                  observeResponse: init?.observeResponse,
-                              });
-                          }
-                        : pinnedSecFetch(guard);
                 const resolver = createSecCompanyResolver({
                     userAgent,
                     signal,
-                    fetch,
+                    fetch: (_input, init?: SecFetchInit) => {
+                        init?.observeDispatch?.("not_dispatched");
+                        return requestPinnedSec(
+                            resolvedUrl,
+                            "document",
+                            {
+                                ...guard,
+                                observeDispatch: init?.observeDispatch,
+                                observeResponse: init?.observeResponse,
+                            },
+                            init?.signal ?? undefined,
+                        );
+                    },
                     now: Date.now,
                     deadlineAt: authority.deadlineAt,
                     maxAttempts: 1,
@@ -769,7 +951,6 @@ export async function readDocument(
                 try {
                     html = await resolver.retrieveDocumentHtml(resolvedUrl);
                 } catch (error) {
-                    if (authority.kind !== "framing") throw error;
                     if (
                         error instanceof SecGrantRefused ||
                         telemetry.httpStatus === 429
@@ -801,16 +982,30 @@ export async function readDocument(
             "reading_direct",
             {
                 url,
-                hashInput: analystReadingInput("reading_direct", url),
+                hashInput: readingStepInput("reading_direct", { url }),
                 timeoutMs: MANUAL_SOURCE_METADATA_TIMEOUT_MS,
             },
-            async (signal, observeDispatch): Promise<DocumentReading> => {
+            async (
+                signal,
+                observeDispatch,
+                telemetry,
+            ): Promise<DocumentReading> => {
                 const page = await readPinnedPublisher(
                     authority,
                     url,
                     signal,
                     observeDispatch,
                 );
+                const originalBytes = Buffer.byteLength(page.text, "utf8");
+                const examinePublicationTags =
+                    originalBytes <= MAX_HTML_PUBLICATION_EVIDENCE_BYTES;
+                if (!examinePublicationTags) {
+                    telemetry.diagnostic = {
+                        reason: "html_publication_tags_not_examined_size_limit",
+                        originalBytes,
+                        truncated: false,
+                    };
+                }
                 return {
                     url: page.url,
                     text: normalizeSecHtml(page.text).normalizedText,
@@ -822,7 +1017,9 @@ export async function readDocument(
                         page.text,
                         page.url,
                     ),
-                    evidence: htmlPublicationEvidence(page.text),
+                    evidence: examinePublicationTags
+                        ? htmlPublicationEvidence(page.text)
+                        : [],
                     copiedDateEvidence,
                 };
             },
@@ -847,11 +1044,14 @@ export async function readDocument(
         const client = configuredExaContentsClient();
         if (!client)
             return { kind: "unavailable", code: "missing_configuration" };
+        const resolved = await resolvePublicReadingUrl(url, authority);
+        if (resolved.kind === "unavailable") return resolved;
+        const exaUrl = step === "exa_contents" ? resolved.value : url;
         const result = await authority.attempt(
             step,
             {
-                url,
-                hashInput: analystReadingInput("reading_exa_fallback", url),
+                url: exaUrl,
+                hashInput: readingStepInput(step, { url: exaUrl }),
                 timeoutMs: DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
             },
             async (
@@ -859,18 +1059,12 @@ export async function readDocument(
                 observeDispatch,
                 telemetry,
             ): Promise<DocumentReading> => {
-                if (authority.kind === "framing")
-                    await validatePublicSourceUrl(
-                        url,
-                        resolvePublicDocumentAddresses,
-                    );
                 await authority.check();
                 signal.throwIfAborted();
                 const contents = await createExaContentsAdapter(client, {
                     maxAttempts: 1,
                     signal,
                     observeDispatch,
-                    preserveRepresentation: authority.kind === "framing",
                     recordAttempt: async (attempt) => {
                         if (attempt.status === "succeeded") {
                             telemetry.reportedCost = attempt.reportedCost;
@@ -882,27 +1076,8 @@ export async function readDocument(
                         }
                         return { shouldExecute: true };
                     },
-                }).retrieveText(url);
-                const evidence = exaPublicationDate(
-                    contents.publishedDate,
-                    "contents",
-                );
-                return {
-                    url,
-                    text: contents.text,
-                    channel: "exa",
-                    retrievalVersion: EXA_RETRIEVAL_VERSION,
-                    normalizerVersion: EXA_NORMALIZER_VERSION,
-                    representationCompleteness: contents.textLimitReached
-                        ? "partial"
-                        : "unknown",
-                    evidence: evidence ? [evidence] : [],
-                    copiedDateEvidence,
-                    observedDestinations: extractObservedDestinations(
-                        contents.text,
-                        url,
-                    ),
-                };
+                }).retrieveText(exaUrl);
+                return exaDocumentReading(exaUrl, contents, copiedDateEvidence);
             },
         );
         return result.kind === "unavailable"

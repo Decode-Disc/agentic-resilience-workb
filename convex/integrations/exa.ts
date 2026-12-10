@@ -75,8 +75,6 @@ export type ExaContentsAdapterDependencies = {
     firstAttempt?: 1 | 2 | 3;
     maxAttempts?: 1 | 2 | 3;
     retryPolicy?: "confirmed_response";
-    /** Framing retains the exact text and URL returned by the selected lead. */
-    preserveRepresentation?: boolean;
     observeDispatch?: ObserveProviderDispatch;
     signal?: AbortSignal;
     timeoutMs?: number;
@@ -200,6 +198,62 @@ async function withAbortableTimeout<T>(
     }
 }
 
+export function readExaContentsResult(
+    results: Awaited<ReturnType<ExaContentsClient["getContents"]>>["results"],
+    canonicalUrl: string,
+) {
+    if (results.length === 0) {
+        throw new ExaContentsError(
+            "No contents returned for URL",
+            "no_contents_returned",
+        );
+    }
+    const requestedUrl = canonicalizeUrl(canonicalUrl);
+    const matches = results.filter(
+        (result) =>
+            URL.canParse(result.url) &&
+            canonicalizeUrl(result.url) === requestedUrl,
+    );
+    if (matches.length > 1) {
+        throw new ExaContentsError(
+            `Exa returned multiple results (${matches.length}) matching the requested URL`,
+            "unexpected_result_count",
+        );
+    }
+
+    const [result] = matches;
+    if (!result) {
+        throw new ExaContentsError(
+            `Exa result URL mismatch: no result matched ${canonicalUrl}`,
+            "url_mismatch",
+        );
+    }
+
+    const text = result.text;
+    if (typeof text !== "string") {
+        throw new ExaContentsError(
+            "No text returned for URL",
+            "no_text_returned",
+        );
+    }
+
+    const rawBytes = new TextEncoder().encode(text).byteLength;
+    if (rawBytes > MAX_APPROVED_SOURCE_BYTES) {
+        throw new ExaContentsError(
+            `Raw Exa text byte length ${rawBytes} exceeds limit of ${MAX_APPROVED_SOURCE_BYTES} bytes`,
+            "response_too_large",
+        );
+    }
+
+    if (!/\S/u.test(text)) {
+        throw new ExaContentsError(
+            "No text returned for URL",
+            "no_text_returned",
+        );
+    }
+    return { ...result, text };
+}
+
 export function createExaContentsAdapter(
     client: ExaContentsClient,
     dependencies: ExaContentsAdapterDependencies = {},
@@ -280,85 +334,11 @@ export function createExaContentsAdapter(
                         timeoutMs,
                     );
 
-                    if (dependencies.preserveRepresentation) {
-                        const matches = response.results.filter(
-                            (result) => result.url === canonicalUrl,
-                        );
-                        const item =
-                            matches.length === 1 ? matches[0] : undefined;
-                        const text = item?.text ?? "";
-                        await dependencies.recordAttempt?.({
-                            operation,
-                            operationKey,
-                            status: "succeeded",
-                            attempt,
-                            reportedCost: response.costDollars?.total,
-                        });
-                        return {
-                            text,
-                            publishedDate: item?.publishedDate,
-                            ...(text.length >= maxCharacters
-                                ? { textLimitReached: true }
-                                : {}),
-                        };
-                    }
-
-                    if (response.results.length === 0) {
-                        throw new ExaContentsError(
-                            "No contents returned for URL",
-                            "no_contents_returned",
-                        );
-                    }
-                    if (response.results.length > 1) {
-                        throw new ExaContentsError(
-                            `Exa returned multiple results (${response.results.length}) for a single URL request`,
-                            "unexpected_result_count",
-                        );
-                    }
-
-                    const firstResult = response.results[0];
-                    if (!firstResult) {
-                        throw new ExaContentsError(
-                            "No contents returned for URL",
-                            "no_contents_returned",
-                        );
-                    }
-
-                    if (
-                        canonicalizeUrl(firstResult.url) !==
-                        canonicalizeUrl(canonicalUrl)
-                    ) {
-                        throw new ExaContentsError(
-                            `Exa result URL mismatch: expected ${canonicalUrl}, got ${firstResult.url}`,
-                            "url_mismatch",
-                        );
-                    }
-
-                    const rawResultText = firstResult.text;
-                    if (typeof rawResultText !== "string") {
-                        throw new ExaContentsError(
-                            "No text returned for URL",
-                            "no_text_returned",
-                        );
-                    }
-
-                    const rawBytes = new TextEncoder().encode(
-                        rawResultText,
-                    ).byteLength;
-                    if (rawBytes > MAX_APPROVED_SOURCE_BYTES) {
-                        throw new ExaContentsError(
-                            `Raw Exa text byte length ${rawBytes} exceeds limit of ${MAX_APPROVED_SOURCE_BYTES} bytes`,
-                            "response_too_large",
-                        );
-                    }
-
-                    const rawText = rawResultText.trim();
-                    if (!rawText) {
-                        throw new ExaContentsError(
-                            "No text returned for URL",
-                            "no_text_returned",
-                        );
-                    }
+                    const result = readExaContentsResult(
+                        response.results,
+                        canonicalUrl,
+                    );
+                    const rawResultText = result.text;
 
                     if (dependencies.recordAttempt) {
                         await dependencies.recordAttempt({
@@ -370,16 +350,16 @@ export function createExaContentsAdapter(
                             reportedCost: response.costDollars?.total,
                             usage: {
                                 searchTime: response.searchTime,
-                                providerReference: firstResult.id,
+                                providerReference: result.id,
                             },
                         });
                     }
 
                     return {
-                        text: rawText,
-                        publishedDate: firstResult.publishedDate,
-                        providerReference: firstResult.id,
-                        title: firstResult.title ?? undefined,
+                        text: rawResultText,
+                        publishedDate: result.publishedDate,
+                        providerReference: result.id,
+                        title: result.title ?? undefined,
                         searchTime: response.searchTime,
                         costDollars: response.costDollars?.total,
                         ...(rawResultText.length >= maxCharacters

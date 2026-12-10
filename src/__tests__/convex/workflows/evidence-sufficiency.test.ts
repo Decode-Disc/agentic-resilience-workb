@@ -127,6 +127,42 @@ test("persists an insufficient evaluation for the workflow", async () => {
     ]);
 });
 
+test("counts a manually added SEC filing as available public evidence", async () => {
+    const t = convexTest(schema, modules);
+    const runId = await t.mutation(createDraft, {});
+    await t.mutation(transition, {
+        runId,
+        expectedExecutionGeneration: 0,
+        lifecycleState: "checking_public_evidence",
+        executionStatus: "running",
+        stepKey: "check_public_evidence",
+    });
+    await t.run(({ db }) =>
+        db.insert("sources", {
+            runId,
+            canonicalUrl:
+                "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/annual.htm",
+            title: "Annual report",
+            origin: "sec",
+            category: "analyst_supplied",
+            dateEvidence: [],
+            createdAt: 1,
+        }),
+    );
+    const evaluation = { manualCandidateCount: 1, outcome: "sufficient" };
+    await expect(
+        t.mutation(evaluateForRun, {
+            runId,
+            expectedExecutionGeneration: 0,
+            secFilingCount: 0,
+            investorRelationsPresent: false,
+        }),
+    ).resolves.toMatchObject(evaluation);
+    await expect(
+        t.run(({ db }) => db.query("evidenceAvailabilityEvaluations").unique()),
+    ).resolves.toMatchObject(evaluation);
+});
+
 test("rejects a stale sufficiency evaluation without persisted progress", async () => {
     const t = convexTest(schema, modules);
     const runId = await t.mutation(createDraft, {});

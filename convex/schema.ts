@@ -1,4 +1,7 @@
-import { dateEvidenceValidator } from "@convex/domain/documentDates";
+import {
+    dateEvidenceValidator,
+    documentDatesValidator,
+} from "@convex/domain/documentDates";
 import { providerCallsTable } from "./execution/providerReceiptValidators";
 
 export { providerStreamTerminationValidator } from "./execution/providerReceiptValidators";
@@ -500,9 +503,10 @@ export default defineSchema({
             v.literal("analyst_url"),
         ),
         category: v.string(),
+        dateEvidence: v.array(dateEvidenceValidator),
+        // Written before dateEvidence owned document dates; removeSourceLegacyDates deletes them.
         publishedAt: v.optional(v.number()),
         publishedDate: v.optional(dateEvidenceValidator),
-        dateEvidence: v.optional(v.array(dateEvidenceValidator)),
         providerReference: v.optional(v.string()),
         secForm: v.optional(v.string()),
         secAccessionNumber: v.optional(v.string()),
@@ -572,7 +576,22 @@ export default defineSchema({
         representationCompleteness: v.optional(
             captureRepresentationCompleteness,
         ),
-        document: v.optional(storedCaptureDocumentValidator),
+        document: v.optional(
+            v.object({
+                ...storedCaptureDocumentValidator.fields,
+                // Written before dates moved to the source row; removeCaptureDates deletes them.
+                dates: v.optional(documentDatesValidator),
+                publishedAt: v.optional(v.union(v.number(), v.null())),
+                date: v.optional(v.union(v.string(), v.null())),
+                dateKind: v.optional(
+                    v.union(
+                        v.literal("filing"),
+                        v.literal("publication"),
+                        v.null(),
+                    ),
+                ),
+            }),
+        ),
         protocol: v.optional(v.literal("documentary_v1")),
         operationRequestId: v.optional(v.id("agentOperationRequests")),
         retainedImport: v.optional(

@@ -1,15 +1,17 @@
 import {
-    dateEvidenceValidator,
-    dateEvidenceKey,
-    flattenDateEvidence,
-    unionDateEvidence,
-} from "@convex/domain/documentDates";
-import {
     activeDocumentaryCaptureOwner,
     documentaryMaterialContext,
     requireFramingAcquisitionRequest,
     requireSourcesAcquisitionRequest,
+    storedReadingTarget,
 } from "@convex/domain/documentaryAccess";
+import {
+    dateEvidenceKey,
+    dateEvidenceValidator,
+    flattenDateEvidence,
+    unionDateEvidence,
+} from "@convex/domain/documentDates";
+import { retainedSecReadingUrl } from "@convex/domain/documentReadingPlan";
 import {
     requireDocumentaryMaterialRequest,
     retainedDocumentRoot,
@@ -17,10 +19,12 @@ import {
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
 import {
-    readCaptureIndexState,
-    storedCaptureDocumentValidator,
+    captureDateEvidenceFits,
     documentMetadata,
     documentMetadataValidator,
+    modelSourceDocumentMetadata,
+    readCaptureIndexState,
+    storedCaptureDocumentValidator,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { observedDestinationValidator } from "@convex/domain/sourcesContracts";
 import { framingObservationRefusal } from "@convex/domain/workbenchContracts";
@@ -40,7 +44,7 @@ import { mergeRunCompanyMetadata } from "./domain/companyMetadata";
 import { sha256Hex } from "./domain/sourcePassages";
 import {
     assertPreparationExecutionFence,
-    nextPreparationAttempt,
+    readPreparationReadingPlan,
     sourcePreparationError,
 } from "./domain/sourcePreparationAuthority";
 import { SOURCE_QUALIFICATION_INPUT_POLICY } from "./domain/sourceQualification";
@@ -52,9 +56,12 @@ import {
 } from "./integrations/evidenceNormalization";
 import { resolveDirectFilingUrl } from "./integrations/secEvidence";
 import {
+    CONVEX_MAX_ARRAY_VALUES,
+    CONVEX_MAX_DOCUMENT_BYTES,
     MAX_CAPTURE_OBSERVED_METADATA_BYTES,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_NORMALIZED_ARTIFACT_BYTES,
+    MAX_OPERATION_RESULT_BYTES,
 } from "./resourcePolicy";
 import schema from "./schema";
 
@@ -273,6 +280,7 @@ export const reserveRetainedImport = internalMutation({
             sizeBytes: v.number(),
             fragments: v.number(),
             observedDateEvidence: v.array(dateEvidenceValidator),
+            displayedDateEvidence: v.array(dateEvidenceValidator),
         }),
     ),
     async handler(ctx, args) {
@@ -354,7 +362,7 @@ export const reserveRetainedImport = internalMutation({
             byteCount: root.sizeBytes,
             normalizerVersion: RETAINED_TEXT_IMPORT_VERSION,
             representationCompleteness: root.representationCompleteness,
-            document: existing?.document ?? root.document,
+            document: { title: root.document.title, form: root.document.form },
             retrievedAt: root.retrievedAt,
             updatedAt: Date.now(),
         };
@@ -379,6 +387,7 @@ export const reserveRetainedImport = internalMutation({
             sizeBytes: root.sizeBytes,
             fragments: root.fragments,
             observedDateEvidence: root.observedDateEvidence,
+            displayedDateEvidence: flattenDateEvidence(root.document.dates),
         };
     },
 });
@@ -452,10 +461,10 @@ export const reserveFramingUpload = internalMutation({
             : [];
         if (existingSource && dateEvidence.length) {
             const merged = unionDateEvidence(
-                existingSource.dateEvidence ?? [],
+                existingSource.dateEvidence,
                 dateEvidence,
             );
-            if (merged.length !== existingSource.dateEvidence?.length)
+            if (merged.length !== existingSource.dateEvidence.length)
                 await ctx.db.patch(existingSource._id, {
                     dateEvidence: merged,
                 });
@@ -468,8 +477,6 @@ export const reserveFramingUpload = internalMutation({
                 origin: target.origin,
                 title: target.title,
                 category: "public_context",
-                publishedAt: target.reference.publishedAt,
-                publishedDate: target.reference.publishedDate,
                 dateEvidence,
                 secAccessionNumber: target.reference.confirmedSec?.accession,
                 createdAt: now,
@@ -687,24 +694,11 @@ export const reserveUpload = internalMutation({
                     shouldExecute: false,
                 };
             }
-            const calls = await ctx.db
-                .query("providerCalls")
-                .withIndex("by_run_source_operation", (q) =>
-                    q
-                        .eq("runId", run._id)
-                        .eq("sourceId", source._id)
-                        .eq(
-                            "operation",
-                            source.origin === "sec"
-                                ? "retrieve_filing_html"
-                                : "get_contents",
-                        ),
-                )
-                .take(4);
-            const plan = nextPreparationAttempt(
-                calls.filter(
-                    (c) => !c.inputHash || c.inputHash === requestInputHash,
-                ),
+            const { calls, plan } = await readPreparationReadingPlan(
+                ctx.db,
+                source,
+                storedReadingTarget(source, company.cik),
+                requestInputHash,
                 preparation,
                 Date.now(),
             );
@@ -716,22 +710,10 @@ export const reserveUpload = internalMutation({
                     shouldExecute: false,
                 };
             if (source.origin === "sec" && !resolvedUrl) {
-                const marker = ":retrieve_filing_html:";
                 const urls = new Set(
                     calls
-                        .filter(
-                            (call) =>
-                                call.operation === "retrieve_filing_html" &&
-                                (!call.inputHash ||
-                                    call.inputHash === requestInputHash) &&
-                                call.operationKey.includes(marker),
-                        )
-                        .map((call) =>
-                            call.operationKey.slice(
-                                call.operationKey.lastIndexOf(marker) +
-                                    marker.length,
-                            ),
-                        ),
+                        .map((call) => retainedSecReadingUrl(call.operationKey))
+                        .filter((url) => url !== undefined),
                 );
                 if (urls.size > 1)
                     throw sourcePreparationError("capture_identity_changed");
@@ -934,6 +916,7 @@ export const finalize = internalMutation({
         ),
         document: v.optional(storedCaptureDocumentValidator),
         dateEvidence: v.array(dateEvidenceValidator),
+        displayedDateEvidence: v.optional(v.array(dateEvidenceValidator)),
         ...captureWriteOwner,
         captureId: v.id("sourceCaptures"),
         contentHash: v.string(),
@@ -1015,7 +998,11 @@ export const finalize = internalMutation({
             (args.observedDestinations?.length ?? 0) > 64 ||
             getDocumentSize({
                 observedDestinations: args.observedDestinations ?? [],
-            }) > MAX_CAPTURE_OBSERVED_METADATA_BYTES
+            }) > MAX_CAPTURE_OBSERVED_METADATA_BYTES ||
+            !captureDateEvidenceFits(
+                args.dateEvidence,
+                args.displayedDateEvidence,
+            )
         )
             throw sourcePreparationError("capture_invalid");
         const {
@@ -1024,34 +1011,53 @@ export const finalize = internalMutation({
             attemptRevision: _attemptRevision,
             captureId: _captureId,
             dateEvidence,
+            displayedDateEvidence,
             ...metadata
         } = args;
-        let stored = source.dateEvidence ?? [];
-        if (capture.retainedImport) {
+        let stored = source.dateEvidence;
+        if (capture.retainedImport && displayedDateEvidence) {
             const observed = new Set(
                 dateEvidence.map(({ captureId: _captureId, ...item }) =>
                     dateEvidenceKey(item),
                 ),
             );
             const recorded = new Set(stored.map(dateEvidenceKey));
-            const displayed = flattenDateEvidence(
-                capture.document?.dates,
-            ).flatMap(({ captureId, ...item }) => {
-                if (
-                    observed.has(dateEvidenceKey(item)) ||
-                    (captureId &&
-                        recorded.has(dateEvidenceKey({ ...item, captureId })))
-                )
-                    return [];
-                return [item];
-            });
+            const displayed = displayedDateEvidence.flatMap(
+                ({ captureId, ...item }) => {
+                    if (
+                        observed.has(dateEvidenceKey(item)) ||
+                        (captureId &&
+                            recorded.has(
+                                dateEvidenceKey({ ...item, captureId }),
+                            ))
+                    )
+                        return [];
+                    return [item];
+                },
+            );
             stored = unionDateEvidence(stored, displayed);
         }
         const merged = unionDateEvidence(
             stored,
             dateEvidence.map((item) => ({ ...item, captureId: capture._id })),
         );
-        if (merged.length !== source.dateEvidence?.length)
+        const updatedSource = { ...source, dateEvidence: merged };
+        if (
+            merged.length > CONVEX_MAX_ARRAY_VALUES ||
+            getDocumentSize(updatedSource) > CONVEX_MAX_DOCUMENT_BYTES
+        )
+            throw sourcePreparationError("capture_invalid");
+        const document = documentMetadata(updatedSource, {
+            document: args.document,
+        });
+        // The projected document must fit inside any receipt that carries it.
+        if (
+            new TextEncoder().encode(
+                JSON.stringify(modelSourceDocumentMetadata(document)),
+            ).byteLength > MAX_OPERATION_RESULT_BYTES
+        )
+            throw sourcePreparationError("operation_result_capacity");
+        if (merged.length !== source.dateEvidence.length)
             await ctx.db.patch(source._id, { dateEvidence: merged });
         await ctx.db.patch(capture._id, {
             ...metadata,
@@ -1087,10 +1093,7 @@ export const finalize = internalMutation({
                     : {}),
             },
         });
-        return documentMetadata(
-            { ...source, dateEvidence: merged },
-            { document: args.document },
-        );
+        return document;
     },
 });
 

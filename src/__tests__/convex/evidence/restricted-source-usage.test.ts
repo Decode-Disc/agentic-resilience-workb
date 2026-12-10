@@ -621,7 +621,7 @@ test("the owned source reader exposes separate uses for findings sharing a docum
     ).toBe(2);
 });
 
-test("recency evaluates the date observed on the approved source row", async () => {
+test("recency uses the approved source row's date across claims citing the same source", async () => {
     const { t, args, sourceId, captureId, corpusRevisionId } =
         await seedInspectedEvidence({
             qualification: {
@@ -640,7 +640,6 @@ test("recency evaluates the date observed on the approved source row", async () 
     await t.run(async (ctx) => {
         await ctx.db.patch(corpusRevisionId, { approvedAt: asOfTime });
         await ctx.db.patch(sourceId, {
-            publishedAt: Date.UTC(2000, 0, 1),
             dateEvidence: [
                 {
                     kind: "publication",
@@ -661,40 +660,62 @@ test("recency evaluates the date observed on the approved source row", async () 
         args,
     );
     expect(materialized.status).toBe("succeeded");
-    const claimId = await t.run(async (ctx) => {
+    const claimIds = await t.run(async (ctx) => {
         const task = await ctx.db.query("aiTaskResults").first();
         const sourcePassage = await ctx.db.query("sourcePassages").first();
         if (!task || !sourcePassage)
             throw new Error("Missing qualified fixture");
-        const claimId = await ctx.db.insert("claims", {
-            runId: args.runId,
-            corpusRevisionId,
-            statement: passage.exactQuotation,
-            canonicalText: passage.exactQuotation.toLowerCase(),
-            classification: "Fact",
-            proposingTaskId: task._id,
-            schemaVersion: "test-claim-v1",
-            createdAt: Date.now(),
-        });
-        await ctx.db.insert("claimEvidence", {
-            claimId,
-            sourcePassageId: sourcePassage._id,
-            relation: "supporting",
-            proposingTaskId: task._id,
-            createdAt: Date.now(),
-        });
-        return claimId;
+        const claimIds = [];
+        for (const statement of [
+            passage.exactQuotation,
+            "The product provides a workflow platform.",
+        ]) {
+            const claimId = await ctx.db.insert("claims", {
+                runId: args.runId,
+                corpusRevisionId,
+                statement,
+                canonicalText: statement.toLowerCase(),
+                classification: "Fact",
+                proposingTaskId: task._id,
+                schemaVersion: "test-claim-v1",
+                createdAt: Date.now(),
+            });
+            await ctx.db.insert("claimEvidence", {
+                claimId,
+                sourcePassageId: sourcePassage._id,
+                relation: "supporting",
+                proposingTaskId: task._id,
+                createdAt: Date.now(),
+            });
+            claimIds.push(claimId);
+        }
+        return claimIds;
     });
-    await t.action(internal.policyEvaluations.evaluatePolicyForRun, {
+    const policyArgs = {
         runId: args.runId,
         executionGeneration: args.executionGeneration,
-    });
-    const evaluation = await t.run((ctx) =>
-        ctx.db
+    };
+    const snapshot = await t.query(
+        internal.policyEvaluations.loadPolicySnapshot,
+        policyArgs,
+    );
+    expect(snapshot.claims).toMatchObject(
+        claimIds.map((claimId) => ({
+            claimId,
+            evidence: [
+                { source: { sourceId, publishedAt: Date.UTC(2026, 4, 7) } },
+            ],
+        })),
+    );
+    await t.action(internal.policyEvaluations.evaluatePolicyForRun, policyArgs);
+    const evaluation = await t.run(async (ctx) => {
+        const [claimId] = claimIds;
+        if (!claimId) throw new Error("Missing claim fixture");
+        return ctx.db
             .query("policyEvaluations")
             .withIndex("by_claim", (q) => q.eq("claimId", claimId))
-            .first(),
-    );
+            .first();
+    });
     expect(evaluation?.structuralResult).toEqual({ status: "valid" });
     expect(evaluation?.rules).toContainEqual({
         ruleId: "policy.recency",

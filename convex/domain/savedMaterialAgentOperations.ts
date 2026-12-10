@@ -91,7 +91,7 @@ export const acquireDocumentOperation: AgentOperationDefinition = {
             !capture.document ||
             capture.document.title !== value.document.title ||
             capture.document.form !== value.document.form ||
-            !shownDatesValid(value.document, source.dateEvidence ?? []) ||
+            !shownDatesValid(value.document, source.dateEvidence) ||
             value.readingReference !==
                 documentaryReference({
                     issuer: "operation",

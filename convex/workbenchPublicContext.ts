@@ -1,6 +1,5 @@
 import type { Id } from "@convex/_generated/dataModel";
 import { internalQuery, type QueryCtx } from "@convex/_generated/server";
-import { hasAnalystSourceProvenance } from "@convex/domain/documentReadingPlan";
 import {
     canonicalFramingUrl,
     confirmedFramingFiling,
@@ -14,6 +13,7 @@ import {
 } from "@convex/domain/documentDates";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { sourcePreparationError } from "@convex/domain/sourcePreparationAuthority";
+import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import { authorizeDocumentaryDiscovery } from "@convex/domain/sources";
 import {
     adoptedPublicRead,
@@ -39,7 +39,6 @@ import {
     requirePiDispatchLease,
 } from "@convex/execution/piSession";
 import { operationObservationRange } from "@convex/execution/retainedText";
-import { secSubmissionsUrl } from "@convex/integrations/sec";
 import {
     framingReplaySchema,
     resolveFramingReplay,
@@ -65,19 +64,6 @@ type SuppliedReference = {
     publishedDate?: DateEvidence;
     confirmedSec?: { cik: string; accession: string };
 };
-
-/** The ledger and transport derive the same input for each authorized SEC read. */
-export function framingSecReadInput(
-    reference: SuppliedReference | undefined,
-    stepKey: string | undefined,
-) {
-    if (!reference?.confirmedSec) return undefined;
-    const identity = reference.confirmedSec;
-    if (stepKey === "sec_filing") return { ...identity, url: reference.url };
-    if (stepKey === "sec_submissions")
-        return { ...identity, url: secSubmissionsUrl(identity.cik) };
-    return undefined;
-}
 
 /** Retained receipts keep their original input identity. Canonical acquisition also binds the admitted target. */
 export function framingProviderInputHash(
@@ -404,12 +390,9 @@ export async function requireFramingProviderAllowance(
     if (limit <= 0) throw exhausted();
     const admitted = await ctx.db
         .query("providerCalls")
-        .withIndex("by_run_operation_step", (q) => {
-            const range = q
-                .eq("runId", authority.run._id)
-                .eq("operation", operation);
-            return range;
-        })
+        .withIndex("by_run_operation_step", (q) =>
+            q.eq("runId", authority.run._id).eq("operation", operation),
+        )
         .filter((q) =>
             authority.secWithinMission
                 ? q.neq(q.field("service"), "sec")

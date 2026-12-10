@@ -194,6 +194,7 @@ async function createSecApprovedCorpusScenario(
                 runId,
                 canonicalUrl: src.url,
                 title: src.title,
+                dateEvidence: [],
                 origin: src.origin ?? "sec",
                 category: "regulatory",
                 secAccessionNumber: src.secAccessionNumber,
@@ -998,6 +999,7 @@ describe("SEC HTML Provenance Tracer", () => {
         await t.run(async (ctx) => {
             for (let i = 1; i <= 50; i++) {
                 const dummySourceId = await ctx.db.insert("sources", {
+                    dateEvidence: [],
                     runId: scenario.runId,
                     canonicalUrl: `https://www.sec.gov/doc${i}.htm`,
                     title: `Doc ${i}`,

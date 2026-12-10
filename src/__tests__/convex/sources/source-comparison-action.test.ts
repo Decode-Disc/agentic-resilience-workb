@@ -240,6 +240,7 @@ async function capturedComparison(
             createdAt: Date.now(),
         });
         const primarySourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000005/annual-report.htm",

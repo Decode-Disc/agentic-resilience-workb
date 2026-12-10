@@ -1,3 +1,4 @@
+import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
 import "@/__tests__/setup/public-dns";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
@@ -11,13 +12,13 @@ import { importRetainedDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
 import {
-    secFiling,
-    simulatePublisher,
-} from "@/__tests__/setup/framing-publisher";
-import {
     dispatchLookup,
     enqueueLookup,
 } from "@/__tests__/setup/framing-lookup";
+import {
+    secFiling,
+    simulatePublisher,
+} from "@/__tests__/setup/framing-publisher";
 import {
     claimFixtureOperation,
     dispatchFixtureOperation,
@@ -204,10 +205,7 @@ test.each([
             runId: historical.runId,
             missionId: active.missionId,
             operationRequestId: historical._id,
-            service: stepKey === "reading_direct" ? "url_metadata" : "exa",
-            operation: "framing_context_read",
-            stepKey,
-            operationKey: `workbench:${historical._id}:${stepKey}`,
+            ...readingStepIdentity({ requestId: historical._id }, stepKey),
             attempt: 1,
             status: "succeeded",
             dispatchOutcome: "response_received",
@@ -427,6 +425,7 @@ test.each([
     );
     assert(capture);
     const source = await f.t.run((ctx) => ctx.db.get(capture.sourceId));
+    expect(capture.document).toEqual({ title: source?.title, form: null });
     expect(source?.dateEvidence).toEqual([
         discovery,
         {

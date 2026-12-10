@@ -1,4 +1,13 @@
+import {
+    readingEntry,
+    storedReadingTarget,
+} from "@convex/domain/documentaryAccess";
+import { originForReadingEntry } from "@convex/domain/documentReadingPlan";
 import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
+import {
+    hasAnalystSourceProvenance,
+    sourceRoleAvailabilityValidator,
+} from "@convex/domain/sourceSelectionPolicy";
 import { recordContextObservation } from "@convex/execution/journal";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import {
@@ -25,7 +34,6 @@ import {
     sourceReadingStatusValidator,
 } from "./domain/sourcePreparationReview";
 import { upsertSourceReviewItem } from "./domain/sourceReviewProjection";
-import { sourceRoleAvailabilityValidator } from "./domain/sourceSelectionPolicy";
 import {
     projectSourceQualificationForReview,
     sourceQualificationReviewValidator,
@@ -134,12 +142,11 @@ export async function insertPendingManualSource(
         run?.companySnapshot,
         run?.companyId ? await ctx.db.get(run.companyId) : null,
     );
-    const origin =
-        company &&
-        readingEntry(input.canonicalUrl, company.cik, "analyst") ===
-            "sec_filing"
-            ? "sec"
-            : "analyst_url";
+    const origin = company
+        ? originForReadingEntry(
+              readingEntry(input.canonicalUrl, company.cik, "analyst"),
+          )
+        : "analyst_url";
     const sec = company
         ? storedReadingTarget(
               { canonicalUrl: input.canonicalUrl, origin },
@@ -735,7 +742,7 @@ export const findManualCandidateByProviderReference = internalQuery({
             .take(MAX_HISTORICAL_SOURCE_CANDIDATES + 1);
         const source = sources.find(
             (candidate) =>
-                candidate.origin === "analyst_url" &&
+                hasAnalystSourceProvenance(candidate) &&
                 (candidate.providerReference === args.providerReference ||
                     (args.legacyRequestSuffix !== undefined &&
                         candidate.providerReference?.includes(
@@ -779,7 +786,3 @@ export const verifyApprovedHandoff = internalMutation({
         return null;
     },
 });
-import {
-    readingEntry,
-    storedReadingTarget,
-} from "@convex/domain/documentaryAccess";

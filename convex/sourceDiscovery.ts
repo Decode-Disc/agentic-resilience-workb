@@ -9,6 +9,7 @@ import {
     unionDateEvidence,
 } from "@convex/domain/documentDates";
 import { stableStringify } from "@convex/domain/sourcePassages";
+import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import {
     readSourcesReplay,
     sourcesReplayCandidates,
@@ -96,6 +97,10 @@ export const persistCandidates = internalMutation({
             throw sourcePreparationError("discovery_result_invalid");
         const fetchIds = new Set<Id<"secFilingIndexFetches">>();
         for (const candidate of args.candidates) {
+            if (hasAnalystSourceProvenance(candidate))
+                throw new Error(
+                    "Discovery candidates cannot have analyst provenance",
+                );
             const origin = candidate.publishedDate?.origin;
             if (origin?.kind === "sec_field" && origin.fetchId)
                 fetchIds.add(origin.fetchId);
@@ -183,7 +188,11 @@ export const persistCandidates = internalMutation({
         const remaining = capacity.remaining;
         let inserted = 0;
         const now = Date.now();
-        for (const candidate of args.candidates) {
+        for (const {
+            publishedAt: _publishedAt,
+            publishedDate,
+            ...candidate
+        } of args.candidates) {
             const existing = await ctx.db
                 .query("sources")
                 .withIndex("by_run_and_url", (query) =>
@@ -192,16 +201,14 @@ export const persistCandidates = internalMutation({
                         .eq("canonicalUrl", candidate.canonicalUrl),
                 )
                 .unique();
-            const dateEvidence = candidate.publishedDate
-                ? [candidate.publishedDate]
-                : [];
+            const dateEvidence = publishedDate ? [publishedDate] : [];
             if (existing) {
                 if (dateEvidence.length) {
                     const merged = unionDateEvidence(
-                        existing.dateEvidence ?? [],
+                        existing.dateEvidence,
                         dateEvidence,
                     );
-                    if (merged.length !== existing.dateEvidence?.length)
+                    if (merged.length !== existing.dateEvidence.length)
                         await ctx.db.patch(existing._id, {
                             dateEvidence: merged,
                         });

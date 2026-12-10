@@ -787,7 +787,7 @@ test("Sources provider input receives its native method and annex through the mi
         await db.patch(f.sourceId, {
             origin: "exa",
             dateEvidence: [
-                ...(source.dateEvidence ?? []),
+                ...source.dateEvidence,
                 {
                     kind: "publication",
                     value: "2026-10-28",

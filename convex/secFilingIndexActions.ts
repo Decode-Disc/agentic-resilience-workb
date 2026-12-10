@@ -3,9 +3,9 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { type ActionCtx, internalAction } from "@convex/_generated/server";
+import type { ReadingAuthority } from "@convex/documentReading";
 import { providerRetryAfterAt } from "@convex/domain/sourcePreparationAuthority";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
-import type { ReadingAuthority } from "@convex/documentReading";
 import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
 import {
     admitSecAttempt,

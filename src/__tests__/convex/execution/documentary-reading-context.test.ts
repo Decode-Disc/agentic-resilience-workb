@@ -1,14 +1,13 @@
-import { legacySourceDateEvidence } from "@convex/domain/sourceRetrievalPolicy";
 import { api, internal } from "@convex/_generated/api";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { secSubmissionsUrl } from "@convex/integrations/sec";
 import { assert, expect, onTestFinished, test, vi } from "vitest";
 import {
+    framingFilingDate,
     seedFramingDateCapture,
     shownPublicationDate,
 } from "@/__tests__/setup/framing-date-capture";
-import { startWorkbenchTurn } from "@/__tests__/setup/workbench";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import {
     seedInspectedEvidence,
@@ -18,17 +17,7 @@ import {
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
-
-const framingFilingDate = {
-    kind: "filing",
-    value: "2026-02-24",
-    precision: "day",
-    origin: {
-        kind: "sec_field",
-        label: "filingDate",
-        raw: "2026-02-24",
-    },
-} as const;
+import { startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 async function seedFramingFiling({
     t,
@@ -81,12 +70,23 @@ test.each([
         ctx.db.patch(f.sourceId, {
             title,
             origin: metadata.origin,
-            publishedAt: metadata.publishedAt ?? undefined,
-            dateEvidence: legacySourceDateEvidence({
-                origin: metadata.origin,
-                category: "official_product",
-                publishedAt: metadata.publishedAt ?? undefined,
-            }),
+            dateEvidence:
+                metadata.dateKind === "filing"
+                    ? [framingFilingDate]
+                    : metadata.dateKind === "publication"
+                      ? [
+                            {
+                                kind: "publication",
+                                value: "2026-02-24",
+                                precision: "day",
+                                origin: {
+                                    kind: "metadata",
+                                    label: "article:published_time",
+                                    raw: "2026-02-24",
+                                },
+                            },
+                        ]
+                      : [],
             secForm: metadata.form ?? undefined,
         }),
     );
@@ -248,13 +248,7 @@ test("the following framing turn lists a date learned by the first read", async 
         vi.unstubAllEnvs();
     });
     const shown = shownPublicationDate();
-    const fixture = await seedFramingDateCapture({
-        ...shown,
-        dates: undefined,
-        date: null,
-        dateKind: null,
-        publishedAt: null,
-    });
+    const fixture = await seedFramingDateCapture();
     expect(await fixture.settle(shown)).toMatchObject({ kind: "success" });
     await fixture.client.mutation(api.execution.conversations.stopResponse, {
         runId: fixture.runId,
@@ -389,13 +383,20 @@ test("saved material dates reconcile the verified capture with its metadata with
     await f.t.run(async (ctx) => {
         const source = await ctx.db.get(f.sourceId);
         assert(source?.dateEvidence);
-        const publishedAt = Date.UTC(2026, 9, 28);
         await ctx.db.patch(f.sourceId, {
             origin: "exa",
-            publishedAt,
             dateEvidence: [
                 ...source.dateEvidence,
-                ...legacySourceDateEvidence({ ...source, publishedAt }),
+                {
+                    kind: "publication",
+                    value: "2026-10-28",
+                    precision: "day",
+                    origin: {
+                        kind: "metadata",
+                        label: "Exa search publishedDate",
+                        raw: "2026-10-28",
+                    },
+                },
             ],
         });
     });
@@ -550,7 +551,7 @@ test("Sources leaves a historical framing candidate's undocumented SEC date unve
         ctx.db.patch(f.sourceId, {
             origin: "sec",
             category: "public_context",
-            publishedAt: Date.UTC(2025, 4, 7),
+            dateEvidence: [],
         }),
     );
     const context = await f.t.query(internal.execution.context.build, {

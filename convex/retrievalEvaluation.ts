@@ -1,6 +1,6 @@
 import {
-    SOURCE_RETRIEVAL_VERSION,
     findCaptureIndex,
+    SOURCE_RETRIEVAL_VERSION,
     sourceEmbeddingScopeKey,
 } from "@convex/domain/sourceRetrievalPolicy";
 /** Local, internal fixture operations for the frozen retrieval experiment. Never exposes test endpoints. */

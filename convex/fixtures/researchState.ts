@@ -34,10 +34,8 @@ export async function seedHistoricalResearchState(
         dateEvidence,
         ...sourceFields
     } = source;
-    const discoveryEvidence = (dateEvidence ?? []).filter(
-        (item) => !item.captureId,
-    );
-    const originalCaptureEvidence = (dateEvidence ?? []).filter(
+    const discoveryEvidence = dateEvidence.filter((item) => !item.captureId);
+    const originalCaptureEvidence = dateEvidence.filter(
         (item) => item.captureId === capture._id,
     );
     const {

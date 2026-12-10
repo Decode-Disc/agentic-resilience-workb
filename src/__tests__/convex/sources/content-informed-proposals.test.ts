@@ -109,7 +109,7 @@ async function historicalPreparedProposal() {
     };
 }
 
-test("projects actual preparation outcomes before and after completion", async () => {
+test("refreshes a stale proposal after preparation discovers a publication date", async () => {
     const {
         t,
         userId,
@@ -126,6 +126,63 @@ test("projects actual preparation outcomes before and after completion", async (
             executionStatus: "running",
         }),
     );
+    const owner = t.withIdentity({ subject: userId });
+    const proposalArgs = { runId, corpusRevisionId };
+    const currentProposal = () =>
+        owner.query(api.sourceSelectionProposals.getCurrent, proposalArgs);
+    const initial = await currentProposal();
+    expect(initial).toMatchObject({ effectiveStatus: "ready", version: 1 });
+
+    const { capture, source } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    const text =
+        "SANTA CLARA, May 7, 2026 (GLOBE NEWSWIRE) -- ServiceNow introduced updated terms.";
+    const storageId = await t.run(({ storage }) =>
+        storage.store(new Blob([text])),
+    );
+    await t.mutation(internal.sourceCaptures.attachStorage, {
+        preparationId,
+        captureId: capture._id,
+        storageId,
+    });
+    await t.mutation(internal.sourceCaptures.finalize, {
+        preparationId,
+        captureId: capture._id,
+        contentHash: sha256Hex(text),
+        byteCount: new TextEncoder().encode(text).byteLength,
+        resolvedUrl: source.canonicalUrl,
+        retrievalVersion: "test-v1",
+        normalizerVersion: capture.normalizerVersion,
+        retrievedAt: 3,
+        readingCompleteness: "complete",
+        omittedPassageCount: 0,
+        dateEvidence: [
+            {
+                kind: "publication",
+                value: "2026-05-07",
+                precision: "day",
+                origin: {
+                    kind: "dateline",
+                    label: "GLOBE NEWSWIRE",
+                    raw: "May 7, 2026",
+                },
+            },
+        ],
+    });
+    expect(await currentProposal()).toMatchObject({
+        proposalId: initial?.proposalId,
+        version: 1,
+        effectiveStatus: "stale",
+    });
+    expect(await t.run(({ db }) => db.get(sourceId))).toMatchObject({
+        dateEvidence: [{ value: "2026-05-07", captureId: capture._id }],
+    });
+
     await t.mutation(internal.sourcePreparation.recordResult, {
         preparationId,
         outcome: {
@@ -133,25 +190,18 @@ test("projects actual preparation outcomes before and after completion", async (
             result: { status: "qualified", sourceCaptureId, taskId },
         },
     });
-    const owner = t.withIdentity({ subject: userId });
-    expect(
-        await owner.query(api.sourceSelectionProposals.getCurrent, {
-            runId,
-            corpusRevisionId,
-        }),
-    ).toMatchObject({
+    expect(await currentProposal()).toMatchObject({
         preparation: { status: "started", checked: 1, total: 1 },
     });
-    await t.mutation(internal.sourcePreparation.finish, {
+    const finished = await t.mutation(internal.sourcePreparation.finish, {
         preparationId,
         expectedExecutionGeneration: 3,
     });
-    expect(
-        await owner.query(api.sourceSelectionProposals.getCurrent, {
-            runId,
-            corpusRevisionId,
-        }),
-    ).toMatchObject({
+    expect(finished.proposalId).not.toBe(initial?.proposalId);
+    expect(await currentProposal()).toMatchObject({
+        proposalId: finished.proposalId,
+        effectiveStatus: "ready",
+        version: 2,
         preparation: { status: "complete", checked: 1, total: 1 },
     });
 });
@@ -298,6 +348,7 @@ test.each([
             });
         if (mismatch === "source_identity") {
             const otherSourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId,
                 canonicalUrl: "https://www.servicenow.com/other",
                 title: "Another document",

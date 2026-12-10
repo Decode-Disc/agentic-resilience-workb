@@ -19,8 +19,8 @@ import { documentaryInventory as documentaryInventoryForMission } from "./savedM
 import { savedMaterialBinding } from "./savedMaterialOperations";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import {
-    modelSourceDocumentMetadata,
     documentMetadata,
+    modelSourceDocumentMetadata,
 } from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";
 import {

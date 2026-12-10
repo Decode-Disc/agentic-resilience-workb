@@ -244,6 +244,7 @@ test("backfilled historical plans load reproducible claim input", async () => {
         if (!visitor) throw new Error("Missing admin");
         const canonicalUrl = "https://example.com/evidence";
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl,
             title: "Evidence",

@@ -1,4 +1,3 @@
-import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import type { Id } from "@convex/_generated/dataModel";
 import {
     STRUCTURAL_RULE_IDS,
@@ -20,6 +19,7 @@ import {
     sha256Hex,
     sourceLocatorValidator,
 } from "@convex/domain/sourcePassages";
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import {
     SOURCE_AUTHORITY_TIERS,
     SOURCE_DOCUMENT_KINDS,

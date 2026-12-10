@@ -155,6 +155,7 @@ async function createApprovedCorpusScenario(
                 runId,
                 canonicalUrl: src.url,
                 title: src.title,
+                dateEvidence: [],
                 origin: src.origin ?? "exa",
                 category: "independent_analysis",
                 createdAt: timeOffset++,
@@ -776,6 +777,7 @@ test("rejects and writes no frozen sources when decision sourceId does not match
 
     await t.run(async (ctx) => {
         const otherSourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: scenario.runId,
             canonicalUrl: "https://example.com/other-source",
             title: "Other Source",

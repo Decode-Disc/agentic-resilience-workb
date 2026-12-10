@@ -116,6 +116,15 @@ export const PREVIEW_POLICY = {
     headersTimeoutMs: 36_000,
 } as const;
 export const MAX_APPROVED_SOURCE_BYTES = 16 * 1024 * 1024;
+/**
+ * Bounds parse5 memory for direct publisher publication tags, in UTF-8 bytes of decoded HTML.
+ * In the Node 26 warmed full-capture benchmark on 2026-12-10, the worst RSS
+ * increase was 312 MiB at 3 MiB and 402 MiB at 4 MiB. Adding the 121 MiB
+ * cold action module baseline puts 3 MiB within Convex's 512 MiB default
+ * with at least 64 MiB reserved for runtime and workload variation.
+ * Over the limit, the capture retains its text and the reading receipt records the skipped scan.
+ */
+export const MAX_HTML_PUBLICATION_EVIDENCE_BYTES = 3 * 1024 * 1024;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
 export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
@@ -499,6 +508,9 @@ export const GENERATION_BILLING_LOOKUP_TIMEOUT_MS = 15_000;
 export const GENERATION_BILLING_MAX_RESPONSE_BYTES = 64 * 1024;
 export const SOURCE_EMBEDDING_REQUEST_TIMEOUT_MS = 30_000;
 export const SOURCE_EMBEDDING_MAX_RESPONSE_BYTES = 1024 * 1024;
+/** Milliseconds for one pre-Contents DNS check. Retains the existing single-read timeout, then reports source_url_unavailable. */
+export const DOCUMENT_READING_DNS_TIMEOUT_MS = 10_000;
+/** Milliseconds for the existing discovery and Contents batch validation window, then aborts the candidate group. */
 export const SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS = 20_000;
 
 /** Independent cursor-backed database pages. A page size is not a total-work cutoff. */
@@ -513,6 +525,8 @@ export const PERSISTENCE_PAGE_SIZE = {
     researchResumeRequests: 20,
     nativeRebind: 20,
     modelRevisionRefreshScan: 128,
+    /** Rows scanned per page by the date cleanup report. */
+    dateMigrationReport: 100,
 } as const;
 export const SOURCES_HANDOFF_BASE_READ_RESERVE_BYTES = 64 * 1024;
 

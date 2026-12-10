@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import type { publicReadResultValidator } from "@convex/domain/workbenchContracts";
 import { MAX_EXA_TEXT_CHARACTERS } from "@convex/resourcePolicy";
@@ -67,6 +68,8 @@ test("a one-reading grant can dispatch the filing body after its technical SEC l
         {
             operation: "framing_context_read",
             stepKey: "sec_filing",
+            inputHash:
+                "dc9457ad3786147571a9484d86e73f1ae479e9f4ff66a943deb1914109adc174",
             status: "succeeded",
         },
     ]);
@@ -650,7 +653,17 @@ test.each([
     ]);
     expect(await providerReceipts(f)).toMatchObject([
         { operation: "framing_context_search" },
-        { operation: "framing_context_read" },
+        {
+            operation: "framing_context_read",
+            inputHash: sha256Hex(
+                stableStringify({
+                    urls: ["https://example.org/two"],
+                    options: {
+                        text: { maxCharacters: MAX_EXA_TEXT_CHARACTERS },
+                    },
+                }),
+            ),
+        },
     ]);
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.missionId)))?.progressKeys,
@@ -820,7 +833,7 @@ test.each([
     ).toHaveLength(1);
 });
 
-test("selected publication refuses invalid locators and retains prior readings after an inconclusive acquisition", async () => {
+test("selected publication refuses invalid locators and retains prior readings after an empty acquisition", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     let reads = 0;
     const transport = vi.fn(async (url, init) => {
@@ -890,12 +903,15 @@ test("selected publication refuses invalid locators and retains prior readings a
     const progress = (await f.t.run((ctx) => ctx.db.get(f.missionId)))
         ?.progressKeys;
     const empty = await read(1);
-    assert(empty.outcome.kind === "success", JSON.stringify(empty.outcome));
-    expect(JSON.parse(empty.outcome.valueJson)).toMatchObject({
-        status: "inconclusive",
-        readId: empty.requestId,
+    expect(empty.outcome).toEqual({
+        kind: "unavailable",
+        code: "no_text_returned",
     });
-    expect(JSON.parse(empty.outcome.valueJson).reference).toBeUndefined();
+    expect((await providerReceipts(f)).at(-1)).toMatchObject({
+        status: "failed",
+        dispatchOutcome: "response_received",
+        errorCode: "no_text_returned",
+    });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.missionId)))?.progressKeys,
     ).toEqual(progress);
@@ -1029,10 +1045,7 @@ test("selected publication ledger refuses a different destination before reservi
             corpusRevisionId: authority.corpusRevisionId,
             executionGeneration: 1,
             operationRequestId: requestId,
-            service: "exa",
-            operation: "framing_context_read",
-            stepKey: "framing_context_read",
-            operationKey: `workbench:${requestId}:framing_context_read`,
+            ...readingStepIdentity({ requestId }, "exa_contents"),
             status: "started",
             attempt: 1,
             inputHash: sha256Hex(
@@ -1467,18 +1480,12 @@ test.each([
         "unknown dispatch": "framing_provider_failed",
         "HTTP failure": "http_503",
         "DNS failure": "source_url_unavailable",
+        "changed destination": "url_mismatch",
     };
-    if (failure === "changed destination") {
-        assert(result.kind === "success");
-        expect(JSON.parse(result.valueJson)).toMatchObject({
-            status: "inconclusive",
-        });
-        expect(JSON.parse(result.valueJson).reference).toBeUndefined();
-    } else
-        expect(result).toMatchObject({
-            kind: "unavailable",
-            code: codes[failure],
-        });
+    expect(result).toEqual({
+        kind: "unavailable",
+        code: codes[failure],
+    });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.missionId)))?.progressKeys,
     ).toHaveLength(1);
@@ -1507,10 +1514,14 @@ test.each([
             retryable: false,
         });
     if (failure === "DNS failure")
+        expect(receipts).toMatchObject([
+            { operation: "framing_context_search", status: "succeeded" },
+        ]);
+    if (failure === "changed destination")
         expect(receipts.at(-1)).toMatchObject({
             status: "failed",
-            dispatchOutcome: "not_dispatched",
-            retryable: false,
+            dispatchOutcome: "response_received",
+            errorCode: "url_mismatch",
         });
 });
 
@@ -1813,10 +1824,9 @@ test.each([
     }
     await dispatch;
     expect(contents).toBe(0);
-    expect((await providerReceipts(f)).at(-1)).toMatchObject({
-        status: "failed",
-        dispatchOutcome: "not_dispatched",
-    });
+    expect(await providerReceipts(f)).toMatchObject([
+        { operation: "framing_context_search", status: "succeeded" },
+    ]);
     expect(
         (await f.t.run((ctx) => ctx.db.get(requestId)))?.adoptedAt,
     ).toBeUndefined();
@@ -2208,7 +2218,6 @@ test("independent stored and HTML publication dates retain their conflict", asyn
             title: "Article",
             origin: "analyst_url",
             category: "analyst",
-            publishedAt: Date.UTC(2026, 9, 28),
             dateEvidence: [
                 {
                     kind: "publication",

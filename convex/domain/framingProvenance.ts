@@ -232,10 +232,7 @@ async function requireFreshDocumentaryReferences(
                 capture.document.title !== passage.value.document.title ||
                 capture.document.form !== passage.value.document.form ||
                 source?.runId !== capture.runId ||
-                !shownDatesValid(
-                    passage.value.document,
-                    source.dateEvidence ?? [],
-                )
+                !shownDatesValid(passage.value.document, source.dateEvidence)
             )
                 throw executionError("framing_public_lookup_invalid", [
                     {

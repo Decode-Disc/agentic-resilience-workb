@@ -2,11 +2,11 @@ import type { Id } from "@convex/_generated/dataModel";
 import {
     documentDates,
     flattenDateEvidence,
-    textDateEvidence,
     modelDateEvidence,
     newer,
     parseProviderDate,
     providerDateEvidence,
+    textDateEvidence,
 } from "@convex/domain/documentDates";
 import { expect, test } from "vitest";
 
@@ -146,6 +146,20 @@ test.each([
     "2026-01-01T24:00:00Z",
 ])("rejects ambiguous or invalid provider date %s", (raw) => {
     expect(parseProviderDate(raw)).toBeUndefined();
+});
+
+test.each([
+    "2026-10-29T12:34:56.123Z",
+    "2026-10-29T12:34:56.123456+00:00",
+    "2026-10-29T12:34:56.123456789Z",
+])("provider dates retain fractional seconds up to nanoseconds: %s", (value) => {
+    expect(parseProviderDate(value)).toEqual({ value, precision: "instant" });
+});
+
+test("provider dates reject fractional seconds beyond nanoseconds", () => {
+    expect(
+        parseProviderDate("2026-10-29T12:34:56.1234567890Z"),
+    ).toBeUndefined();
 });
 
 test("calendar day ordering accounts for every supported timezone", () => {

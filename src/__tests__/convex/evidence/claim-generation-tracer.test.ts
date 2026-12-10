@@ -183,6 +183,7 @@ async function createShowcaseClaimScenario(
                 runId,
                 canonicalUrl: src.url,
                 title: src.title,
+                dateEvidence: [],
                 origin: src.origin,
                 category: src.category ?? "analyst_research",
                 createdAt: time,

@@ -1,6 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { completeSources } from "@convex/domain/sources";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
+import { secSubmissionsUrl } from "@convex/integrations/sec";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
@@ -884,7 +885,7 @@ test("Sources counts an unselected capture with unknown completeness as availabl
     });
 });
 
-test("source rows display a reconciled date and omit it on conflict", async () => {
+test("source rows expose the reconciled timestamp without SEC fetch or capture provenance", async () => {
     const f = await seedCapturedSources();
     const owner = f.t.withIdentity({ subject: f.userId });
     const row = async () =>
@@ -893,30 +894,56 @@ test("source rows display a reconciled date and omit it on conflict", async () =
                 runId: f.runId,
             })
         )?.find(({ sourceId }) => sourceId === f.sourceId);
+    const fetchId = await f.t.run(async ({ db }) => {
+        const run = await db.get(f.runId);
+        const cik =
+            run?.companySnapshot?.cik ??
+            (run?.companyId ? (await db.get(run.companyId))?.cik : undefined);
+        assert(cik);
+        await db.patch(f.sourceId, { dateEvidence: [] });
+        return db.insert("secFilingIndexFetches", {
+            cik,
+            url: secSubmissionsUrl(cik),
+            source: "recent",
+            rowCount: 1,
+            settledAt: Date.UTC(2026, 4, 7),
+        });
+    });
+    const undated = await row();
+    assert(undated);
+    expect(undated).not.toHaveProperty("publishedAt");
     const first = {
-        kind: "publication",
+        kind: "filing",
         value: "2026-05-07",
         precision: "day",
-        origin: { kind: "metadata", label: "raw date tag", raw: "2026-05-07" },
+        origin: {
+            kind: "sec_field",
+            label: "filingDate",
+            raw: "2026-05-07",
+            fetchId,
+        },
         captureId: f.captureId,
     } as const;
     await f.t.run((ctx) =>
         ctx.db.patch(f.sourceId, {
-            publishedAt: Date.UTC(2001, 0, 1),
             dateEvidence: [first],
         }),
     );
-    const known = await row();
-    expect(known).toMatchObject({ publishedAt: Date.UTC(2026, 4, 7) });
-    expect(known).not.toHaveProperty("dateEvidence");
-    expect(JSON.stringify(known)).not.toContain("raw date tag");
-    expect(JSON.stringify(known)).not.toContain("fetchId");
+    expect(await row()).toEqual({
+        ...undated,
+        publishedAt: Date.UTC(2026, 4, 7),
+    });
     await f.t.run((ctx) =>
         ctx.db.patch(f.sourceId, {
-            dateEvidence: [first, { ...first, value: "2026-05-08" }],
+            dateEvidence: [
+                first,
+                {
+                    ...first,
+                    value: "2026-05-08",
+                    origin: { ...first.origin, raw: "2026-05-08" },
+                },
+            ],
         }),
     );
-    const conflict = await row();
-    assert(conflict);
-    expect(conflict).not.toHaveProperty("publishedAt");
+    expect(await row()).toEqual(undated);
 });

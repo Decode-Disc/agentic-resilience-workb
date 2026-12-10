@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
-import { documentDates, type DateEvidence } from "@convex/domain/documentDates";
+import { readDocument, sourcesReadingAuthority } from "@convex/documentReading";
+import { type DateEvidence, documentDates } from "@convex/domain/documentDates";
+import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { readPreparationRecovery } from "@convex/domain/sourcePreparationReview";
 import { secSubmissionsUrl } from "@convex/integrations/sec";
+import { PREPARATION_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
@@ -48,6 +52,13 @@ afterEach(() => {
     vi.unstubAllEnvs();
     vi.clearAllMocks();
     vi.useRealTimers();
+});
+
+test("source rows require date evidence even when it is empty", async () => {
+    const { t, sourceId } = await seedSourcePreparation();
+    await expect(
+        t.run((ctx) => ctx.db.patch(sourceId, { dateEvidence: undefined })),
+    ).rejects.toThrow("Missing required field `dateEvidence`");
 });
 
 test("claims one preparation for active discovery without accepting the corpus", async () => {
@@ -118,6 +129,10 @@ test("captures public candidate bytes once without an accepted decision or analy
     );
     expect(repeated.sourceCaptureId).toBe(result.sourceCaptureId);
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(lookupMock).toHaveBeenCalledExactlyOnceWith("www.servicenow.com", {
+        all: true,
+        verbatim: true,
+    });
     const state = await t.run(async (ctx) => ({
         capture: result.sourceCaptureId
             ? await ctx.db.get(result.sourceCaptureId)
@@ -354,6 +369,227 @@ test("a Sources Exa retry honors the response's Retry-After before dispatching",
     expect(times[1] - times[0]).toBeGreaterThanOrEqual(2_000);
 });
 
+test("a resumed analyst page retries the Exa fallback without repeating the refused direct read", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    const url = "https://www.servicenow.com/analyst-report.html";
+    await t.run(({ db }) =>
+        db.patch(sourceId, { canonicalUrl: url, origin: "analyst_url" }),
+    );
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    simulatePublisher(() => new Response(null, { status: 403 }));
+    const exa = vi.fn(async () =>
+        Response.json({
+            results: [
+                {
+                    id: "analyst-report",
+                    url,
+                    text: "The issuer disclosed the policy.",
+                },
+            ],
+        }),
+    );
+    exa.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    exa.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", exa);
+    const inspect = (id: typeof preparationId) =>
+        t.action(internal.sourcePreparationActions.inspectSource, {
+            preparationId: id,
+            sourceId,
+        });
+    const initial = await inspect(preparationId);
+    expect(initial).toMatchObject({ status: "unavailable" });
+    expect(exa).toHaveBeenCalledTimes(2);
+    const { preparation, receipts } = await t.run(async ({ db }) => ({
+        preparation: await db.get(preparationId),
+        receipts: await db.query("providerCalls").collect(),
+    }));
+    assert(preparation && initial.sourceCaptureId);
+    expect(receipts).toMatchObject([
+        {
+            operationKey: `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${initial.sourceCaptureId}:retrieve_public_document:${url}`,
+            status: "failed",
+            dispatchOutcome: "response_received",
+            errorCode: "publisher_refused",
+        },
+        ...[1, 2].map((attempt) => ({
+            operationKey: `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${initial.sourceCaptureId}:get_contents:${url}`,
+            attempt,
+            status: "failed",
+            dispatchOutcome: "response_received",
+            httpStatus: 503,
+        })),
+    ]);
+    vi.setSystemTime(Date.now() + PREPARATION_RECOVERY_COOLDOWN_MS);
+    const resumedId = await t.run(async ({ db }) => {
+        const recovery = await readPreparationRecovery(db, {
+            runId,
+            corpusRevisionId,
+            preparation,
+            now: Date.now(),
+        });
+        expect(recovery.resumableSourceIds).toEqual([sourceId]);
+        const { _id, _creationTime, ...previous } = preparation;
+        await db.patch(preparationId, { status: "partial" });
+        const id = await db.insert("sourceSelectionProposalRebuilds", {
+            ...previous,
+            operationKey: "resumed-analyst-document",
+            resumesPreparationId: preparationId,
+            executionGeneration: 4,
+            createdAt: Date.now(),
+        });
+        await db.patch(runId, {
+            executionGeneration: 4,
+            sourcePreparationId: id,
+        });
+        return id;
+    });
+    const resumed = await inspect(resumedId);
+    expect(resumed).toMatchObject({ status: "complete" });
+    const resumedCaptureId = resumed.sourceCaptureId;
+    assert(resumedCaptureId);
+    expect(await t.run(({ db }) => db.get(resumedCaptureId))).toMatchObject({
+        status: "committed",
+        preparationId: resumedId,
+    });
+    expect(requestPinnedPublicSource).toHaveBeenCalledTimes(1);
+    expect(exa).toHaveBeenCalledTimes(3);
+    expect(
+        await t.run(({ db }) => db.query("providerCalls").collect()),
+    ).toMatchObject([
+        ...receipts,
+        {
+            stepKey: "reading_exa_fallback",
+            preparationId: resumedId,
+            attempt: 3,
+            status: "succeeded",
+            recoveryOfProviderCallId: receipts[2]?._id,
+        },
+    ]);
+});
+
+test("preparation recovery refuses to retry an analyst read with unknown dispatch", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    await t.run(({ db }) => db.patch(sourceId, { origin: "analyst_url" }));
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    simulatePublisher(() => {
+        throw new Error("Publisher connection was lost");
+    });
+    expect(
+        await t.action(internal.sourcePreparationActions.inspectSource, {
+            preparationId,
+            sourceId,
+        }),
+    ).toMatchObject({ status: "unavailable" });
+
+    vi.setSystemTime(Date.now() + PREPARATION_RECOVERY_COOLDOWN_MS);
+    await t.run(async ({ db }) => {
+        const preparation = await db.get(preparationId);
+        assert(preparation);
+        expect(await db.query("providerCalls").unique()).toMatchObject({
+            stepKey: "reading_direct",
+            status: "failed",
+            dispatchOutcome: "unknown",
+        });
+        expect(
+            await readPreparationRecovery(db, {
+                runId,
+                corpusRevisionId,
+                preparation,
+                now: Date.now(),
+            }),
+        ).toMatchObject({
+            resumableSourceIds: [],
+            blockedReason: "attempt_outcome_unknown",
+            retainedOutcomes: [
+                {
+                    sourceId,
+                    result: {
+                        status: "unavailable",
+                        reasonCode: "attempt_outcome_unknown",
+                    },
+                },
+            ],
+        });
+    });
+});
+
+test("the SEC reader refuses an accession root without a primary document before requesting the index", async () => {
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    rateLimiterTest.register(t);
+    const cik = "1373715";
+    const accessionNumber = "0001373715-26-000001";
+    const url =
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/";
+    await t.run(({ db }) =>
+        db.patch(sourceId, {
+            canonicalUrl: url,
+            origin: "sec",
+            secAccessionNumber: accessionNumber,
+        }),
+    );
+    const fetchId = await t.run(({ db }) =>
+        db.insert("secFilingIndexFetches", {
+            cik,
+            url: secSubmissionsUrl(cik),
+            source: "recent",
+            rowCount: 1,
+            settledAt: Date.now(),
+        }),
+    );
+    await t.mutation(internal.secFilingIndex.fill, {
+        fetchId,
+        rows: [
+            {
+                accessionNumber,
+                filingDate: "2026-02-01",
+                primaryDocument: "filing.htm",
+                form: "10-K",
+            },
+        ],
+    });
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    const { capture } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    const preparation = await t.run(({ db }) => db.get(preparationId));
+    assert(preparation);
+    simulatePublisher(() => new Response(null, { status: 403 }));
+    const outcome = await t.action((ctx) =>
+        readDocument(ctx, sourcesReadingAuthority(ctx, preparation, capture), {
+            url,
+            entry: "sec_filing",
+            sec: { cik, accession: accessionNumber },
+        }),
+    );
+    expect(outcome).toEqual({
+        kind: "unavailable",
+        code: "source_read_unavailable",
+    });
+    expect(requestPinnedPublicSource).not.toHaveBeenCalled();
+    expect(
+        await t.run(({ db }) => db.query("providerCalls").collect()),
+    ).toEqual([]);
+});
+
 test("artifact cleanup retains an inspected capture after the orphan safety window", async () => {
     const { t, runId, corpusRevisionId, sourceId } =
         await seedSourcePreparation();
@@ -481,29 +717,41 @@ test("an expired provider attempt is recorded as unknown and never dispatched ag
         preparationId,
         executionGeneration: 3,
         workflowVersion: 1,
-        stepKey: "source_preparation",
-        service: "exa" as const,
-        operation: "get_contents",
-        operationKey: `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${capture._id}:get_contents:${capture.requestedUrl}`,
+        ...readingStepIdentity(
+            {
+                preparationKey: preparation.operationKey,
+                sourceId,
+                captureId: capture._id,
+            },
+            "exa_contents",
+            capture.requestedUrl,
+        ),
         inputHash: capture.requestInputHash,
         status: "started" as const,
         attempt: 1,
     };
-    const started = await t.mutation(
-        internal.providerCalls.recordAttempt,
-        attempt,
+    // Persist the pre-refactor key independently of the current identity builder.
+    const legacyKey = `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${capture._id}:get_contents:${capture.requestedUrl}`;
+    expect(attempt.operationKey).toBe(legacyKey);
+    const startedId = await t.run(({ db }) =>
+        db.insert("providerCalls", {
+            ...attempt,
+            operationKey: legacyKey,
+            createdAt: Date.now(),
+            leaseExpiresAt: Date.now() + 150_000,
+        }),
     );
-    expect(started.shouldExecute).toBe(true);
     vi.useFakeTimers();
     vi.setSystemTime(Date.now() + 151000);
     const duplicate = await t.mutation(
         internal.providerCalls.recordAttempt,
         attempt,
     );
-    expect(duplicate.shouldExecute).toBe(false);
-    expect(
-        await t.run(async (ctx) => ctx.db.get(started.providerCallId)),
-    ).toMatchObject({
+    expect(duplicate).toMatchObject({
+        shouldExecute: false,
+        providerCallId: startedId,
+    });
+    expect(await t.run(async (ctx) => ctx.db.get(startedId))).toMatchObject({
         status: "failed",
         errorCode: "attempt_outcome_unknown",
         retryable: false,
@@ -955,26 +1203,25 @@ test("capturing a discovered SEC filing retains its index fetch provenance", asy
                     .digest("hex"),
             },
         ],
-        document: {
-            dates: {
-                filing: {
-                    status: "known",
-                    evidence: [
-                        {
-                            value: filingDate,
-                            origin: {
-                                kind: "sec_field",
-                                label: "filingDate",
-                                raw: filingDate,
-                                fetchId,
-                            },
-                        },
-                    ],
-                },
-            },
-        },
     });
     assert(capture?.storageId);
+    expect(capture.document).toEqual({ title: source.title, form: "10-K" });
+    const storedSource = await t.run(({ db }) => db.get(source._id));
+    expect(storedSource?.dateEvidence).toEqual([
+        ...source.dateEvidence,
+        {
+            kind: "filing",
+            value: filingDate,
+            precision: "day",
+            captureId: capture._id,
+            origin: {
+                kind: "sec_field",
+                label: "filingDate",
+                raw: filingDate,
+                fetchId,
+            },
+        },
+    ]);
     const storageId = capture.storageId;
     expect(
         await t.run(async (ctx) => (await ctx.storage.get(storageId))?.text()),
@@ -1079,6 +1326,7 @@ test("SEC capture receipts remain distinct for two filing inputs in the same dos
             secPrimaryDocument: "now-20251231.htm",
         });
         const other = await ctx.db.insert("sources", {
+            dateEvidence: [],
             ...fields,
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/000137371525000001/",

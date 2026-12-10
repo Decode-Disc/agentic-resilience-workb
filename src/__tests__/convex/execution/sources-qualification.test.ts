@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
     retainedTextParts,
@@ -13,7 +14,6 @@ import {
 } from "@convex/resourcePolicy";
 import { type FunctionReturnType, makeFunctionReference } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     authorizeFixtureDispatch,
@@ -24,6 +24,7 @@ import {
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -657,10 +658,15 @@ test("search and acquisition admissions stop before exceeding each dossier's sha
             sourceId,
             executionGeneration: 4,
             workflowVersion: preparation.workflowVersion,
-            stepKey: "source_preparation",
-            service: "exa" as const,
-            operation: "get_contents",
-            operationKey: `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${capture._id}:get_contents:${canonicalUrl}`,
+            ...readingStepIdentity(
+                {
+                    preparationKey: preparation.operationKey,
+                    sourceId,
+                    captureId: capture._id,
+                },
+                "exa_contents",
+                canonicalUrl,
+            ),
             attempt: 1,
             inputHash: capture.requestInputHash,
             status: "started" as const,

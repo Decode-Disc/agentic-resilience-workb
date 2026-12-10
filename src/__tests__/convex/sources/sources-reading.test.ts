@@ -309,6 +309,7 @@ test("Workbench lists large retained captures within one transaction without hyd
         await ctx.db.patch(f.captureId, { observedDestinations: destinations });
         for (let i = 1; i < 48; i++) {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/${i}`,
                 title: `Document ${i}`,

@@ -28,6 +28,7 @@ import {
 } from "@convex/domain/sourceRevisionHistory";
 import {
     classifySourceCandidate,
+    hasAnalystSourceProvenance,
     sourceAuthorityTierValidator,
     sourceDocumentKindValidator,
     sourceFamilyValidator,
@@ -161,6 +162,7 @@ const sourceRowValidator = v.object({
         v.literal("exa"),
         v.literal("analyst_url"),
     ),
+    analystSupplied: v.boolean(),
     publishedAt: v.optional(v.number()),
     secForm: v.optional(v.string()),
     family: v.union(
@@ -358,6 +360,7 @@ async function sourceRows(
                 url: source.canonicalUrl,
                 host: hostOf(source.canonicalUrl),
                 origin: source.origin,
+                analystSupplied: hasAnalystSourceProvenance(source),
                 ...(publishedAt !== undefined ? { publishedAt } : {}),
                 ...(source.secForm ? { secForm: source.secForm } : {}),
                 family: classified.sourceFamily,

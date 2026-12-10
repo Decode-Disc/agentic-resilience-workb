@@ -1,27 +1,20 @@
 "use node";
 
-import { lookup } from "node:dns/promises";
 import {
     framingReadingAuthority,
-    sourcesReadingAuthority,
     readDocument,
+    sourcesReadingAuthority,
 } from "@convex/documentReading";
+import { storedReadingTarget } from "@convex/domain/documentaryAccess";
 import {
-    confirmedFramingFiling,
-    storedReadingTarget,
-} from "@convex/domain/documentaryAccess";
-import {
-    documentDates,
-    flattenDateEvidence,
-    textDateEvidence,
+    type DateEvidence,
     providerDateEvidence,
     recordedDocumentDate,
+    secReportSourceForReading,
+    textDateEvidence,
+    unionDateEvidence,
 } from "@convex/domain/documentDates";
-import { SEC_RETRIEVAL_VERSION } from "@convex/domain/evidenceArtifacts";
-import {
-    PublicSourceUrlError,
-    validatePublicSourceUrl,
-} from "@convex/domain/publicSourceUrl";
+import { framingReadingEntry } from "@convex/domain/documentReadingPlan";
 import { acquireDocumentResult } from "@convex/domain/savedMaterialOperationResults";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import {
@@ -30,10 +23,9 @@ import {
 } from "@convex/domain/sourcePreparationAuthority";
 import { prepareQualificationInput } from "@convex/domain/sourceQualification";
 import {
-    capturedDocumentMetadata,
-    modelSourceDocumentMetadata,
-    sourceDocumentMetadata,
+    captureDateEvidenceFits,
     type documentMetadataValidator,
+    modelSourceDocumentMetadata,
 } from "@convex/domain/sourceRetrievalPolicy";
 import {
     executionError as executionFailure,
@@ -48,14 +40,13 @@ import { executeScheduledOperation } from "@convex/execution/operations";
 import { verifyRetainedText } from "@convex/execution/retainedText";
 import {
     EXA_NORMALIZER_VERSION,
+    extractObservedDestinations,
     normalizeExaText,
     normalizeQualificationText,
     normalizeSecHtml,
 } from "@convex/integrations/evidenceNormalization";
-import { configuredExaContentsClient } from "@convex/integrations/exaContentsClient";
 import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
 import {
-    EXA_DISCOVERY_TIMEOUT_MS,
     MAX_EXA_TEXT_CHARACTERS,
     nodeActionGenerationDeadline,
 } from "@convex/resourcePolicy";
@@ -68,6 +59,13 @@ import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalAction } from "./_generated/server";
+
+function captureDateEvidence(observed: DateEvidence[], text: DateEvidence[]) {
+    const evidence = unionDateEvidence([], [...observed, ...text]);
+    if (!captureDateEvidenceFits(evidence))
+        throw sourcePreparationError("capture_invalid");
+    return evidence;
+}
 
 const inspectionResultValidator = v.object({
     status: v.union(
@@ -155,62 +153,10 @@ export async function capturePreparedSource(
                 simulatedSourceCandidate(capture.runId).canonicalUrl
         )
             throw sourcePreparationError("acquisition_target_invalid");
-        if (
-            !frozen &&
-            target.entry === "exa_candidate" &&
-            !configuredExaContentsClient()
-        )
-            throw sourcePreparationError("missing_configuration");
         const preparation = await ctx.runQuery(
             internal.sourcePreparation.getForExecution,
             { ...preparationArgs, now: Date.now() },
         );
-        let canonicalUrl = source.canonicalUrl;
-        if (frozen || target.entry !== "analyst_page") {
-            let resolutionTimer: ReturnType<typeof setTimeout> | undefined;
-            try {
-                const destination = await Promise.race([
-                    validatePublicSourceUrl(
-                        source.canonicalUrl,
-                        async (hostname) => {
-                            if (frozen) return ["93.184.216.34"];
-                            const addresses = await lookup(hostname, {
-                                all: true,
-                                verbatim: true,
-                            });
-                            return addresses.map((record) => record.address);
-                        },
-                    ),
-                    new Promise<never>((_resolve, reject) => {
-                        resolutionTimer = setTimeout(
-                            () =>
-                                reject(
-                                    sourcePreparationError(
-                                        "source_url_unavailable",
-                                    ),
-                                ),
-                            Math.max(
-                                1,
-                                Math.min(
-                                    EXA_DISCOVERY_TIMEOUT_MS,
-                                    (preparation.deadlineAt ?? 0) - Date.now(),
-                                ),
-                            ),
-                        );
-                    }),
-                ]);
-                canonicalUrl = destination.canonicalUrl;
-            } catch (error) {
-                if (!(error instanceof PublicSourceUrlError)) throw error;
-                throw sourcePreparationError(
-                    error.data.code === "dns_failed"
-                        ? "source_url_unavailable"
-                        : "source_url_not_public",
-                );
-            } finally {
-                clearTimeout(resolutionTimer);
-            }
-        }
         const readerAuthority = sourcesReadingAuthority(
             ctx,
             preparation,
@@ -221,8 +167,12 @@ export async function capturePreparedSource(
             ...target,
             url:
                 source.origin === "sec"
-                    ? (capture.resolvedUrl ?? canonicalUrl)
-                    : canonicalUrl,
+                    ? (capture.resolvedUrl ?? target.url)
+                    : target.url,
+            storedSourceUrl:
+                frozen || target.entry === "sec_filing"
+                    ? source.canonicalUrl
+                    : undefined,
             ...(frozen
                 ? {
                       frozen: {
@@ -261,10 +211,20 @@ export async function capturePreparedSource(
             throw sourcePreparationError(reading.code);
         const read = reading.value;
         const partial = read.representationCompleteness === "partial";
+        let representation = read.text;
+        let observedDestinations = read.observedDestinations;
+        if (read.channel === "exa") {
+            // Sources link offsets and hashes refer to the trimmed Exa representation.
+            representation = representation.trim();
+            observedDestinations = extractObservedDestinations(
+                representation,
+                read.url,
+            );
+        }
         const normalizedText =
             read.channel === "sec"
-                ? read.text
-                : normalizeExaText(read.text).normalizedText;
+                ? representation
+                : normalizeExaText(representation).normalizedText;
         if (!normalizedText)
             throw sourcePreparationError("retrieval_unavailable");
         if (replay && replayDocument)
@@ -276,6 +236,13 @@ export async function capturePreparedSource(
             const normalized = normalizeQualificationText(normalizedText);
             if (!normalized.normalizedText)
                 throw sourcePreparationError("retrieval_unavailable");
+            const dateEvidence = captureDateEvidence(
+                read.evidence,
+                textDateEvidence(
+                    normalized.normalizedText,
+                    secReportSourceForReading(read.channel, target.entry),
+                ),
+            );
             const storageId = await ctx.storage.store(
                 new Blob([normalized.normalizedText], {
                     type: "text/plain; charset=utf-8",
@@ -289,16 +256,6 @@ export async function capturePreparedSource(
             });
             unattached = undefined;
             const status = partial ? "partial" : "complete";
-            const textEvidence = textDateEvidence(
-                normalized.normalizedText,
-                read.retrievalVersion === SEC_RETRIEVAL_VERSION
-                    ? "sec"
-                    : replay &&
-                        source.origin === "sec" &&
-                        confirmedFramingFiling(read.url, company.cik)
-                      ? "replay"
-                      : undefined,
-            );
             const document = await ctx.runMutation(
                 internal.sourceCaptures.finalize,
                 {
@@ -310,12 +267,12 @@ export async function capturePreparedSource(
                     normalizerVersion: capture.normalizerVersion,
                     retrievedAt: Date.now(),
                     representationCompleteness: read.representationCompleteness,
-                    dateEvidence: [...read.evidence, ...textEvidence],
-                    document: capturedDocumentMetadata(
-                        sourceDocumentMetadata(source),
-                        [...read.evidence, ...textEvidence],
-                    ),
-                    observedDestinations: read.observedDestinations,
+                    dateEvidence,
+                    document: {
+                        title: source.title,
+                        form: source.secForm ?? null,
+                    },
+                    observedDestinations,
                 },
             );
             return {
@@ -336,6 +293,13 @@ export async function capturePreparedSource(
         const readingCompleteness = partial
             ? "partial"
             : prepared.readingCompleteness;
+        const dateEvidence = captureDateEvidence(
+            read.evidence,
+            textDateEvidence(
+                prepared.normalizedText,
+                secReportSourceForReading(read.channel, target.entry),
+            ),
+        );
         const storageId = await ctx.storage.store(
             new Blob([prepared.normalizedText], {
                 type: "text/plain; charset=utf-8",
@@ -352,20 +316,12 @@ export async function capturePreparedSource(
                       representationCompleteness: partial
                           ? ("partial" as const)
                           : ("complete" as const),
-                      observedDestinations: read.observedDestinations,
+                      observedDestinations,
                   }
                 : {}),
             preparationId: args.preparationId,
             captureId,
-            dateEvidence: [
-                ...read.evidence,
-                ...textDateEvidence(
-                    prepared.normalizedText,
-                    read.retrievalVersion === SEC_RETRIEVAL_VERSION
-                        ? "sec"
-                        : undefined,
-                ),
-            ],
+            dateEvidence,
             contentHash: prepared.request.document.contentHash,
             byteCount: new TextEncoder().encode(prepared.normalizedText)
                 .byteLength,
@@ -512,6 +468,7 @@ export const importRetainedDocument = internalAction({
                 resolvedUrl: capture.requestedUrl,
                 document: capture.document,
                 dateEvidence: reservation.observedDateEvidence,
+                displayedDateEvidence: reservation.displayedDateEvidence,
                 representationCompleteness: capture.representationCompleteness,
                 normalizerVersion: capture.normalizerVersion,
                 retrievedAt: capture.retrievedAt,
@@ -663,13 +620,7 @@ export const acquireDocument = internalAction({
                     );
                     return acquisition;
                 }
-                const {
-                    url,
-                    text,
-                    dateEvidence,
-                    copiedDateEvidence,
-                    publishedAt,
-                } = acquisition.value;
+                const { url, text, dateEvidence } = acquisition.value;
                 const fromExa = acquisition.value.channel === "exa";
                 const normalized = normalizeQualificationText(
                     fromExa && !authority.replay
@@ -678,39 +629,15 @@ export const acquireDocument = internalAction({
                 );
                 if (!normalized.normalizedText)
                     throw executionFailure("source_read_unavailable");
-                const documentSource = {
-                    ...source,
-                    origin: reference.confirmedSec
-                        ? ("sec" as const)
-                        : source.origin,
-                    publishedAt,
-                    publishedDate: reference.confirmedSec
-                        ? undefined
-                        : reference.publishedDate,
-                };
-                const initial = sourceDocumentMetadata(documentSource);
                 const textEvidence = textDateEvidence(
                     normalized.normalizedText,
-                    reference.confirmedSec
-                        ? authority.replay
-                            ? "replay"
-                            : "sec"
-                        : undefined,
+                    secReportSourceForReading(
+                        acquisition.value.channel,
+                        acquisition.value.entry,
+                    ),
                 );
-                const observedDateEvidence = [...dateEvidence, ...textEvidence];
-                const document = capturedDocumentMetadata(
-                    {
-                        ...initial,
-                        dates: documentDates([
-                            ...copiedDateEvidence,
-                            ...dateEvidence,
-                            ...flattenDateEvidence(
-                                reference.confirmedSec || authority.replay
-                                    ? undefined
-                                    : initial.dates,
-                            ),
-                        ]),
-                    },
+                const observedDateEvidence = captureDateEvidence(
+                    dateEvidence,
                     textEvidence,
                 );
                 const representationCompleteness =
@@ -733,7 +660,10 @@ export const acquireDocument = internalAction({
                 const recorded = {
                     contentHash: normalized.contentHash,
                     byteCount: normalized.byteCount,
-                    document,
+                    document: {
+                        title: source.title,
+                        form: source.secForm ?? null,
+                    },
                     representationCompleteness,
                     resolvedUrl: url,
                     retrievalVersion: acquisition.value.retrievalVersion,
@@ -788,11 +718,13 @@ export const acquireDocument = internalAction({
                             storageId: unattached,
                         },
                     );
+                const code = executionFailureCode(error);
                 await ctx.runMutation(internal.sourceCaptures.markUnavailable, {
                     ...owner,
-                    failureCode:
-                        executionFailureCode(error) ?? "inspection_failed",
+                    failureCode: code ?? "inspection_failed",
                 });
+                if (code === "capture_invalid")
+                    return { kind: "unavailable", code };
                 throw error;
             }
         });
@@ -847,11 +779,7 @@ export async function readFramingDocument(
     deadlineAt: number,
 ) {
     const url = reference.url;
-    const entry = reference.confirmedSec
-        ? "sec_filing"
-        : authority.selectedCandidate
-          ? "exa_candidate"
-          : "analyst_page";
+    const entry = framingReadingEntry(reference, authority.selectedCandidate);
     const frozen = authority.replay;
     const doc = frozen?.documents.find((item) => item.url === url);
     const publication = doc?.publishedAt
@@ -915,6 +843,7 @@ export async function readFramingDocument(
         kind: "observed" as const,
         value: {
             ...result.value,
+            entry,
             dateEvidence: result.value.evidence,
             publishedAt: frozen
                 ? publication

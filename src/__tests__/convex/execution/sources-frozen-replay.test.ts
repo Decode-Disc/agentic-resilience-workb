@@ -10,9 +10,9 @@ import {
     sourcesReplaySchema,
 } from "@convex/qualificationCampaignPolicy";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { methodComparisonManifest } from "@/__tests__/setup/qualification-method-comparison";
 import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
@@ -350,6 +350,57 @@ test.each([
     const retained = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     expect(retained?.sourcesMission?.captureIds).toHaveLength(2);
     expect(network).not.toHaveBeenCalled();
+    expect(
+        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
+});
+
+test("legacy preparation records the report date of a replayed SEC filing", async () => {
+    const url =
+        "https://www.sec.gov/Archives/edgar/data/1818201/000181820125000001/filing.htm";
+    const report =
+        "Date of Report (Date of earliest event reported): April 9, 2025";
+    const f = await fixture("retained_control", [
+        {
+            url,
+            title: "Current report",
+            acquisition: { status: "complete", text: report },
+        },
+    ]);
+    const sourceId = await f.t.run((ctx) =>
+        ctx.db.insert("sources", {
+            runId: f.runId,
+            canonicalUrl: url,
+            title: "Current report",
+            origin: "sec",
+            category: "regulatory_current",
+            dateEvidence: [],
+            createdAt: Date.now(),
+        }),
+    );
+    const result = await f.t.action(
+        internal.sourcePreparationActions.inspectSource,
+        { preparationId: f.preparationId, sourceId },
+    );
+    expect(result).toMatchObject({
+        status: "complete",
+        sourceCaptureId: expect.any(String),
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(sourceId)))?.dateEvidence,
+    ).toEqual([
+        {
+            kind: "event",
+            value: "2025-04-09",
+            precision: "day",
+            origin: {
+                kind: "metadata",
+                label: "replay document: Date of Report (Date of earliest event reported)",
+                raw: report,
+            },
+            captureId: result.sourceCaptureId,
+        },
+    ]);
     expect(
         await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).toEqual([]);

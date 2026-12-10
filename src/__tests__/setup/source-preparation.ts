@@ -1,5 +1,5 @@
-import { textDateEvidence } from "@convex/domain/documentDates";
 import { api, internal } from "@convex/_generated/api";
+import { textDateEvidence } from "@convex/domain/documentDates";
 import {
     SOURCE_COMPARISON_VERSION,
     type SourceComparisonOutput,

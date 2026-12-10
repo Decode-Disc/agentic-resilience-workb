@@ -21,7 +21,8 @@ export async function retrieveAndNormalizeExaFiling(
 ): Promise<ApprovedSourceRetrievalResult> {
     try {
         const retrieval = await adapter.retrieveText(input.canonicalUrl);
-        const normalized = normalizeExaText(retrieval.text);
+        const rawContent = retrieval.text.trim();
+        const normalized = normalizeExaText(rawContent);
         const passages = extractPassagesFromNormalizedText({
             text: normalized.normalizedText,
             canonicalUrl: input.canonicalUrl,
@@ -31,7 +32,7 @@ export async function retrieveAndNormalizeExaFiling(
         return {
             status: retrieval.textLimitReached ? "partial" : "succeeded",
             canonicalUrl: input.canonicalUrl,
-            rawContent: retrieval.text,
+            rawContent,
             normalizedText: normalized.normalizedText,
             contentHash: normalized.contentHash,
             normalizerVersion: EXA_NORMALIZER_VERSION,
