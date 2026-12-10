@@ -20,6 +20,7 @@ import {
 } from "@convex/execution/errors";
 import type { AgentGenerationBackend } from "@convex/execution/executionProtocol";
 import { invokeControlledGeneration } from "@convex/execution/invokeAgentModel";
+import { RELINQUISHED_CALL } from "@convex/execution/journalReads";
 import { generationInterruption } from "@convex/execution/missionData";
 import { revisionRoute } from "@convex/execution/modelConfigurationCore";
 import { retainProviderReasoning } from "@convex/execution/observedReply";
@@ -707,9 +708,11 @@ export async function runPiMission(
                                         : {}),
                                 },
                             );
+                            // A relinquished call is answered locally, without sending its request again.
                             return Boolean(
                                 invocation?.receivedOutputJson ||
-                                    invocation?.receivedOutputTextId,
+                                    invocation?.receivedOutputTextId ||
+                                    invocation?.blockCode === RELINQUISHED_CALL,
                             );
                         },
                         async afterTools() {
@@ -1031,6 +1034,14 @@ export async function runPiMission(
         if (begun.kind === "blocked") {
             if (begun.code === "native_input_changed")
                 return changedPreparation();
+            if (begun.code === RELINQUISHED_CALL) {
+                preparationChanges++;
+                return fauxAssistantMessage(
+                    fauxText(
+                        "The preceding model call ended without a confirmed result and was not sent again. This mission has explicitly resumed under current authority. Continue using current required state and do not repeat completed operations.",
+                    ),
+                );
+            }
             throw executionError(begun.code);
         }
         if (begun.kind !== "ready_reference")
@@ -1553,12 +1564,13 @@ export async function runPiMission(
                         )
                     ) {
                         const error = executionError(
-                            generationSignal.aborted &&
-                                Date.now() >= executionDeadlineAt &&
-                                runtime.authority.deadlineAt ===
+                            !generationSignal.aborted ||
+                                Date.now() < runtime.authority.deadlineAt
+                                ? "attempt_outcome_unknown"
+                                : runtime.authority.deadlineAt ===
                                     executionDeadlineAt
-                                ? "node_action_deadline"
-                                : "attempt_outcome_unknown",
+                                  ? "node_action_deadline"
+                                  : "execution_deadline",
                         );
                         stop(error);
                         throw error;

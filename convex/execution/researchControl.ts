@@ -105,7 +105,9 @@ export const resumeMissions = internalMutation({
             } catch (error) {
                 const code = executionFailureCode(error);
                 if (!code) throw error;
+                // The refusal belongs to the resumed generation, so its owner can pause the dossier again.
                 await ctx.db.patch(mission._id, {
+                    generation: args.generation,
                     status: "blocked",
                     blockCode: code,
                 });
@@ -114,7 +116,7 @@ export const resumeMissions = internalMutation({
                     cause: "research_resume",
                     code,
                 });
-                // A mission that cannot resume is terminal; its waiting owner settles what it retained.
+                // Its waiting owner pauses the dossier again, or settles what it retained when no work remains.
                 if (mission.parentRequestId || mission.completionEventId)
                     await ctx.runMutation(
                         internal.execution.handoffs.finishChild,

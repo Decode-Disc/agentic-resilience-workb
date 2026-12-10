@@ -131,7 +131,7 @@ Preparation tracks needs, captures, work reservations, qualifications and frozen
 
 Discovery, acquisition, qualification submission and targeted checks run through the [shared scheduled-operation contract](#shared-execution-structure); saved-material consultation keeps its registered execution path, and no secondary task cache is maintained.
 
-Handoff (`sources_prepared`, idle) is settlement, not dispatch, so system handoff omits the dispatch deadline and budget requirements. Per [ADR-027](../docs/decisions/027-settle-sources-at-limits-and-let-the-analyst-renew-the-window.md), when a continuation is available a Sources `execution_deadline` or `operation_outcome_unknown` stop is reclassified as `execution_time_limit`, suspends research at `sources_time_limit` and raises the `continue_sources_preparation` / `settle_sources_preparation` approval decision (active grants apply automatically; `Deny` is forbidden; public Resume refuses `sources_time_limit`). Renewal extends the preparation, harness and mission deadlines by the preparation window; settlement wakes the Sources handoff wait without consuming a running slot. `sourcesPreparationPhase` (`convex/domain/sources.ts`) is the single phase projection for the workspace and Workbench.
+Handoff (`sources_prepared`, idle) is settlement, not dispatch, so system handoff omits the dispatch deadline and budget requirements. Per [ADR-027](../docs/decisions/027-settle-sources-at-limits-and-let-the-analyst-renew-the-window.md), when a continuation is available a Sources stop whose window has ended, including one that cut off an operation or a model call with an unknown outcome, is reclassified as `execution_time_limit`, suspends research at `sources_time_limit` and raises the `continue_sources_preparation` / `settle_sources_preparation` approval decision (active grants apply automatically; `Deny` is forbidden; public Resume refuses `sources_time_limit`). Renewal extends the preparation, harness and mission deadlines by the preparation window; settlement wakes the Sources handoff wait without consuming a running slot. `sourcesPreparationPhase` (`convex/domain/sources.ts`) is the single phase projection for the workspace and Workbench.
 
 ## Workflow and Revision Contract
 
@@ -202,7 +202,7 @@ Unimplemented target per [ADR-026](../docs/decisions/026-use-typed-analytical-co
 
 Keep evidence outside model windows: supply required context (scope, instructions, versions, open needs, awaited results), qualitative working memory (notes ≠ facts), and paginated retrievable history. Unrecoverable context overflow blocks explicitly.
 
-Recoverable interruptions reuse confirmed work and never blindly replay `unknown` outcomes; one shared attempt policy owns retries. An administrator can reopen a run that failed before ADR-027 settlement into the time-limit decision under a new execution generation, without resetting counters. Count all provider calls cumulatively per dossier from framing onward.
+Recoverable interruptions reuse confirmed work and never blindly replay `unknown` outcomes; one shared attempt policy owns retries. When the analyst resumes or continues Sources under a new execution generation, a model call cut off by the window or the host limit is relinquished: it stays recorded, its reservation stays counted, it is never sent again, and the mission goes on with a new call. If Sources cannot resume while work remains, research pauses again; otherwise it hands over what it retained. A call lost to a disconnect inside the window still offers only the handover. An administrator can reopen a run that failed before ADR-027 settlement into the time-limit decision under a new execution generation, without resetting counters. Count all provider calls cumulatively per dossier from framing onward.
 
 ### Accepted Native Context and Compaction Design
 
@@ -256,7 +256,7 @@ OpenRouter (via AI SDK / Pi native) and experimental CLIProxyAPI Codex subscript
 | --- | --- |
 | Never dispatched | Initial primary route plus 1 technical fallback. |
 | Confirmed HTTP 408/429/500/502/503/504 or invalid output | 1 additional explicit recovery attempt on primary route (no fallback), bounded by remaining allowances. |
-| Unknown outcome (timeout, disconnect, expired started receipt) | Zero automatic or additional attempts. |
+| Unknown outcome (timeout, disconnect, expired started receipt) | Zero automatic or additional attempts of that call. |
 | Valid uncertainty, missing config, cancellation, disabled paid work, billing error | Zero fallback; terminal failure stays distinct. |
 
 A persisted recovery cooldown separates attempts and honors a longer `Retry-After`.
