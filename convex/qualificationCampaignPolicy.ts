@@ -179,7 +179,13 @@ export const qualificationStepSchema = z.discriminatedUnion("action", [
         .object({
             id: identity,
             action: z.literal("navigate"),
-            target: z.enum(["dossier", "dossier_list", "framing", "timeline"]),
+            target: z.enum([
+                "dossier",
+                "dossier_list",
+                "sources",
+                "framing",
+                "timeline",
+            ]),
         })
         .strict(),
     z

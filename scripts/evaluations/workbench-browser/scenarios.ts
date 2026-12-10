@@ -1293,7 +1293,20 @@ export async function runCampaignScenarios(
                                 await page.goto(`${web}/workspace/dossiers`);
                             else if (step.target === "dossier")
                                 await page.goto(`${web}/workspace/${c.runId}`);
-                            else
+                            else if (step.target === "sources") {
+                                await page.goto(
+                                    `${web}/workspace/${c.runId}?section=sources`,
+                                );
+                                // The section first renders a loading skeleton; capture the loaded matrix.
+                                await expect(
+                                    page.getByRole("searchbox", {
+                                        name: "Search sources",
+                                    }),
+                                ).toBeVisible({
+                                    timeout:
+                                        TOOLING_POLICY.browserInteractionTimeoutMs,
+                                });
+                            } else
                                 await page.goto(
                                     `${web}/workspace/${c.runId}?section=progress&detail=${step.target}`,
                                 );
