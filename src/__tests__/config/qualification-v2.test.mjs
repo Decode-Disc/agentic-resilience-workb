@@ -947,6 +947,29 @@ test("campaign cleanup refuses a stalled backend cursor instead of looping silen
     assert.equal(pages, 2);
 });
 
+test("browser campaigns can open the Sources section and refuse undeclared sections", () => {
+    const manifest = (target) => {
+        const value = {
+            ...configurableCampaign(),
+            batteryHash: "a".repeat(64),
+        };
+        value.scenarios[0].steps.push({
+            id: "open-section",
+            action: "navigate",
+            target,
+        });
+        return value;
+    };
+    assert.equal(
+        campaignManifestSchema.safeParse(manifest("sources")).success,
+        true,
+    );
+    assert.equal(
+        campaignManifestSchema.safeParse(manifest("investigation")).success,
+        false,
+    );
+});
+
 test("backend campaigns retain an explicit execution boundary without changing historical mandates", () => {
     const original = { ...configurableCampaign(), batteryHash: "a".repeat(64) };
     const backend = campaignManifestSchema.parse({
