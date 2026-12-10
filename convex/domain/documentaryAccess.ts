@@ -1,3 +1,4 @@
+import { framingSourceCategory } from "@convex/domain/sourceSelectionPolicy";
 import {
     canonicalFramingUrl,
     messageSuppliesFramingUrl,
@@ -817,11 +818,9 @@ export async function resolveFramingAcquisition(
     )
         throw executionError("source_reference_not_observed");
 
-    const entry = readingEntry(
-        canonicalUrl,
-        company.cik,
-        candidate || refresh?.origin === "exa" ? "exa_candidate" : "analyst",
-    );
+    const provenance =
+        candidate || refresh?.origin === "exa" ? "exa_candidate" : "analyst";
+    const entry = readingEntry(canonicalUrl, company.cik, provenance);
     const confirmedSec =
         entry === "sec_filing"
             ? confirmedFramingFiling(canonicalUrl, company.cik)
@@ -870,6 +869,7 @@ export async function resolveFramingAcquisition(
             new URL(canonicalUrl).hostname,
         selectedCandidate: origin === "exa",
         origin,
+        category: framingSourceCategory(origin, provenance),
         retrievalVersion,
         normalizerVersion,
     };

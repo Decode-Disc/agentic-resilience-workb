@@ -41,6 +41,7 @@ import {
     readCaptureIndexState,
 } from "@convex/domain/sourceRetrievalPolicy";
 import type { SourceReviewReads } from "@convex/domain/sourceReviewReads";
+import { framingSourceCategory } from "@convex/domain/sourceSelectionPolicy";
 import {
     adoptedPublicRead,
     explicitResearchCommand,
@@ -123,14 +124,12 @@ export async function retainedDocumentRoot(
     )
         throw executionError("retained_text_invalid");
     const cik = view.run.companySnapshot?.cik ?? "";
-    const entry = readingEntry(
-        canonicalUrl,
-        cik,
+    const provenance =
         root.input.kind === "read_public_context" &&
-            root.input.target.kind === "supplied"
+        root.input.target.kind === "supplied"
             ? "analyst"
-            : "exa_candidate",
-    );
+            : "exa_candidate";
+    const entry = readingEntry(canonicalUrl, cik, provenance);
     const origin: Doc<"sources">["origin"] =
         access.source?.origin ?? originForReadingEntry(entry);
     const sec = storedReadingTarget({ canonicalUrl, origin }, cik).sec;
@@ -201,6 +200,7 @@ export async function retainedDocumentRoot(
         document,
         observedDateEvidence: manifest.observedDateEvidence ?? [],
         origin,
+        category: framingSourceCategory(origin, provenance),
         sec,
         sourceId: access.source?._id,
         captureKey: retainedDocumentCaptureKey(root._id, manifest.contentHash),

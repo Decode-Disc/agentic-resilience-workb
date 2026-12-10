@@ -2235,6 +2235,33 @@ test("a new ordinary dossier acquires a direct SEC filing and retains its separa
         code: "public_context_allowance_exhausted",
     });
     expect(f.calls.filter((url) => url.endsWith("/contents"))).toHaveLength(1);
+    const sources = await f.t.run((ctx) =>
+        ctx.db
+            .query("sources")
+            .withIndex("by_run_and_url", (q) => q.eq("runId", f.runId))
+            .collect(),
+    );
+    // The analyst supplied the filing; the search found the other document.
+    expect(
+        sources.map(({ canonicalUrl, origin, category }) => ({
+            canonicalUrl,
+            origin,
+            category,
+        })),
+    ).toEqual(
+        expect.arrayContaining([
+            {
+                canonicalUrl: secFiling,
+                origin: "sec",
+                category: "analyst_supplied",
+            },
+            {
+                canonicalUrl: first.url,
+                origin: "exa",
+                category: "public_context",
+            },
+        ]),
+    );
     const receipts = await f.t.run((ctx) =>
         ctx.db
             .query("providerCalls")

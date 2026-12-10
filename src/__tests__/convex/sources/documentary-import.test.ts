@@ -443,6 +443,43 @@ test.each([
     ]);
 });
 
+test.each([
+    [
+        "a publisher page",
+        "https://example.com/historical-publication",
+        "analyst_url",
+        "public_context",
+    ],
+    ["an SEC filing", secFiling, "sec", "analyst_supplied"],
+] as const)("importing a supplied framing read of %s keeps analyst provenance", async (_kind, url, origin, category) => {
+    const { t, active, reference } = await seedHistoricalRead(
+        false,
+        "",
+        undefined,
+        url,
+    );
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId: active.missionId,
+        expectedGeneration: 1,
+        cause: "import-supplied-read",
+        input: { kind: "read_in_context", reference },
+    });
+    const result = await dispatchFixtureOperation(t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    assert(result.kind === "success", JSON.stringify(result));
+    const capture = await t.run((ctx) =>
+        ctx.db.query("sourceCaptures").unique(),
+    );
+    assert(capture);
+    expect(await t.run((ctx) => ctx.db.get(capture.sourceId))).toMatchObject({
+        canonicalUrl: url,
+        origin,
+        category,
+    });
+});
+
 test("protects an active historical attachment and resumes it after its first worker stops", async () => {
     const { t, active, reference, fetch, text } = await seedHistoricalRead();
     const scope = { missionId: active.missionId, expectedGeneration: 1 };

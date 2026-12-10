@@ -14,6 +14,19 @@ import type { SourceComparisonDisposition } from "./sourceComparison";
 import type { SourceQualification } from "./sourceQualification";
 import type { sourceDecisionValidator } from "./validators";
 
+/**
+ * Category of a document first recorded while framing. A filing the analyst supplied is read
+ * through SEC, so its origin names the SEC channel and its category keeps the analyst provenance.
+ */
+export function framingSourceCategory(
+    origin: string,
+    provenance: "analyst" | "exa_candidate",
+) {
+    return provenance === "analyst" && origin === "sec"
+        ? ("analyst_supplied" as const)
+        : ("public_context" as const);
+}
+
 /** An analyst-supplied filing retains its analyst provenance after SEC confirmation. */
 export function hasAnalystSourceProvenance(source: {
     origin: string;

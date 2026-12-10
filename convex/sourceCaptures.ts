@@ -330,7 +330,7 @@ export const reserveRetainedImport = internalMutation({
                 origin: root.origin,
                 secAccessionNumber: root.sec?.accession,
                 secPrimaryDocument: root.sec?.primaryDocument,
-                category: "public_context",
+                category: root.category,
                 dateEvidence: [],
                 createdAt: Date.now(),
             }));
@@ -476,7 +476,7 @@ export const reserveFramingUpload = internalMutation({
                 canonicalUrl,
                 origin: target.origin,
                 title: target.title,
-                category: "public_context",
+                category: target.category,
                 dateEvidence,
                 secAccessionNumber: target.reference.confirmedSec?.accession,
                 createdAt: now,
