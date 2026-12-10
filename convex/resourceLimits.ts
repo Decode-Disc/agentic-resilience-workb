@@ -7,11 +7,11 @@ import {
     DEFAULT_PREPARATION_MAX_CONCURRENCY,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_INITIAL_SOURCE_CANDIDATES,
-    requiredPositiveInteger,
     resolvePreparationModelLimits,
     resolvePreviewCacheTtlMs,
     resolveSourceRecommendedTarget,
 } from "./resourcePolicy";
+import { SOURCES_START_SETTINGS } from "./sourcesStartSettings";
 
 /** Environment boundary for staged preparation activation. */
 export function sourcePreparationEnabled(): boolean {
@@ -83,20 +83,10 @@ export function preparationModelLimits() {
  * with limits otherwise.
  */
 export function sourcePreparationWindowMs(): number {
-    let minutes: number | undefined;
-    try {
-        minutes = requiredPositiveInteger(
-            env.SOURCES_PREPARATION_WINDOW_MINUTES,
-            "Sources preparation window",
-            Number.MAX_SAFE_INTEGER,
-        );
-    } catch {
-        throw executionError("sources_configuration_unavailable");
-    }
-    if (minutes === undefined)
-        throw executionError("sources_configuration_unavailable");
-    const windowMs = minutes * 60_000;
-    if (!Number.isSafeInteger(windowMs))
+    const windowMs = SOURCES_START_SETTINGS.SOURCES_PREPARATION_WINDOW_MINUTES(
+        env.SOURCES_PREPARATION_WINDOW_MINUTES,
+    );
+    if (windowMs === undefined)
         throw executionError("sources_configuration_unavailable");
     return windowMs;
 }

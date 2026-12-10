@@ -1,9 +1,35 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openQualificationJournal } from "../../../scripts/evaluations/workbench-browser/journal.ts";
+
+test("the qualification CLI emits a safe failure code without disclosing the exception", () => {
+    const root = mkdtempSync(join(tmpdir(), "qualification-command-failure-"));
+    try {
+        const secret = "fixture-secret-in-command-input";
+        writeFileSync(join(root, "campaign.json"), secret);
+        const result = spawnSync(
+            process.execPath,
+            [
+                "--experimental-strip-types",
+                "scripts/evaluations/workbench-browser/qualify.ts",
+                "--campaign",
+                "status",
+                "--output",
+                root,
+            ],
+            { encoding: "utf8" },
+        );
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /qualification_failed/);
+        assert.doesNotMatch(result.stdout + result.stderr, new RegExp(secret));
+    } finally {
+        rmSync(root, { recursive: true });
+    }
+});
 
 test("resuming an unfinished scenario preserves its identity and refuses another dispatch", () => {
     const root = mkdtempSync(join(tmpdir(), "qualification-journal-"));

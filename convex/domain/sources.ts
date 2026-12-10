@@ -16,16 +16,14 @@ import {
     DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
     MAX_OPERATION_RESULT_BYTES,
     MAX_POLICY_REASON_CODE_CHARS,
-    SOURCES_ENVELOPE_MAX_ACQUISITIONS,
-    SOURCES_ENVELOPE_MAX_COUNT,
     SOURCES_HANDOFF_BASE_READ_RESERVE_BYTES,
     SOURCES_HANDOFF_READ_CAPACITY,
     SOURCES_MAX_EVIDENCE_REFERENCES,
     SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
     SOURCES_WORK_ENTRY_CAPACITY,
 } from "@convex/resourcePolicy";
+import { SOURCES_START_SETTINGS } from "@convex/sourcesStartSettings";
 import { getConvexSize, getDocumentSize, type Infer } from "convex/values";
-import { validate } from "convex-helpers/validators";
 import { agentName } from "./agentIdentities";
 import { reusableFramingCaptureIds } from "./documentaryAccess";
 import {
@@ -67,7 +65,6 @@ import {
     type SourcesPreparationProgress,
     type sourcesCompletionValidator,
     type sourcesCoverage,
-    sourcesEnvelopeValidator,
 } from "./sourcesContracts";
 import {
     admittedDocumentaryReading,
@@ -78,24 +75,10 @@ import type { sourcesPhaseValidator } from "./validators";
 
 /** A missing or malformed envelope disables this protocol; historical defaults are not activation consent. */
 export function sourcesEnvelope() {
-    let value: unknown;
-    try {
-        value = JSON.parse(process.env.SOURCES_MISSION_ENVELOPE ?? "null");
-    } catch {
-        throw executionError("sources_configuration_unavailable");
-    }
-    if (
-        !validate(sourcesEnvelopeValidator, value) ||
-        Object.entries(value).some(
-            ([key, count]) =>
-                key !== "version" &&
-                (!Number.isSafeInteger(count) ||
-                    count < 1 ||
-                    count > SOURCES_ENVELOPE_MAX_COUNT),
-        ) ||
-        value.acquisitions > SOURCES_ENVELOPE_MAX_ACQUISITIONS
-    )
-        throw executionError("sources_configuration_unavailable");
+    const value = SOURCES_START_SETTINGS.SOURCES_MISSION_ENVELOPE(
+        process.env.SOURCES_MISSION_ENVELOPE,
+    );
+    if (!value) throw executionError("sources_configuration_unavailable");
     return value;
 }
 

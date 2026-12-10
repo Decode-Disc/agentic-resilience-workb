@@ -53,7 +53,7 @@ test("disabled selection remains blocked rather than enabled by qualification", 
             action: async () =>
                 assert.fail("Disabled model cannot be prepared"),
         }),
-        /not available/,
+        { code: "model_unavailable" },
     );
 });
 test("incomplete refresh and concurrent revision changes stop before inference authorization", async () => {

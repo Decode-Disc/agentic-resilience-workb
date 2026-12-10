@@ -4,6 +4,7 @@ import { ConvexHttpClient } from "convex/browser";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../convex/_generated/api.js";
 import { QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY } from "../../../convex/resourcePolicy.ts";
+import { QualificationFailure } from "./qualification.ts";
 
 type ModelChoice = Pick<
     FunctionReturnType<typeof api.modelConfiguration.list>["models"][number],
@@ -25,12 +26,12 @@ export async function prepareQualificationModel(
             ? m._id === assignment?.catalogId
             : m.model === selection.model && m.provider === selection.provider,
     );
-    assert(
-        selected?.enabled &&
-            selected.status === "ready" &&
-            selected.currentRevisionId,
-        "Selected qualification model is not available",
-    );
+    if (
+        !selected?.enabled ||
+        selected.status !== "ready" ||
+        !selected.currentRevisionId
+    )
+        throw new QualificationFailure("model_unavailable");
     let pages = 0;
     let complete = false;
     // Catalogue compatibility can survive added bindings; ensure their exact keys too.
@@ -86,14 +87,14 @@ export async function prepareQualificationModel(
     };
 }
 
-/** Opens a genuine local anonymous session; invitation authority is acquired only through the public claim action. */
-export async function openQualificationSession(convex: string, code: string) {
+/** Pins qualification RPCs to the verified local origin and caps each transport request. */
+function qualificationFetch(convex: string): typeof fetch {
     const origin = new URL(convex);
     assert(
         ["127.0.0.1", "localhost"].includes(origin.hostname),
         "Local qualification session required",
     );
-    const boundedFetch: typeof fetch = (input, init) => {
+    return (input, init) => {
         const url = new URL(
             input instanceof Request ? input.url : String(input),
         );
@@ -115,6 +116,18 @@ export async function openQualificationSession(convex: string, code: string) {
                 : AbortSignal.timeout(TOOLING_POLICY.backendRequestTimeoutMs),
         });
     };
+}
+
+export function qualificationClient(convex: string) {
+    return new ConvexHttpClient(convex, {
+        logger: false,
+        fetch: qualificationFetch(convex),
+    });
+}
+
+/** Opens a genuine local anonymous session; invitation authority is acquired only through the public claim action. */
+export async function openQualificationSession(convex: string, code: string) {
+    const boundedFetch = qualificationFetch(convex);
     const authentication = new ConvexHttpClient(convex, {
         logger: false,
         fetch: boundedFetch,
@@ -212,7 +225,7 @@ export async function withQualificationAdministrator<T>(
             return localStorage.getItem(keys[0] ?? "");
         });
         assert(token, "Admitted administrator authentication unavailable");
-        const client = new ConvexHttpClient(origins.convex, { logger: false });
+        const client = qualificationClient(origins.convex);
         client.setAuth(token);
         return await use(client);
     } finally {

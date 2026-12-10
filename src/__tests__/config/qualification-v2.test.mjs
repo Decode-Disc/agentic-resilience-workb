@@ -1064,7 +1064,10 @@ for (const withInitialFixture of [false, true])
             mutation: async (reference, args) => {
                 effects.push(getFunctionName(reference));
                 if (getFunctionName(reference) === "framing:save")
-                    snapshot.framing.revision++;
+                    snapshot.framing = {
+                        revision: snapshot.framing.revision + 1,
+                        requestKey: args.requestKey,
+                    };
                 else {
                     assert.equal(
                         getFunctionName(reference),
@@ -1075,7 +1078,10 @@ for (const withInitialFixture of [false, true])
                         _id: "reply",
                         text: "Scoped explanation retained",
                     };
+                    snapshot.lastAnalystMessage = { _id: "analyst" };
+                    return "analyst";
                 }
+                return snapshot.framing.revision;
             },
         };
         await runCampaignScenarios(
@@ -1332,15 +1338,20 @@ for (const status of ["failed", "cancelled", "idle", "paused"])
             );
             return;
         }
-        await assert.rejects(execute, /not quiet and reconciled/);
+        await assert.rejects(execute, {
+            code:
+                status === "paused"
+                    ? "sources_blocked:qualification_budget_exhausted"
+                    : `research_${status}`,
+        });
         const failure = JSON.parse(
             readFileSync(join(root, "claims/failure.json"), "utf8"),
         );
         assert.match(
             failure.reason,
             status === "paused"
-                ? /Sources blocked before sources_prepared: qualification_budget_exhausted/
-                : new RegExp(`Research ${status} before sources_prepared`),
+                ? /sources_blocked:qualification_budget_exhausted/
+                : new RegExp(`research_${status}`),
         );
         assert.equal(failure.step, "handoff");
         assert.equal(existsSync(join(root, "creative")), false);
@@ -1394,11 +1405,11 @@ test("unsafe backend execution records the first failure without starting anothe
                     },
                 },
             ),
-        /not quiet and reconciled/,
+        { code: "framing_save_refused:qualification_failed" },
     );
     assert.match(
         readFileSync(join(root, "claims/failure.json"), "utf8"),
-        /Known framing rejection/,
+        /framing_save_refused:qualification_failed/,
     );
     assert.match(
         readFileSync(join(root, "progress.jsonl"), "utf8"),
@@ -1481,6 +1492,9 @@ for (const workerCompletes of [false, true])
                               }
                             : null,
                     lastMessage: submitted ? { _id: "new-message" } : null,
+                    lastAnalystMessage: submitted
+                        ? { _id: "new-message" }
+                        : null,
                     run: { executionStatus: "idle" },
                 };
             },
@@ -1498,6 +1512,7 @@ for (const workerCompletes of [false, true])
                     query: async () => ({ status: "active" }),
                     mutation: async () => {
                         submitted = true;
+                        return "new-message";
                     },
                 },
             );
@@ -1509,7 +1524,9 @@ for (const workerCompletes of [false, true])
                 true,
             );
         } else {
-            await assert.rejects(execute, /not quiet and reconciled/);
+            await assert.rejects(execute, {
+                code: "conversation_blocked:qualification_budget_exhausted",
+            });
             assert.match(
                 readFileSync(join(root, "claims/failure.json"), "utf8"),
                 /qualification_budget_exhausted/,
@@ -1791,10 +1808,7 @@ for (const completedWithoutMaterial of [false, true])
                     "utf8",
                 ),
             );
-            assert.match(
-                failure.reason,
-                /Sources ended before retained material/,
-            );
+            assert.match(failure.reason, /sources_material_unavailable/);
             assert.equal(paused, false);
             return;
         }
@@ -1995,7 +2009,13 @@ for (const { name, requested, resolved, prepared, rejects } of [
                                 "execution/conversations:submit",
                             );
                             submitted.push(args.text);
-                            snapshot.lastMessage = { _id: "consultation" };
+                            snapshot.lastMessage = {
+                                _id: "consultation-reply",
+                            };
+                            snapshot.lastAnalystMessage = {
+                                _id: "consultation",
+                            };
+                            return "consultation";
                         },
                     },
                 );
@@ -2010,10 +2030,7 @@ for (const { name, requested, resolved, prepared, rejects } of [
             }
         };
         if (rejects) {
-            await assert.rejects(
-                execute,
-                /Expected values to be strictly equal/,
-            );
+            await assert.rejects(execute, /start_handoff_mismatch/);
             assert.deepEqual(submitted, []);
             const failure = JSON.parse(
                 readFileSync(join(root, scenario.id, "failure.json"), "utf8"),
@@ -2045,7 +2062,7 @@ for (const { name, requested, resolved, prepared, rejects } of [
                     "utf8",
                 ),
             ).lastMessage._id,
-            "consultation",
+            "consultation-reply",
         );
         assert.equal(
             existsSync(join(root, scenario.id, "failure.json")),

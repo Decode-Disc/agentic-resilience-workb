@@ -334,6 +334,15 @@ export function openQualificationJournal(
             append({ event: "started", scenario });
             return true;
         },
+        step(
+            scenario: string,
+            step: string,
+            action: string,
+            deadlineAt: number,
+            event: "step_started" | "wait_started" | "deadline_updated",
+        ) {
+            append({ event, scenario, step, action, deadlineAt });
+        },
         finish(scenario: string, result: Record<string, unknown>) {
             if (
                 !entries.some(
