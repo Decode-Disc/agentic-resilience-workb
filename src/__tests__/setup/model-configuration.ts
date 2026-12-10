@@ -1,8 +1,14 @@
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { api, internal } from "@convex/_generated/api";
+import { sha256Hex } from "@convex/domain/hashing";
 import type { ModelRoute } from "@convex/integrations/modelRouting";
 import { NATIVE_PROFILE_CATALOG } from "@convex/integrations/modelRouting";
 import { prepareNativeProfiles } from "@convex/integrations/piModelProfiles";
-import type { modelDescriptor } from "@convex/modelConfigurationSchema";
+import type {
+    modelDescriptor,
+    nativeProfile,
+} from "@convex/modelConfigurationSchema";
 import {
     NATIVE_PROFILE_BATCH_SIZE,
     RESOURCE_POLICY_VERSION,
@@ -11,7 +17,7 @@ import {
 import type schema from "@convex/schema";
 import type { Infer } from "convex/values";
 import type { TestConvex } from "convex-test";
-import { vi } from "vitest";
+import { inject, vi } from "vitest";
 import { SOURCES_TEST_WINDOW_MINUTES } from "./sources-mission";
 
 /** An explicit current grant for deterministic transport fixtures, evaluated at fixture creation. */
@@ -36,6 +42,56 @@ export const fixtureModelDescriptor = {
 };
 
 const prepared = new Map<string, ReturnType<typeof prepareNativeProfiles>>();
+
+type NativeProfile = Infer<typeof nativeProfile>;
+
+/** Profiles prepared earlier in this test run for exactly these keys; see native-profile-store.global.ts. */
+function storedProfilesPath(keys: readonly string[]) {
+    return join(
+        inject("nativeProfileStore"),
+        `${sha256Hex(keys.join("\n"))}.json`,
+    );
+}
+
+function readStoredProfiles(keys: string[]): Promise<NativeProfile[]> {
+    try {
+        return Promise.resolve(
+            JSON.parse(readFileSync(storedProfilesPath(keys), "utf8")),
+        );
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT")
+            return Promise.resolve([]);
+        throw error;
+    }
+}
+
+/** Production preparation, reusing this run's profiles through its own `readProfiles` contract. */
+async function prepareRunProfiles(
+    route: ModelRoute,
+    descriptor: Infer<typeof modelDescriptor>,
+) {
+    let requested: string[] | undefined;
+    let stored = 0;
+    const profiles = await prepareNativeProfiles(
+        route,
+        descriptor,
+        undefined,
+        async (keys) => {
+            requested = keys;
+            const found = await readStoredProfiles(keys);
+            stored = found.length;
+            return found;
+        },
+    );
+    if (requested && stored < requested.length) {
+        const path = storedProfilesPath(requested);
+        // Another worker may write the same keys; renaming a complete file keeps every read whole.
+        const partial = `${path}.${process.pid}.tmp`;
+        writeFileSync(partial, JSON.stringify(profiles));
+        renameSync(partial, path);
+    }
+    return profiles;
+}
 
 /** Supplies a real configured binding; only provider metadata is a deterministic external fixture. */
 export async function installModel(
@@ -71,7 +127,7 @@ export async function installModel(
     const key = JSON.stringify({ route, capabilities });
     let profiles = prepared.get(key);
     if (!profiles) {
-        profiles = prepareNativeProfiles(route, descriptor);
+        profiles = prepareRunProfiles(route, descriptor);
         prepared.set(key, profiles);
     }
     const pending = await admin.mutation(
