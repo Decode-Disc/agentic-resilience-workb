@@ -230,7 +230,6 @@ import type * as integrations_sourceQualification from "../integrations/sourceQu
 import type * as integrations_sourceQualificationConfig from "../integrations/sourceQualificationConfig.js";
 import type * as integrations_websiteResolver from "../integrations/websiteResolver.js";
 import type * as invitations from "../invitations.js";
-import type * as migrations from "../migrations.js";
 import type * as modelConfiguration from "../modelConfiguration.js";
 import type * as modelConfigurationActions from "../modelConfigurationActions.js";
 import type * as modelConfigurationSchema from "../modelConfigurationSchema.js";
@@ -522,7 +521,6 @@ declare const fullApi: ApiFromModules<{
   "integrations/sourceQualificationConfig": typeof integrations_sourceQualificationConfig;
   "integrations/websiteResolver": typeof integrations_websiteResolver;
   invitations: typeof invitations;
-  migrations: typeof migrations;
   modelConfiguration: typeof modelConfiguration;
   modelConfigurationActions: typeof modelConfigurationActions;
   modelConfigurationSchema: typeof modelConfigurationSchema;
@@ -614,6 +612,5 @@ export declare const internal: FilterApi<
 
 export declare const components: {
   workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;
-  migrations: import("@convex-dev/migrations/_generated/component.js").ComponentApi<"migrations">;
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
 };
