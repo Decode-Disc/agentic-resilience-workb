@@ -389,6 +389,53 @@ test("atomically truncates new discovery candidates to the remaining dossier cap
     await expect(
         t.run((ctx) => ctx.db.query("sources").collect()),
     ).resolves.toHaveLength(2);
+    const publishedDate = {
+        kind: "publication",
+        precision: "day",
+        value: "2026-05-08",
+        origin: {
+            kind: "metadata",
+            label: "Exa search publishedDate",
+            raw: "2026-05-08",
+        },
+    } as const;
+    await expect(
+        t.mutation(persistCandidates, {
+            runId,
+            corpusRevisionId,
+            executionGeneration: 1,
+            operationKey: "capacity:existing",
+            candidates: [
+                {
+                    canonicalUrl: "https://example.com/overflow",
+                    title: "Overflow",
+                    origin: "exa",
+                    category: "analysis",
+                },
+                {
+                    canonicalUrl: "https://example.com/one",
+                    title: "One",
+                    origin: "exa",
+                    category: "analysis",
+                    publishedDate,
+                },
+            ],
+        }),
+    ).resolves.toEqual({ inserted: 0, total: 2 });
+    expect(
+        await t.run((ctx) =>
+            ctx.db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) =>
+                    q
+                        .eq("runId", runId)
+                        .eq("canonicalUrl", "https://example.com/one"),
+                )
+                .unique(),
+        ),
+    ).toMatchObject({
+        dateEvidence: [publishedDate],
+    });
 });
 
 test("persists an actionable failure when Exa is not configured", async () => {

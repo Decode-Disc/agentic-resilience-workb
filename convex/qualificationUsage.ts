@@ -58,6 +58,7 @@ export const qualificationCategory = (call: QualificationCall) =>
           : [
                   "get_contents",
                   "retrieve_filing_html",
+                  "retrieve_public_document",
                   "framing_context_read",
               ].includes(call.operation)
             ? "acquisition"

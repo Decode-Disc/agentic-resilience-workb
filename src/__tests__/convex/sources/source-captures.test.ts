@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
+import { documentDates, type DateEvidence } from "@convex/domain/documentDates";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { secSubmissionsUrl } from "@convex/integrations/sec";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
@@ -9,6 +11,7 @@ import { readRetainedBody } from "@/__tests__/setup/retained-history";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 import {
     dispatchSourcesOperation,
+    seedCapturedSources,
     sourcesTestEnvelope,
 } from "@/__tests__/setup/sources-mission";
 
@@ -94,7 +97,8 @@ test("captures public candidate bytes once without an accepted decision or analy
                         {
                             id: "exa-capture",
                             url: "https://www.servicenow.com/products/workflows.html",
-                            text: "ServiceNow provides workflow software.",
+                            text: "CHICAGO, Oct. 29, 2026 (GLOBE NEWSWIRE) -- ServiceNow provides workflow software.",
+                            publishedDate: "2026-10-29",
                         },
                     ],
                 }),
@@ -118,6 +122,7 @@ test("captures public candidate bytes once without an accepted decision or analy
         capture: result.sourceCaptureId
             ? await ctx.db.get(result.sourceCaptureId)
             : null,
+        receipts: await ctx.db.query("providerCalls").collect(),
         versions: await ctx.db
             .query("sourceVersions")
             .withIndex("by_run", (q) => q.eq("runId", runId))
@@ -125,9 +130,64 @@ test("captures public candidate bytes once without an accepted decision or analy
         passages: await ctx.db.query("sourcePassages").take(2),
         revision: await ctx.db.get(corpusRevisionId),
     }));
+    const expectedText =
+        "CHICAGO, Oct. 29, 2026 (GLOBE NEWSWIRE) -- ServiceNow provides workflow software.";
+    const expectedHash = createHash("sha256")
+        .update(expectedText)
+        .digest("hex");
+    expect(result.contentHash).toBe(expectedHash);
     expect(state.capture).toMatchObject({
         status: "committed",
         readingCompleteness: "complete",
+        resolvedUrl: "https://www.servicenow.com/products/workflows.html",
+        contentHash: expectedHash,
+        byteCount: Buffer.byteLength(expectedText),
+    });
+    assert(state.capture?.storageId);
+    const storageId = state.capture.storageId;
+    expect(
+        await t.run(async (ctx) => (await ctx.storage.get(storageId))?.text()),
+    ).toBe(expectedText);
+    expect(state.capture.representationCompleteness).toBeUndefined();
+    expect(state.capture.observedDestinations).toBeUndefined();
+    expect(state.capture.document).toBeUndefined();
+    expect(state.receipts).toMatchObject([
+        {
+            service: "exa",
+            operation: "get_contents",
+            attempt: 1,
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+            sourceId,
+            preparationId,
+        },
+    ]);
+    expect(state.capture).not.toHaveProperty("dateEvidence");
+    expect(await t.run((ctx) => ctx.db.get(sourceId))).toMatchObject({
+        dateEvidence: [
+            {
+                kind: "publication",
+                value: "2026-10-29",
+                captureId: result.sourceCaptureId,
+                precision: "day",
+                origin: {
+                    kind: "metadata",
+                    label: "Exa contents publishedDate",
+                    raw: "2026-10-29",
+                },
+            },
+            {
+                kind: "publication",
+                value: "2026-10-29",
+                captureId: result.sourceCaptureId,
+                precision: "day",
+                origin: {
+                    kind: "dateline",
+                    label: "GLOBE NEWSWIRE",
+                    raw: "CHICAGO, Oct. 29, 2026 (GLOBE NEWSWIRE) --",
+                },
+            },
+        ],
     });
     expect(state.versions).toHaveLength(0);
     expect(state.passages).toHaveLength(0);
@@ -235,6 +295,63 @@ test("reports missing retrieval configuration without a provider request", async
         reasonCode: "missing_configuration",
     });
     expect(fetch).not.toHaveBeenCalled();
+});
+
+test("a Sources Exa retry honors the response's Retry-After before dispatching", async () => {
+    vi.useFakeTimers();
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    vi.stubEnv("EXA_API_KEY", "test-exa-key");
+    const times: number[] = [];
+    const fetch = vi.fn(async () => {
+        times.push(Date.now());
+        if (times.length === 1)
+            return new Response(null, {
+                status: 429,
+                headers: { "retry-after": "2" },
+            });
+        return Response.json({
+            results: [
+                {
+                    id: "exa-retry",
+                    url: "https://www.servicenow.com/products/workflows.html",
+                    text: "ServiceNow provides workflow software.",
+                },
+            ],
+        });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const inspection = t.action(
+        internal.sourcePreparationActions.inspectSource,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await inspection).toMatchObject({ status: "complete" });
+    expect(
+        await t.run(({ db }) => db.query("providerCalls").collect()),
+    ).toMatchObject([
+        {
+            attempt: 1,
+            status: "failed",
+            httpStatus: 429,
+            dispatchOutcome: "response_received",
+        },
+        {
+            attempt: 2,
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+        },
+    ]);
+    assert(times[0] !== undefined && times[1] !== undefined);
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(2_000);
 });
 
 test("artifact cleanup retains an inspected capture after the orphan safety window", async () => {
@@ -348,6 +465,15 @@ test("an expired provider attempt is recorded as unknown and never dispatched ag
             expectedExecutionGeneration: 3,
         },
     );
+    const { capture } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    const preparation = await t.run(({ db }) => db.get(preparationId));
+    assert(preparation);
     const attempt = {
         runId,
         corpusRevisionId,
@@ -358,7 +484,8 @@ test("an expired provider attempt is recorded as unknown and never dispatched ag
         stepKey: "source_preparation",
         service: "exa" as const,
         operation: "get_contents",
-        operationKey: "expired-source-preparation-attempt",
+        operationKey: `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${capture._id}:get_contents:${capture.requestedUrl}`,
+        inputHash: capture.requestInputHash,
         status: "started" as const,
         attempt: 1,
     };
@@ -725,6 +852,10 @@ test("capturing a discovered SEC filing retains its index fetch provenance", asy
             settledAt: Date.UTC(2026, 1, 2),
         }),
     );
+    await t.mutation(internal.secFilingIndex.fill, {
+        fetchId,
+        rows: [{ accessionNumber, filingDate, primaryDocument, form: "10-K" }],
+    });
     await t.mutation(internal.researchPlanning.createForRun, {
         runId,
         expectedExecutionGeneration: 3,
@@ -763,12 +894,13 @@ test("capturing a discovered SEC filing retains its index fetch provenance", asy
         requestKey: "capture-discovered-filing",
         expectedGeneration: 3,
     });
+    const filingHtml =
+        '<html><body><p>ServiceNow provides enterprise workflow software.</p><p><a href="report.htm">Annual report</a></p></body></html>';
     simulatePublisher((url) => {
         expect(url).toBe(canonicalUrl);
-        return new Response(
-            "<html><body><p>ServiceNow provides enterprise workflow software.</p></body></html>",
-            { headers: { "content-type": "text/html" } },
-        );
+        return new Response(filingHtml, {
+            headers: { "content-type": "text/html" },
+        });
     });
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId,
@@ -787,6 +919,21 @@ test("capturing a discovered SEC filing retains its index fetch provenance", asy
         expectedGeneration: 3,
     });
     assert(acquisition.kind === "success", JSON.stringify(acquisition));
+    const expectedText =
+        "ServiceNow provides enterprise workflow software.\n\nAnnual report";
+    const expectedHash = createHash("sha256")
+        .update(expectedText)
+        .digest("hex");
+    expect(JSON.parse(acquisition.valueJson)).toMatchObject({
+        canonicalUrl,
+        contentHash: expectedHash,
+        representationCompleteness: "complete",
+        document: {
+            date: "2026-02-01T00:00:00.000Z",
+            dateKind: "filing",
+            form: "10-K",
+        },
+    });
     const capture = await t.run(({ db }) =>
         db
             .query("sourceCaptures")
@@ -797,6 +944,17 @@ test("capturing a discovered SEC filing retains its index fetch provenance", asy
     );
     expect(capture).toMatchObject({
         status: "committed",
+        contentHash: expectedHash,
+        observedDestinations: [
+            {
+                url: new URL("report.htm", canonicalUrl).href,
+                originText: 'href="report.htm"',
+                startOffset: filingHtml.indexOf("href"),
+                representationHash: createHash("sha256")
+                    .update(filingHtml)
+                    .digest("hex"),
+            },
+        ],
         document: {
             dates: {
                 filing: {
@@ -815,6 +973,89 @@ test("capturing a discovered SEC filing retains its index fetch provenance", asy
                 },
             },
         },
+    });
+    assert(capture?.storageId);
+    const storageId = capture.storageId;
+    expect(
+        await t.run(async (ctx) => (await ctx.storage.get(storageId))?.text()),
+    ).toBe(expectedText);
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toMatchObject([
+        {
+            service: "sec",
+            attempt: 1,
+            operation: "retrieve_filing_html",
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+            preparationId,
+            operationRequestId: requestId,
+        },
+    ]);
+});
+
+test("legacy inspection reads a stored SEC document without separate accession metadata", async () => {
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    rateLimiterTest.register(t);
+    const canonicalUrl =
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/now-20251231.htm";
+    await t.run(({ db }) =>
+        db.patch(sourceId, {
+            origin: "sec",
+            category: "public_context",
+            canonicalUrl,
+        }),
+    );
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    const text = "ServiceNow provides enterprise workflow software.";
+    simulatePublisher((url) => {
+        if (url === secSubmissionsUrl("1373715")) {
+            return Response.json({
+                cik: "1373715",
+                name: "ServiceNow",
+                tickers: ["NOW"],
+                exchanges: ["NYSE"],
+                filings: {
+                    recent: {
+                        accessionNumber: ["0001373715-26-000001"],
+                        filingDate: ["2026-02-01"],
+                        primaryDocument: ["now-20251231.htm"],
+                        form: ["10-K"],
+                    },
+                },
+            });
+        }
+        expect(url).toBe(canonicalUrl);
+        return new Response(`<p>${text}</p>`, {
+            headers: { "content-type": "text/html" },
+        });
+    });
+    const result = await t.action(
+        internal.sourcePreparationActions.inspectSource,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    expect(result).toMatchObject({
+        status: "complete",
+        contentHash: createHash("sha256").update(text).digest("hex"),
+    });
+    expect(
+        vi.mocked(requestPinnedPublicSource).mock.calls.map(([url]) => url),
+    ).toEqual([secSubmissionsUrl("1373715"), canonicalUrl]);
+    expect(await t.run(({ db }) => db.get(sourceId))).toMatchObject({
+        dateEvidence: [
+            {
+                kind: "filing",
+                value: "2026-02-01",
+                captureId: result.sourceCaptureId,
+            },
+        ],
     });
 });
 
@@ -854,14 +1095,15 @@ test("SEC capture receipts remain distinct for two filing inputs in the same dos
             expectedExecutionGeneration: 3,
         },
     );
-    const request = vi.fn<typeof fetch>(
-        async () =>
-            new Response(
-                "<html><body><p>Enterprise workflow software.</p></body></html>",
-                {
-                    headers: { "content-type": "text/html" },
-                },
-            ),
+    const request = vi.fn<typeof fetch>(async (url) =>
+        String(url) === secSubmissionsUrl("1373715")
+            ? Response.json({ cik: "1373715", filings: { recent: {} } })
+            : new Response(
+                  "<html><body><p>Enterprise workflow software.</p></body></html>",
+                  {
+                      headers: { "content-type": "text/html" },
+                  },
+              ),
     );
     simulatePublisher(request);
     for (const filingSourceId of sourceIds) {
@@ -873,7 +1115,94 @@ test("SEC capture receipts remain distinct for two filing inputs in the same dos
         ).toMatchObject({ status: "complete" });
     }
     expect(request.mock.calls.map(([url]) => url)).toEqual([
+        secSubmissionsUrl("1373715"),
         "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/now-20251231.htm",
+        secSubmissionsUrl("1373715"),
         "https://www.sec.gov/Archives/edgar/data/1373715/000137371525000001/now-20241231.htm",
     ]);
+});
+
+test("finalization preserves each read's evidence across a replay, a dateless read, and conflicting commits", async () => {
+    const { t, preparationId, sourceId, captureId } =
+        await seedCapturedSources();
+    const original = await t.run((ctx) => ctx.db.get(captureId));
+    assert(
+        original?.storageId &&
+            original.contentHash &&
+            original.byteCount &&
+            original.resolvedUrl &&
+            original.retrievalVersion &&
+            original.retrievedAt !== undefined,
+    );
+    const { _id, _creationTime, ...fields } = original;
+    const captures = await t.run((ctx) =>
+        Promise.all(
+            ["first", "dateless", "second"].map((label) =>
+                ctx.db.insert("sourceCaptures", {
+                    ...fields,
+                    status: "uploaded",
+                    captureKey: `date-evidence:${label}`,
+                }),
+            ),
+        ),
+    );
+    const [first, dateless, second] = captures;
+    assert(first && dateless && second);
+    const captureArgs = {
+        preparationId,
+        contentHash: original.contentHash,
+        byteCount: original.byteCount,
+        resolvedUrl: original.resolvedUrl,
+        retrievalVersion: original.retrievalVersion,
+        normalizerVersion: original.normalizerVersion,
+        retrievedAt: original.retrievedAt,
+        readingCompleteness: "complete" as const,
+        omittedPassageCount: 0,
+    };
+    const evidence = (value: string): DateEvidence => ({
+        kind: "publication",
+        value,
+        precision: "day",
+        origin: { kind: "dateline", label: "GLOBE NEWSWIRE", raw: value },
+    });
+    const firstDate = evidence("2026-10-29");
+    const secondDate = evidence("2026-10-28");
+    const finalize = (
+        captureId: NonNullable<(typeof captures)[number]>,
+        dateEvidence: DateEvidence[],
+    ) =>
+        t.mutation(internal.sourceCaptures.finalize, {
+            ...captureArgs,
+            captureId,
+            dateEvidence,
+        });
+    const rowEvidence = async () =>
+        (await t.run((ctx) => ctx.db.get(sourceId)))?.dateEvidence;
+    await finalize(first, [firstDate]);
+    await finalize(first, [secondDate]);
+    await finalize(dateless, []);
+    expect(await rowEvidence()).toEqual([{ ...firstDate, captureId: first }]);
+    await finalize(second, [secondDate]);
+    const forward = await rowEvidence();
+    expect(forward).toEqual([
+        { ...firstDate, captureId: first },
+        { ...secondDate, captureId: second },
+    ]);
+    await t.run(async (ctx) => {
+        await ctx.db.patch(sourceId, { dateEvidence: [] });
+        for (const id of captures)
+            await ctx.db.patch(id, { status: "uploaded" });
+    });
+    await finalize(second, [secondDate]);
+    await finalize(first, [firstDate]);
+    const backward = await rowEvidence();
+    expect(backward).toEqual([
+        { ...secondDate, captureId: second },
+        { ...firstDate, captureId: first },
+    ]);
+    assert(forward && backward);
+    // Phase 1 reconciles the observations in canonical order.
+    const dates = documentDates(forward);
+    expect(dates.publication.status).toBe("conflict");
+    expect(dates).toEqual(documentDates(backward));
 });

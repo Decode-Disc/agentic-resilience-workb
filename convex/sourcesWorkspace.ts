@@ -16,6 +16,7 @@ import { hasSourcesLibrary } from "@convex/domain/sourcePreparationAuthority";
 import {
     findCaptureIndex,
     sourceCaptureScopeKey,
+    sourcePublishedAt,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
@@ -332,6 +333,7 @@ async function sourceRows(
                     preparation.corpusRevisionId,
                     source._id,
                 ));
+            const publishedAt = sourcePublishedAt(source);
             const classified = classifySourceCandidate(
                 {
                     sourceId: source._id,
@@ -339,7 +341,7 @@ async function sourceRows(
                     title: source.title,
                     origin: source.origin,
                     category: source.category,
-                    publishedAt: source.publishedAt,
+                    publishedAt,
                     providerReference: source.providerReference,
                     secForm: source.secForm,
                     secAccessionNumber: source.secAccessionNumber,
@@ -356,9 +358,7 @@ async function sourceRows(
                 url: source.canonicalUrl,
                 host: hostOf(source.canonicalUrl),
                 origin: source.origin,
-                ...(source.publishedAt !== undefined
-                    ? { publishedAt: source.publishedAt }
-                    : {}),
+                ...(publishedAt !== undefined ? { publishedAt } : {}),
                 ...(source.secForm ? { secForm: source.secForm } : {}),
                 family: classified.sourceFamily,
                 documentKind: classified.documentKind,

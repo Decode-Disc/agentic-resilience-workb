@@ -96,6 +96,7 @@ async function capturedCandidate(
         storageId,
     });
     await t.mutation(internal.sourceCaptures.finalize, {
+        dateEvidence: [],
         preparationId,
         captureId: reserved.capture._id,
         contentHash: prepared.request.document.contentHash,

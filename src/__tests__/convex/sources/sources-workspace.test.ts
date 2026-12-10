@@ -883,3 +883,40 @@ test("Sources counts an unselected capture with unknown completeness as availabl
         },
     });
 });
+
+test("source rows display a reconciled date and omit it on conflict", async () => {
+    const f = await seedCapturedSources();
+    const owner = f.t.withIdentity({ subject: f.userId });
+    const row = async () =>
+        (
+            await owner.query(api.sourcesWorkspace.listSources, {
+                runId: f.runId,
+            })
+        )?.find(({ sourceId }) => sourceId === f.sourceId);
+    const first = {
+        kind: "publication",
+        value: "2026-05-07",
+        precision: "day",
+        origin: { kind: "metadata", label: "raw date tag", raw: "2026-05-07" },
+        captureId: f.captureId,
+    } as const;
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.sourceId, {
+            publishedAt: Date.UTC(2001, 0, 1),
+            dateEvidence: [first],
+        }),
+    );
+    const known = await row();
+    expect(known).toMatchObject({ publishedAt: Date.UTC(2026, 4, 7) });
+    expect(known).not.toHaveProperty("dateEvidence");
+    expect(JSON.stringify(known)).not.toContain("raw date tag");
+    expect(JSON.stringify(known)).not.toContain("fetchId");
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.sourceId, {
+            dateEvidence: [first, { ...first, value: "2026-05-08" }],
+        }),
+    );
+    const conflict = await row();
+    assert(conflict);
+    expect(conflict).not.toHaveProperty("publishedAt");
+});

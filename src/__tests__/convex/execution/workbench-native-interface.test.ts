@@ -595,7 +595,18 @@ test("native Workbench retains its active question and recorded document dates t
             origin: "sec",
             title: "Annual filing",
             secForm: "10-K",
-            publishedAt: 1771891200000,
+            dateEvidence: [
+                {
+                    kind: "filing",
+                    value: "2026-02-24",
+                    precision: "day",
+                    origin: {
+                        kind: "sec_field",
+                        label: "filingDate",
+                        raw: "2026-02-24",
+                    },
+                },
+            ],
         }),
     );
     await f.client.mutation(api.execution.conversations.submit, {

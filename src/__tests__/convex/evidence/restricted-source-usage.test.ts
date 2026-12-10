@@ -621,6 +621,88 @@ test("the owned source reader exposes separate uses for findings sharing a docum
     ).toBe(2);
 });
 
+test("recency evaluates the date observed on the approved source row", async () => {
+    const { t, args, sourceId, captureId, corpusRevisionId } =
+        await seedInspectedEvidence({
+            qualification: {
+                ...qualification,
+                documentKind: "official_product_documentation",
+                limitations: [],
+                findings: qualification.findings.map((finding) => ({
+                    ...finding,
+                    role: "official_product_platform",
+                    kind: "asserted_fact",
+                })),
+            },
+            text: passage.exactQuotation,
+        });
+    const asOfTime = Date.UTC(2026, 4, 8);
+    await t.run(async (ctx) => {
+        await ctx.db.patch(corpusRevisionId, { approvedAt: asOfTime });
+        await ctx.db.patch(sourceId, {
+            publishedAt: Date.UTC(2000, 0, 1),
+            dateEvidence: [
+                {
+                    kind: "publication",
+                    value: "2026-05-07",
+                    precision: "day",
+                    origin: {
+                        kind: "dateline",
+                        label: "GLOBE NEWSWIRE",
+                        raw: "May 7, 2026",
+                    },
+                    captureId,
+                },
+            ],
+        });
+    });
+    const materialized = await t.action(
+        internal.evidenceActions.retrieveAndNormalizeExaSource,
+        args,
+    );
+    expect(materialized.status).toBe("succeeded");
+    const claimId = await t.run(async (ctx) => {
+        const task = await ctx.db.query("aiTaskResults").first();
+        const sourcePassage = await ctx.db.query("sourcePassages").first();
+        if (!task || !sourcePassage)
+            throw new Error("Missing qualified fixture");
+        const claimId = await ctx.db.insert("claims", {
+            runId: args.runId,
+            corpusRevisionId,
+            statement: passage.exactQuotation,
+            canonicalText: passage.exactQuotation.toLowerCase(),
+            classification: "Fact",
+            proposingTaskId: task._id,
+            schemaVersion: "test-claim-v1",
+            createdAt: Date.now(),
+        });
+        await ctx.db.insert("claimEvidence", {
+            claimId,
+            sourcePassageId: sourcePassage._id,
+            relation: "supporting",
+            proposingTaskId: task._id,
+            createdAt: Date.now(),
+        });
+        return claimId;
+    });
+    await t.action(internal.policyEvaluations.evaluatePolicyForRun, {
+        runId: args.runId,
+        executionGeneration: args.executionGeneration,
+    });
+    const evaluation = await t.run((ctx) =>
+        ctx.db
+            .query("policyEvaluations")
+            .withIndex("by_claim", (q) => q.eq("claimId", claimId))
+            .first(),
+    );
+    expect(evaluation?.structuralResult).toEqual({ status: "valid" });
+    expect(evaluation?.rules).toContainEqual({
+        ruleId: "policy.recency",
+        outcome: "pass",
+        reasonCode: "publication_date_current",
+    });
+});
+
 test("the real evidence policy blocks a factual claim supported by an approved unverified argument", async () => {
     const { t, args } = await seedInspectedEvidence({
         qualification,

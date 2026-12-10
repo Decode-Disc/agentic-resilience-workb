@@ -630,28 +630,50 @@ test("search and acquisition admissions stop before exceeding each dossier's sha
     await expect(
         recordFixtureAttempt(f.t, await f.search("search-over")),
     ).rejects.toThrow("qualification_budget_exhausted");
-    const captureAttempt = (i: number) => ({
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        preparationId: f.preparationId,
-        sourceId: f.sourceId,
-        executionGeneration: 4,
-        workflowVersion: 1,
-        stepKey: "source_preparation",
-        service: "exa" as const,
-        operation: "get_contents",
-        operationKey: `capture-${i}`,
-        attempt: 1,
-        inputHash: sha256Hex(`capture-${i}`),
-        status: "started" as const,
-    });
+    const preparation = await f.t.run(({ db }) => db.get(f.preparationId));
+    assert(preparation);
+    const captureAttempt = async (i: number) => {
+        const canonicalUrl = `https://www.servicenow.com/qualification-document-${i}`;
+        const sourceId = await f.t.run(({ db }) =>
+            db.insert("sources", {
+                runId: f.runId,
+                canonicalUrl,
+                title: `Qualification document ${i}`,
+                origin: "exa",
+                category: "research_lead",
+                dateEvidence: [],
+                createdAt: Date.now(),
+            }),
+        );
+        const { capture, shouldExecute } = await f.t.mutation(
+            internal.sourceCaptures.reserveUpload,
+            { preparationId: f.preparationId, sourceId },
+        );
+        assert(shouldExecute);
+        return {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            preparationId: f.preparationId,
+            sourceId,
+            executionGeneration: 4,
+            workflowVersion: preparation.workflowVersion,
+            stepKey: "source_preparation",
+            service: "exa" as const,
+            operation: "get_contents",
+            operationKey: `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${capture._id}:get_contents:${canonicalUrl}`,
+            attempt: 1,
+            inputHash: capture.requestInputHash,
+            status: "started" as const,
+        };
+    };
     for (let i = 0; i < 6; i++)
         expect(
-            (await recordFixtureAttempt(f.t, captureAttempt(i))).shouldExecute,
+            (await recordFixtureAttempt(f.t, await captureAttempt(i)))
+                .shouldExecute,
         ).toBe(true);
-    await expect(recordFixtureAttempt(f.t, captureAttempt(6))).rejects.toThrow(
-        "qualification_budget_exhausted",
-    );
+    await expect(
+        recordFixtureAttempt(f.t, await captureAttempt(6)),
+    ).rejects.toThrow("qualification_budget_exhausted");
     expect(
         await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).toHaveLength(8);

@@ -1,3 +1,4 @@
+import { textDateEvidence } from "@convex/domain/documentDates";
 import { api, internal } from "@convex/_generated/api";
 import {
     SOURCE_COMPARISON_VERSION,
@@ -77,6 +78,7 @@ export async function seedSourcePreparation(
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://www.servicenow.com/products/workflows.html",
             title: "Workflow products",
@@ -150,7 +152,7 @@ export async function seedInspectedEvidence(
         const storageId = await ctx.storage.store(
             new Blob([text], { type: "text/plain" }),
         );
-        return ctx.db.insert("sourceCaptures", {
+        const captureId = await ctx.db.insert("sourceCaptures", {
             runId,
             corpusRevisionId,
             sourceId,
@@ -173,6 +175,13 @@ export async function seedInspectedEvidence(
             createdAt: Date.now(),
             updatedAt: Date.now(),
         });
+        const evidence = textDateEvidence(text);
+        if (evidence.length) {
+            await ctx.db.patch(sourceId, {
+                dateEvidence: evidence.map((item) => ({ ...item, captureId })),
+            });
+        }
+        return captureId;
     });
     const qualification = options.qualification;
     let qualificationTaskId: string | undefined;
@@ -214,6 +223,7 @@ export async function seedInspectedEvidence(
             const primaryText =
                 "The annual report says the company competes with enterprise software providers that bundle workflow applications into broader subscriptions.";
             const primarySourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId,
                 canonicalUrl:
                     "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000005/annual-report.htm",

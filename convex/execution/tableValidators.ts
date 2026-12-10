@@ -1,4 +1,7 @@
-import { documentDatesValidator } from "@convex/domain/documentDates";
+import {
+    dateEvidenceValidator,
+    documentDatesValidator,
+} from "@convex/domain/documentDates";
 import { framingCitationPolicy } from "@convex/domain/framingContracts";
 import { savedMaterialMissionFields } from "@convex/domain/savedMaterialOperations";
 import {
@@ -212,6 +215,7 @@ export const executionTables = {
     retainedTexts: defineTable({
         key: v.string(),
         documentDates: v.optional(documentDatesValidator),
+        observedDateEvidence: v.optional(v.array(dateEvidenceValidator)),
         stream: v.optional(
             v.object({
                 sealed: v.boolean(),

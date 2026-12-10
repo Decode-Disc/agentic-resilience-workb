@@ -1,3 +1,4 @@
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import { recordContextObservation } from "@convex/execution/journal";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import {
@@ -128,12 +129,32 @@ export async function insertPendingManualSource(
         now: number;
     },
 ): Promise<Id<"sources">> {
+    const run = await ctx.db.get(input.runId);
+    const company = mergeRunCompanyMetadata(
+        run?.companySnapshot,
+        run?.companyId ? await ctx.db.get(run.companyId) : null,
+    );
+    const origin =
+        company &&
+        readingEntry(input.canonicalUrl, company.cik, "analyst") ===
+            "sec_filing"
+            ? "sec"
+            : "analyst_url";
+    const sec = company
+        ? storedReadingTarget(
+              { canonicalUrl: input.canonicalUrl, origin },
+              company.cik,
+          ).sec
+        : undefined;
     const sourceId = await ctx.db.insert("sources", {
+        dateEvidence: [],
         runId: input.runId,
         canonicalUrl: input.canonicalUrl,
         title: input.title,
-        origin: "analyst_url",
+        origin,
         category: "analyst_supplied",
+        secAccessionNumber: sec?.accession,
+        secPrimaryDocument: sec?.primaryDocument,
         providerReference: input.providerReference,
         createdAt: input.now,
     });
@@ -274,7 +295,7 @@ export const listForReviewPage = query({
                     title: source.title,
                     origin: source.origin,
                     category: source.category,
-                    publishedAt: source.publishedAt,
+                    publishedAt: sourcePublishedAt(source),
                     decision: item.decision,
                     reason: item.reason,
                     documentKind: classification?.documentKind,
@@ -368,7 +389,7 @@ export const getReviewSource = query({
             title: source.title,
             origin: source.origin,
             category: source.category,
-            publishedAt: source.publishedAt,
+            publishedAt: sourcePublishedAt(source),
             decision: item.decision,
             reason: item.reason,
             documentKind: currentClassification?.documentKind,
@@ -758,3 +779,7 @@ export const verifyApprovedHandoff = internalMutation({
         return null;
     },
 });
+import {
+    readingEntry,
+    storedReadingTarget,
+} from "@convex/domain/documentaryAccess";

@@ -1,6 +1,10 @@
 "use node";
 
 import { createHash } from "node:crypto";
+import {
+    dateEvidenceValidator,
+    textDateEvidence,
+} from "@convex/domain/documentDates";
 import { SEC_RETRIEVAL_VERSION } from "@convex/domain/evidenceArtifacts";
 import { referencedContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { documentaryRange } from "@convex/domain/savedMaterialOperations";
@@ -14,7 +18,6 @@ import {
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
 import {
-    capturedDocumentMetadata,
     fuseRetrievalRanks,
     modelSourceDocumentMetadata,
     modelSourceDocumentMetadataValidator,
@@ -24,7 +27,6 @@ import {
     type SourcePassageRankIdentity,
     shortRetrievalQuery,
     sourceEmbeddingScopeKey,
-    storedCaptureDocument,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { retainedPublicReadPage } from "@convex/domain/workbenchContracts";
 import { executionError } from "@convex/execution/errors";
@@ -32,6 +34,7 @@ import {
     embedSourceTexts,
     SOURCE_EMBEDDING_PROFILE,
 } from "@convex/integrations/sourceEmbeddings";
+import schema from "@convex/schema";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -679,6 +682,39 @@ export async function readVerifiedCaptureText(
     return { status: "available", text, byteCount: blob.size, contentHash };
 }
 
+/** Reads only date evidence from verified capture bytes for the legacy backfill. */
+export const verifiedCaptureDateEvidence = internalAction({
+    args: schema
+        .doc("sourceCaptures")
+        .pick(
+            "storageId",
+            "contentHash",
+            "byteCount",
+            "retainedImport",
+            "retrievalVersion",
+        ).fields,
+    returns: v.union(
+        v.null(),
+        v.object({
+            contentHash: v.string(),
+            evidence: v.array(dateEvidenceValidator),
+        }),
+    ),
+    async handler(ctx, capture) {
+        const stored = await readVerifiedCaptureText(ctx, capture);
+        if (stored.status !== "available") return null;
+        return {
+            contentHash: stored.contentHash,
+            evidence: textDateEvidence(
+                stored.text,
+                capture.retrievalVersion === SEC_RETRIEVAL_VERSION
+                    ? "sec"
+                    : undefined,
+            ),
+        };
+    },
+});
+
 async function ensureApprovedIndex(
     ctx: ActionCtx,
     allowed:
@@ -1071,16 +1107,7 @@ export const readApprovedMaterialForMission = internalAction({
                 reason: "capture_unavailable",
             };
 
-        const document = modelSourceDocumentMetadata(
-            storedCaptureDocument(current.capture) ??
-                capturedDocumentMetadata(
-                    current.document,
-                    stored.text,
-                    current.capture.retrievalVersion === SEC_RETRIEVAL_VERSION
-                        ? "sec"
-                        : undefined,
-                ),
-        );
+        const document = modelSourceDocumentMetadata(current.document);
         if (args.request.kind === "search") {
             const result: FunctionReturnType<
                 typeof internal.sourceRetrieval.searchApprovedSourceForMission

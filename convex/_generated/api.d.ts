@@ -19,6 +19,7 @@ import type * as claimGeneration from "../claimGeneration.js";
 import type * as companyCoverImage from "../companyCoverImage.js";
 import type * as companyResolution from "../companyResolution.js";
 import type * as companyResolutionActions from "../companyResolutionActions.js";
+import type * as documentReading from "../documentReading.js";
 import type * as domain_agentIdentities from "../domain/agentIdentities.js";
 import type * as domain_approvalCopy from "../domain/approvalCopy.js";
 import type * as domain_browserFixtureAccess from "../domain/browserFixtureAccess.js";
@@ -32,6 +33,7 @@ import type * as domain_conversationValidationContracts from "../domain/conversa
 import type * as domain_conversationValidationOperations from "../domain/conversationValidationOperations.js";
 import type * as domain_coverImageUrl from "../domain/coverImageUrl.js";
 import type * as domain_documentDates from "../domain/documentDates.js";
+import type * as domain_documentReadingPlan from "../domain/documentReadingPlan.js";
 import type * as domain_documentaryAccess from "../domain/documentaryAccess.js";
 import type * as domain_documentaryUsePolicy from "../domain/documentaryUsePolicy.js";
 import type * as domain_evidenceArtifacts from "../domain/evidenceArtifacts.js";
@@ -228,6 +230,7 @@ import type * as integrations_sourceQualification from "../integrations/sourceQu
 import type * as integrations_sourceQualificationConfig from "../integrations/sourceQualificationConfig.js";
 import type * as integrations_websiteResolver from "../integrations/websiteResolver.js";
 import type * as invitations from "../invitations.js";
+import type * as migrations from "../migrations.js";
 import type * as modelConfiguration from "../modelConfiguration.js";
 import type * as modelConfigurationActions from "../modelConfigurationActions.js";
 import type * as modelConfigurationSchema from "../modelConfigurationSchema.js";
@@ -308,6 +311,7 @@ declare const fullApi: ApiFromModules<{
   companyCoverImage: typeof companyCoverImage;
   companyResolution: typeof companyResolution;
   companyResolutionActions: typeof companyResolutionActions;
+  documentReading: typeof documentReading;
   "domain/agentIdentities": typeof domain_agentIdentities;
   "domain/approvalCopy": typeof domain_approvalCopy;
   "domain/browserFixtureAccess": typeof domain_browserFixtureAccess;
@@ -321,6 +325,7 @@ declare const fullApi: ApiFromModules<{
   "domain/conversationValidationOperations": typeof domain_conversationValidationOperations;
   "domain/coverImageUrl": typeof domain_coverImageUrl;
   "domain/documentDates": typeof domain_documentDates;
+  "domain/documentReadingPlan": typeof domain_documentReadingPlan;
   "domain/documentaryAccess": typeof domain_documentaryAccess;
   "domain/documentaryUsePolicy": typeof domain_documentaryUsePolicy;
   "domain/evidenceArtifacts": typeof domain_evidenceArtifacts;
@@ -517,6 +522,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/sourceQualificationConfig": typeof integrations_sourceQualificationConfig;
   "integrations/websiteResolver": typeof integrations_websiteResolver;
   invitations: typeof invitations;
+  migrations: typeof migrations;
   modelConfiguration: typeof modelConfiguration;
   modelConfigurationActions: typeof modelConfigurationActions;
   modelConfigurationSchema: typeof modelConfigurationSchema;
@@ -608,5 +614,6 @@ export declare const internal: FilterApi<
 
 export declare const components: {
   workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;
+  migrations: import("@convex-dev/migrations/_generated/component.js").ComponentApi<"migrations">;
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
 };

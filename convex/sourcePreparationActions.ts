@@ -23,6 +23,7 @@ import {
 import {
     SOURCE_RETRIEVAL_VERSION,
     sourceComparisonQuery,
+    sourcePublishedAt,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { isOpenRouterConfigured } from "@convex/integrations/openRouterConfiguration";
 import {
@@ -44,7 +45,7 @@ import {
 import { SOURCE_EMBEDDING_PROFILE } from "./integrations/sourceEmbeddings";
 import { nodeActionGenerationDeadline } from "./resourcePolicy";
 import {
-    inspectSourceDocument,
+    capturePreparedSource,
     sourcePreparationArgsValidator,
 } from "./sourceCaptureActions";
 import {
@@ -476,7 +477,7 @@ export const compareSource = internalAction({
                 documentPurpose: candidate.source.category,
                 coverageRole: candidate.context.coverageRole,
                 reportingPeriodEnd: candidate.reportingPeriodEnd,
-                publishedAt: candidate.source.publishedAt,
+                publishedAt: sourcePublishedAt(candidate.source),
             }));
             const retrievalPreparation = await ctx.runQuery(
                 internal.sourcePreparation.getForExecution,
@@ -868,7 +869,7 @@ export const prepareSource = internalAction({
         args,
     ): Promise<Infer<typeof sourcePreparationOutcomeValidator>> => {
         const executionDeadlineAt = nodeActionGenerationDeadline(Date.now());
-        const inspection = await inspectSourceDocument(ctx, args);
+        const inspection = await capturePreparedSource(ctx, args);
         if (inspection.status === "unavailable") {
             return {
                 sourceId: args.sourceId,

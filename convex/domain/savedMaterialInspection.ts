@@ -35,7 +35,7 @@ import { savedMaterialSimulation } from "./savedMaterialSimulation";
 import { readPreparationSourceDecision } from "./sourcePreparationAuthority";
 import {
     modelSourceDocumentMetadata,
-    sourceDocumentMetadata,
+    documentMetadata,
 } from "./sourceRetrievalPolicy";
 
 export const savedMaterialInspectionDefinition: AgentDefinition & {
@@ -127,9 +127,7 @@ export const savedMaterialInspectionDefinition: AgentDefinition & {
             if (source)
                 availableMaterials.push({
                     sourceId: source._id,
-                    ...modelSourceDocumentMetadata(
-                        sourceDocumentMetadata(source),
-                    ),
+                    ...modelSourceDocumentMetadata(documentMetadata(source)),
                     canonicalUrl: source.canonicalUrl,
                     humanDecision: {
                         decisionId: head.latestDecisionId,

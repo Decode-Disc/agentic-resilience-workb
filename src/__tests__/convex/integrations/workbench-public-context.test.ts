@@ -766,7 +766,7 @@ test.each([
         simulatePublisher(
             () =>
                 new Response(
-                    '<html><head><meta property="article:published_time" content="2026-11-17T00:00:00Z"></head><body>The insurer may retain validation rights.</body></html>',
+                    '<html><body><script type="application/ld+json">{"datePublished":"2026-11-17T00:00:00Z"}</script>The insurer may retain validation rights.</body></html>',
                     { headers: { "content-type": "text/html" } },
                 ),
         );
@@ -785,7 +785,27 @@ test.each([
                 kind === "SEC"
                     ? "2025-04-15T00:00:00.000Z"
                     : "2026-11-17T00:00:00.000Z",
-            ...(kind === "SEC" ? { eventAt: "2025-04-09T00:00:00.000Z" } : {}),
+            ...(kind === "SEC"
+                ? { eventAt: "2025-04-09T00:00:00.000Z" }
+                : {
+                      dates: {
+                          publication: {
+                              status: "known",
+                              evidence: [
+                                  {
+                                      kind: "publication",
+                                      value: "2026-11-17T00:00:00Z",
+                                      precision: "instant",
+                                      origin: {
+                                          kind: "metadata",
+                                          label: "JSON-LD datePublished",
+                                          raw: "2026-11-17T00:00:00Z",
+                                      },
+                                  },
+                              ],
+                          },
+                      },
+                  }),
         },
         document: { acquisitionCompleteness: "complete" },
     });
@@ -2189,6 +2209,18 @@ test("independent stored and HTML publication dates retain their conflict", asyn
             origin: "analyst_url",
             category: "analyst",
             publishedAt: Date.UTC(2026, 9, 28),
+            dateEvidence: [
+                {
+                    kind: "publication",
+                    value: "2026-10-28",
+                    precision: "day",
+                    origin: {
+                        kind: "metadata",
+                        label: "publishedAt",
+                        raw: "1793145600000",
+                    },
+                },
+            ],
             createdAt: Date.now(),
         }),
     );

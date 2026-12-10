@@ -31,9 +31,8 @@ import {
     savedMaterialOperationValidator,
     searchAvailableMaterialInputValidator,
 } from "./savedMaterialOperations";
-import { stableStringify } from "./sourcePassages";
 import {
-    modelSourceDocumentMetadata,
+    shownDatesValid,
     sourceMaterialReferenceValidator,
 } from "./sourceRetrievalPolicy";
 
@@ -90,8 +89,9 @@ export const acquireDocumentOperation: AgentOperationDefinition = {
             capture.representationCompleteness !==
                 value.representationCompleteness ||
             !capture.document ||
-            stableStringify(modelSourceDocumentMetadata(capture.document)) !==
-                stableStringify(value.document) ||
+            capture.document.title !== value.document.title ||
+            capture.document.form !== value.document.form ||
+            !shownDatesValid(value.document, source.dateEvidence ?? []) ||
             value.readingReference !==
                 documentaryReference({
                     issuer: "operation",

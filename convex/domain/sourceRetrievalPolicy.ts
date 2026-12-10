@@ -1,13 +1,16 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
 import {
     type DocumentDates,
+    dateEvidenceKey,
+    modelDateEvidence,
     documentDates,
     documentDatesAtUrl,
     documentDatesValidator,
+    flattenDateEvidence,
     modelDocumentDates,
     modelDocumentDatesValidator,
     recordedDocumentDate,
-    type SecReportSource,
+    type DateEvidence,
     unambiguousDocumentTime,
 } from "@convex/domain/documentDates";
 import type { GenericDatabaseReader } from "convex/server";
@@ -27,8 +30,13 @@ const sourceDocumentFields = {
     form: v.union(v.string(), v.null()),
 };
 
-export const sourceDocumentMetadataValidator = v.object({
+export const storedCaptureDocumentValidator = v.object({
     dates: v.optional(documentDatesValidator),
+    ...sourceDocumentFields,
+});
+
+export const documentMetadataValidator = v.object({
+    dates: documentDatesValidator,
     ...sourceDocumentFields,
 });
 
@@ -41,19 +49,107 @@ export const modelSourceDocumentMetadataValidator = v.object({
 export function modelSourceDocumentMetadata({
     dates,
     ...document
-}: Infer<typeof sourceDocumentMetadataValidator>) {
+}: Infer<typeof storedCaptureDocumentValidator>) {
     return dates ? { ...document, dates: modelDocumentDates(dates) } : document;
 }
 
+function documentDateTime(dates: DocumentDates) {
+    const kind: "publication" | "filing" =
+        dates.filing.status === "unknown" ? "publication" : "filing";
+    return { kind, timestamp: unambiguousDocumentTime(dates[kind]) };
+}
+
 function documentDateAliases(dates: DocumentDates) {
-    const kind = dates.filing.status === "unknown" ? "publication" : "filing";
-    const timestamp = unambiguousDocumentTime(dates[kind]);
+    const { kind, timestamp } = documentDateTime(dates);
     return {
         publishedAt: timestamp ?? null,
         date:
             timestamp === undefined ? null : new Date(timestamp).toISOString(),
         dateKind: timestamp === undefined ? null : kind,
     } as const;
+}
+
+/** All readers share the source row's dates. A capture can identify its title and form. */
+export function documentMetadata(
+    source: Pick<Doc<"sources">, "title" | "secForm" | "dateEvidence">,
+    capture?: Pick<Doc<"sourceCaptures">, "document">,
+): Infer<typeof documentMetadataValidator> {
+    const dates = documentDates(source.dateEvidence ?? []);
+    return {
+        title: capture?.document?.title ?? source.title,
+        form: capture?.document
+            ? capture.document.form
+            : (source.secForm ?? null),
+        dates,
+        ...documentDateAliases(dates),
+    };
+}
+
+export function sourcePublishedAt(
+    source: Pick<Doc<"sources">, "dateEvidence">,
+) {
+    return documentDateTime(documentDates(source.dateEvidence ?? [])).timestamp;
+}
+
+/** A settled result is a projection of the evidence it displayed at the time. */
+export function shownDatesValid(
+    shown: Infer<typeof modelSourceDocumentMetadataValidator>,
+    recorded: readonly DateEvidence[],
+): boolean {
+    const shownEvidence = flattenDateEvidence(shown.dates);
+    const recordedKeys = new Set(
+        recorded.map((item) => dateEvidenceKey(modelDateEvidence(item))),
+    );
+    if (shownEvidence.some((item) => !recordedKeys.has(dateEvidenceKey(item))))
+        return false;
+
+    const dates = documentDates(shownEvidence);
+    const aliases = documentDateAliases(dates);
+    if (
+        shown.publishedAt !== aliases.publishedAt ||
+        shown.date !== aliases.date ||
+        shown.dateKind !== aliases.dateKind
+    )
+        return false;
+
+    return (["publication", "filing", "event"] as const).every((kind) => {
+        const displayed = shown.dates?.[kind];
+        const projected = dates[kind];
+        const projectedKeys = new Set(projected.evidence.map(dateEvidenceKey));
+        return (
+            (displayed?.status ?? "unknown") === projected.status &&
+            (displayed?.evidence ?? []).every((item) =>
+                projectedKeys.has(dateEvidenceKey(item)),
+            )
+        );
+    });
+}
+
+/** Converts legacy numeric and explicit date fields to their original evidence. */
+export function legacySourceDateEvidence(
+    source: Pick<
+        Doc<"sources">,
+        "origin" | "category" | "publishedDate" | "publishedAt"
+    >,
+): DateEvidence[] {
+    if (source.publishedDate) return [source.publishedDate];
+    const legacySec = source.origin === "sec";
+    if (
+        source.publishedAt === undefined ||
+        (legacySec && source.category === "public_context")
+    )
+        return [];
+    return [
+        recordedDocumentDate(
+            legacySec ? "filing" : "publication",
+            source.publishedAt,
+            {
+                kind: legacySec ? "sec_field" : "metadata",
+                label: legacySec ? "filingDate" : "publishedAt",
+                raw: String(source.publishedAt),
+            },
+        ),
+    ];
 }
 
 /** A framing candidate's URL identifies the document, not the authority for its date. */
@@ -67,31 +163,8 @@ export function sourceDocumentMetadata(
         | "secForm"
         | "title"
     >,
-    dates?: DocumentDates,
+    dates = documentDates(legacySourceDateEvidence(source)),
 ) {
-    if (!dates) {
-        let evidence = source.publishedDate;
-        const legacySec = source.origin === "sec";
-        if (
-            !evidence &&
-            source.publishedAt !== undefined &&
-            !(legacySec && source.category === "public_context")
-        ) {
-            evidence = recordedDocumentDate(
-                legacySec ? "filing" : "publication",
-                source.publishedAt,
-                {
-                    kind: legacySec ? "sec_field" : "metadata",
-                    label: legacySec ? "filingDate" : "publishedAt",
-                    raw: String(source.publishedAt),
-                },
-            );
-        }
-        dates = documentDates({
-            metadata: evidence ? [evidence] : [],
-            text: "",
-        });
-    }
     return {
         dates,
         title: source.title,
@@ -119,15 +192,12 @@ export function storedCaptureDocument(
 /** Adds evidence from the captured text and derives compatibility fields from the reconciled dates. */
 export function capturedDocumentMetadata(
     document: ReturnType<typeof sourceDocumentMetadata>,
-    text: string,
-    secReportSource?: SecReportSource,
+    evidence: readonly DateEvidence[],
 ) {
-    const dates = documentDates({
-        secReportSource,
-        metadata: [],
-        previous: document.dates,
-        text,
-    });
+    const dates = documentDates([
+        ...flattenDateEvidence(document.dates),
+        ...evidence,
+    ]);
     return { ...document, dates, ...documentDateAliases(dates) };
 }
 

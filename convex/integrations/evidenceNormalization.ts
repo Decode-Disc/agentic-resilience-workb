@@ -4,65 +4,97 @@ import {
 } from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { MAX_NORMALIZED_ARTIFACT_BYTES } from "@convex/resourcePolicy";
+import { defaultTreeAdapter, parse } from "parse5";
 
 export const SEC_NORMALIZER_VERSION = "sec-html-v1";
 export const EXA_NORMALIZER_VERSION = "exa-text-v1";
 export const PDF_NORMALIZER_VERSION = "pdf-fixture-v1";
 export const QUALIFICATION_NORMALIZER_VERSION = "qualification-text-v1";
 
-/** Reads the publisher's explicit article publication metadata from the fetched HTML head. */
-export function extractHtmlPublicationEvidence(html: string): DateEvidence[] {
-    let inHead = false;
-    let templateDepth = 0;
-    const evidence: DateEvidence[] = [];
-    const tags =
-        /<!--[\s\S]*?(?:-->|$)|<(script|style|title|noscript)(?=\s|\/?>)(?:"[^"]*"|'[^']*'|[^'"<>])*?>[\s\S]*?(?:<\/\1\s*>|$)|<\/?([a-z][\w:-]*)(?=\s|\/?>)(?:"[^"]*"|'[^']*'|[^'"<>])*?>/giu;
-    for (const [tag, , name] of html.matchAll(tags)) {
-        const element = name?.toLowerCase();
-        const closing = tag.startsWith("</");
-        if (element === "template") {
-            templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
-            continue;
-        }
-        if (templateDepth) continue;
-        switch (element) {
-            case "head":
-                if (closing) return evidence;
-                inHead = true;
-                break;
-            case "body":
-                return evidence;
-            case "meta": {
-                if (!inHead || closing) break;
-                const attributes = new Map<string, string>();
-                for (const [, key, double, single, bare] of tag
-                    .slice(5)
-                    .matchAll(
-                        /\s+([^\s"'<>=/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gu,
-                    )) {
-                    if (!key) continue;
-                    const attribute = key.toLowerCase();
-                    // In HTML the first attribute of a given name takes effect.
-                    if (!attributes.has(attribute))
-                        attributes.set(
-                            attribute,
-                            double ?? single ?? bare ?? "",
-                        );
-                }
-                if (
-                    attributes.get("property")?.toLowerCase() !==
-                    "article:published_time"
-                )
-                    break;
-                const value = attributes.get("content")?.trim() ?? "";
-                const date = providerDateEvidence(value, "publication", {
-                    kind: "metadata",
-                    label: "article:published_time",
-                    raw: value,
-                });
-                if (date) evidence.push(date);
-                break;
+const publicationMetaLabels = new Map([
+    ["article:published_time", "article:published_time"],
+    ["dcterms.issued", "dcterms.issued"],
+    ["dc.issued", "DC.issued"],
+]);
+
+function* jsonLdPublicationDates(text: string): Generator<string> {
+    let data: unknown;
+    try {
+        data = JSON.parse(text);
+    } catch {
+        return;
+    }
+
+    const pending = [data];
+    while (pending.length > 0) {
+        const node = pending.pop();
+        if (Array.isArray(node)) {
+            for (let index = node.length - 1; index >= 0; index--) {
+                pending.push(node[index]);
             }
+        } else if (node && typeof node === "object") {
+            if (
+                "datePublished" in node &&
+                typeof node.datePublished === "string"
+            ) {
+                yield node.datePublished;
+            }
+            if ("@graph" in node) pending.push(node["@graph"]);
+        }
+    }
+}
+
+/** Reads explicit publication tags from the fetched HTML, including body metadata. */
+export function htmlPublicationEvidence(html: string): DateEvidence[] {
+    const evidence: DateEvidence[] = [];
+    const record = (label: string, raw: string | undefined) => {
+        if (raw === undefined) return;
+        const date = providerDateEvidence(raw.trim(), "publication", {
+            kind: "metadata",
+            label,
+            raw,
+        });
+        if (date) evidence.push(date);
+    };
+
+    const pending = [...parse(html).childNodes].reverse();
+    for (let node = pending.pop(); node; node = pending.pop()) {
+        if (!defaultTreeAdapter.isElementNode(node)) continue;
+
+        // Template contents live in a separate, inert fragment.
+        for (let index = node.childNodes.length - 1; index >= 0; index--) {
+            const child = node.childNodes[index];
+            if (child) pending.push(child);
+        }
+        const attribute = (name: string) =>
+            node.attrs.find((attr) => attr.name === name)?.value;
+        if (node.tagName === "meta") {
+            const label =
+                publicationMetaLabels.get(
+                    attribute("property")?.toLowerCase() ?? "",
+                ) ??
+                publicationMetaLabels.get(
+                    attribute("name")?.toLowerCase() ?? "",
+                );
+            if (label) record(label, attribute("content"));
+        }
+        if (
+            node.tagName === "script" &&
+            attribute("type")?.trim().toLowerCase() === "application/ld+json"
+        ) {
+            const text = node.childNodes
+                .filter(defaultTreeAdapter.isTextNode)
+                .map((child) => child.value)
+                .join("");
+            for (const raw of jsonLdPublicationDates(text)) {
+                record("JSON-LD datePublished", raw);
+            }
+        }
+        if (attribute("itemprop") === "datePublished") {
+            record(
+                "itemprop=datePublished",
+                attribute("content") ?? attribute("datetime"),
+            );
         }
     }
     return evidence;

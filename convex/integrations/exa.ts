@@ -75,6 +75,10 @@ export type ExaContentsAdapterDependencies = {
     firstAttempt?: 1 | 2 | 3;
     maxAttempts?: 1 | 2 | 3;
     retryPolicy?: "confirmed_response";
+    /** Framing retains the exact text and URL returned by the selected lead. */
+    preserveRepresentation?: boolean;
+    observeDispatch?: ObserveProviderDispatch;
+    signal?: AbortSignal;
     timeoutMs?: number;
     now?: () => number;
 };
@@ -206,6 +210,7 @@ export function createExaContentsAdapter(
     ): Promise<{
         text: string;
         providerReference?: string;
+        publishedDate?: string;
         title?: string;
         searchTime?: number;
         costDollars?: number;
@@ -261,10 +266,42 @@ export function createExaContentsAdapter(
                                 {
                                     text: { maxCharacters },
                                 },
-                                { signal },
+                                {
+                                    signal: dependencies.signal
+                                        ? AbortSignal.any([
+                                              signal,
+                                              dependencies.signal,
+                                          ])
+                                        : signal,
+                                    observeDispatch:
+                                        dependencies.observeDispatch,
+                                },
                             ),
                         timeoutMs,
                     );
+
+                    if (dependencies.preserveRepresentation) {
+                        const matches = response.results.filter(
+                            (result) => result.url === canonicalUrl,
+                        );
+                        const item =
+                            matches.length === 1 ? matches[0] : undefined;
+                        const text = item?.text ?? "";
+                        await dependencies.recordAttempt?.({
+                            operation,
+                            operationKey,
+                            status: "succeeded",
+                            attempt,
+                            reportedCost: response.costDollars?.total,
+                        });
+                        return {
+                            text,
+                            publishedDate: item?.publishedDate,
+                            ...(text.length >= maxCharacters
+                                ? { textLimitReached: true }
+                                : {}),
+                        };
+                    }
 
                     if (response.results.length === 0) {
                         throw new ExaContentsError(
@@ -340,6 +377,7 @@ export function createExaContentsAdapter(
 
                     return {
                         text: rawText,
+                        publishedDate: firstResult.publishedDate,
                         providerReference: firstResult.id,
                         title: firstResult.title ?? undefined,
                         searchTime: response.searchTime,

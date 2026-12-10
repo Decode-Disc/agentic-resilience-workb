@@ -1,8 +1,14 @@
+import { legacySourceDateEvidence } from "@convex/domain/sourceRetrievalPolicy";
 import { api, internal } from "@convex/_generated/api";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { secSubmissionsUrl } from "@convex/integrations/sec";
-import { assert, expect, test } from "vitest";
+import { assert, expect, onTestFinished, test, vi } from "vitest";
+import {
+    seedFramingDateCapture,
+    shownPublicationDate,
+} from "@/__tests__/setup/framing-date-capture";
+import { startWorkbenchTurn } from "@/__tests__/setup/workbench";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import {
     seedInspectedEvidence,
@@ -43,11 +49,12 @@ async function seedFramingFiling({
             category: "public_context",
             title: "Annual filing",
             secForm: "10-K",
-            publishedAt,
-            publishedDate: {
-                ...framingFilingDate,
-                origin: { ...framingFilingDate.origin, fetchId },
-            },
+            dateEvidence: [
+                {
+                    ...framingFilingDate,
+                    origin: { ...framingFilingDate.origin, fetchId },
+                },
+            ],
         });
         return fetchId;
     });
@@ -75,6 +82,11 @@ test.each([
             title,
             origin: metadata.origin,
             publishedAt: metadata.publishedAt ?? undefined,
+            dateEvidence: legacySourceDateEvidence({
+                origin: metadata.origin,
+                category: "official_product",
+                publishedAt: metadata.publishedAt ?? undefined,
+            }),
             secForm: metadata.form ?? undefined,
         }),
     );
@@ -190,7 +202,7 @@ test("Sources candidate context keeps the framing filing date without exposing t
         }),
     );
     expect(await f.t.run((ctx) => ctx.db.get(f.sourceId))).toMatchObject({
-        publishedDate: { origin: { fetchId } },
+        dateEvidence: [{ origin: { fetchId } }],
     });
 });
 
@@ -227,8 +239,47 @@ test("Workbench and saved-material inspection list the framing filing date witho
         .soft(workbench.context.availableMaterials)
         .toContainEqual(expectedMaterial);
     expect(await f.t.run((ctx) => ctx.db.get(f.sourceId))).toMatchObject({
-        publishedDate: { origin: { fetchId } },
+        dateEvidence: [{ origin: { fetchId } }],
     });
+});
+
+test("the following framing turn lists a date learned by the first read", async () => {
+    onTestFinished(() => {
+        vi.unstubAllEnvs();
+    });
+    const shown = shownPublicationDate();
+    const fixture = await seedFramingDateCapture({
+        ...shown,
+        dates: undefined,
+        date: null,
+        dateKind: null,
+        publishedAt: null,
+    });
+    expect(await fixture.settle(shown)).toMatchObject({ kind: "success" });
+    await fixture.client.mutation(api.execution.conversations.stopResponse, {
+        runId: fixture.runId,
+        turnId: fixture.active.turnId,
+    });
+    await fixture.client.mutation(api.execution.conversations.submit, {
+        runId: fixture.runId,
+        requestKey: "check-disclosure-next-turn",
+        text: "When did the insurer publish the disclosure?",
+        delivery: "queue",
+    });
+    const nextTurn = await startWorkbenchTurn(fixture);
+    expect(nextTurn.turnId).not.toBe(fixture.active.turnId);
+    const context = await fixture.t.query(internal.execution.context.build, {
+        missionId: nextTurn.missionId,
+        expectedGeneration: 1,
+    });
+    assert(context.kind === "ready");
+    const materials = JSON.parse(context.inputJson).domain.availableMaterials;
+    expect(materials).toContainEqual(
+        expect.objectContaining({
+            sourceId: fixture.source._id,
+            document: shown,
+        }),
+    );
 });
 
 test("shared reading exposes acquisition destinations only to capable missions and keeps Sources target resolution", async () => {
@@ -335,12 +386,19 @@ test("saved material dates reconcile the verified capture with its metadata with
     const text =
         "BOSTON, October 29, 2026 (GLOBE NEWSWIRE) -- The workflow remains controlled by the insurer.";
     const f = await seedInspectedEvidence({ text });
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.sourceId, {
+    await f.t.run(async (ctx) => {
+        const source = await ctx.db.get(f.sourceId);
+        assert(source?.dateEvidence);
+        const publishedAt = Date.UTC(2026, 9, 28);
+        await ctx.db.patch(f.sourceId, {
             origin: "exa",
-            publishedAt: Date.UTC(2026, 9, 28),
-        }),
-    );
+            publishedAt,
+            dateEvidence: [
+                ...source.dateEvidence,
+                ...legacySourceDateEvidence({ ...source, publishedAt }),
+            ],
+        });
+    });
     const missionId = await startRetainedInspection(f.t, {
         runId: f.runId,
         corpusRevisionId: f.corpusRevisionId,

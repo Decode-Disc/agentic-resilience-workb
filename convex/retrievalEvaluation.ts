@@ -192,6 +192,7 @@ export const commitDocument = internalMutation({
             return previous._id;
         }
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: p.runId,
             canonicalUrl: args.url,
             title: `[Retrieval fixture] ${args.title}`,

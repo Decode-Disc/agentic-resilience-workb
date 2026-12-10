@@ -12,7 +12,7 @@ import {
     sha256Hex,
 } from "@convex/domain/sourcePassages";
 import {
-    extractHtmlPublicationEvidence,
+    htmlPublicationEvidence,
     normalizeExaText,
     normalizePdfPages,
     normalizeSecHtml,
@@ -246,16 +246,47 @@ describe("evidenceNormalization", () => {
     });
 });
 
+test.each([
+    ['<meta name="dcterms.issued" content="2026-10-29">', "dcterms.issued"],
+    ['<meta property="DC.issued" content="2026-10-29">', "DC.issued"],
+    [
+        '<script type="application/ld+json">{"datePublished":"2026-10-29","dateModified":"2026-11-01"}</script>',
+        "JSON-LD datePublished",
+    ],
+    [
+        '<script type="application/ld+json">[null,{"datePublished":"2026-10-29"}]</script>',
+        "JSON-LD datePublished",
+    ],
+    [
+        '<script type="application/ld+json">{"datePublished":"2026-10-28",}</script><script type="application/ld+json">{"@graph":[{"datePublished":"2026-10-29"}]}</script>',
+        "JSON-LD datePublished",
+    ],
+    [
+        '<body><meta itemprop="datePublished" content="2026-10-29">',
+        "itemprop=datePublished",
+    ],
+    [
+        '<body><time datetime="2026-11-01">November 1</time><time itemprop="datePublished" datetime="2026-10-29">October 29</time>',
+        "itemprop=datePublished",
+    ],
+])("HTML publication evidence retains the date and tag in %s", (html, label) => {
+    expect(htmlPublicationEvidence(html)).toEqual([
+        {
+            kind: "publication",
+            value: "2026-10-29",
+            precision: "day",
+            origin: { kind: "metadata", label, raw: "2026-10-29" },
+        },
+    ]);
+});
+
 test("HTML publication indications retain conflicts instead of choosing one tag", () => {
     const html =
         '<head><meta property="article:published_time" content="2026-10-28"><meta property="article:published_time" content="2026-10-29"></head>';
     expect(
-        extractHtmlPublicationEvidence(html).map((item) => item.value),
+        htmlPublicationEvidence(html).map((item) => item.value),
     ).toEqual(["2026-10-28", "2026-10-29"]);
-    const dates = documentDates({
-        metadata: extractHtmlPublicationEvidence(html),
-        text: "",
-    });
+    const dates = documentDates(htmlPublicationEvidence(html));
     expect(dates.publication.status).toBe("conflict");
     expect(dates.publication.evidence.map((item) => item.value)).toEqual([
         "2026-10-28",

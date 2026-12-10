@@ -1306,6 +1306,32 @@ test.each([
             publication: { status: "known", evidence: [discoveredDate] },
         },
     });
+    const filingValue = JSON.parse(filingResult.valueJson);
+    const filingEvidence = await t.run(async (ctx) => {
+        const row = await ctx.db.get("sources", filingValue.sourceId);
+        return row?.dateEvidence;
+    });
+    expect(filingEvidence).toContainEqual({
+        kind: "filing",
+        value: "2025-04-15",
+        precision: "day",
+        captureId: filingValue.captureId,
+        origin: {
+            kind: "sec_field",
+            label: "filingDate",
+            raw: "2025-04-15",
+            fetchId: expect.any(String),
+        },
+    });
+    expect(
+        filingEvidence?.filter(({ kind }) => kind === "publication"),
+    ).toEqual([
+        {
+            ...discoveredDate,
+            kind: "publication",
+            origin: { ...discoveredDate.origin, raw: discoveryDate },
+        },
+    ]);
     const paidBeforeStart = [...calls];
     vi.stubEnv("SOURCES_MISSION_ENABLED", "true");
     vi.stubEnv("SOURCES_MISSION_ENVELOPE", JSON.stringify(sourcesTestEnvelope));
@@ -1394,11 +1420,11 @@ test.each([
         (item: { canonicalUrl: string }) => item.canonicalUrl === secFiling,
     );
     expect(filingCandidate).toMatchObject({
-        dateKind: "publication",
-        publishedAt: Date.UTC(2025, 4, 7),
+        dateKind: "filing",
+        publishedAt: Date.UTC(2025, 3, 15),
         dates: {
             publication: { status: "known", evidence: [discoveredDate] },
-            filing: { status: "unknown", evidence: [] },
+            filing: { status: "known", evidence: [{ value: "2025-04-15" }] },
         },
     });
     const sourcesMaterial = JSON.parse(
@@ -1670,6 +1696,60 @@ test.each([
         })),
     ).toEqual(stateBeforeRead);
     expect(calls).toEqual(paidBeforeStart);
+});
+
+test("a framing Exa reading preserves the exact channel bytes", async () => {
+    const f = await documentaryTurn(7);
+    const url = "https://example.com/issuer";
+    const text = "  The issuer  disclosed its new policy.  \r\n";
+    const item = { id: url, url, title: "Issuer publication" };
+    vi.stubGlobal("fetch", async (target: string) =>
+        Response.json({
+            results: String(target).endsWith("/search")
+                ? [item]
+                : [{ ...item, text }],
+        }),
+    );
+    const search = await f.dispatch("search", {
+        kind: "search_public_context",
+        messageId: f.message._id,
+        query: "issuer publication",
+    });
+    assert(search.outcome.kind === "success");
+    const reading = await f.dispatch("read-exa-bytes", {
+        kind: "read_public_context",
+        messageId: f.message._id,
+        target: { kind: "candidate", searchId: search.id, index: 0 },
+    });
+    assert(reading.outcome.kind === "success", JSON.stringify(reading.outcome));
+    expect(JSON.parse(reading.outcome.valueJson)).toMatchObject({
+        reference: { url, excerpt: text },
+        document: {
+            contentHash: createHash("sha256").update(text).digest("hex"),
+            characters: text.length,
+            acquisitionCompleteness: "unknown",
+        },
+    });
+    const receipts = await f.t.run(({ db }) =>
+        db
+            .query("providerCalls")
+            .withIndex("by_operation_key", (q) =>
+                q.eq(
+                    "operationKey",
+                    `workbench:${reading.id}:framing_context_read`,
+                ),
+            )
+            .collect(),
+    );
+    expect(receipts).toMatchObject([
+        {
+            operationRequestId: reading.id,
+            service: "exa",
+            attempt: 1,
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+        },
+    ]);
 });
 
 test("a framing read keeps the SEC fetch provenance with its retained document", async () => {
@@ -1978,7 +2058,7 @@ test("an issued refresh gets a new version while the original capture remains re
     const { t, active, dispatch } = await documentaryTurn(10, `Examine ${url}`);
     const requestPinned = vi.mocked(requestPinnedPublicSource);
     const versions = [
-        "First report preserves local review authority.",
+        "CHICAGO, October 29, 2026 (GLOBE NEWSWIRE) -- First report preserves local review authority.",
         "Updated report transfers review authority.",
     ];
     requestPinned.mockClear();
@@ -2021,6 +2101,15 @@ test("an issued refresh gets a new version while the original capture remains re
     expect(updated.captureId).not.toBe(original.captureId);
     expect(updated.sourceId).toBe(original.sourceId);
     expect(updated.contentHash).not.toBe(original.contentHash);
+    expect(updated.document).toMatchObject({
+        publishedAt: Date.UTC(2026, 9, 29),
+        dates: {
+            publication: {
+                status: "known",
+                evidence: [{ value: "2026-10-29" }],
+            },
+        },
+    });
     for (const [capture, version] of [
         [original, versions[0]],
         [updated, versions[1]],
@@ -2158,7 +2247,7 @@ test.each([
     vi.stubGlobal("fetch", async (target: string) => {
         const contents = {
             ...item,
-            text: "The company disclosed its new policy.",
+            text: "  The company  disclosed its new policy.  \r\n",
             publishedDate: "2026-09-01",
         };
         return Response.json({
@@ -2194,9 +2283,45 @@ test.each([
     const state = await f.t.run(async (ctx) => ({
         op: await ctx.db.get(acquisition.id),
         captures: await ctx.db.query("sourceCaptures").collect(),
+        receipts: await ctx.db
+            .query("providerCalls")
+            .withIndex("by_operation_key", (q) =>
+                q.eq(
+                    "operationKey",
+                    `workbench:${acquisition.id}:framing_context_read`,
+                ),
+            )
+            .collect(),
     }));
     if (mode === "one match") {
         assert(outcome?.kind === "success", JSON.stringify(outcome));
+        const capture = state.captures[0];
+        assert(capture?.storageId);
+        const storageId = capture.storageId;
+        const expectedText = "The company disclosed its new policy.";
+        const expectedHash = createHash("sha256")
+            .update(expectedText)
+            .digest("hex");
+        expect(
+            await f.t.run(async (ctx) =>
+                (await ctx.storage.get(storageId))?.text(),
+            ),
+        ).toBe(expectedText);
+        expect(capture.contentHash).toBe(expectedHash);
+        expect(capture.observedDestinations).toBeUndefined();
+        expect(JSON.parse(outcome.valueJson)).toMatchObject({
+            contentHash: expectedHash,
+            canonicalUrl: url,
+            representationCompleteness: "unknown",
+        });
+        expect(state.receipts).toMatchObject([
+            {
+                service: "exa",
+                attempt: 1,
+                status: "succeeded",
+                dispatchOutcome: "response_received",
+            },
+        ]);
         expect(state.op?.adoptedAt).toBeTypeOf("number");
         expect(state.captures[0]?.document?.dates?.publication).toMatchObject({
             status: "known",

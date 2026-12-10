@@ -1,4 +1,10 @@
 import {
+    dateEvidenceValidator,
+    dateEvidenceKey,
+    flattenDateEvidence,
+    unionDateEvidence,
+} from "@convex/domain/documentDates";
+import {
     activeDocumentaryCaptureOwner,
     documentaryMaterialContext,
     requireFramingAcquisitionRequest,
@@ -12,7 +18,9 @@ import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialO
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
 import {
     readCaptureIndexState,
-    sourceDocumentMetadataValidator,
+    storedCaptureDocumentValidator,
+    documentMetadata,
+    documentMetadataValidator,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { observedDestinationValidator } from "@convex/domain/sourcesContracts";
 import { framingObservationRefusal } from "@convex/domain/workbenchContracts";
@@ -264,6 +272,7 @@ export const reserveRetainedImport = internalMutation({
             characters: v.number(),
             sizeBytes: v.number(),
             fragments: v.number(),
+            observedDateEvidence: v.array(dateEvidenceValidator),
         }),
     ),
     async handler(ctx, args) {
@@ -311,7 +320,10 @@ export const reserveRetainedImport = internalMutation({
                 canonicalUrl: root.canonicalUrl,
                 title: root.document.title,
                 origin: root.origin,
+                secAccessionNumber: root.sec?.accession,
+                secPrimaryDocument: root.sec?.primaryDocument,
                 category: "public_context",
+                dateEvidence: [],
                 createdAt: Date.now(),
             }));
         const storageId = await verifiedImportStorage(
@@ -366,6 +378,7 @@ export const reserveRetainedImport = internalMutation({
             characters: root.characters,
             sizeBytes: root.sizeBytes,
             fragments: root.fragments,
+            observedDateEvidence: root.observedDateEvidence,
         };
     },
 });
@@ -434,6 +447,19 @@ export const reserveFramingUpload = internalMutation({
             ).remaining === 0
         )
             throw executionError("source_candidate_limit");
+        const dateEvidence = target.reference.publishedDate
+            ? [target.reference.publishedDate]
+            : [];
+        if (existingSource && dateEvidence.length) {
+            const merged = unionDateEvidence(
+                existingSource.dateEvidence ?? [],
+                dateEvidence,
+            );
+            if (merged.length !== existingSource.dateEvidence?.length)
+                await ctx.db.patch(existingSource._id, {
+                    dateEvidence: merged,
+                });
+        }
         const sourceId =
             existingSource?._id ??
             (await ctx.db.insert("sources", {
@@ -444,10 +470,11 @@ export const reserveFramingUpload = internalMutation({
                 category: "public_context",
                 publishedAt: target.reference.publishedAt,
                 publishedDate: target.reference.publishedDate,
+                dateEvidence,
                 secAccessionNumber: target.reference.confirmedSec?.accession,
                 createdAt: now,
             }));
-        const source = existingSource ?? (await ctx.db.get(sourceId));
+        const source = await ctx.db.get(sourceId);
         if (!source) throw executionError("capture_identity_changed");
         const captureKey = `${args.requestId}:${requestInputHash}`;
         const owned = await ctx.db
@@ -758,11 +785,27 @@ export const assertActive = internalQuery({
     args: {
         preparationId: v.id("sourceSelectionProposalRebuilds"),
         sourceId: v.id("sources"),
+        operationRequestId: v.optional(v.id("agentOperationRequests")),
         now: v.number(),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
-        await assertPreparationExecutionFence(ctx.db, args);
+        const { run, preparation } = await assertPreparationExecutionFence(
+            ctx.db,
+            args,
+        );
+        if (args.operationRequestId) {
+            const acquisition = await requireSourcesAcquisitionRequest(
+                ctx,
+                await ctx.db.get(args.operationRequestId),
+                run.executionGeneration,
+            );
+            if (
+                acquisition.preparation._id !== preparation._id ||
+                acquisition.source?._id !== args.sourceId
+            )
+                throw sourcePreparationError("attempt_identity_conflict");
+        }
         return null;
     },
 });
@@ -813,6 +856,7 @@ export const acquiredDocumentaryCapture = internalQuery({
     returns: v.object({
         capture: schema.doc("sourceCaptures"),
         indexed: v.boolean(),
+        document: documentMetadataValidator,
     }),
     async handler(ctx, args) {
         const request = await ctx.db.get(args.requestId);
@@ -837,6 +881,9 @@ export const acquiredDocumentaryCapture = internalQuery({
             capture.requestInputHash !== target.pin.target.requestInputHash
         )
             throw executionError("capture_identity_conflict");
+        const source = await ctx.db.get(capture.sourceId);
+        if (source?.runId !== capture.runId)
+            throw executionError("capture_identity_conflict");
         const state = await readCaptureIndexState(
             ctx.db,
             {
@@ -845,7 +892,11 @@ export const acquiredDocumentaryCapture = internalQuery({
             },
             capture._id,
         );
-        return { capture, indexed: state?.contentHash === capture.contentHash };
+        return {
+            capture,
+            indexed: state?.contentHash === capture.contentHash,
+            document: documentMetadata(source, capture),
+        };
     },
 });
 
@@ -881,7 +932,8 @@ export const finalize = internalMutation({
         representationCompleteness: v.optional(
             captureRepresentationCompleteness,
         ),
-        document: v.optional(sourceDocumentMetadataValidator),
+        document: v.optional(storedCaptureDocumentValidator),
+        dateEvidence: v.array(dateEvidenceValidator),
         ...captureWriteOwner,
         captureId: v.id("sourceCaptures"),
         contentHash: v.string(),
@@ -895,17 +947,20 @@ export const finalize = internalMutation({
         ),
         omittedPassageCount: v.optional(v.number()),
     },
-    returns: v.id("sourceCaptures"),
+    returns: documentMetadataValidator,
     handler: async (ctx, args) => {
         const capture = await requireCaptureWriter(
             ctx,
             await ctx.db.get(args.captureId),
             args,
         );
+        const source = await ctx.db.get(capture.sourceId);
+        if (!source || source.runId !== capture.runId)
+            throw sourcePreparationError("capture_identity_changed");
         if (capture.status === "committed") {
             if (capture.contentHash !== args.contentHash)
                 throw sourcePreparationError("capture_identity_changed");
-            return capture._id;
+            return documentMetadata(source, capture);
         }
         if (args.retrievalVersion?.startsWith("sources-replay:")) {
             const replay = await readSourcesReplay(ctx, capture.runId);
@@ -968,8 +1023,36 @@ export const finalize = internalMutation({
             operationRequestId: _operationRequestId,
             attemptRevision: _attemptRevision,
             captureId: _captureId,
+            dateEvidence,
             ...metadata
         } = args;
+        let stored = source.dateEvidence ?? [];
+        if (capture.retainedImport) {
+            const observed = new Set(
+                dateEvidence.map(({ captureId: _captureId, ...item }) =>
+                    dateEvidenceKey(item),
+                ),
+            );
+            const recorded = new Set(stored.map(dateEvidenceKey));
+            const displayed = flattenDateEvidence(
+                capture.document?.dates,
+            ).flatMap(({ captureId, ...item }) => {
+                if (
+                    observed.has(dateEvidenceKey(item)) ||
+                    (captureId &&
+                        recorded.has(dateEvidenceKey({ ...item, captureId })))
+                )
+                    return [];
+                return [item];
+            });
+            stored = unionDateEvidence(stored, displayed);
+        }
+        const merged = unionDateEvidence(
+            stored,
+            dateEvidence.map((item) => ({ ...item, captureId: capture._id })),
+        );
+        if (merged.length !== source.dateEvidence?.length)
+            await ctx.db.patch(source._id, { dateEvidence: merged });
         await ctx.db.patch(capture._id, {
             ...metadata,
             status: "committed",
@@ -1004,7 +1087,10 @@ export const finalize = internalMutation({
                     : {}),
             },
         });
-        return capture._id;
+        return documentMetadata(
+            { ...source, dateEvidence: merged },
+            { document: args.document },
+        );
     },
 });
 

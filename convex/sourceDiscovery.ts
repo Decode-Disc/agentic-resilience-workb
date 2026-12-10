@@ -1,6 +1,13 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { dateEvidenceValidator } from "@convex/domain/documentDates";
+import {
+    readingEntry,
+    storedReadingTarget,
+} from "@convex/domain/documentaryAccess";
+import {
+    dateEvidenceValidator,
+    unionDateEvidence,
+} from "@convex/domain/documentDates";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import {
     readSourcesReplay,
@@ -93,11 +100,11 @@ export const persistCandidates = internalMutation({
             if (origin?.kind === "sec_field" && origin.fetchId)
                 fetchIds.add(origin.fetchId);
         }
+        const company = mergeRunCompanyMetadata(
+            run.companySnapshot,
+            run.companyId ? await ctx.db.get(run.companyId) : null,
+        );
         if (fetchIds.size) {
-            const company = mergeRunCompanyMetadata(
-                run.companySnapshot,
-                run.companyId ? await ctx.db.get(run.companyId) : null,
-            );
             if (!company)
                 throw sourcePreparationError("discovery_result_invalid");
             const cik = normalizedCik(company.cik);
@@ -175,16 +182,8 @@ export const persistCandidates = internalMutation({
         );
         const remaining = capacity.remaining;
         let inserted = 0;
-        const seen = new Set<string>();
         const now = Date.now();
         for (const candidate of args.candidates) {
-            if (inserted >= remaining) {
-                break;
-            }
-            if (seen.has(candidate.canonicalUrl)) {
-                continue;
-            }
-            seen.add(candidate.canonicalUrl);
             const existing = await ctx.db
                 .query("sources")
                 .withIndex("by_run_and_url", (query) =>
@@ -193,12 +192,44 @@ export const persistCandidates = internalMutation({
                         .eq("canonicalUrl", candidate.canonicalUrl),
                 )
                 .unique();
+            const dateEvidence = candidate.publishedDate
+                ? [candidate.publishedDate]
+                : [];
             if (existing) {
+                if (dateEvidence.length) {
+                    const merged = unionDateEvidence(
+                        existing.dateEvidence ?? [],
+                        dateEvidence,
+                    );
+                    if (merged.length !== existing.dateEvidence?.length)
+                        await ctx.db.patch(existing._id, {
+                            dateEvidence: merged,
+                        });
+                }
                 continue;
             }
+            if (inserted >= remaining) continue;
+            const origin =
+                company &&
+                readingEntry(
+                    candidate.canonicalUrl,
+                    company.cik,
+                    "exa_candidate",
+                ) === "sec_filing"
+                    ? "sec"
+                    : candidate.origin;
+            const sec = company
+                ? storedReadingTarget({ ...candidate, origin }, company.cik).sec
+                : undefined;
             const sourceId = await ctx.db.insert("sources", {
                 runId: run._id,
                 ...candidate,
+                origin,
+                secAccessionNumber:
+                    sec?.accession ?? candidate.secAccessionNumber,
+                secPrimaryDocument:
+                    sec?.primaryDocument ?? candidate.secPrimaryDocument,
+                dateEvidence,
                 createdAt: now,
             });
             const decisionId = await ctx.db.insert("sourceDecisions", {

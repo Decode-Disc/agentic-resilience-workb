@@ -159,6 +159,44 @@ test("completes one persisted provider attempt", async () => {
     });
 });
 
+test("a preparation capture cannot admit SEC work for an Exa source", async () => {
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    const { capture } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    const preparation = await t.run(({ db }) => db.get(preparationId));
+    assert(preparation);
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            runId,
+            corpusRevisionId,
+            sourceId,
+            preparationId,
+            executionGeneration: 3,
+            workflowVersion: preparation.workflowVersion,
+            service: "sec",
+            operation: "retrieve_filing_html",
+            stepKey: "source_preparation",
+            status: "started",
+            attempt: 1,
+            inputHash: capture.requestInputHash,
+            operationKey: `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${capture._id}:retrieve_filing_html:${capture.requestedUrl}`,
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(
+        await t.run(({ db }) => db.query("providerCalls").collect()),
+    ).toEqual([]);
+});
+
 test("separates runs and retry attempts", async () => {
     vi.useFakeTimers();
     const t = convexTest(schema, modules);
@@ -376,7 +414,7 @@ test.each([
 
 test.each([
     { service: "sec", operation: "retrieve_filing_html", rejectsEarly: true },
-    { service: "exa", operation: "retrieve_exa_contents", rejectsEarly: false },
+    { service: "exa", operation: "get_contents", rejectsEarly: false },
 ] as const)("preparation retry applies the SEC cooldown only to $service", async ({
     service,
     operation,
@@ -385,6 +423,15 @@ test.each([
     vi.useFakeTimers();
     const { t, runId, corpusRevisionId, sourceId } =
         await seedSourcePreparation();
+    if (service === "sec") {
+        await t.run(({ db }) =>
+            db.patch(sourceId, {
+                origin: "sec",
+                canonicalUrl:
+                    "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/filing.htm",
+            }),
+        );
+    }
     const preparationId = await t.mutation(
         internal.sourcePreparation.claimForDiscovery,
         {
@@ -395,7 +442,16 @@ test.each([
     );
     const preparation = await t.run((ctx) => ctx.db.get(preparationId));
     assert(preparation);
+    const { capture } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    const operationKey = `${preparation.operationKey}:step:source_preparation:source:${sourceId}:capture:${capture._id}:${operation}:${capture.requestedUrl}`;
     const args = {
+        operationKey,
         runId,
         corpusRevisionId,
         sourceId,
@@ -405,12 +461,11 @@ test.each([
         stepKey: "source_preparation",
         service,
         operation,
-        inputHash: "retry-boundary",
+        inputHash: capture.requestInputHash,
     };
     const admit = (attempt: number) =>
         t.mutation(internal.providerCalls.recordAttempt, {
             ...args,
-            operationKey: `prepare:${operation}:attempt:${attempt}`,
             attempt,
             status: "started",
         });
@@ -418,7 +473,6 @@ test.each([
     const failedAt = Date.now();
     await t.mutation(internal.providerCalls.recordAttempt, {
         ...args,
-        operationKey: `prepare:${operation}:attempt:1`,
         attempt: 1,
         status: "failed",
         dispatchOutcome: "response_received",

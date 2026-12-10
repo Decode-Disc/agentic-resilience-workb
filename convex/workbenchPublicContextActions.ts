@@ -1,5 +1,9 @@
 "use node";
 
+import {
+    observeWorkbenchDocumentaryProvider,
+    resolvePublicDocumentAddresses,
+} from "@convex/documentReading";
 import { internal } from "@convex/_generated/api";
 import { internalAction } from "@convex/_generated/server";
 import { confirmedFramingFiling } from "@convex/domain/documentaryAccess";
@@ -7,10 +11,11 @@ import {
     type DateEvidence,
     type DocumentDates,
     documentDates,
+    flattenDateEvidence,
+    textDateEvidence,
     modelDateEvidence,
     modelDocumentDates,
     recordedDocumentDate,
-    type SecReportSource,
     unambiguousDocumentTime,
 } from "@convex/domain/documentDates";
 import {
@@ -40,18 +45,12 @@ import { resolveDirectFilingUrl } from "@convex/integrations/secEvidence";
 import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     EXA_DISCOVERY_TIMEOUT_MS,
-    MAX_EXA_TEXT_CHARACTERS,
     MAX_OPERATION_RESULT_BYTES,
     nodeActionGenerationDeadline,
     SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS,
     SOURCES_MAX_EVIDENCE_REFERENCES,
 } from "@convex/resourcePolicy";
-import {
-    acquireWorkbenchPublicDocument,
-    acquireWorkbenchSuppliedReference,
-    observeWorkbenchDocumentaryProvider,
-    resolvePublicDocumentAddresses,
-} from "@convex/sourceCaptureActions";
+import { readFramingDocument } from "@convex/sourceCaptureActions";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { type Infer, v } from "convex/values";
 
@@ -69,30 +68,26 @@ function framingReading(
     publishedAt?: number,
     previous?: DocumentDates,
     metadata: readonly DateEvidence[] = [],
-    secReportSource?: SecReportSource,
+    textEvidence = textDateEvidence(excerpt),
 ): FramingReading {
-    const dates = documentDates({
-        metadata: [
-            ...metadata,
-            ...(publishedAt === undefined ||
-            metadata.some(
-                (item) =>
-                    item.kind !== "event" &&
-                    Date.parse(item.value) === publishedAt,
-            )
-                ? []
-                : [
-                      recordedDocumentDate("publication", publishedAt, {
-                          kind: "metadata",
-                          label: "publishedAt",
-                          raw: String(publishedAt),
-                      }),
-                  ]),
-        ],
-        text: excerpt,
-        previous,
-        secReportSource,
-    });
+    const dates = documentDates([
+        ...metadata,
+        ...(publishedAt === undefined ||
+        metadata.some(
+            (item) =>
+                item.kind !== "event" && Date.parse(item.value) === publishedAt,
+        )
+            ? []
+            : [
+                  recordedDocumentDate("publication", publishedAt, {
+                      kind: "metadata",
+                      label: "publishedAt",
+                      raw: String(publishedAt),
+                  }),
+              ]),
+        ...flattenDateEvidence(previous),
+        ...textEvidence,
+    ]);
     return {
         url,
         publisher: new URL(url).hostname,
@@ -332,7 +327,10 @@ export const execute = internalAction({
                                           },
                                       ),
                                   ],
-                            secReportSource,
+                            textDateEvidence(
+                                previous.reference.excerpt,
+                                secReportSource,
+                            ),
                         ).dates;
                     const reading = framingReading(
                         previous.reference.url,
@@ -340,7 +338,10 @@ export const execute = internalAction({
                         undefined,
                         retainedDates,
                         [],
-                        secReportSource,
+                        textDateEvidence(
+                            previous.reference.dates ? "" : page.excerpt,
+                            secReportSource,
+                        ),
                     );
                     return publicReadPageOutcome(
                         args.requestId,
@@ -350,7 +351,7 @@ export const execute = internalAction({
                         authority.replay?.materialHash,
                     );
                 }
-                const acquisition = await acquireWorkbenchPublicDocument(
+                const acquisition = await readFramingDocument(
                     ctx,
                     { ...args, piLease },
                     authority,
@@ -358,15 +359,27 @@ export const execute = internalAction({
                     deadlineAt,
                 );
                 if (acquisition.kind === "unavailable") return acquisition;
-                const { text, url, publishedAt, dateEvidence } =
-                    acquisition.value;
+                const {
+                    text,
+                    url,
+                    publishedAt,
+                    dateEvidence,
+                    copiedDateEvidence,
+                } = acquisition.value;
+                const textEvidence = textDateEvidence(text, secReportSource);
                 const reading = framingReading(
                     url,
                     text,
                     publishedAt,
                     undefined,
-                    dateEvidence,
-                    secReportSource,
+                    [
+                        ...copiedDateEvidence,
+                        ...dateEvidence,
+                        ...(url === reference.url
+                            ? (authority.sourceDateEvidence ?? [])
+                            : []),
+                    ],
+                    textEvidence,
                 );
                 const retained = retainedTextParts(text);
                 for (const [index, content] of retained.parts.entries())
@@ -376,7 +389,13 @@ export const execute = internalAction({
                             ...args,
                             fragment: { ...retained.manifest, index, content },
                             ...(index === retained.parts.length - 1
-                                ? { documentDates: reading.dates }
+                                ? {
+                                      documentDates: reading.dates,
+                                      observedDateEvidence: [
+                                          ...dateEvidence,
+                                          ...textEvidence,
+                                      ],
+                                  }
                                 : {}),
                         },
                     );
@@ -388,21 +407,16 @@ export const execute = internalAction({
                     args.requestId,
                     page,
                     { ...reading, excerpt: page.excerpt },
-                    authority.replay
-                        ? "complete"
-                        : authority.selectedCandidate && !reference.confirmedSec
-                          ? text.length >= MAX_EXA_TEXT_CHARACTERS
-                              ? "partial"
-                              : "unknown"
-                          : "complete",
+                    acquisition.value.representationCompleteness,
                     authority.replay?.materialHash,
                 );
             }
             const supplied = authority.suppliedReference;
             if (supplied) {
-                const result = await acquireWorkbenchSuppliedReference(
+                const result = await readFramingDocument(
                     ctx,
                     { ...args, piLease },
+                    authority,
                     supplied,
                     deadlineAt,
                 );
@@ -419,8 +433,17 @@ export const execute = internalAction({
                                   excerpt,
                                   publishedAt,
                                   undefined,
-                                  result.value.dateEvidence,
-                                  supplied.confirmedSec ? "sec" : undefined,
+                                  [
+                                      ...result.value.copiedDateEvidence,
+                                      ...result.value.dateEvidence,
+                                      ...(result.value.url === supplied.url
+                                          ? (authority.sourceDateEvidence ?? [])
+                                          : []),
+                                  ],
+                                  textDateEvidence(
+                                      excerpt,
+                                      supplied.confirmedSec ? "sec" : undefined,
+                                  ),
                               ),
                           ]
                         : [],
@@ -543,12 +566,15 @@ export const execute = internalAction({
                                 ].filter(
                                     (item): item is DateEvidence => !!item,
                                 ),
-                                confirmedFramingFiling(
-                                    url,
-                                    authority.companyCik,
-                                )
-                                    ? "exa"
-                                    : undefined,
+                                textDateEvidence(
+                                    excerpt,
+                                    confirmedFramingFiling(
+                                        url,
+                                        authority.companyCik,
+                                    )
+                                        ? "exa"
+                                        : undefined,
+                                ),
                             ),
                         );
                 }

@@ -3,15 +3,17 @@ import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "@convex/_generated/server";
 import {
     canonicalFramingUrl,
-    confirmedFramingFiling,
     documentaryCaptureAvailable,
     documentaryMaterialContext,
     framingMessageUrls,
+    readingEntry,
     retainedDocumentAvailable,
+    storedReadingTarget,
 } from "@convex/domain/documentaryAccess";
 import {
     documentDates,
     documentDatesAtUrl,
+    flattenDateEvidence,
     recordedDocumentDate,
 } from "@convex/domain/documentDates";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
@@ -32,10 +34,10 @@ import {
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
     capturedDocumentMetadata,
+    documentMetadata,
     modelSourceDocumentMetadata,
     readCaptureIndexState,
     sourceDocumentMetadata,
-    storedCaptureDocument,
 } from "@convex/domain/sourceRetrievalPolicy";
 import type { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
@@ -119,14 +121,23 @@ export async function retainedDocumentRoot(
         manifest.sizeBytes > MAX_NORMALIZED_ARTIFACT_BYTES
     )
         throw executionError("retained_text_invalid");
+    const cik = view.run.companySnapshot?.cik ?? "";
+    const entry = readingEntry(
+        canonicalUrl,
+        cik,
+        root.input.kind === "read_public_context" &&
+            root.input.target.kind === "supplied"
+            ? "analyst"
+            : "exa_candidate",
+    );
     const origin: Doc<"sources">["origin"] =
-        view.run.companySnapshot &&
-        confirmedFramingFiling(canonicalUrl, view.run.companySnapshot.cik)
+        access.source?.origin ??
+        (entry === "sec_filing"
             ? "sec"
-            : root.input.kind === "read_public_context" &&
-                root.input.target.kind === "supplied"
-              ? "analyst_url"
-              : "exa";
+            : entry === "exa_candidate"
+              ? "exa"
+              : "analyst_url");
+    const sec = storedReadingTarget({ canonicalUrl, origin }, cik).sec;
     const reported = result.reference.publishedAt
         ? Date.parse(result.reference.publishedAt)
         : undefined;
@@ -149,10 +160,9 @@ export async function retainedDocumentRoot(
             dates:
                 documentDatesAtUrl(manifest.documentDates, canonicalUrl) ??
                 result.reference.dates ??
-                documentDates({
-                    previous: metadata.dates,
-                    text: "",
-                    metadata: Number.isFinite(dateEvidence)
+                documentDates([
+                    ...flattenDateEvidence(metadata.dates),
+                    ...(Number.isFinite(dateEvidence)
                         ? [
                               recordedDocumentDate("event", dateEvidence, {
                                   kind: "metadata",
@@ -160,25 +170,34 @@ export async function retainedDocumentRoot(
                                   raw: result.reference.eventAt ?? "",
                               }),
                           ]
-                        : [],
-                }),
+                        : []),
+                ]),
         },
-        "",
+        [],
     );
-    const receipt = await ctx.db
-        .query("providerCalls")
-        .withIndex("by_operation_key", (q) =>
-            q.eq(
-                "operationKey",
-                `workbench:${root._id}:${origin === "sec" ? "sec_filing" : "framing_context_read"}`,
-            ),
-        )
-        .first();
-    const retrievedAt =
-        receipt?.status === "succeeded" &&
-        receipt.operationRequestId === root._id
-            ? receipt.completedAt
-            : undefined;
+    let retrievedAt: number | undefined;
+    for (const step of [
+        "reading_exa_fallback",
+        "reading_direct",
+        "framing_context_read",
+        "sec_filing",
+    ]) {
+        const receipt = await ctx.db
+            .query("providerCalls")
+            .withIndex("by_operation_key", (q) =>
+                q.eq("operationKey", `workbench:${root._id}:${step}`),
+            )
+            .first();
+        if (
+            receipt?.status === "succeeded" &&
+            receipt.operationRequestId === root._id &&
+            receipt.operation === "framing_context_read" &&
+            receipt.completedAt !== undefined
+        ) {
+            retrievedAt = receipt.completedAt;
+            break;
+        }
+    }
     return {
         rootOperationId: root._id,
         canonicalUrl,
@@ -189,7 +208,10 @@ export async function retainedDocumentRoot(
         representationCompleteness: record.acquisitionCompleteness,
         retrievedAt,
         document,
+        // Older readings preserve their displayed dates without attributing them to a capture.
+        observedDateEvidence: manifest.observedDateEvidence ?? [],
         origin,
+        sec,
         sourceId: access.source?._id,
         captureKey: retainedDocumentCaptureKey(root._id, manifest.contentHash),
     };
@@ -324,8 +346,7 @@ export async function documentaryInventory(
             contentHash: capture.contentHash,
             canonicalUrl: capture.resolvedUrl ?? capture.requestedUrl,
             document: modelSourceDocumentMetadata(
-                storedCaptureDocument(capture) ??
-                    sourceDocumentMetadata(source),
+                documentMetadata(source, capture),
             ),
             retrievedAt: capture.retrievedAt ?? null,
             representationCompleteness:
@@ -531,9 +552,7 @@ async function documentaryCaptureSelection(
         capture: {
             ...capture,
             contentHash: capture.contentHash,
-            document:
-                storedCaptureDocument(capture) ??
-                sourceDocumentMetadata(source),
+            document: documentMetadata(source, capture),
             representationCompleteness:
                 capture.representationCompleteness ??
                 capture.readingCompleteness ??
@@ -643,7 +662,9 @@ export async function resolveDocumentaryMaterialReference(
             : null;
         if (!root) throw executionError("source_reference_not_observed");
         const existing = await retainedCapture(ctx, root.captureKey);
+        const source = existing && (await ctx.db.get(existing.sourceId));
         const capture =
+            source?.runId === frame.run._id &&
             existing?.status === "committed" &&
             existing.contentHash === root.contentHash &&
             existing.runId === frame.run._id &&
@@ -654,8 +675,7 @@ export async function resolveDocumentaryMaterialReference(
                 ? {
                       ...existing,
                       contentHash: existing.contentHash,
-                      document:
-                          storedCaptureDocument(existing) ?? root.document,
+                      document: documentMetadata(source, existing),
                       representationCompleteness:
                           existing.representationCompleteness,
                   }

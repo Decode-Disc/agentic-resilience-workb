@@ -1,3 +1,4 @@
+import { textDateEvidence } from "@convex/domain/documentDates";
 import {
     documentaryReference,
     referencedSavedMaterialOperation,
@@ -163,6 +164,7 @@ export const seed = internalMutation({
             },
         );
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: run._id,
             canonicalUrl: initialDocumentaryMaterial.url,
             title: initialDocumentaryMaterial.title,
@@ -371,6 +373,7 @@ export const install = internalAction({
             storageId,
         });
         await ctx.runMutation(internal.sourceCaptures.finalize, {
+            dateEvidence: textDateEvidence(text),
             preparationId: state.preparationId,
             captureId: state.captureId,
             contentHash: sha256Hex(text),

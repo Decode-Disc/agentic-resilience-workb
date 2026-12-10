@@ -284,6 +284,23 @@ test.each([
         const source = sources.find((s) => s.canonicalUrl === document.url);
         assert(source);
         expect(source.providerReference).toContain("sources-replay:");
+        const { publishedAt } = document;
+        expect(source.dateEvidence).toEqual(
+            publishedAt === undefined
+                ? []
+                : [
+                      {
+                          kind: "publication",
+                          value: publishedAt.slice(0, 10),
+                          precision: "day",
+                          origin: {
+                              kind: "metadata",
+                              label: "publishedAt",
+                              raw: String(Date.parse(publishedAt)),
+                          },
+                      },
+                  ],
+        );
         const acquired = await execute({
             kind: "make_source_consultable",
             needId: need.id,
@@ -394,6 +411,7 @@ test("revoked replay cannot finalize an uploaded capture", async () => {
     assert(reserved.capture.normalizerVersion);
     await expect(
         f.t.mutation(internal.sourceCaptures.finalize, {
+            dateEvidence: [],
             preparationId: f.preparationId,
             captureId: reserved.capture._id,
             contentHash: sha256Hex(text),

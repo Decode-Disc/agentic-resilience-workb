@@ -1,3 +1,4 @@
+import "@/__tests__/setup/public-dns";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
 import type { ActionCtx } from "@convex/_generated/server";
@@ -9,7 +10,14 @@ import {
 import { importRetainedDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import { secFiling } from "@/__tests__/setup/framing-publisher";
+import {
+    secFiling,
+    simulatePublisher,
+} from "@/__tests__/setup/framing-publisher";
+import {
+    dispatchLookup,
+    enqueueLookup,
+} from "@/__tests__/setup/framing-lookup";
 import {
     claimFixtureOperation,
     dispatchFixtureOperation,
@@ -28,6 +36,11 @@ const registeredImport =
             >,
         ): Promise<unknown>;
     };
+
+vi.mock(import("@convex/sourceActions"), async (importOriginal) => ({
+    ...(await importOriginal()),
+    requestPinnedPublicSource: vi.fn(),
+}));
 
 restoreTestGlobalsAfterEach();
 
@@ -179,6 +192,44 @@ async function seedHistoricalRead(
     };
 }
 
+test.each([
+    "reading_direct",
+    "reading_exa_fallback",
+] as const)("a retained import preserves retrieval time from %s", async (stepKey) => {
+    const { t, active, historical, reference, fetch } =
+        await seedHistoricalRead();
+    const retrievedAt = Date.UTC(2026, 10, 17);
+    await t.run(({ db }) =>
+        db.insert("providerCalls", {
+            runId: historical.runId,
+            missionId: active.missionId,
+            operationRequestId: historical._id,
+            service: stepKey === "reading_direct" ? "url_metadata" : "exa",
+            operation: "framing_context_read",
+            stepKey,
+            operationKey: `workbench:${historical._id}:${stepKey}`,
+            attempt: 1,
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+            createdAt: retrievedAt - 100,
+            completedAt: retrievedAt,
+        }),
+    );
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId: active.missionId,
+        expectedGeneration: 1,
+        cause: "import-retained-reading-time",
+        input: { kind: "read_in_context", reference },
+    });
+    const outcome = await dispatchFixtureOperation(t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(JSON.parse(outcome.valueJson).retrievedAt).toBe(retrievedAt);
+    expect(fetch).not.toHaveBeenCalled();
+});
+
 test("imports adopted historical public text once without changing its bytes or provenance", async () => {
     const { t, active, historical, reference, fetch, text, contentHash, url } =
         await seedHistoricalRead();
@@ -221,6 +272,16 @@ test("imports adopted historical public text once without changing its bytes or 
         ctx.db.query("sourceCaptures").unique(),
     );
     assert(capture?.storageId);
+    const source = await t.run((ctx) => ctx.db.get(capture.sourceId));
+    expect(source?.dateEvidence).toEqual(
+        ["2024-04-01", "2024-04-03"].map((value) => ({
+            kind: "publication",
+            precision: "day",
+            value,
+            origin: { kind: "metadata", label: "publication", raw: value },
+        })),
+    );
+
     const storageId = capture.storageId;
     expect(
         await t.run(
@@ -231,6 +292,156 @@ test("imports adopted historical public text once without changing its bytes or 
         historical,
     );
     expect(fetch).not.toHaveBeenCalled();
+});
+
+test.each([
+    {
+        entry: "supplied",
+        knownDate: "2026-05-07",
+        knownLabel: "Exa search publishedDate",
+        status: "conflict",
+    },
+    {
+        entry: "candidate",
+        knownDate: "2026-05-07",
+        knownLabel: "Exa search publishedDate",
+        status: "conflict",
+    },
+    {
+        entry: "supplied",
+        knownDate: "2026-05-08",
+        knownLabel: "article:published_time",
+        status: "known",
+    },
+] as const)("a retained $entry reading tags its own evidence when the known date is $knownDate", async ({
+    entry,
+    knownDate,
+    knownLabel,
+    status,
+}) => {
+    const url = "https://example.com/retained-date";
+    const text = "Announcement text. ".repeat(700);
+    const pageDate = "2026-05-08";
+    const candidate = entry === "candidate";
+    const f = await enqueueLookup(
+        url,
+        1,
+        candidate ? "search_public_context" : "read_public_context",
+        undefined,
+        7,
+    );
+    const discovery = {
+        kind: "publication",
+        value: knownDate,
+        precision: "day",
+        origin: { kind: "metadata", label: knownLabel, raw: knownDate },
+    } as const;
+    if (candidate) {
+        vi.stubEnv("EXA_API_KEY", "fixture-only");
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (endpoint: string) =>
+                Response.json({
+                    results: [
+                        String(endpoint).endsWith("/search")
+                            ? {
+                                  id: "release",
+                                  title: "Announcement",
+                                  url,
+                                  publishedDate: knownDate,
+                              }
+                            : {
+                                  id: "release",
+                                  url,
+                                  text,
+                                  publishedDate: pageDate,
+                              },
+                    ],
+                }),
+            ),
+        );
+        expect(await dispatchLookup(f)).toMatchObject({ kind: "success" });
+    } else {
+        await f.t.run((ctx) =>
+            ctx.db.insert("sources", {
+                runId: f.runId,
+                canonicalUrl: url,
+                title: "Announcement",
+                category: "analyst_supplied",
+                origin: "analyst_url",
+                dateEvidence: [discovery],
+                createdAt: 1,
+            }),
+        );
+        simulatePublisher(
+            () =>
+                new Response(
+                    `<html><head><meta property="article:published_time" content="${pageDate}"></head><body>${text}</body></html>`,
+                    { headers: { "content-type": "text/html" } },
+                ),
+        );
+    }
+    const target = candidate
+        ? { kind: "candidate" as const, searchId: f.requestId, index: 0 }
+        : { kind: "supplied" as const, url };
+    const read = async (cause: string, continuation?: typeof f.requestId) => {
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 1,
+                cause,
+                input: {
+                    kind: "read_public_context",
+                    messageId: f.messageId,
+                    target,
+                    continuation,
+                },
+            },
+        );
+        return {
+            requestId,
+            outcome: await dispatchFixtureOperation(f.t, {
+                requestId,
+                expectedGeneration: 1,
+            }),
+        };
+    };
+    const first = candidate
+        ? await read("open-candidate")
+        : { requestId: f.requestId, outcome: await dispatchLookup(f) };
+    assert(first.outcome.kind === "success", JSON.stringify(first.outcome));
+    const displayed = JSON.parse(first.outcome.valueJson);
+    expect(displayed.reference.dates.publication.status).toBe(status);
+    expect(displayed.continuation).toBe(first.requestId);
+    const imported = await read("open-retained-date", first.requestId);
+    assert(
+        imported.outcome.kind === "success",
+        JSON.stringify(imported.outcome),
+    );
+    expect(JSON.parse(imported.outcome.valueJson).reference.dates).toEqual(
+        displayed.reference.dates,
+    );
+    const capture = await f.t.run((ctx) =>
+        ctx.db.query("sourceCaptures").unique(),
+    );
+    assert(capture);
+    const source = await f.t.run((ctx) => ctx.db.get(capture.sourceId));
+    expect(source?.dateEvidence).toEqual([
+        discovery,
+        {
+            ...discovery,
+            value: pageDate,
+            origin: {
+                kind: "metadata",
+                label: candidate
+                    ? "Exa contents publishedDate"
+                    : "article:published_time",
+                raw: pageDate,
+            },
+            captureId: capture._id,
+        },
+    ]);
 });
 
 test("protects an active historical attachment and resumes it after its first worker stops", async () => {
@@ -337,6 +548,17 @@ test("protects an active historical attachment and resumes it after its first wo
         storageId,
         retainedImport: { attemptRevision: 2 },
     });
+    const committed = await t.run((ctx) => ctx.db.get(owner.captureId));
+    assert(committed);
+    const source = await t.run((ctx) => ctx.db.get(committed.sourceId));
+    expect(source?.dateEvidence).toEqual(
+        ["2024-04-01", "2024-04-03"].map((value) => ({
+            kind: "publication",
+            precision: "day",
+            value,
+            origin: { kind: "metadata", label: "publication", raw: value },
+        })),
+    );
     expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -393,6 +615,10 @@ test("an upload interrupted before attachment reclaims the blob and retries the 
     );
     expect(initial).toMatchObject({ status: "unavailable", contentHash });
     expect(initial?.storageId).toBeUndefined();
+    assert(initial);
+    expect(await t.run((ctx) => ctx.db.get(initial.sourceId))).toMatchObject({
+        dateEvidence: [],
+    });
     await t.mutation(internal.execution.operations.recordResult, {
         ...first,
         outcome: { kind: "unavailable", code: "operation_outcome_unknown" },

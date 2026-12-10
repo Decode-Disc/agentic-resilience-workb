@@ -1,19 +1,23 @@
 "use node";
 
 import { lookup } from "node:dns/promises";
-import { addAbortListener } from "node:events";
+import {
+    framingReadingAuthority,
+    sourcesReadingAuthority,
+    readDocument,
+} from "@convex/documentReading";
 import {
     confirmedFramingFiling,
-    PINNED_PUBLIC_RETRIEVAL_VERSION,
+    storedReadingTarget,
 } from "@convex/domain/documentaryAccess";
 import {
-    type DateEvidence,
     documentDates,
+    flattenDateEvidence,
+    textDateEvidence,
     providerDateEvidence,
     recordedDocumentDate,
 } from "@convex/domain/documentDates";
 import { SEC_RETRIEVAL_VERSION } from "@convex/domain/evidenceArtifacts";
-import { ManualSourceIntakeError } from "@convex/domain/manualSourceIntake";
 import {
     PublicSourceUrlError,
     validatePublicSourceUrl,
@@ -21,7 +25,6 @@ import {
 import { acquireDocumentResult } from "@convex/domain/savedMaterialOperationResults";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import {
-    type ObserveProviderDispatch,
     preparationFailureCode,
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
@@ -30,6 +33,7 @@ import {
     capturedDocumentMetadata,
     modelSourceDocumentMetadata,
     sourceDocumentMetadata,
+    type documentMetadataValidator,
 } from "@convex/domain/sourceRetrievalPolicy";
 import {
     executionError as executionFailure,
@@ -42,57 +46,28 @@ import {
 import { operationSuccess } from "@convex/execution/operationResults";
 import { executeScheduledOperation } from "@convex/execution/operations";
 import { verifyRetainedText } from "@convex/execution/retainedText";
-import type { SourceDocumentRetrievalInput } from "@convex/integrations/approvedSourceRetrieval";
 import {
-    extractHtmlPublicationEvidence,
-    extractObservedDestinations,
+    EXA_NORMALIZER_VERSION,
     normalizeExaText,
     normalizeQualificationText,
     normalizeSecHtml,
 } from "@convex/integrations/evidenceNormalization";
-import {
-    createExaContentsAdapter,
-    ExaContentsError,
-    exaPublicationDate,
-} from "@convex/integrations/exa";
 import { configuredExaContentsClient } from "@convex/integrations/exaContentsClient";
+import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
 import {
-    EXA_RETRIEVAL_VERSION,
-    retrieveAndNormalizeExaFiling,
-} from "@convex/integrations/exaEvidence";
-import { DiscoveryRequestError } from "@convex/integrations/exaSearchClient";
-import { retrieveAndNormalizeSecFiling } from "@convex/integrations/secEvidence";
-import {
-    DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
-    DEFAULT_SEC_TIMEOUT_MS,
     EXA_DISCOVERY_TIMEOUT_MS,
-    MANUAL_SOURCE_METADATA_TIMEOUT_MS,
-    MAX_APPROVED_SOURCE_BYTES,
     MAX_EXA_TEXT_CHARACTERS,
-    MAX_REDIRECTS,
     nodeActionGenerationDeadline,
 } from "@convex/resourcePolicy";
-import { findSecFiling } from "@convex/secFilingIndexActions";
-import { requestPinnedPublicSource } from "@convex/sourceActions";
-import {
-    requestPinnedSec,
-    SecGrantRefused,
-    secUserAgentOrDefault,
-} from "@convex/sources/pinnedSecRequest";
 import {
     simulatedSourceCandidate,
     simulatedSourceText,
 } from "@convex/sourcesSimulation";
-import {
-    framingProviderInputHash,
-    framingSecReadInput,
-} from "@convex/workbenchPublicContext";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalAction } from "./_generated/server";
-import { preparationSecResolver } from "./sources/preparationSec";
 
 const inspectionResultValidator = v.object({
     status: v.union(
@@ -105,6 +80,7 @@ const inspectionResultValidator = v.object({
     reasonCode: v.optional(v.string()),
 });
 type InspectionResult = Infer<typeof inspectionResultValidator>;
+type AcquiredDocument = Infer<typeof documentMetadataValidator>;
 
 export const sourcePreparationArgsValidator = v.object({
     preparationId: v.id("sourceSelectionProposalRebuilds"),
@@ -114,15 +90,15 @@ export const sourcePreparationArgsValidator = v.object({
 export const inspectSource = internalAction({
     args: sourcePreparationArgsValidator,
     returns: inspectionResultValidator,
-    handler: inspectSourceDocument,
+    handler: capturePreparedSource,
 });
 
-export async function inspectSourceDocument(
+export async function capturePreparedSource(
     ctx: ActionCtx,
     args: Infer<typeof sourcePreparationArgsValidator> & {
         operationRequestId?: Id<"agentOperationRequests">;
     },
-): Promise<InspectionResult> {
+): Promise<InspectionResult & { document?: AcquiredDocument }> {
     let captureId: Id<"sourceCaptures"> | undefined;
     let unattached: Id<"_storage"> | undefined;
     const { operationRequestId, ...preparationArgs } = args;
@@ -169,6 +145,9 @@ export async function inspectSourceDocument(
         if (replayDocument?.acquisition.status === "unavailable")
             throw sourcePreparationError(replayDocument.acquisition.code);
         const frozen = simulation || replay !== null;
+        const target = storedReadingTarget(source, company.cik);
+        if (!frozen && target.entry === "sec_filing" && !target.sec)
+            throw sourcePreparationError("source_read_unavailable");
         if (
             simulation &&
             !replay &&
@@ -176,244 +155,125 @@ export async function inspectSourceDocument(
                 simulatedSourceCandidate(capture.runId).canonicalUrl
         )
             throw sourcePreparationError("acquisition_target_invalid");
-        const exaClient =
-            source.origin === "sec" && !replay
-                ? undefined
-                : frozen
-                  ? {
-                        getContents: async (urls: ReadonlyArray<string>) => ({
-                            results: urls.map((url) => ({
-                                id: replay
-                                    ? `sources-replay:${replay.materialHash}`
-                                    : "sources-simulation-v1",
-                                url,
-                                text:
-                                    replayDocument &&
-                                    replayDocument.acquisition.status !==
-                                        "unavailable"
-                                        ? replayDocument.acquisition.text
-                                        : simulatedSourceText,
-                            })),
-                        }),
-                    }
-                  : configuredExaContentsClient();
-        if (source.origin !== "sec" && !exaClient)
+        if (
+            !frozen &&
+            target.entry === "exa_candidate" &&
+            !configuredExaContentsClient()
+        )
             throw sourcePreparationError("missing_configuration");
         const preparation = await ctx.runQuery(
             internal.sourcePreparation.getForExecution,
             { ...preparationArgs, now: Date.now() },
         );
-        let canonicalUrl: string;
-        let resolutionTimer: ReturnType<typeof setTimeout> | undefined;
-        try {
-            const destination = await Promise.race([
-                validatePublicSourceUrl(
-                    source.canonicalUrl,
-                    async (hostname) => {
-                        if (frozen) return ["93.184.216.34"];
-                        const addresses = await lookup(hostname, {
-                            all: true,
-                            verbatim: true,
-                        });
-                        return addresses.map((record) => record.address);
-                    },
-                ),
-                new Promise<never>((_resolve, reject) => {
-                    resolutionTimer = setTimeout(
-                        () =>
-                            reject(
-                                sourcePreparationError(
-                                    "source_url_unavailable",
+        let canonicalUrl = source.canonicalUrl;
+        if (frozen || target.entry !== "analyst_page") {
+            let resolutionTimer: ReturnType<typeof setTimeout> | undefined;
+            try {
+                const destination = await Promise.race([
+                    validatePublicSourceUrl(
+                        source.canonicalUrl,
+                        async (hostname) => {
+                            if (frozen) return ["93.184.216.34"];
+                            const addresses = await lookup(hostname, {
+                                all: true,
+                                verbatim: true,
+                            });
+                            return addresses.map((record) => record.address);
+                        },
+                    ),
+                    new Promise<never>((_resolve, reject) => {
+                        resolutionTimer = setTimeout(
+                            () =>
+                                reject(
+                                    sourcePreparationError(
+                                        "source_url_unavailable",
+                                    ),
+                                ),
+                            Math.max(
+                                1,
+                                Math.min(
+                                    EXA_DISCOVERY_TIMEOUT_MS,
+                                    (preparation.deadlineAt ?? 0) - Date.now(),
                                 ),
                             ),
-                        Math.max(
-                            1,
-                            Math.min(
-                                EXA_DISCOVERY_TIMEOUT_MS,
-                                (preparation.deadlineAt ?? 0) - Date.now(),
-                            ),
-                        ),
-                    );
-                }),
-            ]);
-            canonicalUrl = destination.canonicalUrl;
-        } catch (error) {
-            if (!(error instanceof PublicSourceUrlError)) throw error;
-            throw sourcePreparationError(
-                error.data.code === "dns_failed"
-                    ? "source_url_unavailable"
-                    : "source_url_not_public",
-            );
-        } finally {
-            clearTimeout(resolutionTimer);
+                        );
+                    }),
+                ]);
+                canonicalUrl = destination.canonicalUrl;
+            } catch (error) {
+                if (!(error instanceof PublicSourceUrlError)) throw error;
+                throw sourcePreparationError(
+                    error.data.code === "dns_failed"
+                        ? "source_url_unavailable"
+                        : "source_url_not_public",
+                );
+            } finally {
+                clearTimeout(resolutionTimer);
+            }
         }
-        const input: SourceDocumentRetrievalInput = {
-            canonicalUrl:
+        const readerAuthority = sourcesReadingAuthority(
+            ctx,
+            preparation,
+            capture,
+            operationRequestId,
+        );
+        const reading = await readDocument(ctx, readerAuthority, {
+            ...target,
+            url:
                 source.origin === "sec"
                     ? (capture.resolvedUrl ?? canonicalUrl)
                     : canonicalUrl,
-            origin: source.origin,
-            companyCik: company.cik,
-            providerReference: source.providerReference,
-            secAccessionNumber: source.secAccessionNumber,
-            secForm: source.secForm,
-            secPrimaryDocument: source.secPrimaryDocument,
-        };
-        const operationScope = `${preparation.operationKey}:step:source_preparation:source:${source._id}:capture:${capture._id}`;
-        const acquisitionOperation =
-            source.origin === "sec" ? "retrieve_filing_html" : "get_contents";
-        const acquisitionPlan = frozen
-            ? { attempt: 1, errorCode: undefined }
-            : await ctx.runQuery(
-                  internal.providerCalls.nextPreparationAttemptForInput,
-                  {
-                      preparationId: args.preparationId,
-                      sourceId: source._id,
-                      operation: acquisitionOperation,
-                      inputHash: capture.requestInputHash,
-                      now: Date.now(),
-                  },
-              );
-        if (!acquisitionPlan.attempt)
-            throw sourcePreparationError(
-                acquisitionPlan.errorCode ?? "retrieval_unavailable",
-            );
-        const firstAttempt = acquisitionPlan.attempt as 1 | 2 | 3;
-        const maxAttempts = firstAttempt === 3 ? 3 : 2;
-        let boundaryError: unknown;
-        const subrequestAttempts = new Map<string, number>();
-        const recordAttempt = async (attempt: {
-            operation: string;
-            operationKey: string;
-            status: "started" | "succeeded" | "failed";
-            attempt: number;
-            latencyMs?: number;
-            errorCode?: string;
-            usage?: unknown;
-            reportedCost?: number;
-        }) => {
-            try {
-                const key = `${attempt.operation}:${attempt.attempt}`;
-                let logicalAttempt =
-                    subrequestAttempts.get(key) ?? attempt.attempt;
-                if (
-                    attempt.status === "started" &&
-                    attempt.operation !== acquisitionOperation
-                ) {
-                    const plan = await ctx.runQuery(
-                        internal.providerCalls.nextPreparationAttemptForInput,
-                        {
-                            preparationId: args.preparationId,
-                            sourceId: source._id,
-                            operation: attempt.operation,
-                            inputHash: capture.requestInputHash,
-                            now: Date.now(),
-                        },
-                    );
-                    if (!plan.attempt)
-                        throw sourcePreparationError(
-                            plan.errorCode ?? "retrieval_unavailable",
-                        );
-                    logicalAttempt = plan.attempt;
-                    subrequestAttempts.set(key, logicalAttempt);
-                }
-                const recorded = await ctx.runMutation(
-                    internal.providerCalls.recordAttempt,
-                    {
-                        ...attempt,
-                        attempt: logicalAttempt,
-                        inputHash: capture.requestInputHash,
-                        runId: capture.runId,
-                        corpusRevisionId: preparation.corpusRevisionId,
-                        sourceId: source._id,
-                        preparationId: args.preparationId,
-                        operationRequestId,
-                        executionGeneration: preparation.executionGeneration,
-                        workflowVersion: preparation.workflowVersion,
-                        stepKey: "source_preparation",
-                        service: source.origin === "sec" ? "sec" : "exa",
-                    },
-                );
-                if (attempt.status === "started" && !recorded.shouldExecute) {
-                    throw sourcePreparationError(
-                        recorded.errorCode ?? "attempt_already_recorded",
-                    );
-                }
-                return recorded;
-            } catch (error) {
-                boundaryError = error;
-                throw error;
-            }
-        };
-        const remainingMs = Math.max(
-            1,
-            (preparation.deadlineAt ?? 0) - Date.now(),
-        );
-        const retrieval = exaClient
-            ? await retrieveAndNormalizeExaFiling(
-                  createExaContentsAdapter(exaClient, {
-                      ...(frozen
-                          ? { maxAttempts: 1 }
-                          : {
-                                recordAttempt,
-                                operationScope,
-                                firstAttempt,
-                                maxAttempts,
-                            }),
-                      retryPolicy: "confirmed_response",
-                      timeoutMs: Math.min(
-                          DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
-                          remainingMs,
-                      ),
-                  }),
-                  input,
-              )
-            : await retrieveAndNormalizeSecFiling(
-                  preparationSecResolver(ctx, preparation, {
-                      recordAttempt,
-                      operationScope,
-                      firstAttempt,
-                      maxAttempts,
-                  }),
-                  input,
-                  async (resolvedUrl) => {
-                      await ctx.runMutation(
-                          internal.sourceCaptures.retainSecDocumentUrl,
-                          {
-                              ...captureWriter,
-                              captureId: capture._id,
-                              resolvedUrl,
-                          },
-                      );
-                  },
-              );
-        if (boundaryError !== undefined) throw boundaryError;
-        if (replay && replayDocument && retrieval.status !== "failed") {
-            retrieval.retrievalVersion = `sources-replay:${replay.materialHash}`;
-            if (replayDocument.acquisition.status === "partial")
-                retrieval.status = "partial";
+            ...(frozen
+                ? {
+                      frozen: {
+                          kind: replay ? "replay" : "simulation",
+                          materialHash:
+                              replay?.materialHash ?? "sources-simulation-v1",
+                      },
+                      frozenDocument: {
+                          text:
+                              replayDocument?.acquisition.text.trim() ??
+                              simulatedSourceText,
+                          version: replay
+                              ? `sources-replay:${replay.materialHash}`
+                              : EXA_RETRIEVAL_VERSION,
+                          completeness:
+                              replayDocument?.acquisition.status ===
+                                  "partial" ||
+                              (replayDocument?.acquisition.text.length ?? 0) >=
+                                  MAX_EXA_TEXT_CHARACTERS
+                                  ? "partial"
+                                  : "complete",
+                          normalizerVersion: EXA_NORMALIZER_VERSION,
+                      },
+                  }
+                : {}),
+            retainResolvedUrl: (resolvedUrl) =>
+                ctx
+                    .runMutation(internal.sourceCaptures.retainSecDocumentUrl, {
+                        ...captureWriter,
+                        captureId: capture._id,
+                        resolvedUrl,
+                    })
+                    .then(() => undefined),
+        });
+        if (reading.kind === "unavailable")
+            throw sourcePreparationError(reading.code);
+        const read = reading.value;
+        const partial = read.representationCompleteness === "partial";
+        const normalizedText =
+            read.channel === "sec"
+                ? read.text
+                : normalizeExaText(read.text).normalizedText;
+        if (!normalizedText)
+            throw sourcePreparationError("retrieval_unavailable");
+        if (replay && replayDocument)
             await ctx.runQuery(internal.qualificationSourceReplay.read, {
                 runId: capture.runId,
             });
-        }
-        if (
-            retrieval.status === "failed" ||
-            !retrieval.normalizedText ||
-            !retrieval.retrievalVersion ||
-            !retrieval.normalizerVersion
-        ) {
-            throw sourcePreparationError(
-                retrieval.errorCode ?? "retrieval_unavailable",
-            );
-        }
-        await ctx.runQuery(internal.sourceCaptures.assertActive, {
-            ...preparationArgs,
-            now: Date.now(),
-        });
+        await readerAuthority.check();
         if (operationRequestId) {
-            const normalized = normalizeQualificationText(
-                retrieval.normalizedText,
-            );
+            const normalized = normalizeQualificationText(normalizedText);
             if (!normalized.normalizedText)
                 throw sourcePreparationError("retrieval_unavailable");
             const storageId = await ctx.storage.store(
@@ -428,58 +288,54 @@ export async function inspectSourceDocument(
                 storageId,
             });
             unattached = undefined;
-            const status =
-                retrieval.status === "partial" ? "partial" : "complete";
-            await ctx.runMutation(internal.sourceCaptures.finalize, {
-                ...owner,
-                contentHash: normalized.contentHash,
-                byteCount: normalized.byteCount,
-                resolvedUrl: retrieval.canonicalUrl,
-                retrievalVersion: retrieval.retrievalVersion,
-                normalizerVersion: capture.normalizerVersion,
-                retrievedAt: Date.now(),
-                representationCompleteness:
-                    status === "complete" && source.origin !== "sec" && !frozen
-                        ? "unknown"
-                        : status,
-                document: capturedDocumentMetadata(
-                    sourceDocumentMetadata(source),
-                    normalized.normalizedText,
-                    retrieval.retrievalVersion === SEC_RETRIEVAL_VERSION
-                        ? "sec"
-                        : replay &&
-                            source.origin === "sec" &&
-                            confirmedFramingFiling(
-                                retrieval.canonicalUrl,
-                                company.cik,
-                            )
-                          ? "replay"
-                          : undefined,
-                ),
-                observedDestinations: extractObservedDestinations(
-                    retrieval.rawContent ?? retrieval.normalizedText,
-                    retrieval.canonicalUrl,
-                ),
-            });
+            const status = partial ? "partial" : "complete";
+            const textEvidence = textDateEvidence(
+                normalized.normalizedText,
+                read.retrievalVersion === SEC_RETRIEVAL_VERSION
+                    ? "sec"
+                    : replay &&
+                        source.origin === "sec" &&
+                        confirmedFramingFiling(read.url, company.cik)
+                      ? "replay"
+                      : undefined,
+            );
+            const document = await ctx.runMutation(
+                internal.sourceCaptures.finalize,
+                {
+                    ...owner,
+                    contentHash: normalized.contentHash,
+                    byteCount: normalized.byteCount,
+                    resolvedUrl: read.url,
+                    retrievalVersion: read.retrievalVersion,
+                    normalizerVersion: capture.normalizerVersion,
+                    retrievedAt: Date.now(),
+                    representationCompleteness: read.representationCompleteness,
+                    dateEvidence: [...read.evidence, ...textEvidence],
+                    document: capturedDocumentMetadata(
+                        sourceDocumentMetadata(source),
+                        [...read.evidence, ...textEvidence],
+                    ),
+                    observedDestinations: read.observedDestinations,
+                },
+            );
             return {
                 status,
+                document,
                 sourceCaptureId: capture._id,
                 contentHash: normalized.contentHash,
             };
         }
         const prepared = prepareQualificationInput({
             company,
-            canonicalUrl: retrieval.canonicalUrl,
+            canonicalUrl: read.url,
             title: source.title,
             asOfTime: preparation.asOfTime ?? preparation.createdAt,
-            text: retrieval.normalizedText,
-            retrievalCompleteness:
-                retrieval.status === "partial" ? "partial" : "complete",
+            text: normalizedText,
+            retrievalCompleteness: partial ? "partial" : "complete",
         });
-        const readingCompleteness =
-            retrieval.status === "partial"
-                ? "partial"
-                : prepared.readingCompleteness;
+        const readingCompleteness = partial
+            ? "partial"
+            : prepared.readingCompleteness;
         const storageId = await ctx.storage.store(
             new Blob([prepared.normalizedText], {
                 type: "text/plain; charset=utf-8",
@@ -493,24 +349,29 @@ export async function inspectSourceDocument(
         await ctx.runMutation(internal.sourceCaptures.finalize, {
             ...(preparation.sourcesMission
                 ? {
-                      representationCompleteness:
-                          retrieval.status === "partial"
-                              ? ("partial" as const)
-                              : ("complete" as const),
-                      observedDestinations: extractObservedDestinations(
-                          retrieval.rawContent ?? retrieval.normalizedText,
-                          retrieval.canonicalUrl,
-                      ),
+                      representationCompleteness: partial
+                          ? ("partial" as const)
+                          : ("complete" as const),
+                      observedDestinations: read.observedDestinations,
                   }
                 : {}),
             preparationId: args.preparationId,
             captureId,
+            dateEvidence: [
+                ...read.evidence,
+                ...textDateEvidence(
+                    prepared.normalizedText,
+                    read.retrievalVersion === SEC_RETRIEVAL_VERSION
+                        ? "sec"
+                        : undefined,
+                ),
+            ],
             contentHash: prepared.request.document.contentHash,
             byteCount: new TextEncoder().encode(prepared.normalizedText)
                 .byteLength,
-            resolvedUrl: retrieval.canonicalUrl,
-            retrievalVersion: retrieval.retrievalVersion,
-            normalizerVersion: `${retrieval.normalizerVersion}+${prepared.normalizerVersion}`,
+            resolvedUrl: read.url,
+            retrievalVersion: read.retrievalVersion,
+            normalizerVersion: capture.normalizerVersion,
             retrievedAt: Date.now(),
             readingCompleteness,
             omittedPassageCount: Math.max(
@@ -650,6 +511,7 @@ export const importRetainedDocument = internalAction({
                 byteCount: identity.sizeBytes,
                 resolvedUrl: capture.requestedUrl,
                 document: capture.document,
+                dateEvidence: reservation.observedDateEvidence,
                 representationCompleteness: capture.representationCompleteness,
                 normalizerVersion: capture.normalizerVersion,
                 retrievedAt: capture.retrievedAt,
@@ -707,7 +569,7 @@ export const acquireDocument = internalAction({
                     !reserved.sourceId
                 )
                     throw executionFailure("acquisition_target_invalid");
-                const result = await inspectSourceDocument(ctx, {
+                const result = await capturePreparedSource(ctx, {
                     preparationId: reserved.preparation._id,
                     sourceId: reserved.sourceId,
                     operationRequestId: args.requestId,
@@ -721,7 +583,7 @@ export const acquireDocument = internalAction({
                     ...scheduledArgs,
                     captureId: result.sourceCaptureId,
                 });
-                const { capture, indexed } = await ctx.runQuery(
+                const { capture, indexed, document } = await ctx.runQuery(
                     internal.sourceCaptures.acquiredDocumentaryCapture,
                     {
                         ...args,
@@ -731,6 +593,7 @@ export const acquireDocument = internalAction({
                 return documentaryCaptureOutcome(
                     args.requestId,
                     capture,
+                    result.document ?? document,
                     indexed,
                 );
             }
@@ -757,13 +620,14 @@ export const acquireDocument = internalAction({
             const { capture, source, shouldExecute } = reservation;
             if (!shouldExecute) {
                 if (capture.status === "committed") {
-                    const { indexed } = await ctx.runQuery(
+                    const { indexed, document } = await ctx.runQuery(
                         internal.sourceCaptures.acquiredDocumentaryCapture,
                         { ...args, captureId: capture._id },
                     );
                     return documentaryCaptureOutcome(
                         args.requestId,
                         capture,
+                        document,
                         indexed,
                     );
                 }
@@ -779,7 +643,7 @@ export const acquireDocument = internalAction({
             };
             let unattached: Id<"_storage"> | undefined;
             try {
-                const acquisition = await acquireWorkbenchPublicDocument(
+                const acquisition = await readFramingDocument(
                     ctx,
                     args,
                     authority,
@@ -799,10 +663,14 @@ export const acquireDocument = internalAction({
                     );
                     return acquisition;
                 }
-                const { url, text, dateEvidence, publishedAt } =
-                    acquisition.value;
-                const fromExa =
-                    authority.selectedCandidate && !reference.confirmedSec;
+                const {
+                    url,
+                    text,
+                    dateEvidence,
+                    copiedDateEvidence,
+                    publishedAt,
+                } = acquisition.value;
+                const fromExa = acquisition.value.channel === "exa";
                 const normalized = normalizeQualificationText(
                     fromExa && !authority.replay
                         ? normalizeExaText(text).normalizedText
@@ -821,18 +689,7 @@ export const acquireDocument = internalAction({
                         : reference.publishedDate,
                 };
                 const initial = sourceDocumentMetadata(documentSource);
-                const document = capturedDocumentMetadata(
-                    {
-                        ...initial,
-                        dates: documentDates({
-                            metadata: dateEvidence,
-                            text: "",
-                            previous:
-                                reference.confirmedSec || authority.replay
-                                    ? undefined
-                                    : initial.dates,
-                        }),
-                    },
+                const textEvidence = textDateEvidence(
                     normalized.normalizedText,
                     reference.confirmedSec
                         ? authority.replay
@@ -840,12 +697,24 @@ export const acquireDocument = internalAction({
                             : "sec"
                         : undefined,
                 );
+                const observedDateEvidence = [...dateEvidence, ...textEvidence];
+                const document = capturedDocumentMetadata(
+                    {
+                        ...initial,
+                        dates: documentDates([
+                            ...copiedDateEvidence,
+                            ...dateEvidence,
+                            ...flattenDateEvidence(
+                                reference.confirmedSec || authority.replay
+                                    ? undefined
+                                    : initial.dates,
+                            ),
+                        ]),
+                    },
+                    textEvidence,
+                );
                 const representationCompleteness =
-                    fromExa && !authority.replay
-                        ? text.length >= MAX_EXA_TEXT_CHARACTERS
-                            ? ("partial" as const)
-                            : ("unknown" as const)
-                        : ("complete" as const);
+                    acquisition.value.representationCompleteness;
                 await ctx.runQuery(
                     internal.workbenchPublicContext.forExecution,
                     args,
@@ -867,21 +736,24 @@ export const acquireDocument = internalAction({
                     document,
                     representationCompleteness,
                     resolvedUrl: url,
-                    retrievalVersion: authority.replay
-                        ? `framing-replay:${authority.replay.materialHash}`
-                        : reference.confirmedSec
-                          ? SEC_RETRIEVAL_VERSION
-                          : fromExa
-                            ? EXA_RETRIEVAL_VERSION
-                            : PINNED_PUBLIC_RETRIEVAL_VERSION,
+                    retrievalVersion: acquisition.value.retrievalVersion,
                     normalizerVersion: capture.normalizerVersion,
                     retrievedAt: Date.now(),
                 };
                 try {
-                    await ctx.runMutation(internal.sourceCaptures.finalize, {
-                        ...owner,
-                        ...recorded,
-                    });
+                    const committedDocument = await ctx.runMutation(
+                        internal.sourceCaptures.finalize,
+                        {
+                            ...owner,
+                            ...recorded,
+                            dateEvidence: observedDateEvidence,
+                        },
+                    );
+                    return documentaryCaptureOutcome(
+                        args.requestId,
+                        { ...capture, ...recorded },
+                        committedDocument,
+                    );
                 } catch (error) {
                     if (
                         executionFailureCode(error) ||
@@ -893,15 +765,21 @@ export const acquireDocument = internalAction({
                         args,
                     );
                     if (replay.capture.status !== "committed") throw error;
+                    const {
+                        capture: committed,
+                        document,
+                        indexed,
+                    } = await ctx.runQuery(
+                        internal.sourceCaptures.acquiredDocumentaryCapture,
+                        { ...args, captureId: replay.capture._id },
+                    );
                     return documentaryCaptureOutcome(
                         args.requestId,
-                        replay.capture,
+                        committed,
+                        document,
+                        indexed,
                     );
                 }
-                return documentaryCaptureOutcome(args.requestId, {
-                    ...capture,
-                    ...recorded,
-                });
             } catch (error) {
                 if (unattached)
                     await ctx.runMutation(
@@ -924,6 +802,7 @@ export const acquireDocument = internalAction({
 function documentaryCaptureOutcome(
     requestId: Id<"agentOperationRequests">,
     capture: Doc<"sourceCaptures">,
+    document: AcquiredDocument,
     indexed = false,
 ) {
     if (
@@ -941,7 +820,7 @@ function documentaryCaptureOutcome(
             captureId: capture._id,
             contentHash: capture.contentHash,
             canonicalUrl: capture.requestedUrl,
-            document: modelSourceDocumentMetadata(capture.document),
+            document: modelSourceDocumentMetadata(document),
             representationCompleteness: capture.representationCompleteness,
             retrievedAt: capture.retrievedAt,
             indexStatus: indexed ? "indexed" : "not_indexed",
@@ -958,347 +837,7 @@ function documentaryCaptureOutcome(
     );
 }
 
-export async function observeWorkbenchDocumentaryProvider<T>(
-    ctx: ActionCtx,
-    { piLease, ...request }: DocumentaryProviderRequest,
-    operation: "framing_context_search" | "framing_context_read",
-    input: unknown,
-    deadlineAt: number,
-    timeout: number,
-    dispatch: (
-        signal: AbortSignal,
-        observeDispatch: ObserveProviderDispatch,
-    ) => Promise<{ value: T; cost?: number }>,
-    service: "exa" | "sec" | "url_metadata" = "exa",
-    stepKey: string = operation,
-) {
-    const authority = await ctx.runQuery(
-        internal.workbenchPublicContext.forExecution,
-        request,
-    );
-    const attempt = {
-        missionId: authority.missionId,
-        runId: authority.runId,
-        corpusRevisionId: authority.corpusRevisionId,
-        workflowVersion: authority.workflowVersion,
-        executionGeneration: request.expectedGeneration,
-        operationRequestId: request.requestId,
-        service,
-        operation,
-        stepKey,
-        attempt: 1,
-        inputHash: framingProviderInputHash(
-            input,
-            authority.acquisitionInputHash,
-        ),
-        ...(operation === "framing_context_search"
-            ? { searchQuery: authority.query }
-            : {}),
-        operationKey: `workbench:${request.requestId}:${stepKey}`,
-    };
-    let admitted: { shouldExecute: boolean };
-    try {
-        admitted = await ctx.runMutation(internal.providerCalls.recordAttempt, {
-            ...attempt,
-            status: "started",
-            piLease,
-        });
-    } catch (error) {
-        // Admission happens before transport. A refused grant cannot have dispatched this attempt.
-        const code = executionFailureCode(error);
-        if (
-            code === "public_context_allowance_exhausted" ||
-            code === "qualification_budget_exhausted"
-        )
-            return { kind: "unavailable" as const, code };
-        throw error;
-    }
-    if (!admitted.shouldExecute)
-        return {
-            kind: "unavailable" as const,
-            code: "operation_outcome_unknown",
-        };
-    const startedAt = Date.now();
-    const available = Math.min(deadlineAt, authority.deadlineAt) - startedAt;
-    if (available <= 0) {
-        await ctx.runMutation(internal.providerCalls.recordAttempt, {
-            ...attempt,
-            status: "failed",
-            errorCode: "execution_deadline",
-            retryable: false,
-            dispatchOutcome: "not_dispatched",
-        });
-        return { kind: "unavailable" as const, code: "execution_deadline" };
-    }
-    const attemptObservation: {
-        outcome: "not_dispatched" | "unknown" | "response_received";
-    } = { outcome: "not_dispatched" };
-    let observation: { value: T; cost?: number };
-    try {
-        observation = await dispatch(
-            AbortSignal.timeout(Math.min(available, timeout)),
-            (outcome) => {
-                attemptObservation.outcome = outcome;
-            },
-        );
-    } catch (error) {
-        const code =
-            error instanceof PublicSourceUrlError
-                ? error.data.code === "dns_failed"
-                    ? "source_url_unavailable"
-                    : "source_url_not_public"
-                : error instanceof DiscoveryRequestError
-                  ? error.code
-                  : error instanceof ExaContentsError
-                    ? error.errorCode
-                    : error instanceof ManualSourceIntakeError
-                      ? error.data.code
-                      : (executionFailureCode(error) ??
-                        "framing_provider_failed");
-        await ctx.runMutation(internal.providerCalls.recordAttempt, {
-            ...attempt,
-            status: "failed",
-            errorCode: code,
-            retryable: false,
-            dispatchOutcome: attemptObservation.outcome,
-            latencyMs: Date.now() - startedAt,
-        });
-        return {
-            kind: "unavailable" as const,
-            code,
-        };
-    }
-    await ctx.runMutation(internal.providerCalls.recordAttempt, {
-        ...attempt,
-        status: "succeeded",
-        reportedCost: observation.cost,
-        dispatchOutcome: "response_received",
-        latencyMs: Date.now() - startedAt,
-    });
-    return { kind: "observed" as const, value: observation.value };
-}
-
-export async function resolvePublicDocumentAddresses(hostname: string) {
-    return (await lookup(hostname, { all: true, verbatim: true })).map(
-        ({ address }) => address,
-    );
-}
-
-async function readPinnedPublisher(
-    ctx: ActionCtx,
-    { requestId, expectedGeneration }: Request,
-    url: string,
-    signal: AbortSignal,
-    observeDispatch: ObserveProviderDispatch,
-    sec?: { deadlineAt: number },
-) {
-    if (sec) {
-        let response: Response;
-        try {
-            response = await requestPinnedSec(url, "document", {
-                checkAuthority: () =>
-                    ctx.runQuery(internal.workbenchPublicContext.forExecution, {
-                        requestId,
-                        expectedGeneration,
-                    }),
-                reserveGrant: () =>
-                    ctx.runMutation(
-                        internal.providerCalls.reserveSecRateLimit,
-                        {},
-                    ),
-                signal,
-                deadlineAt: sec.deadlineAt,
-                observeDispatch,
-                userAgent: secUserAgentOrDefault(),
-            });
-        } catch (error) {
-            if (error instanceof SecGrantRefused)
-                throw executionFailure("sec_rate_limit");
-            throw error;
-        }
-        if (!response.ok) {
-            await response.body?.cancel();
-            throw executionFailure(
-                response.status === 429
-                    ? "sec_rate_limit"
-                    : "source_read_unavailable",
-            );
-        }
-        return { url, text: await response.text() };
-    }
-    let current = url;
-    for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
-        await ctx.runQuery(internal.workbenchPublicContext.forExecution, {
-            requestId,
-            expectedGeneration,
-        });
-        signal.throwIfAborted();
-        let abort: ReturnType<typeof addAbortListener> | undefined;
-        const destination = await Promise.race([
-            validatePublicSourceUrl(current, resolvePublicDocumentAddresses),
-            new Promise<never>((_, reject) => {
-                abort = addAbortListener(signal, () => reject(signal.reason));
-            }),
-        ]).finally(() => abort?.[Symbol.dispose]());
-        const address = destination.addresses[0];
-        if (!address) throw executionFailure("source_url_not_public");
-        await ctx.runQuery(internal.workbenchPublicContext.forExecution, {
-            requestId,
-            expectedGeneration,
-        });
-        signal.throwIfAborted();
-        const response = await requestPinnedPublicSource(
-            destination.canonicalUrl,
-            address,
-            {
-                signal,
-                observeDispatch,
-                maxBytes: MAX_APPROVED_SOURCE_BYTES,
-            },
-        );
-        if ([301, 302, 303, 307, 308].includes(response.status)) {
-            const location = response.headers.get("location");
-            await response.body?.cancel();
-            if (!location)
-                throw executionFailure("source_redirect_unavailable");
-            current = new URL(location, destination.canonicalUrl).toString();
-            continue;
-        }
-        const mediaType = response.headers
-            .get("content-type")
-            ?.split(";")[0]
-            ?.trim();
-        if (
-            !response.ok ||
-            !["text/html", "application/xhtml+xml", "text/plain"].includes(
-                mediaType ?? "",
-            )
-        ) {
-            await response.body?.cancel();
-            throw executionFailure("source_read_unavailable");
-        }
-        return {
-            url: destination.canonicalUrl,
-            text: await response.text(),
-        };
-    }
-    throw executionFailure("source_redirect_unavailable");
-}
-
-export async function acquireWorkbenchSuppliedReference(
-    ctx: ActionCtx,
-    args: DocumentaryProviderRequest,
-    supplied: SuppliedReference,
-    deadlineAt: number,
-) {
-    const filingInput = framingSecReadInput(supplied, "sec_filing");
-    if (filingInput) {
-        let publishedAt: number | undefined;
-        const dateEvidence: DateEvidence[] = supplied.publishedDate
-            ? [supplied.publishedDate]
-            : supplied.publishedAt === undefined
-              ? []
-              : [
-                    recordedDocumentDate("publication", supplied.publishedAt, {
-                        kind: "metadata",
-                        label: "publishedAt",
-                        raw: String(supplied.publishedAt),
-                    }),
-                ];
-        const saved = await ctx.runQuery(internal.secFilingIndex.filingFacts, {
-            cik: filingInput.cik,
-            accessionNumber: filingInput.accession,
-        });
-        const date = saved
-            ? {
-                  status: "found" as const,
-                  filing: saved,
-                  fetchId: saved.fetchId,
-              }
-            : await findSecFiling(ctx, args, filingInput, deadlineAt);
-        if (date.status === "unavailable")
-            return { kind: "unavailable" as const, code: date.code };
-        if (date.status === "found") {
-            const raw = date.filing.filingDate;
-            publishedAt = Date.parse(raw);
-            dateEvidence.push({
-                kind: "filing",
-                precision: "day",
-                value: raw,
-                origin: {
-                    kind: "sec_field",
-                    label: "filingDate",
-                    raw,
-                    fetchId: date.fetchId,
-                },
-            });
-        }
-        return observeWorkbenchDocumentaryProvider(
-            ctx,
-            args,
-            "framing_context_read",
-            filingInput,
-            deadlineAt,
-            DEFAULT_SEC_TIMEOUT_MS,
-            async (signal, observeDispatch) => {
-                const page = await readPinnedPublisher(
-                    ctx,
-                    args,
-                    filingInput.url,
-                    signal,
-                    observeDispatch,
-                    { deadlineAt },
-                );
-                const filing = await retrieveAndNormalizeSecFiling(
-                    { retrieveDocumentHtml: async () => page.text },
-                    { canonicalUrl: filingInput.url, origin: "sec" },
-                );
-                if (filing.status !== "succeeded" || !filing.normalizedText)
-                    throw executionFailure("sec_filing_unavailable");
-                return {
-                    value: {
-                        url: filing.canonicalUrl,
-                        text: filing.normalizedText,
-                        dateEvidence,
-                        publishedAt,
-                    },
-                };
-            },
-            "sec",
-            "sec_filing",
-        );
-    }
-    return observeWorkbenchDocumentaryProvider(
-        ctx,
-        args,
-        "framing_context_read",
-        supplied,
-        deadlineAt,
-        MANUAL_SOURCE_METADATA_TIMEOUT_MS,
-        async (signal, observeDispatch) => {
-            const page = await readPinnedPublisher(
-                ctx,
-                args,
-                supplied.url,
-                signal,
-                observeDispatch,
-            );
-            const knownPublishedAt =
-                page.url === supplied.url ? supplied.publishedAt : undefined;
-            return {
-                value: {
-                    url: page.url,
-                    text: normalizeSecHtml(page.text).normalizedText,
-                    dateEvidence: extractHtmlPublicationEvidence(page.text),
-                    publishedAt: knownPublishedAt,
-                },
-            };
-        },
-        "url_metadata",
-    );
-}
-
-export async function acquireWorkbenchPublicDocument(
+export async function readFramingDocument(
     ctx: ActionCtx,
     args: DocumentaryProviderRequest,
     authority: FunctionReturnType<
@@ -1307,91 +846,87 @@ export async function acquireWorkbenchPublicDocument(
     reference: SuppliedReference,
     deadlineAt: number,
 ) {
-    const read = configuredExaContentsClient();
-    let text: string;
-    let dateEvidence: DateEvidence[] = [];
-    let publishedAt = reference.publishedAt;
-    let url = reference.url;
-    if (authority.replay) {
-        const doc = authority.replay.documents.find((doc) => doc.url === url);
-        if (!doc)
-            return {
-                kind: "unavailable" as const,
-                code: "source_reference_not_observed",
-            };
-        text = reference.confirmedSec
-            ? normalizeSecHtml(doc.text).normalizedText
-            : doc.text;
-        const publication =
-            doc.publishedAt &&
-            providerDateEvidence(doc.publishedAt, "publication", {
-                kind: "metadata",
-                label: "Frozen corpus publishedAt",
-                raw: doc.publishedAt,
-            });
-        if (publication) dateEvidence.push(publication);
-        publishedAt = publication ? Date.parse(publication.value) : undefined;
-    } else if (authority.selectedCandidate && !reference.confirmedSec) {
-        if (!read)
-            return {
-                kind: "unavailable" as const,
-                code: "missing_configuration",
-            };
-        const options = {
-            text: { maxCharacters: MAX_EXA_TEXT_CHARACTERS },
-        };
-        const result = await observeWorkbenchDocumentaryProvider(
-            ctx,
-            args,
-            "framing_context_read",
-            { urls: [url], options },
-            deadlineAt,
-            DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
-            async (signal, observeDispatch) => {
-                await validatePublicSourceUrl(
-                    url,
-                    resolvePublicDocumentAddresses,
-                );
-                await ctx.runQuery(
-                    internal.workbenchPublicContext.forExecution,
-                    {
-                        requestId: args.requestId,
-                        expectedGeneration: args.expectedGeneration,
-                    },
-                );
-                signal.throwIfAborted();
-                const contents = await read.getContents([url], options, {
-                    signal,
-                    observeDispatch,
-                });
-                return {
-                    value: contents.results,
-                    cost: contents.costDollars?.total,
-                };
-            },
-        );
-        if (result.kind === "unavailable") return result;
-        const matching = result.value.filter((item) => item.url === url);
-        const contentsDate =
-            matching.length === 1
-                ? exaPublicationDate(matching[0]?.publishedDate, "contents")
-                : undefined;
-        if (reference.publishedDate) dateEvidence.push(reference.publishedDate);
-        if (contentsDate) dateEvidence.push(contentsDate);
-        text = matching.length === 1 ? (matching[0]?.text ?? "") : "";
-    } else {
-        const result = await acquireWorkbenchSuppliedReference(
-            ctx,
-            args,
-            reference,
-            deadlineAt,
-        );
-        if (result.kind === "unavailable") return result;
-        ({ text, url, publishedAt } = result.value);
-        dateEvidence = result.value.dateEvidence;
-    }
+    const url = reference.url;
+    const entry = reference.confirmedSec
+        ? "sec_filing"
+        : authority.selectedCandidate
+          ? "exa_candidate"
+          : "analyst_page";
+    const frozen = authority.replay;
+    const doc = frozen?.documents.find((item) => item.url === url);
+    const publication = doc?.publishedAt
+        ? providerDateEvidence(doc.publishedAt, "publication", {
+              kind: "metadata",
+              label: "Frozen corpus publishedAt",
+              raw: doc.publishedAt,
+          })
+        : undefined;
+    const result = await readDocument(
+        ctx,
+        framingReadingAuthority(ctx, args, authority, deadlineAt),
+        {
+            url,
+            entry,
+            sec: reference.confirmedSec,
+            ...(frozen
+                ? {
+                      frozen: {
+                          kind: "replay",
+                          materialHash: frozen.materialHash,
+                      },
+                      ...(doc
+                          ? {
+                                frozenDocument: {
+                                    text: reference.confirmedSec
+                                        ? normalizeSecHtml(doc.text)
+                                              .normalizedText
+                                        : doc.text,
+                                    version: `framing-replay:${frozen.materialHash}`,
+                                    normalizerVersion: "framing-replay",
+                                    completeness: "complete",
+                                    evidence: publication ? [publication] : [],
+                                },
+                            }
+                          : {}),
+                  }
+                : {
+                      copiedDateEvidence: reference.publishedDate
+                          ? [reference.publishedDate]
+                          : reference.confirmedSec &&
+                              reference.publishedAt !== undefined
+                            ? [
+                                  recordedDocumentDate(
+                                      "publication",
+                                      reference.publishedAt,
+                                      {
+                                          kind: "metadata",
+                                          label: "publishedAt",
+                                          raw: String(reference.publishedAt),
+                                      },
+                                  ),
+                              ]
+                            : [],
+                  }),
+        },
+    );
+    if (result.kind === "unavailable")
+        return { kind: "unavailable" as const, code: result.code };
     return {
         kind: "observed" as const,
-        value: { text, url, publishedAt, dateEvidence },
+        value: {
+            ...result.value,
+            dateEvidence: result.value.evidence,
+            publishedAt: frozen
+                ? publication
+                    ? Date.parse(publication.value)
+                    : undefined
+                : reference.confirmedSec
+                  ? result.value.evidence[0]
+                      ? Date.parse(result.value.evidence[0].value)
+                      : undefined
+                  : result.value.url === reference.url
+                    ? reference.publishedAt
+                    : undefined,
+        },
     };
 }

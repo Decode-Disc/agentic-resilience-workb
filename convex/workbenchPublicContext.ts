@@ -1,5 +1,6 @@
 import type { Id } from "@convex/_generated/dataModel";
 import { internalQuery, type QueryCtx } from "@convex/_generated/server";
+import { hasAnalystSourceProvenance } from "@convex/domain/documentReadingPlan";
 import {
     canonicalFramingUrl,
     confirmedFramingFiling,
@@ -295,6 +296,7 @@ export async function requirePublicContextRequest(
             qualificationDeadline = qualification.deadlineAt;
         }
     }
+    let sourceDateEvidence: DateEvidence[] | undefined;
     let suppliedReference: SuppliedReference | undefined =
         acquisition?.reference;
     if (
@@ -317,16 +319,16 @@ export async function requirePublicContextRequest(
         if (
             !selectedCandidate &&
             !messageSuppliesFramingUrl(original, canonicalUrl) &&
-            source?.origin !== "analyst_url"
+            !(source && hasAnalystSourceProvenance(source))
         )
             throw executionError("source_reference_not_observed");
+        sourceDateEvidence = source?.dateEvidence;
         suppliedReference = {
             url: canonicalUrl,
-            publishedDate:
-                selectedCandidate?.publishedDate ?? source?.publishedDate,
+            publishedDate: selectedCandidate?.publishedDate,
             publishedAt: selectedCandidate?.publishedAt
                 ? Date.parse(selectedCandidate.publishedAt)
-                : source?.publishedAt,
+                : undefined,
             confirmedSec: confirmedFramingFiling(canonicalUrl, company.cik),
         };
     }
@@ -376,6 +378,7 @@ export async function requirePublicContextRequest(
         companyCik: company.cik,
         query: `${company.legalName}: ${query}`,
         suppliedReference,
+        sourceDateEvidence,
         selectedCandidate:
             acquisition?.selectedCandidate ?? !!selectedCandidate,
         acquisitionInputHash: acquisition?.pin.target.requestInputHash,
@@ -405,15 +408,15 @@ export async function requireFramingProviderAllowance(
             const range = q
                 .eq("runId", authority.run._id)
                 .eq("operation", operation);
-            return authority.secWithinMission
-                ? range.eq("stepKey", operation)
-                : range;
+            return range;
         })
         .filter((q) =>
-            q.or(
-                q.neq(q.field("service"), "sec"),
-                q.neq(q.field("dispatchOutcome"), "not_dispatched"),
-            ),
+            authority.secWithinMission
+                ? q.neq(q.field("service"), "sec")
+                : q.or(
+                      q.neq(q.field("service"), "sec"),
+                      q.neq(q.field("dispatchOutcome"), "not_dispatched"),
+                  ),
         )
         .take(limit);
     if (admitted.length >= limit) throw exhausted();
@@ -442,6 +445,7 @@ export const forExecution = internalQuery({
         query: v.string(),
         companyCik: v.string(),
         selectedCandidate: v.boolean(),
+        sourceDateEvidence: v.optional(v.array(dateEvidenceValidator)),
         retainedRead: v.optional(publicReadResultValidator),
         suppliedReference: v.optional(
             v.object({
@@ -464,6 +468,7 @@ export const forExecution = internalQuery({
             retainedRead,
             query,
             suppliedReference,
+            sourceDateEvidence,
             acquisitionInputHash,
             qualificationDeadline,
             replay,
@@ -500,6 +505,7 @@ export const forExecution = internalQuery({
             query,
             acquisitionInputHash,
             ...(suppliedReference ? { suppliedReference } : {}),
+            sourceDateEvidence,
         };
     },
 });

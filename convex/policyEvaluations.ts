@@ -1,3 +1,4 @@
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import type { Id } from "@convex/_generated/dataModel";
 import {
     STRUCTURAL_RULE_IDS,
@@ -495,7 +496,7 @@ export const loadPolicySnapshot = internalQuery({
                                 authorityTier: proposalItem.authorityTier,
                                 issuerCik,
                             }) ?? "",
-                        publishedAt: source.publishedAt,
+                        publishedAt: sourcePublishedAt(source),
                     },
                 });
             }

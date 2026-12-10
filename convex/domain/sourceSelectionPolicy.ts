@@ -2264,7 +2264,8 @@ export function buildSourceSelectionProposal(input: {
         }
     >();
     const selectedDiscoveryCount = () =>
-        selected.filter(({ origin }) => origin !== "analyst_url").length;
+        selected.filter((candidate) => !hasAnalystSourceProvenance(candidate))
+            .length;
     const select = (
         candidate: ClassifiedCandidate,
         reason: SourceSelectionReasonCode,
@@ -2281,9 +2282,7 @@ export function buildSourceSelectionProposal(input: {
         selections.set(candidate.sourceId, { reason, rationale });
     };
 
-    for (const candidate of selectable.filter(
-        ({ origin }) => origin === "analyst_url",
-    )) {
+    for (const candidate of selectable.filter(hasAnalystSourceProvenance)) {
         select(
             candidate,
             "added_by_analyst",
@@ -2466,3 +2465,4 @@ export function buildSourceSelectionProposal(input: {
         },
     };
 }
+import { hasAnalystSourceProvenance } from "@convex/domain/documentReadingPlan";

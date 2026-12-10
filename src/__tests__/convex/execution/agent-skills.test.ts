@@ -781,12 +781,26 @@ test("Sources provider input receives its native method and annex through the mi
     const f = await seedCapturedSources({
         text: "BOSTON, October 29, 2026 (GLOBE NEWSWIRE) -- The workflow requires insurer approval.",
     });
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.sourceId, {
+    await f.t.run(async ({ db }) => {
+        const source = await db.get(f.sourceId);
+        assert(source);
+        await db.patch(f.sourceId, {
             origin: "exa",
-            publishedAt: Date.UTC(2026, 9, 28),
-        }),
-    );
+            dateEvidence: [
+                ...(source.dateEvidence ?? []),
+                {
+                    kind: "publication",
+                    value: "2026-10-28",
+                    precision: "day",
+                    origin: {
+                        kind: "metadata",
+                        label: "Exa search publishedDate",
+                        raw: "2026-10-28",
+                    },
+                },
+            ],
+        });
+    });
     await installModel(f.t, nativePiFixtureRoute, "sources", {
         contextWindow: 32768,
     });

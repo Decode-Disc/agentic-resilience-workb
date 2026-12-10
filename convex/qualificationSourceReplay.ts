@@ -1,5 +1,6 @@
 import type { Id } from "@convex/_generated/dataModel";
 import { internalQuery, type QueryCtx } from "@convex/_generated/server";
+import { recordedDocumentDate } from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { sourcePreparationError } from "@convex/domain/sourcePreparationAuthority";
 import {
@@ -65,12 +66,28 @@ export const read = internalQuery({
 export function sourcesReplayCandidates(
     replay: z.infer<typeof sourcesReplaySchema>,
 ) {
-    return replay.documents.map((doc) => ({
-        canonicalUrl: doc.url,
-        title: doc.title,
-        providerReference: `sources-replay:${replay.materialHash}`,
-        ...(doc.publishedAt
-            ? { publishedAt: Date.parse(doc.publishedAt) }
-            : {}),
-    }));
+    return replay.documents.map((doc) => {
+        const publishedAt = doc.publishedAt
+            ? Date.parse(doc.publishedAt)
+            : undefined;
+        return {
+            canonicalUrl: doc.url,
+            title: doc.title,
+            providerReference: `sources-replay:${replay.materialHash}`,
+            ...(publishedAt === undefined
+                ? {}
+                : {
+                      publishedAt,
+                      publishedDate: recordedDocumentDate(
+                          "publication",
+                          publishedAt,
+                          {
+                              kind: "metadata",
+                              label: "publishedAt",
+                              raw: String(publishedAt),
+                          },
+                      ),
+                  }),
+        };
+    });
 }
