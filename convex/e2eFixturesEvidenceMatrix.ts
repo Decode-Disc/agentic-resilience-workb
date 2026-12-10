@@ -199,6 +199,7 @@ export async function commitEvidenceMatrixSeedHandler(
     }
 
     const sourceId = await ctx.db.insert("sources", {
+        dateEvidence: [],
         runId,
         canonicalUrl: `https://fixture.example/${fixtureKey}/ccc-10k`,
         title: "CCC 10-K Annual Report",

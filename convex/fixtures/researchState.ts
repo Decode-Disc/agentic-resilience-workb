@@ -31,8 +31,13 @@ export async function seedHistoricalResearchState(
     const {
         _id: _sourceId,
         _creationTime: _sourceTime,
+        dateEvidence,
         ...sourceFields
     } = source;
+    const discoveryEvidence = dateEvidence.filter((item) => !item.captureId);
+    const originalCaptureEvidence = dateEvidence.filter(
+        (item) => item.captureId === capture._id,
+    );
     const {
         _id: _captureId,
         _creationTime: _captureTime,
@@ -48,6 +53,7 @@ export async function seedHistoricalResearchState(
     for (let i = 1; i < options.capturedDocumentCount; i++) {
         const sourceId = await ctx.db.insert("sources", {
             ...sourceFields,
+            dateEvidence: discoveryEvidence,
             title: `Retained workflow document ${i + 1}`,
             canonicalUrl: `https://example.com/workflow/${i + 1}`,
         });
@@ -56,6 +62,17 @@ export async function seedHistoricalResearchState(
             sourceId,
             captureKey: `research-state-${i}`,
         });
+        if (originalCaptureEvidence.length) {
+            await ctx.db.patch(sourceId, {
+                dateEvidence: [
+                    ...discoveryEvidence,
+                    ...originalCaptureEvidence.map((item) => ({
+                        ...item,
+                        captureId,
+                    })),
+                ],
+            });
+        }
         captures.push({
             sourceId,
             captureId,
@@ -67,6 +84,7 @@ export async function seedHistoricalResearchState(
         uncapturedSourceIds.push(
             await ctx.db.insert("sources", {
                 ...sourceFields,
+                dateEvidence: discoveryEvidence,
                 title: `Candidate ${i + 1}`,
                 canonicalUrl: `https://example.com/candidate/${i + 1}`,
             }),

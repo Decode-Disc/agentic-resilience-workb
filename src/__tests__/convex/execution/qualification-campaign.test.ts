@@ -1104,7 +1104,14 @@ test("a closed or expired campaign cannot admit work or renew its authorization"
     );
 });
 
-test("an unknown provider result keeps the full allocation and blocks another lot", async () => {
+test.each([
+    { service: "model", operation: "agent_reasoning", billed: true },
+    { service: "sec", operation: "refresh_filing_index", billed: false },
+] as const)("an unknown $service result settles the lot only when it cannot have been billed", async ({
+    service,
+    operation,
+    billed,
+}) => {
     const f = await seedWorkbench(true);
     const { catalogId } = await installModel(f.t, WORKBENCH_MODEL_ROUTE);
     const campaignId = await f.t.mutation(authorize, {
@@ -1146,27 +1153,32 @@ test("an unknown provider result keeps the full allocation and blocks another lo
         });
         await ctx.db.insert("providerCalls", {
             runId: f.runId,
-            service: "model",
-            operation: "agent_reasoning",
+            service,
+            operation,
             operationKey: "unknown",
             status: "failed",
             attempt: 1,
-            qualificationReservationUsd: 0.4,
+            qualificationReservationUsd: billed ? 0.4 : 0,
             errorCode: "network_error",
             createdAt: 1,
         });
     });
     expect(
         await f.t.mutation(reconcile, { lotId, cleanupCompleted: true }),
-    ).toMatchObject({ reconciled: false });
-    await expect(
-        f.t.mutation(admit, {
-            campaignId,
-            key: "second",
-            candidateHash: "c".repeat(64),
-            changedPaths: [],
-        }),
-    ).rejects.toThrow("pending");
+    ).toMatchObject(
+        billed
+            ? { reconciled: false }
+            : { reconciled: true, usage: { model: 0, costUsd: 0 } },
+    );
+    if (billed)
+        await expect(
+            f.t.mutation(admit, {
+                campaignId,
+                key: "second",
+                candidateHash: "c".repeat(64),
+                changedPaths: [],
+            }),
+        ).rejects.toThrow("pending");
 });
 
 import { mkdtempSync, readFileSync } from "node:fs";

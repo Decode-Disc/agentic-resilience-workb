@@ -353,6 +353,7 @@ export async function seedSourceReview(
     const sourceIds = [];
     for (const [index, source] of sourceInputs.entries()) {
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: source.canonicalUrl,
             title: source.title,
@@ -1142,6 +1143,7 @@ export async function scaleSourceReview(
     for (let index = sources.length; index < 60; index++) {
         const canonicalUrl = `https://www.morningstar.com/e2e/${args.fixtureKey}/illustrative-${index}`;
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: run._id,
             canonicalUrl,
             title: `Illustrative performance source ${index}`,

@@ -12,6 +12,14 @@ import {
 } from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
+import {
+    isAnalystReadingStep,
+    qualifiesForExaFallback,
+    type ReadingTarget,
+    readingPlan,
+    readingTransports,
+    sourcesReadingInputHash,
+} from "./documentReadingPlan";
 import { isExecutableQualificationVersion } from "./sourceQualificationVersions";
 import {
     isResumableResearchPause,
@@ -350,15 +358,24 @@ export function requireSecRetryAdmission(
 /** Attempts an input receives before explicit recovery can grant one more. */
 export const INITIAL_PREPARATION_ATTEMPTS = 2;
 
+type PreparationAttemptPlan = {
+    attempt?: number;
+    errorCode?: string;
+    retryAt?: number;
+    dispatchOutcome?: "response_received";
+};
+
+type PreparationRetry = Pick<
+    Doc<"sourceSelectionProposalRebuilds">,
+    "resumesPreparationId" | "createdAt"
+> & { _id?: Id<"sourceSelectionProposalRebuilds"> };
+
 /** Selects the next lifetime attempt; explicit recovery never renews an input's allowance. */
 export function nextPreparationAttempt(
     calls: Doc<"providerCalls">[],
-    preparation: Pick<
-        Doc<"sourceSelectionProposalRebuilds">,
-        "resumesPreparationId" | "createdAt"
-    > & { _id?: Id<"sourceSelectionProposalRebuilds"> },
+    preparation: PreparationRetry,
     now: number,
-): { attempt?: number; errorCode?: string; retryAt?: number } {
+): PreparationAttemptPlan {
     const dispatched = calls.filter(
         (c) => preparationFailureClass(c) !== "not_dispatched",
     );
@@ -373,7 +390,13 @@ export function nextPreparationAttempt(
     if (calls.some((call) => call.billing?.state === "conflict"))
         return { errorCode: "billing_conflict" };
     if (kind === "terminal")
-        return { errorCode: last.errorCode ?? "terminal_failure" };
+        return {
+            errorCode: last.errorCode ?? "terminal_failure",
+            ...(last.stepKey === "reading_direct" &&
+            qualifiesForExaFallback(last.dispatchOutcome, last.errorCode)
+                ? { dispatchOutcome: "response_received" as const }
+                : {}),
+        };
     const modelOperation = [
         "source_qualification",
         "source_comparison",
@@ -398,6 +421,112 @@ export function nextPreparationAttempt(
         if (now < retryAt) return { errorCode: "recovery_cooldown", retryAt };
     }
     return { attempt: last.attempt + 1 };
+}
+
+/** Input identities span preparation generations. Older receipts without hashes are scoped to their source. */
+export async function readPreparationAttemptHistory(
+    db: GenericDatabaseReader<DataModel>,
+    input: {
+        runId: Id<"researchRuns">;
+        sourceId?: Id<"sources">;
+        operation: string;
+        inputHash?: string;
+    },
+) {
+    const { runId, sourceId, operation, inputHash } = input;
+    const exact =
+        inputHash === undefined
+            ? []
+            : await db
+                  .query("providerCalls")
+                  .withIndex("by_run_operation_input_and_attempt", (q) =>
+                      q
+                          .eq("runId", runId)
+                          .eq("operation", operation)
+                          .eq("inputHash", inputHash),
+                  )
+                  .order("desc")
+                  .take(MAX_PREPARATION_ATTEMPT_HISTORY);
+    if (inputHash !== undefined && operation.startsWith("source_"))
+        return exact;
+    const sourceHistory = await db
+        .query("providerCalls")
+        .withIndex("by_run_source_operation", (q) =>
+            q
+                .eq("runId", runId)
+                .eq("sourceId", sourceId)
+                .eq("operation", operation),
+        )
+        .order("desc")
+        .take(MAX_PREPARATION_ATTEMPT_HISTORY);
+    return inputHash === undefined
+        ? sourceHistory
+        : [...exact, ...sourceHistory.filter((call) => !call.inputHash)];
+}
+
+/** Projects the next actionable read from receipts for the stored target, in its planned order. */
+export async function readPreparationReadingPlan(
+    db: GenericDatabaseReader<DataModel>,
+    source: Pick<Doc<"sources">, "_id" | "runId">,
+    target: ReadingTarget,
+    captureInputHash: string | undefined,
+    preparation: PreparationRetry,
+    now: number,
+): Promise<{ calls: Doc<"providerCalls">[]; plan: PreparationAttemptPlan }> {
+    const priorCalls: Doc<"providerCalls">[] = [];
+    for (const step of readingPlan(target)) {
+        if (step === "index_lookup" || step === "index_download_on_miss")
+            continue;
+        const { operation, service } = readingTransports[step];
+        const inputHash =
+            captureInputHash &&
+            sourcesReadingInputHash(step, target.url, captureInputHash);
+        const history = await readPreparationAttemptHistory(db, {
+            runId: source.runId,
+            sourceId: source._id,
+            operation,
+            inputHash,
+        });
+        const stepCalls = history.filter(
+            (call) =>
+                call.sourceId === source._id &&
+                call.service === service &&
+                (isAnalystReadingStep(step)
+                    ? call.stepKey === step
+                    : !isAnalystReadingStep(call.stepKey)),
+        );
+        const latestHash = inputHash ?? stepCalls[0]?.inputHash;
+        const calls = stepCalls.filter(
+            (call) =>
+                call.inputHash === latestHash ||
+                (!call.inputHash && !isAnalystReadingStep(step)),
+        );
+        const plan = nextPreparationAttempt(calls, preparation, now);
+        if (step === "reading_direct" && plan.dispatchOutcome) {
+            priorCalls.push(...calls);
+            continue;
+        }
+        return { calls: [...calls, ...priorCalls], plan };
+    }
+    return { calls: [], plan: {} };
+}
+
+export function reservedSourcesCaptures(
+    db: GenericDatabaseReader<DataModel>,
+    args: {
+        preparationId: Id<"sourceSelectionProposalRebuilds">;
+        sourceId: Id<"sources">;
+    },
+) {
+    return db
+        .query("sourceCaptures")
+        .withIndex("by_preparation_and_source", (q) =>
+            q
+                .eq("preparationId", args.preparationId)
+                .eq("sourceId", args.sourceId),
+        )
+        .filter((q) => q.eq(q.field("status"), "reserved"))
+        .take(MAX_HISTORICAL_SOURCE_CANDIDATES);
 }
 
 export function sourcePreparationError(code: string) {

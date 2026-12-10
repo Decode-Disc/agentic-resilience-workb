@@ -13,7 +13,7 @@ import { sourceCoverageRoleValidator as coverageRoleValidator } from "@convex/do
 import {
     retrievalMetadataValidator,
     SOURCE_RETRIEVAL_RANKING_POLICY,
-    sourceDocumentMetadataValidator,
+    storedCaptureDocumentValidator,
 } from "@convex/domain/sourceRetrievalPolicy";
 import {
     documentaryControlOutput,
@@ -500,8 +500,7 @@ export default defineSchema({
             v.literal("analyst_url"),
         ),
         category: v.string(),
-        publishedAt: v.optional(v.number()),
-        publishedDate: v.optional(dateEvidenceValidator),
+        dateEvidence: v.array(dateEvidenceValidator),
         providerReference: v.optional(v.string()),
         secForm: v.optional(v.string()),
         secAccessionNumber: v.optional(v.string()),
@@ -571,7 +570,7 @@ export default defineSchema({
         representationCompleteness: v.optional(
             captureRepresentationCompleteness,
         ),
-        document: v.optional(sourceDocumentMetadataValidator),
+        document: v.optional(storedCaptureDocumentValidator),
         protocol: v.optional(v.literal("documentary_v1")),
         operationRequestId: v.optional(v.id("agentOperationRequests")),
         retainedImport: v.optional(

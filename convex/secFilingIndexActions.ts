@@ -3,9 +3,9 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { type ActionCtx, internalAction } from "@convex/_generated/server";
+import type { ReadingAuthority } from "@convex/documentReading";
 import { providerRetryAfterAt } from "@convex/domain/sourcePreparationAuthority";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
-import type { PiDispatchLease } from "@convex/execution/piSession";
 import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
 import {
     admitSecAttempt,
@@ -191,12 +191,6 @@ async function downloadAndRecord(
     return { status: "downloaded" as const, parsed, fetchId };
 }
 
-type FramingRequest = {
-    requestId: Id<"agentOperationRequests">;
-    expectedGeneration: number;
-    piLease?: PiDispatchLease;
-};
-
 function annexCoversAccessionYear(
     annex: { filingFrom: string; filingTo: string },
     year: number,
@@ -208,9 +202,8 @@ function annexCoversAccessionYear(
 
 export async function findSecFiling(
     ctx: ActionCtx,
-    request: FramingRequest,
+    authority: Pick<ReadingAuthority, "check" | "deadlineAt" | "indexAttempt">,
     identity: { cik: string; accession: string },
-    deadlineAt: number,
 ): Promise<
     | {
           status: "found";
@@ -223,40 +216,18 @@ export async function findSecFiling(
     const accession = canonicalSecAccession(identity.accession);
     if (!accession) return { status: "unknown" };
     const { cik } = identity;
-    const checkAuthority = () =>
-        ctx.runQuery(internal.workbenchPublicContext.forExecution, request);
-    const authority = await checkAuthority();
+    await authority.check();
     const guard = {
-        checkAuthority,
+        checkAuthority: authority.check,
         reserveGrant: () =>
             ctx.runMutation(internal.providerCalls.reserveSecRateLimit, {}),
         userAgent: secUserAgentOrDefault(),
-        deadlineAt: Math.min(deadlineAt, authority.deadlineAt),
+        deadlineAt: authority.deadlineAt,
     };
     const download = (url: string, source: SubmissionsSource) =>
         downloadAndRecord(
             ctx,
-            {
-                ...filingIndexRequestIdentity(
-                    filingIndexScope({
-                        kind: "framing_miss",
-                        requestId: request.requestId,
-                    }),
-                    cik,
-                    url,
-                ),
-                service: "sec",
-                operation: "refresh_filing_index",
-                stepKey: "filing_index_framing_miss",
-                attempt: 1,
-                missionId: authority.missionId,
-                runId: authority.runId,
-                corpusRevisionId: authority.corpusRevisionId,
-                workflowVersion: authority.workflowVersion,
-                operationRequestId: request.requestId,
-                executionGeneration: request.expectedGeneration,
-                piLease: request.piLease,
-            },
+            authority.indexAttempt(cik, url),
             url,
             source,
             guard,

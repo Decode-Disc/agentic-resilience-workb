@@ -177,6 +177,7 @@ async function createSourceReviewFixture(t: ReturnType<typeof convexTest>) {
             runId,
             canonicalUrl: "https://example.com/report",
             title: "Public report",
+            dateEvidence: [],
             origin: "exa",
             category: "independent_analysis",
             createdAt: 1,
@@ -309,6 +310,7 @@ test("paginates the all view by pending, accepted, then rejected groups", async 
             suffix: string,
         ) => {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: fixture.runId,
                 canonicalUrl: `https://example.com/${suffix}`,
                 title: `${decision} source`,

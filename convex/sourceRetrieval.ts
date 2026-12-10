@@ -14,13 +14,13 @@ import {
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
 import {
+    captureIndexAtScope,
+    documentMetadata,
+    documentMetadataValidator,
+    findCaptureIndex,
     readCaptureIndexState,
     SOURCE_RETRIEVAL_VERSION,
-    captureIndexAtScope,
-    findCaptureIndex,
     sourceCaptureScopeKey,
-    sourceDocumentMetadata,
-    sourceDocumentMetadataValidator,
     sourceEmbeddingScopeKey,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
@@ -835,7 +835,6 @@ async function validateMissionApprovedCapture(
     const source = await ctx.db.get(args.sourceId);
     if (source?.runId !== run._id)
         throw sourcePreparationError("capture_identity_conflict");
-    const document = sourceDocumentMetadata(source);
     if (
         run.sourcesProtocol === "sources_mission_v1" &&
         (!mission ||
@@ -895,7 +894,13 @@ async function validateMissionApprovedCapture(
         const key = state?.scopeKey ?? sourceCaptureScopeKey(preparation.runId);
         if (state && state.contentHash !== capture.contentHash)
             throw sourcePreparationError("capture_identity_conflict");
-        return { status: "available" as const, capture, state, key, document };
+        return {
+            status: "available" as const,
+            capture,
+            state,
+            key,
+            document: documentMetadata(source, capture),
+        };
     }
     if (exact)
         return {
@@ -907,7 +912,9 @@ async function validateMissionApprovedCapture(
         corpusRevisionId: revision._id,
         sourceId: args.sourceId,
     });
-    return allowed.status === "available" ? { ...allowed, document } : allowed;
+    return allowed.status === "available"
+        ? { ...allowed, document: documentMetadata(source, allowed.capture) }
+        : allowed;
 }
 
 export type MissionApprovedCapture = Awaited<
@@ -1136,7 +1143,7 @@ export const documentaryCaptureForOperation = internalQuery({
         capture: schema.doc("sourceCaptures").extend({
             contentHash: v.string(),
             representationCompleteness: captureRepresentationCompleteness,
-            document: sourceDocumentMetadataValidator,
+            document: documentMetadataValidator,
         }),
         state: v.union(schema.doc("sourceSearchCaptures"), v.null()),
         extent: referencedReadExtent,

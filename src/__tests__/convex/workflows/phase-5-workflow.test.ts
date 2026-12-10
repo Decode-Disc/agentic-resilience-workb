@@ -161,6 +161,7 @@ async function createScenarioWithPlan(
                 runId,
                 canonicalUrl: src.url,
                 title: src.title,
+                dateEvidence: [],
                 origin: src.origin,
                 category: "regulatory",
                 secAccessionNumber: src.secAccessionNumber,

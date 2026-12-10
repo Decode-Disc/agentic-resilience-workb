@@ -18,6 +18,7 @@ test("native acquisition shares the persisted preparation concurrency limit and 
     for (let i = 0; i < 3; i++) {
         const sourceId = await f.t.run((ctx) =>
             ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/concurrent-${i}`,
                 title: `Candidate ${i}`,

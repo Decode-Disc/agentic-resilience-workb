@@ -172,6 +172,7 @@ test.each([
         const documents = [{ sourceId: f.sourceId, captureId: f.captureId }];
         for (let i = 1; i < documentCount; i++) {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/instruction-capacity-${i}`,
                 title: `Document ${i}`,

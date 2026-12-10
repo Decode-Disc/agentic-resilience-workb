@@ -13,7 +13,10 @@ import {
     isLoopbackDeployment,
     requireBrowserTestOwner,
 } from "@convex/domain/browserFixtureAccess";
-import { documentDatesValidator } from "@convex/domain/documentDates";
+import {
+    dateEvidenceValidator,
+    documentDatesValidator,
+} from "@convex/domain/documentDates";
 import { readResearchState } from "@convex/domain/researchState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
@@ -2149,6 +2152,7 @@ export const stageObservationText = internalMutation({
         expectedGeneration: v.number(),
         fragment: textFragmentValidator,
         documentDates: v.optional(documentDatesValidator),
+        observedDateEvidence: v.optional(v.array(dateEvidenceValidator)),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
@@ -2158,15 +2162,15 @@ export const stageObservationText = internalMutation({
         const admitted = await authority(ctx, request, args.expectedGeneration);
         if (
             admitted.operation?.effectKind !== "durable_effect" ||
-            (args.documentDates && request.input.kind !== "read_public_context")
+            (args.documentDates &&
+                request.input.kind !== "read_public_context") ||
+            (args.observedDateEvidence !== undefined && !args.documentDates)
         )
             throw executionError("operation_not_dispatched");
-        await stageOperationObservation(
-            ctx,
-            request._id,
-            args.fragment,
-            args.documentDates,
-        );
+        await stageOperationObservation(ctx, request._id, args.fragment, {
+            documentDates: args.documentDates,
+            observedDateEvidence: args.observedDateEvidence,
+        });
         return null;
     },
 });

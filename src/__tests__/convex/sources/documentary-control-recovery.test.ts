@@ -764,34 +764,24 @@ test("Sources 7 controls the capture cited before a newer capture was registered
 test.each([
     "day",
     "instant",
-] as const)("Sources control retains %s precision from capture-only publication metadata", async (precision) => {
+] as const)("Sources control retains %s precision from publication evidence recorded by the capture", async (precision) => {
     const f = await fixture();
-    const { sourceDocumentMetadata } = await import(
-        "@convex/domain/sourceRetrievalPolicy"
-    );
     const publishedAt = Date.parse("2020-01-11T00:00:00.000Z");
     const raw = precision === "day" ? "2020-01-11" : "2020-01-11T00:00:00.000Z";
-    await f.t.run(async (ctx) => {
-        const source = await ctx.db.get(f.sourceId);
-        assert(source);
-        await ctx.db.patch(f.sourceId, {
+    await f.t.run(({ db }) =>
+        db.patch(f.sourceId, {
             origin: "exa",
-            publishedAt: undefined,
-        });
-        await ctx.db.patch(f.captureId, {
-            document: sourceDocumentMetadata({
-                ...source,
-                origin: "exa",
-                publishedAt,
-                publishedDate: {
+            dateEvidence: [
+                {
                     kind: "publication",
                     value: raw,
                     precision,
+                    captureId: f.captureId,
                     origin: { kind: "metadata", label: "publishedDate", raw },
                 },
-            }),
-        });
-    });
+            ],
+        }),
+    );
     const received: unknown[] = [];
     vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
         const wire = JSON.parse(String(init?.body));

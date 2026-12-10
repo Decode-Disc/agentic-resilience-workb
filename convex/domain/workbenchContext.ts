@@ -19,8 +19,8 @@ import { documentaryInventory as documentaryInventoryForMission } from "./savedM
 import { savedMaterialBinding } from "./savedMaterialOperations";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import {
+    documentMetadata,
     modelSourceDocumentMetadata,
-    sourceDocumentMetadata,
 } from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";
 import {
@@ -87,7 +87,7 @@ export async function readWorkbenchFacts(
         return { kind: "blocked", code: "context_capacity" };
     let availableMaterials = sources.map((s) => ({
         sourceId: s._id,
-        ...modelSourceDocumentMetadata(sourceDocumentMetadata(s)),
+        ...modelSourceDocumentMetadata(documentMetadata(s)),
         url: s.canonicalUrl,
     }));
     let captureMetadata: Awaited<

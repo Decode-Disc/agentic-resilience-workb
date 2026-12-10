@@ -4,65 +4,142 @@ import {
 } from "@convex/domain/documentDates";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { MAX_NORMALIZED_ARTIFACT_BYTES } from "@convex/resourcePolicy";
+import {
+    type DefaultTreeAdapterTypes,
+    defaultTreeAdapter,
+    parse,
+} from "parse5";
 
 export const SEC_NORMALIZER_VERSION = "sec-html-v1";
 export const EXA_NORMALIZER_VERSION = "exa-text-v1";
 export const PDF_NORMALIZER_VERSION = "pdf-fixture-v1";
 export const QUALIFICATION_NORMALIZER_VERSION = "qualification-text-v1";
 
-/** Reads the publisher's explicit article publication metadata from the fetched HTML head. */
-export function extractHtmlPublicationEvidence(html: string): DateEvidence[] {
-    let inHead = false;
-    let templateDepth = 0;
-    const evidence: DateEvidence[] = [];
-    const tags =
-        /<!--[\s\S]*?(?:-->|$)|<(script|style|title|noscript)(?=\s|\/?>)(?:"[^"]*"|'[^']*'|[^'"<>])*?>[\s\S]*?(?:<\/\1\s*>|$)|<\/?([a-z][\w:-]*)(?=\s|\/?>)(?:"[^"]*"|'[^']*'|[^'"<>])*?>/giu;
-    for (const [tag, , name] of html.matchAll(tags)) {
-        const element = name?.toLowerCase();
-        const closing = tag.startsWith("</");
-        if (element === "template") {
-            templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
-            continue;
-        }
-        if (templateDepth) continue;
-        switch (element) {
-            case "head":
-                if (closing) return evidence;
-                inHead = true;
-                break;
-            case "body":
-                return evidence;
-            case "meta": {
-                if (!inHead || closing) break;
-                const attributes = new Map<string, string>();
-                for (const [, key, double, single, bare] of tag
-                    .slice(5)
-                    .matchAll(
-                        /\s+([^\s"'<>=/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gu,
-                    )) {
-                    if (!key) continue;
-                    const attribute = key.toLowerCase();
-                    // In HTML the first attribute of a given name takes effect.
-                    if (!attributes.has(attribute))
-                        attributes.set(
-                            attribute,
-                            double ?? single ?? bare ?? "",
-                        );
-                }
-                if (
-                    attributes.get("property")?.toLowerCase() !==
-                    "article:published_time"
-                )
-                    break;
-                const value = attributes.get("content")?.trim() ?? "";
-                const date = providerDateEvidence(value, "publication", {
-                    kind: "metadata",
-                    label: "article:published_time",
-                    raw: value,
-                });
-                if (date) evidence.push(date);
-                break;
+const publicationMetaLabels = new Map([
+    ["article:published_time", "article:published_time"],
+    ["dcterms.issued", "dcterms.issued"],
+    ["dc.issued", "DC.issued"],
+]);
+
+/** schema.org properties whose values are other documents (listed items, posts, parts, reviews, comments). */
+const containedDocumentProperties = new Set([
+    "itemListElement",
+    "blogPost",
+    "blogPosts",
+    "hasPart",
+    "review",
+    "reviews",
+    "comment",
+]);
+
+function* jsonLdPublicationDates(text: string): Generator<string> {
+    let data: unknown;
+    try {
+        data = JSON.parse(text);
+    } catch {
+        return;
+    }
+
+    const pending = [data];
+    while (pending.length > 0) {
+        const node = pending.pop();
+        if (Array.isArray(node)) {
+            for (let index = node.length - 1; index >= 0; index--) {
+                pending.push(node[index]);
             }
+        } else if (node && typeof node === "object") {
+            if (
+                "datePublished" in node &&
+                typeof node.datePublished === "string"
+            ) {
+                yield node.datePublished;
+            }
+            const entries = Object.entries(node);
+            for (let index = entries.length - 1; index >= 0; index--) {
+                const entry = entries[index];
+                if (entry && !containedDocumentProperties.has(entry[0]))
+                    pending.push(entry[1]);
+            }
+        }
+    }
+}
+
+/** Reads explicit publication tags from the fetched HTML, including body metadata. */
+export function htmlPublicationEvidence(html: string): DateEvidence[] {
+    const evidence: DateEvidence[] = [];
+    const record = (label: string, raw: string | undefined) => {
+        if (raw === undefined) return;
+        const date = providerDateEvidence(raw.trim(), "publication", {
+            kind: "metadata",
+            label,
+            raw,
+        });
+        if (date) evidence.push(date);
+    };
+
+    type MicrodataScope = "page" | "list" | "listed_item";
+    const pending: Array<[DefaultTreeAdapterTypes.ChildNode, MicrodataScope]> =
+        parse(html).childNodes.map((node) => [node, "page"]);
+    pending.reverse();
+    for (let next = pending.pop(); next; next = pending.pop()) {
+        const [node, inheritedScope] = next;
+        if (!defaultTreeAdapter.isElementNode(node)) continue;
+
+        const attribute = (name: string) =>
+            node.attrs.find((attr) => attr.name === name)?.value;
+        let scope = inheritedScope;
+        if (attribute("itemscope") !== undefined) {
+            if (
+                scope === "list" ||
+                (attribute("itemprop") ?? "")
+                    .split(/\s+/)
+                    .some((name) => containedDocumentProperties.has(name))
+            )
+                scope = "listed_item";
+            if (
+                scope === "page" &&
+                /(?:^|\s)https?:\/\/schema\.org\/ItemList(?:\s|$)/.test(
+                    attribute("itemtype") ?? "",
+                )
+            ) {
+                scope = "list";
+            }
+        }
+        // Template contents live in a separate, inert fragment.
+        for (let index = node.childNodes.length - 1; index >= 0; index--) {
+            const child = node.childNodes[index];
+            if (child) pending.push([child, scope]);
+        }
+        if (node.tagName === "meta") {
+            const label =
+                publicationMetaLabels.get(
+                    attribute("property")?.toLowerCase() ?? "",
+                ) ??
+                publicationMetaLabels.get(
+                    attribute("name")?.toLowerCase() ?? "",
+                );
+            if (label) record(label, attribute("content"));
+        }
+        if (
+            node.tagName === "script" &&
+            attribute("type")?.trim().toLowerCase() === "application/ld+json"
+        ) {
+            const text = node.childNodes
+                .filter(defaultTreeAdapter.isTextNode)
+                .map((child) => child.value)
+                .join("");
+            for (const raw of jsonLdPublicationDates(text)) {
+                record("JSON-LD datePublished", raw);
+            }
+        }
+        if (
+            scope !== "listed_item" &&
+            attribute("itemprop") === "datePublished"
+        ) {
+            record(
+                "itemprop=datePublished",
+                attribute("content") ?? attribute("datetime"),
+            );
         }
     }
     return evidence;
@@ -81,6 +158,37 @@ export type NormalizedArtifact = {
     }>;
 };
 
+function replaceClosedHtml(
+    text: string,
+    open: RegExp,
+    close: RegExp,
+    heading?: string,
+): string {
+    let cursor = 0;
+    const chunks: string[] = [];
+    for (let opening = open.exec(text); opening; opening = open.exec(text)) {
+        let contentStart = open.lastIndex;
+        if (heading) {
+            const openingEnd = text.indexOf(">", contentStart);
+            if (openingEnd === -1) break;
+            contentStart = openingEnd + 1;
+        }
+        close.lastIndex = contentStart;
+        const closing = close.exec(text);
+        // A later opener cannot match once the remaining text has no closer.
+        if (!closing) break;
+        chunks.push(text.slice(cursor, opening.index));
+        if (heading)
+            chunks.push(
+                `\n\n${heading} ${text.slice(contentStart, closing.index)}\n\n`,
+            );
+        cursor = open.lastIndex = close.lastIndex;
+    }
+    if (cursor === 0) return text;
+    chunks.push(text.slice(cursor));
+    return chunks.join("");
+}
+
 /**
  * Normalizes raw SEC filing HTML into a clean, deterministic, UTF-8 text representation.
  * - Strips script, style, noscript, svg, canvas, and comment elements.
@@ -97,25 +205,16 @@ export function normalizeSecHtml(
     const normalizerVersion =
         options.normalizerVersion ?? SEC_NORMALIZER_VERSION;
 
-    // 1. Remove non-content tags and their contents
-    let text = rawHtml
-        .replace(/<!--[\s\S]*?-->/g, "")
-        .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-        .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
-        .replace(
-            /<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi,
-            "",
-        )
-        .replace(/<svg\b[^<]*(?:(?!<\/svg>)<[^<]*)*<\/svg>/gi, "");
+    let text = replaceClosedHtml(rawHtml, /<!--/g, /-->/g);
+    text = replaceClosedHtml(text, /<script\b/gi, /<\/script>/gi);
+    text = replaceClosedHtml(text, /<style\b/gi, /<\/style>/gi);
+    text = replaceClosedHtml(text, /<noscript\b/gi, /<\/noscript>/gi);
+    text = replaceClosedHtml(text, /<svg\b/gi, /<\/svg>/gi);
 
-    // 2. Convert headings to markdown-style markers
-    text = text.replace(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi, "\n\n# $1\n\n");
-    text = text.replace(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi, "\n\n## $1\n\n");
-    text = text.replace(/<h3\b[^>]*>([\s\S]*?)<\/h3>/gi, "\n\n### $1\n\n");
-    text = text.replace(
-        /<h[4-6]\b[^>]*>([\s\S]*?)<\/h[4-6]>/gi,
-        "\n\n### $1\n\n",
-    );
+    text = replaceClosedHtml(text, /<h1\b/gi, /<\/h1>/gi, "#");
+    text = replaceClosedHtml(text, /<h2\b/gi, /<\/h2>/gi, "##");
+    text = replaceClosedHtml(text, /<h3\b/gi, /<\/h3>/gi, "###");
+    text = replaceClosedHtml(text, /<h[4-6]\b/gi, /<\/h[4-6]>/gi, "###");
 
     // 3. Block elements to newlines
     text = text.replace(/<br\s*\/?>/gi, "\n");
@@ -125,8 +224,12 @@ export function normalizeSecHtml(
     );
     text = text.replace(/<\/(td|th)>/gi, " | ");
 
-    // 4. Strip all remaining HTML tags
-    text = text.replace(/<[^>]+>/g, " ");
+    // The unclosed suffix cannot contain a tag, and scanning each "<" in it
+    // for a missing ">" would revisit the same suffix.
+    const lastTagEnd = text.lastIndexOf(">") + 1;
+    text =
+        text.slice(0, lastTagEnd).replace(/<[^>]+>/g, " ") +
+        text.slice(lastTagEnd);
 
     // 5. Decode common HTML entities
     text = text
@@ -140,27 +243,12 @@ export function normalizeSecHtml(
         .replace(/&ndash;/gi, "–")
         .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)));
 
-    // 6. Clean up whitespace per line and collapse excessive blank lines
-    const lines = text
-        .split("\n")
-        .map((line) => line.replace(/[ \t]+/g, " ").trim());
-
-    const resultLines: string[] = [];
-    let consecutiveBlanks = 0;
-
-    for (const line of lines) {
-        if (line.length === 0) {
-            consecutiveBlanks += 1;
-            if (consecutiveBlanks <= 1 && resultLines.length > 0) {
-                resultLines.push("");
-            }
-        } else {
-            consecutiveBlanks = 0;
-            resultLines.push(line);
-        }
-    }
-
-    const normalizedText = resultLines.join("\n").trim();
+    // Match trailing whitespace from the preceding non-space to scan each run once.
+    const normalizedText = text
+        .replace(/[ \t]{2,}|\t/g, " ")
+        .trim()
+        .replace(/(?<=\n)[^\S\n]+|(\S)[^\S\n]+(?=\n)/g, "$1")
+        .replace(/\n{3,}/g, "\n\n");
 
     // Check byte limit
     const encoder = new TextEncoder();

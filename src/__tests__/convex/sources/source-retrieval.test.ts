@@ -25,6 +25,7 @@ async function indexedCaptureSubset(widePassages = false) {
         const text = quotations.join("\n\n");
         const captureId = await t.run(async (ctx) => {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId,
                 canonicalUrl: `https://example.com/${label}`,
                 title: label,

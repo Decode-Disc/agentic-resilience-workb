@@ -621,6 +621,109 @@ test("the owned source reader exposes separate uses for findings sharing a docum
     ).toBe(2);
 });
 
+test("recency uses the approved source row's date across claims citing the same source", async () => {
+    const { t, args, sourceId, captureId, corpusRevisionId } =
+        await seedInspectedEvidence({
+            qualification: {
+                ...qualification,
+                documentKind: "official_product_documentation",
+                limitations: [],
+                findings: qualification.findings.map((finding) => ({
+                    ...finding,
+                    role: "official_product_platform",
+                    kind: "asserted_fact",
+                })),
+            },
+            text: passage.exactQuotation,
+        });
+    const asOfTime = Date.UTC(2026, 4, 8);
+    await t.run(async (ctx) => {
+        await ctx.db.patch(corpusRevisionId, { approvedAt: asOfTime });
+        await ctx.db.patch(sourceId, {
+            dateEvidence: [
+                {
+                    kind: "publication",
+                    value: "2026-05-07",
+                    precision: "day",
+                    origin: {
+                        kind: "dateline",
+                        label: "GLOBE NEWSWIRE",
+                        raw: "May 7, 2026",
+                    },
+                    captureId,
+                },
+            ],
+        });
+    });
+    const materialized = await t.action(
+        internal.evidenceActions.retrieveAndNormalizeExaSource,
+        args,
+    );
+    expect(materialized.status).toBe("succeeded");
+    const claimIds = await t.run(async (ctx) => {
+        const task = await ctx.db.query("aiTaskResults").first();
+        const sourcePassage = await ctx.db.query("sourcePassages").first();
+        if (!task || !sourcePassage)
+            throw new Error("Missing qualified fixture");
+        const claimIds = [];
+        for (const statement of [
+            passage.exactQuotation,
+            "The product provides a workflow platform.",
+        ]) {
+            const claimId = await ctx.db.insert("claims", {
+                runId: args.runId,
+                corpusRevisionId,
+                statement,
+                canonicalText: statement.toLowerCase(),
+                classification: "Fact",
+                proposingTaskId: task._id,
+                schemaVersion: "test-claim-v1",
+                createdAt: Date.now(),
+            });
+            await ctx.db.insert("claimEvidence", {
+                claimId,
+                sourcePassageId: sourcePassage._id,
+                relation: "supporting",
+                proposingTaskId: task._id,
+                createdAt: Date.now(),
+            });
+            claimIds.push(claimId);
+        }
+        return claimIds;
+    });
+    const policyArgs = {
+        runId: args.runId,
+        executionGeneration: args.executionGeneration,
+    };
+    const snapshot = await t.query(
+        internal.policyEvaluations.loadPolicySnapshot,
+        policyArgs,
+    );
+    expect(snapshot.claims).toMatchObject(
+        claimIds.map((claimId) => ({
+            claimId,
+            evidence: [
+                { source: { sourceId, publishedAt: Date.UTC(2026, 4, 7) } },
+            ],
+        })),
+    );
+    await t.action(internal.policyEvaluations.evaluatePolicyForRun, policyArgs);
+    const evaluation = await t.run(async (ctx) => {
+        const [claimId] = claimIds;
+        if (!claimId) throw new Error("Missing claim fixture");
+        return ctx.db
+            .query("policyEvaluations")
+            .withIndex("by_claim", (q) => q.eq("claimId", claimId))
+            .first();
+    });
+    expect(evaluation?.structuralResult).toEqual({ status: "valid" });
+    expect(evaluation?.rules).toContainEqual({
+        ruleId: "policy.recency",
+        outcome: "pass",
+        reasonCode: "publication_date_current",
+    });
+});
+
 test("the real evidence policy blocks a factual claim supported by an approved unverified argument", async () => {
     const { t, args } = await seedInspectedEvidence({
         qualification,

@@ -175,6 +175,7 @@ async function createUnavailablePauseScenario(
             runId,
             canonicalUrl: "https://example.com/sec/ccc-10k",
             title: "CCC 10-K Annual Report",
+            dateEvidence: [],
             origin: "sec",
             category: "regulatory_filing",
             createdAt: 100,

@@ -56,6 +56,7 @@ async function seedApprovedSource(
             runId,
             canonicalUrl,
             title: "Transport fixture",
+            dateEvidence: [],
             origin: "exa",
             category: "official_product",
             createdAt: 1,

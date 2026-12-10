@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
     retainedTextParts,
@@ -13,7 +14,6 @@ import {
 } from "@convex/resourcePolicy";
 import { type FunctionReturnType, makeFunctionReference } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     authorizeFixtureDispatch,
@@ -24,6 +24,7 @@ import {
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -620,6 +621,28 @@ test.each([
     ).toHaveLength(condition === "unknown" ? 1 : 0);
 });
 
+test("an unanswered free publisher read leaves the Sources lot open", async () => {
+    const f = await fixture();
+    const read = await f.attempt("publisher-read");
+    await f.t.run((ctx) =>
+        ctx.db.insert("providerCalls", {
+            ...read,
+            service: "url_metadata",
+            operation: "retrieve_public_document",
+            stepKey: "reading_direct",
+            status: "failed",
+            dispatchOutcome: "unknown",
+            errorCode: "framing_provider_failed",
+            qualificationReservationUsd: 0,
+            createdAt: Date.now(),
+        }),
+    );
+    expect(
+        (await recordFixtureAttempt(f.t, await f.attempt("after-read")))
+            .shouldExecute,
+    ).toBe(true);
+});
+
 test("search and acquisition admissions stop before exceeding each dossier's shared ceilings", async () => {
     const f = await fixture();
     for (let i = 0; i < 2; i++)
@@ -630,28 +653,55 @@ test("search and acquisition admissions stop before exceeding each dossier's sha
     await expect(
         recordFixtureAttempt(f.t, await f.search("search-over")),
     ).rejects.toThrow("qualification_budget_exhausted");
-    const captureAttempt = (i: number) => ({
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        preparationId: f.preparationId,
-        sourceId: f.sourceId,
-        executionGeneration: 4,
-        workflowVersion: 1,
-        stepKey: "source_preparation",
-        service: "exa" as const,
-        operation: "get_contents",
-        operationKey: `capture-${i}`,
-        attempt: 1,
-        inputHash: sha256Hex(`capture-${i}`),
-        status: "started" as const,
-    });
+    const preparation = await f.t.run(({ db }) => db.get(f.preparationId));
+    assert(preparation);
+    const captureAttempt = async (i: number) => {
+        const canonicalUrl = `https://www.servicenow.com/qualification-document-${i}`;
+        const sourceId = await f.t.run(({ db }) =>
+            db.insert("sources", {
+                runId: f.runId,
+                canonicalUrl,
+                title: `Qualification document ${i}`,
+                origin: "exa",
+                category: "research_lead",
+                dateEvidence: [],
+                createdAt: Date.now(),
+            }),
+        );
+        const { capture, shouldExecute } = await f.t.mutation(
+            internal.sourceCaptures.reserveUpload,
+            { preparationId: f.preparationId, sourceId },
+        );
+        assert(shouldExecute);
+        return {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            preparationId: f.preparationId,
+            sourceId,
+            executionGeneration: 4,
+            workflowVersion: preparation.workflowVersion,
+            ...readingStepIdentity(
+                {
+                    preparationKey: preparation.operationKey,
+                    sourceId,
+                    captureId: capture._id,
+                },
+                "exa_contents",
+                canonicalUrl,
+            ),
+            attempt: 1,
+            inputHash: capture.requestInputHash,
+            status: "started" as const,
+        };
+    };
     for (let i = 0; i < 6; i++)
         expect(
-            (await recordFixtureAttempt(f.t, captureAttempt(i))).shouldExecute,
+            (await recordFixtureAttempt(f.t, await captureAttempt(i)))
+                .shouldExecute,
         ).toBe(true);
-    await expect(recordFixtureAttempt(f.t, captureAttempt(6))).rejects.toThrow(
-        "qualification_budget_exhausted",
-    );
+    await expect(
+        recordFixtureAttempt(f.t, await captureAttempt(6)),
+    ).rejects.toThrow("qualification_budget_exhausted");
     expect(
         await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).toHaveLength(8);

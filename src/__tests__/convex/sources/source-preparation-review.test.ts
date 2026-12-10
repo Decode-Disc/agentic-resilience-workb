@@ -170,6 +170,7 @@ test("an interrupted preparation preserves captured content and distinguishes un
             updatedAt: Date.now(),
         });
         const untouchedId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/annual.htm",

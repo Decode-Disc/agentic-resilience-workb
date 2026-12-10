@@ -23,7 +23,7 @@ function reading(path: string, publication: string, filing?: string) {
     });
     return {
         url: `https://example.org/${path}`,
-        dates: documentDates({ metadata, text: "" }),
+        dates: documentDates(metadata),
     };
 }
 

@@ -8,6 +8,7 @@ import {
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
 import type { CampaignLimits } from "@convex/qualificationCampaignPolicy";
+import { SOURCES_MAX_EVIDENCE_REFERENCES } from "@convex/resourcePolicy";
 
 export { qualificationModelReservationUsd } from "./modelRequestPolicy";
 
@@ -48,6 +49,46 @@ export function exceededQualificationAllowance(
 
 type QualificationCall = Pick<Doc<"providerCalls">, "service" | "operation">;
 
+/** Only model and Exa calls are billed; SEC, publisher and PDF reads cost nothing whatever their outcome. */
+function billedQualificationCall(call: Pick<QualificationCall, "service">) {
+    return call.service === "model" || call.service === "exa";
+}
+
+/** The worst-case charge an admitted attempt holds against the qualification grant. */
+export function qualificationAttemptReservationUsd(
+    call: QualificationCall,
+    modelReservationUsd: number,
+) {
+    if (!billedQualificationCall(call)) return 0;
+    if (call.service === "model") return modelReservationUsd;
+    return ["source_need_search", "framing_context_search"].includes(
+        call.operation,
+    )
+        ? 0.007
+        : call.operation === "framing_context_read"
+          ? 0.001 * SOURCES_MAX_EVIDENCE_REFERENCES
+          : 0.001;
+}
+
+/** An unknown outcome leaves accounting open only when the attempt could have been billed. */
+export function qualificationOutcomeUnknown(
+    call: Pick<QualificationCall, "service"> &
+        Parameters<typeof preparationFailureClass>[0],
+) {
+    return (
+        call.status !== "started" &&
+        billedQualificationCall(call) &&
+        preparationFailureClass(call) === "unknown"
+    );
+}
+
+/** A dispatch whose outcome is unknown stops further spending only when it could have been billed. */
+export function qualificationDispatchUnknown(
+    call: Pick<Doc<"providerCalls">, "service" | "dispatchOutcome">,
+) {
+    return call.dispatchOutcome === "unknown" && billedQualificationCall(call);
+}
+
 export const qualificationCategory = (call: QualificationCall) =>
     call.service === "model"
         ? "model"
@@ -58,6 +99,7 @@ export const qualificationCategory = (call: QualificationCall) =>
           : [
                   "get_contents",
                   "retrieve_filing_html",
+                  "retrieve_public_document",
                   "framing_context_read",
               ].includes(call.operation)
             ? "acquisition"
@@ -100,10 +142,7 @@ export function qualificationReceiptUsage(call: Doc<"providerCalls">) {
     if (call.status !== "started" && call.dispatchOutcome === "not_dispatched")
         value.usage.costUsd = 0;
     value.conflicts = call.billing?.state === "conflict" ? 1 : 0;
-    value.unknown =
-        call.status !== "started" && preparationFailureClass(call) === "unknown"
-            ? 1
-            : 0;
+    value.unknown = qualificationOutcomeUnknown(call) ? 1 : 0;
     value.overruns =
         (call.reportedCost ?? 0) > (call.qualificationReservationUsd ?? 0)
             ? 1

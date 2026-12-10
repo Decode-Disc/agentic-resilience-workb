@@ -1,5 +1,6 @@
 import type { api } from "@convex/_generated/api";
 import { dimensionLabel as domainDimensionLabel } from "@convex/domain/researchPlan";
+import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { sourcesPhaseState } from "@/lib/presentation/sources-phase-state";
 
@@ -220,10 +221,12 @@ const eventLabels = {
     evidence_ready: "Evidence ready",
 } satisfies Record<RunEvent["type"], string>;
 
+export const addedByAnalystLabel = "Added by analyst";
+
 const sourceOriginLabels = {
     sec: "SEC filing",
     exa: "Public web source",
-    analyst_url: "Added by analyst",
+    analyst_url: addedByAnalystLabel,
 } satisfies Record<Source["origin"], string>;
 
 const authorityTierPresentation = {
@@ -339,8 +342,12 @@ export function eventLabel(type: RunEvent["type"]): string {
 }
 
 /** Translates source provenance codes at the analyst presentation boundary. */
-export function sourceOriginLabel(origin: Source["origin"]): string {
-    return sourceOriginLabels[origin];
+export function sourceOriginLabel(
+    source: Pick<Source, "origin" | "category">,
+): string {
+    return sourceOriginLabels[
+        hasAnalystSourceProvenance(source) ? "analyst_url" : source.origin
+    ];
 }
 
 export function sourceInclusionLabel(included: boolean): string {
@@ -800,7 +807,6 @@ type ClaimClassification = EvidenceClaimListItem["classification"];
 type ClaimPolicy = NonNullable<EvidenceClaimListItem["policy"]>;
 type ClaimProcessing = EvidenceClaimListItem["processing"];
 type EvidenceRelation = EvidenceClaimDetail["evidence"][number]["relation"];
-type SourceOrigin = EvidenceClaimDetail["evidence"][number]["source"]["origin"];
 
 const claimClassificationLabels = {
     Fact: "Fact",
@@ -828,12 +834,6 @@ const evidenceRelationLabels = {
     context: "Context for this claim",
 } satisfies Record<EvidenceRelation, string>;
 
-const evidenceSourceOriginLabels = {
-    sec: "SEC filing",
-    exa: "Public web source",
-    analyst_url: "Added by analyst",
-} satisfies Record<SourceOrigin, string>;
-
 /** Returns the analyst-facing classification label for a persisted claim value. */
 export function claimClassificationLabel(
     classification: ClaimClassification,
@@ -856,11 +856,6 @@ export function claimProcessingLabel(processing: ClaimProcessing): string {
 /** Explains how a cited passage relates to its claim. */
 export function evidenceRelationLabel(relation: EvidenceRelation): string {
     return evidenceRelationLabels[relation];
-}
-
-/** Explains the cited source origin at the analyst presentation boundary. */
-export function evidenceSourceOriginLabel(origin: SourceOrigin): string {
-    return evidenceSourceOriginLabels[origin];
 }
 
 /** Renders a reproducible locator summary without exposing storage internals. */

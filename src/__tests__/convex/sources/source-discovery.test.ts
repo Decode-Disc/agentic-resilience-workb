@@ -113,6 +113,41 @@ test("persists unique candidates with pending decisions", async () => {
     ]);
 });
 
+test("rejects analyst provenance in a discovery batch before writing sources", async () => {
+    const { t, runId, corpusRevisionId } = await seedSourcePreparation();
+    await expect(
+        t.mutation(persistCandidates, {
+            runId,
+            corpusRevisionId,
+            executionGeneration: 3,
+            operationKey: "discover:analyst-provenance",
+            candidates: [
+                {
+                    canonicalUrl: "https://example.com/analyst-reference",
+                    title: "Discovered report",
+                    origin: "exa",
+                    category: "analyst_supplied",
+                },
+            ],
+        }),
+    ).rejects.toThrow("Discovery candidates cannot have analyst provenance");
+    await expect(
+        t.run(({ db }) =>
+            db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) =>
+                    q
+                        .eq("runId", runId)
+                        .eq(
+                            "canonicalUrl",
+                            "https://example.com/analyst-reference",
+                        ),
+                )
+                .unique(),
+        ),
+    ).resolves.toBeNull();
+});
+
 test("rejects candidates from a stale or cancelled generation", async () => {
     const t = convexTest(schema, modules);
     const { runId, corpusRevisionId } = await t.run(async (ctx) => {
@@ -291,18 +326,17 @@ test.each([
             candidates: [candidate],
         }),
     ).resolves.toEqual({ inserted: 1, total: 2 });
-    expect(
-        await t.run(({ db }) =>
-            db
-                .query("sources")
-                .withIndex("by_run_and_url", (q) =>
-                    q
-                        .eq("runId", runId)
-                        .eq("canonicalUrl", candidate.canonicalUrl),
-                )
-                .unique(),
-        ),
-    ).toMatchObject({ publishedDate: candidate.publishedDate });
+    const source = await t.run(({ db }) =>
+        db
+            .query("sources")
+            .withIndex("by_run_and_url", (q) =>
+                q.eq("runId", runId).eq("canonicalUrl", candidate.canonicalUrl),
+            )
+            .unique(),
+    );
+    expect(source).toMatchObject({ dateEvidence: [candidate.publishedDate] });
+    expect(source).not.toHaveProperty("publishedAt");
+    expect(source).not.toHaveProperty("publishedDate");
 });
 
 test("rejects SEC rows without the identity of the fetch that supplied them", async () => {
@@ -389,6 +423,53 @@ test("atomically truncates new discovery candidates to the remaining dossier cap
     await expect(
         t.run((ctx) => ctx.db.query("sources").collect()),
     ).resolves.toHaveLength(2);
+    const publishedDate = {
+        kind: "publication",
+        precision: "day",
+        value: "2026-05-08",
+        origin: {
+            kind: "metadata",
+            label: "Exa search publishedDate",
+            raw: "2026-05-08",
+        },
+    } as const;
+    await expect(
+        t.mutation(persistCandidates, {
+            runId,
+            corpusRevisionId,
+            executionGeneration: 1,
+            operationKey: "capacity:existing",
+            candidates: [
+                {
+                    canonicalUrl: "https://example.com/overflow",
+                    title: "Overflow",
+                    origin: "exa",
+                    category: "analysis",
+                },
+                {
+                    canonicalUrl: "https://example.com/one",
+                    title: "One",
+                    origin: "exa",
+                    category: "analysis",
+                    publishedDate,
+                },
+            ],
+        }),
+    ).resolves.toEqual({ inserted: 0, total: 2 });
+    expect(
+        await t.run((ctx) =>
+            ctx.db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) =>
+                    q
+                        .eq("runId", runId)
+                        .eq("canonicalUrl", "https://example.com/one"),
+                )
+                .unique(),
+        ),
+    ).toMatchObject({
+        dateEvidence: [publishedDate],
+    });
 });
 
 test("persists an actionable failure when Exa is not configured", async () => {

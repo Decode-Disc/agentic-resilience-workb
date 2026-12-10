@@ -1,7 +1,6 @@
 "use node";
 
 import { createHash } from "node:crypto";
-import { SEC_RETRIEVAL_VERSION } from "@convex/domain/evidenceArtifacts";
 import { referencedContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { documentaryRange } from "@convex/domain/savedMaterialOperations";
 import {
@@ -14,7 +13,6 @@ import {
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
 import {
-    capturedDocumentMetadata,
     fuseRetrievalRanks,
     modelSourceDocumentMetadata,
     modelSourceDocumentMetadataValidator,
@@ -24,7 +22,6 @@ import {
     type SourcePassageRankIdentity,
     shortRetrievalQuery,
     sourceEmbeddingScopeKey,
-    storedCaptureDocument,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { retainedPublicReadPage } from "@convex/domain/workbenchContracts";
 import { executionError } from "@convex/execution/errors";
@@ -1071,16 +1068,7 @@ export const readApprovedMaterialForMission = internalAction({
                 reason: "capture_unavailable",
             };
 
-        const document = modelSourceDocumentMetadata(
-            storedCaptureDocument(current.capture) ??
-                capturedDocumentMetadata(
-                    current.document,
-                    stored.text,
-                    current.capture.retrievalVersion === SEC_RETRIEVAL_VERSION
-                        ? "sec"
-                        : undefined,
-                ),
-        );
+        const document = modelSourceDocumentMetadata(current.document);
         if (args.request.kind === "search") {
             const result: FunctionReturnType<
                 typeof internal.sourceRetrieval.searchApprovedSourceForMission

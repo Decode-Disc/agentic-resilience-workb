@@ -1,6 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { completeSources } from "@convex/domain/sources";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
+import { secSubmissionsUrl } from "@convex/integrations/sec";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
@@ -882,4 +883,67 @@ test("Sources counts an unselected capture with unknown completeness as availabl
             notRetainedWithoutAvailableCapture: 0,
         },
     });
+});
+
+test("source rows expose the reconciled timestamp without SEC fetch or capture provenance", async () => {
+    const f = await seedCapturedSources();
+    const owner = f.t.withIdentity({ subject: f.userId });
+    const row = async () =>
+        (
+            await owner.query(api.sourcesWorkspace.listSources, {
+                runId: f.runId,
+            })
+        )?.find(({ sourceId }) => sourceId === f.sourceId);
+    const fetchId = await f.t.run(async ({ db }) => {
+        const run = await db.get(f.runId);
+        const cik =
+            run?.companySnapshot?.cik ??
+            (run?.companyId ? (await db.get(run.companyId))?.cik : undefined);
+        assert(cik);
+        await db.patch(f.sourceId, { dateEvidence: [] });
+        return db.insert("secFilingIndexFetches", {
+            cik,
+            url: secSubmissionsUrl(cik),
+            source: "recent",
+            rowCount: 1,
+            settledAt: Date.UTC(2026, 4, 7),
+        });
+    });
+    const undated = await row();
+    assert(undated);
+    expect(undated).not.toHaveProperty("publishedAt");
+    const first = {
+        kind: "filing",
+        value: "2026-05-07",
+        precision: "day",
+        origin: {
+            kind: "sec_field",
+            label: "filingDate",
+            raw: "2026-05-07",
+            fetchId,
+        },
+        captureId: f.captureId,
+    } as const;
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.sourceId, {
+            dateEvidence: [first],
+        }),
+    );
+    expect(await row()).toEqual({
+        ...undated,
+        publishedAt: Date.UTC(2026, 4, 7),
+    });
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.sourceId, {
+            dateEvidence: [
+                first,
+                {
+                    ...first,
+                    value: "2026-05-08",
+                    origin: { ...first.origin, raw: "2026-05-08" },
+                },
+            ],
+        }),
+    );
+    expect(await row()).toEqual(undated);
 });

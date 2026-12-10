@@ -1,3 +1,4 @@
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import { recordContextObservation } from "@convex/execution/journal";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import type { WorkflowId } from "@convex-dev/workflow";
@@ -255,7 +256,7 @@ async function sourceSelectionFingerprint(input: {
                 title: source.title,
                 origin: source.origin,
                 category: source.category,
-                publishedAt: source.publishedAt ?? null,
+                publishedAt: sourcePublishedAt(source) ?? null,
                 providerReference: source.providerReference ?? null,
                 secForm: source.secForm ?? null,
                 secAccessionNumber: source.secAccessionNumber ?? null,
@@ -582,7 +583,7 @@ async function hydrateProposalItem(
             title: source.title,
             origin: source.origin,
             category: source.category,
-            publishedAt: source.publishedAt,
+            publishedAt: sourcePublishedAt(source),
             disposition: item.disposition,
             sourceFamily: current.sourceFamily,
             documentKind: current.documentKind ?? "unknown",
@@ -649,7 +650,7 @@ export async function createSourceSelectionProposal(
             title: source.title,
             origin: source.origin,
             category: source.category,
-            publishedAt: source.publishedAt,
+            publishedAt: sourcePublishedAt(source),
             providerReference: source.providerReference,
             secForm: source.secForm,
             secAccessionNumber: source.secAccessionNumber,

@@ -1,6 +1,6 @@
 import {
-    SOURCE_RETRIEVAL_VERSION,
     findCaptureIndex,
+    SOURCE_RETRIEVAL_VERSION,
     sourceEmbeddingScopeKey,
 } from "@convex/domain/sourceRetrievalPolicy";
 /** Local, internal fixture operations for the frozen retrieval experiment. Never exposes test endpoints. */
@@ -192,6 +192,7 @@ export const commitDocument = internalMutation({
             return previous._id;
         }
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: p.runId,
             canonicalUrl: args.url,
             title: `[Retrieval fixture] ${args.title}`,

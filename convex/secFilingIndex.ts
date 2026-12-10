@@ -7,12 +7,21 @@ import {
     type QueryCtx,
 } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
+import { requireSourcesReadingCapture } from "@convex/domain/documentaryAccess";
 import { parseProviderDate } from "@convex/domain/documentDates";
-import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import {
+    filingIndexRequestIdentity,
+    filingIndexOperation as operation,
+    readingLedgerMatches,
+    readingPlan,
+    readingStepIdentity,
+} from "@convex/domain/documentReadingPlan";
+import { stableStringify } from "@convex/domain/sourcePassages";
 import {
     earliestRetryAt,
     preparationFailureClass,
     requireSecRetryAdmission,
+    reservedSourcesCaptures,
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
 import { hasTransactionRoom } from "@convex/domain/sourceRevisionHistory";
@@ -48,7 +57,7 @@ import {
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { type Infer, v } from "convex/values";
 
-const operation = "refresh_filing_index";
+export { filingIndexRequestIdentity };
 
 function filingIndexSource(url: string) {
     const name = url.slice(url.lastIndexOf("/") + 1);
@@ -70,8 +79,7 @@ type FilingIndexAuthority =
           kind: "revalidation";
           runId: Id<"researchRuns">;
           executionGeneration: number;
-      }
-    | { kind: "framing_miss"; requestId: Id<"agentOperationRequests"> };
+      };
 
 /** Names the authority that owns all receipts from one filing index walk. */
 export function filingIndexScope(authority: FilingIndexAuthority): string {
@@ -82,21 +90,7 @@ export function filingIndexScope(authority: FilingIndexAuthority): string {
             return `run:${authority.runId}:dossier-creation`;
         case "revalidation":
             return `run:${authority.runId}:workflow:2:generation:${authority.executionGeneration}:revalidate`;
-        case "framing_miss":
-            return `workbench:${authority.requestId}`;
     }
-}
-
-/** Pins each receipt to the exact file and to the authority that admitted it. */
-export function filingIndexRequestIdentity(
-    scope: string,
-    cik: string,
-    url: string,
-) {
-    return {
-        operationKey: `${scope}:${operation}:${url}`,
-        inputHash: sha256Hex(stableStringify({ cik, url })),
-    };
 }
 
 function filingIndexRequest(
@@ -173,6 +167,8 @@ function sameReceiptIdentity(
         existing.workflowVersion === args.workflowVersion &&
         existing.corpusRevisionId === args.corpusRevisionId &&
         existing.missionId === args.missionId &&
+        existing.preparationId === args.preparationId &&
+        existing.sourceId === args.sourceId &&
         existing.operationRequestId === args.operationRequestId
     );
 }
@@ -197,6 +193,45 @@ async function requireIndexAuthority(
     request: FilingIndexRequest,
 ) {
     switch (args.stepKey) {
+        case "filing_index_sources_miss": {
+            if (
+                !args.preparationId ||
+                !args.sourceId ||
+                args.missionId ||
+                args.piLease
+            )
+                throw sourcePreparationError("attempt_identity_conflict");
+            const captures = await reservedSourcesCaptures(ctx.db, {
+                preparationId: args.preparationId,
+                sourceId: args.sourceId,
+            });
+            const capture = captures.find(({ _id }) =>
+                readingLedgerMatches(
+                    args,
+                    readingStepIdentity(
+                        { captureId: _id },
+                        "index_download_on_miss",
+                        request.url,
+                    ),
+                ),
+            );
+            if (!capture)
+                throw sourcePreparationError("attempt_identity_conflict");
+            const { run, target } = await requireSourcesReadingCapture(
+                ctx,
+                capture._id,
+                args,
+            );
+            if (
+                target.sec?.cik !== request.cik ||
+                !readingPlan(target).includes("index_download_on_miss")
+            )
+                throw sourcePreparationError("attempt_identity_conflict");
+            const qualification = await requireBrowserQualification(ctx, run);
+            if (qualification && !qualification.sourcesLot)
+                throw sourcePreparationError("paid_work_disabled");
+            return { qualification };
+        }
         case "filing_index_preflight": {
             if (
                 args.runId ||
@@ -301,11 +336,14 @@ async function requireIndexAuthority(
                 !args.corpusRevisionId ||
                 args.executionGeneration === undefined ||
                 args.workflowVersion === undefined ||
-                request.scope !==
-                    filingIndexScope({
-                        kind: "framing_miss",
-                        requestId: args.operationRequestId,
-                    })
+                !readingLedgerMatches(
+                    args,
+                    readingStepIdentity(
+                        { requestId: args.operationRequestId },
+                        "index_download_on_miss",
+                        request.url,
+                    ),
+                )
             )
                 throw sourcePreparationError("attempt_identity_conflict");
             const authority = await requirePublicContextRequest(
@@ -318,6 +356,15 @@ async function requireIndexAuthority(
                     authority.operation !== "verify_public_context" &&
                     authority.operation !== "acquire_document") ||
                 authority.retainedRead ||
+                !readingPlan({
+                    entry: "sec_filing",
+                    frozen: authority.replay
+                        ? {
+                              kind: "replay",
+                              materialHash: authority.replay.materialHash,
+                          }
+                        : undefined,
+                }).includes("index_download_on_miss") ||
                 authority.suppliedReference?.confirmedSec?.cik !==
                     request.cik ||
                 authority.mission._id !== args.missionId ||
@@ -354,14 +401,16 @@ export async function recordFilingIndexAttempt(
 ): Promise<Infer<typeof recordAttemptResultValidator>> {
     if (
         args.service !== "sec" ||
-        args.preparationId ||
-        args.sourceId ||
+        (args.stepKey !== "filing_index_sources_miss" &&
+            (args.preparationId || args.sourceId)) ||
         args.invocationId ||
         args.acceptedDecisionId ||
         args.termination ||
         !Number.isSafeInteger(args.attempt) ||
         args.attempt < 1 ||
-        (args.stepKey === "filing_index_framing_miss" && args.attempt !== 1)
+        ((args.stepKey === "filing_index_framing_miss" ||
+            args.stepKey === "filing_index_sources_miss") &&
+            args.attempt !== 1)
     )
         throw sourcePreparationError("attempt_identity_conflict");
     const request = filingIndexRequest(args.operationKey, args.inputHash);

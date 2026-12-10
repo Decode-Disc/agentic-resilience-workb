@@ -1,3 +1,5 @@
+import type { MutationCtx } from "@convex/_generated/server";
+
 export { requireQualificationResultDeadline } from "./execution/providerCallReceipts";
 
 import {
@@ -26,7 +28,26 @@ import {
 export { requireQualifiedBrowserMission } from "./execution/providerCallReceipts";
 export { providerAttemptValidator } from "./execution/providerReceiptValidators";
 
-import { requireSourcesAcquisitionRequest } from "@convex/domain/documentaryAccess";
+import {
+    requireSourcesAcquisitionRequest,
+    requireSourcesReadingCapture,
+} from "@convex/domain/documentaryAccess";
+import {
+    filingIndexOperation,
+    framingReadingEntry,
+    isAnalystReadingStep,
+    legacyFramingDirectReadingIdentity,
+    qualifiesForExaFallback,
+    readingLedgerMatches,
+    readingPlan,
+    readingStepIdentity,
+    readingStepInput,
+    readingTransportSteps,
+    readingTransports,
+    sourcesReadingInputHash,
+    sourcesReadingUrl,
+} from "@convex/domain/documentReadingPlan";
+import { canonicalFramingUrl } from "@convex/domain/framingUrls";
 import {
     RESPONSE_CONTROL_LIMITS,
     responseReviewOperationKey,
@@ -39,11 +60,11 @@ import {
 import { readResponseControlPolicy } from "@convex/execution/modelConfigurationCore";
 import {
     patchQualificationReceipt,
+    qualificationAttemptReservationUsd,
     qualificationModelReservationUsd,
 } from "@convex/qualificationUsage";
 import {
     framingProviderInputHash,
-    framingSecReadInput,
     requireFramingProviderAllowance,
     requirePublicContextRequest,
 } from "@convex/workbenchPublicContext";
@@ -69,9 +90,11 @@ import {
     nextPreparationAttempt,
     preparationBudgetBlock,
     preparationFailureClass,
+    readPreparationAttemptHistory,
     readPreparationBudget,
     readPreparationLimits,
     requireSecRetryAdmission,
+    reservedSourcesCaptures,
     sourcePreparationError,
 } from "./domain/sourcePreparationAuthority";
 import {
@@ -84,7 +107,7 @@ import { rateLimiter } from "./rateLimiter";
 import {
     BILLING_LOOKUP_LEASE_MS as BILLING_LEASE_MS,
     MAX_CONCURRENT_SOURCE_EMBEDDING_CALLS,
-    MAX_EXA_TEXT_CHARACTERS,
+    MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_SOURCE_EMBEDDING_ATTEMPTS,
     MAX_SOURCE_EMBEDDING_BATCH_TEXTS,
     MAX_SOURCE_EMBEDDING_INPUT_BYTES,
@@ -373,6 +396,7 @@ const preparationAttemptPlanValidator = v.object({
     attempt: v.optional(v.number()),
     errorCode: v.optional(v.string()),
     retryAt: v.optional(v.number()),
+    dispatchOutcome: v.optional(v.literal("response_received")),
     diagnosticReason: v.optional(v.string()),
 });
 
@@ -401,29 +425,10 @@ export const nextPreparationAttemptForInput = internalQuery({
             sourceId: args.sourceId,
             now: args.now,
         });
-        let calls = await ctx.db
-            .query("providerCalls")
-            .withIndex("by_run_operation_input_and_attempt", (q) =>
-                q
-                    .eq("runId", preparation.runId)
-                    .eq("operation", args.operation)
-                    .eq("inputHash", args.inputHash),
-            )
-            .order("desc")
-            .take(MAX_PREPARATION_ATTEMPT_HISTORY);
-        if (!args.operation.startsWith("source_")) {
-            const legacy = await ctx.db
-                .query("providerCalls")
-                .withIndex("by_run_source_operation", (q) =>
-                    q
-                        .eq("runId", preparation.runId)
-                        .eq("sourceId", args.sourceId)
-                        .eq("operation", args.operation),
-                )
-                .order("desc")
-                .take(MAX_PREPARATION_ATTEMPT_HISTORY);
-            calls = [...calls, ...legacy.filter((c) => !c.inputHash)];
-        }
+        const calls = await readPreparationAttemptHistory(ctx.db, {
+            ...args,
+            runId: preparation.runId,
+        });
         const plan = nextPreparationAttempt(calls, preparation, args.now);
         if (
             !plan.attempt ||
@@ -471,14 +476,181 @@ export const requestBilling = internalMutation({
         ),
 });
 
+async function hasExaFallbackReceipt(
+    ctx: MutationCtx,
+    args: Pick<
+        Infer<typeof providerAttemptValidator>,
+        | "runId"
+        | "missionId"
+        | "corpusRevisionId"
+        | "preparationId"
+        | "sourceId"
+        | "operationRequestId"
+        | "executionGeneration"
+        | "workflowVersion"
+    >,
+    direct: ReturnType<typeof readingStepIdentity>,
+    inputHash: string,
+    settledBy?: number,
+) {
+    const receipts = await ctx.db
+        .query("providerCalls")
+        .withIndex("by_operation_key", (q) =>
+            q.eq("operationKey", direct.operationKey),
+        )
+        .take(MAX_PREPARATION_ATTEMPT_HISTORY);
+    return receipts.some(
+        (receipt) =>
+            readingLedgerMatches(receipt, direct) &&
+            receipt.status === "failed" &&
+            receipt.attempt === 1 &&
+            receipt.runId === args.runId &&
+            receipt.missionId === args.missionId &&
+            receipt.corpusRevisionId === args.corpusRevisionId &&
+            receipt.preparationId === args.preparationId &&
+            receipt.sourceId === args.sourceId &&
+            receipt.operationRequestId === args.operationRequestId &&
+            receipt.executionGeneration === args.executionGeneration &&
+            receipt.workflowVersion === args.workflowVersion &&
+            receipt.inputHash === inputHash &&
+            (settledBy === undefined ||
+                (receipt.completedAt ?? Infinity) <= settledBy) &&
+            qualifiesForExaFallback(receipt.dispatchOutcome, receipt.errorCode),
+    );
+}
+
+type PreparationReadAttempt = Infer<typeof providerAttemptValidator> & {
+    preparationId: Id<"sourceSelectionProposalRebuilds">;
+    sourceId: Id<"sources">;
+};
+
+async function requireSourcesReadAttempt(
+    ctx: MutationCtx,
+    args: PreparationReadAttempt,
+) {
+    const refuse = () => sourcePreparationError("attempt_identity_conflict");
+    for (const capture of await reservedSourcesCaptures(ctx.db, args)) {
+        if (
+            capture.operationRequestId !== args.operationRequestId ||
+            capture.executionGeneration !== args.executionGeneration
+        )
+            continue;
+        const { preparation, target } = await requireSourcesReadingCapture(
+            ctx,
+            capture._id,
+            args,
+        );
+        const url = sourcesReadingUrl(target, capture);
+        if (!url) continue;
+        const scope = {
+            preparationKey: preparation.operationKey,
+            sourceId: capture.sourceId,
+            captureId: capture._id,
+        };
+        const step = readingTransportSteps.find((candidate) =>
+            readingLedgerMatches(
+                args,
+                readingStepIdentity(scope, candidate, url),
+            ),
+        );
+        if (!step || !readingPlan(target).includes(step)) continue;
+        if (
+            args.inputHash !==
+                sourcesReadingInputHash(step, url, capture.requestInputHash) ||
+            (step === "reading_direct" && args.attempt !== 1)
+        )
+            throw refuse();
+        if (step !== "reading_exa_fallback") return;
+        const directStep = "reading_direct";
+        const hash = sourcesReadingInputHash(
+            directStep,
+            url,
+            capture.requestInputHash,
+        );
+        if (
+            await hasExaFallbackReceipt(
+                ctx,
+                args,
+                readingStepIdentity(scope, directStep, url),
+                hash,
+            )
+        )
+            return;
+
+        const previous = preparation.resumesPreparationId
+            ? await ctx.db.get(preparation.resumesPreparationId)
+            : null;
+        if (
+            !previous ||
+            previous.runId !== args.runId ||
+            previous.corpusRevisionId !== args.corpusRevisionId
+        )
+            throw refuse();
+        const captures = await ctx.db
+            .query("sourceCaptures")
+            .withIndex("by_preparation_and_source", (q) =>
+                q
+                    .eq("preparationId", previous._id)
+                    .eq("sourceId", capture.sourceId),
+            )
+            .take(MAX_HISTORICAL_SOURCE_CANDIDATES);
+        for (const priorCapture of captures) {
+            if (
+                priorCapture.requestInputHash !== capture.requestInputHash ||
+                priorCapture.runId !== args.runId ||
+                priorCapture.corpusRevisionId !== args.corpusRevisionId ||
+                priorCapture.requestedUrl !== capture.requestedUrl ||
+                priorCapture.executionGeneration !==
+                    previous.executionGeneration
+            )
+                continue;
+            if (
+                await hasExaFallbackReceipt(
+                    ctx,
+                    {
+                        ...args,
+                        preparationId: previous._id,
+                        executionGeneration: priorCapture.executionGeneration,
+                        workflowVersion: previous.workflowVersion,
+                        operationRequestId: priorCapture.operationRequestId,
+                    },
+                    readingStepIdentity(
+                        {
+                            ...scope,
+                            preparationKey: previous.operationKey,
+                            captureId: priorCapture._id,
+                        },
+                        directStep,
+                        url,
+                    ),
+                    hash,
+                    preparation.createdAt,
+                )
+            )
+                return;
+        }
+        throw refuse();
+    }
+    throw refuse();
+}
+
 export const recordAttempt = internalMutation({
-    args: providerAttemptValidator.fields,
+    args: {
+        ...providerAttemptValidator.fields,
+        batchUrls: v.optional(v.array(v.string())),
+    },
     returns: recordAttemptResultValidator,
     handler: async (
         ctx,
-        args,
+        { batchUrls, ...args },
     ): Promise<Infer<typeof recordAttemptResultValidator>> => {
-        if (args.operation === "refresh_filing_index")
+        if (
+            batchUrls !== undefined &&
+            (args.status !== "started" ||
+                args.operation !== "framing_context_read")
+        )
+            throw sourcePreparationError("attempt_identity_conflict");
+        if (args.operation === filingIndexOperation)
             return recordFilingIndexAttempt(ctx, args);
         if (
             args.status === "started" &&
@@ -488,6 +660,15 @@ export const recordAttempt = internalMutation({
         )
             return reserveMissionModelAttempt(ctx, args);
         const now = Date.now();
+        const sourcesRead =
+            !!args.preparationId &&
+            readingTransportSteps.some(
+                (step) => readingTransports[step].operation === args.operation,
+            );
+        const sourcesDirect =
+            sourcesRead &&
+            args.operation === readingTransports.reading_direct.operation &&
+            args.service === readingTransports.reading_direct.service;
         if (args.status === "started" && (await publicationControl(ctx))?.held)
             throw sourcePreparationError("provider_publication_held");
         if (
@@ -499,7 +680,15 @@ export const recordAttempt = internalMutation({
                 !isOneShotPreparationOperation(args.operation))
         )
             throw sourcePreparationError("attempt_identity_conflict");
-        if (
+        if (args.status === "started" && sourcesRead) {
+            if (!args.preparationId || !args.sourceId)
+                throw sourcePreparationError("attempt_identity_conflict");
+            await requireSourcesReadAttempt(ctx, {
+                ...args,
+                preparationId: args.preparationId,
+                sourceId: args.sourceId,
+            });
+        } else if (
             args.status === "started" &&
             args.operationRequestId &&
             args.preparationId
@@ -530,27 +719,64 @@ export const recordAttempt = internalMutation({
         const framingLookup =
             args.operation === "framing_context_search" ||
             args.operation === "framing_context_read";
-        const framingSecStep =
+        if (
+            isAnalystReadingStep(args.stepKey) &&
+            !framingLookup &&
+            !sourcesRead
+        )
+            throw sourcePreparationError("attempt_identity_conflict");
+        const framingScope = args.operationRequestId
+            ? { requestId: args.operationRequestId }
+            : undefined;
+        // Batch and single Contents reads share a historical key. The batch
+        // request identifies new admissions, while settlements use the stored key.
+        const framingStep =
+            framingScope && framingLookup
+                ? readingTransportSteps.find(
+                      (step) =>
+                          (step === "exa_contents_batch") ===
+                              (batchUrls !== undefined) &&
+                          readingLedgerMatches(
+                              args,
+                              readingStepIdentity(framingScope, step),
+                          ),
+                  )
+                : undefined;
+        if (batchUrls !== undefined && framingStep !== "exa_contents_batch")
+            throw sourcePreparationError("attempt_identity_conflict");
+        // Read receipts created before index downloads became a separate operation can still settle.
+        const legacyFramingSubmissions =
             args.operation === "framing_context_read" &&
             args.service === "sec" &&
-            (args.stepKey === "sec_submissions" ||
-                args.stepKey === "sec_filing");
+            args.stepKey === "sec_submissions";
+        const framingSecStep =
+            framingStep === "sec_filing_read" || legacyFramingSubmissions;
+        const legacyFramingDirectSettlement =
+            args.status !== "started" &&
+            framingScope &&
+            readingLedgerMatches(
+                args,
+                legacyFramingDirectReadingIdentity(framingScope),
+            );
+        const framingSearch =
+            args.operation === "framing_context_search" &&
+            args.service === "exa" &&
+            args.stepKey === args.operation;
         if (
             framingLookup &&
             (!args.operationRequestId ||
                 !args.missionId ||
-                (args.operation === "framing_context_search" &&
-                    args.service !== "exa") ||
-                !["exa", "sec", "url_metadata"].includes(args.service) ||
                 args.invocationId ||
                 args.preparationId ||
                 args.sourceId ||
                 args.acceptedDecisionId ||
                 args.executionGeneration === undefined ||
                 args.attempt !== 1 ||
-                (!framingSecStep && args.stepKey !== args.operation) ||
-                args.operationKey !==
-                    `workbench:${args.operationRequestId}:${args.stepKey}` ||
+                (!framingStep &&
+                    !legacyFramingDirectSettlement &&
+                    (!(framingSearch || legacyFramingSubmissions) ||
+                        args.operationKey !==
+                            `workbench:${args.operationRequestId}:${args.stepKey}`)) ||
                 !args.inputHash ||
                 !/^[a-f0-9]{64}$/.test(args.inputHash))
         )
@@ -566,82 +792,108 @@ export const recordAttempt = internalMutation({
                       args.executionGeneration,
                   )
                 : undefined;
-        if (
-            framingAuthority &&
-            (((framingAuthority.operation === "read_public_context" ||
-                framingAuthority.operation === "acquire_document") &&
-                args.operation !== "framing_context_read") ||
-                (framingAuthority.operation === "search_public_context" &&
-                    args.operation !== "framing_context_search") ||
+        if (framingAuthority) {
+            if (
                 framingAuthority.mission._id !== args.missionId ||
                 framingAuthority.run._id !== args.runId ||
                 framingAuthority.run.activeCorpusRevisionId !==
                     args.corpusRevisionId ||
                 framingAuthority.mission.definitionVersion !==
-                    args.workflowVersion ||
-                (framingAuthority.suppliedReference
-                    ? args.operation !== "framing_context_read" ||
-                      args.service !==
-                          (framingAuthority.suppliedReference.confirmedSec
-                              ? "sec"
-                              : framingAuthority.selectedCandidate
-                                ? "exa"
-                                : "url_metadata")
-                    : args.service !== "exa"))
-        )
-            throw sourcePreparationError("attempt_identity_conflict");
-        if (
-            framingAuthority?.operation === "search_public_context" &&
-            (args.searchQuery !== framingAuthority.query ||
-                args.inputHash !==
-                    sha256Hex(
-                        stableStringify({
-                            query: framingAuthority.query,
-                            limit: SOURCES_MAX_EVIDENCE_REFERENCES,
-                        }),
-                    ))
-        )
-            throw sourcePreparationError("attempt_identity_conflict");
-        if (
-            framingAuthority?.operation === "read_public_context" ||
-            framingAuthority?.operation === "acquire_document"
-        ) {
-            const reference = framingAuthority.suppliedReference;
-            if (framingAuthority.retainedRead || !reference)
+                    args.workflowVersion
+            )
                 throw sourcePreparationError("attempt_identity_conflict");
-            if (!reference.confirmedSec) {
-                const expected = framingAuthority.selectedCandidate
-                    ? {
-                          urls: [reference.url],
-                          options: {
-                              text: { maxCharacters: MAX_EXA_TEXT_CHARACTERS },
-                          },
-                      }
-                    : reference;
+            const reference = framingAuthority.suppliedReference;
+            if (framingSearch) {
                 if (
+                    reference ||
+                    (framingAuthority.operation !== "verify_public_context" &&
+                        framingAuthority.operation !==
+                            "search_public_context") ||
+                    (framingAuthority.operation === "search_public_context" &&
+                        (args.searchQuery !== framingAuthority.query ||
+                            args.inputHash !==
+                                sha256Hex(
+                                    stableStringify({
+                                        query: framingAuthority.query,
+                                        limit: SOURCES_MAX_EVIDENCE_REFERENCES,
+                                    }),
+                                )))
+                )
+                    throw sourcePreparationError("attempt_identity_conflict");
+            } else if (
+                framingAuthority.retainedRead ||
+                framingAuthority.operation === "search_public_context"
+            ) {
+                throw sourcePreparationError("attempt_identity_conflict");
+            } else if (!reference) {
+                if (
+                    framingAuthority.operation !== "verify_public_context" ||
+                    !framingStep ||
+                    !readingPlan({ entry: "exa_batch" }).includes(
+                        framingStep,
+                    ) ||
+                    !batchUrls?.length ||
+                    batchUrls.length > SOURCES_MAX_EVIDENCE_REFERENCES ||
+                    new Set(batchUrls).size !== batchUrls.length ||
+                    batchUrls.some((url) => canonicalFramingUrl(url) !== url) ||
                     args.inputHash !==
-                    framingProviderInputHash(
-                        expected,
-                        framingAuthority.acquisitionInputHash,
-                    )
+                        framingProviderInputHash(
+                            readingStepInput("exa_contents_batch", {
+                                urls: batchUrls,
+                            }),
+                            framingAuthority.acquisitionInputHash,
+                        )
+                )
+                    throw sourcePreparationError("attempt_identity_conflict");
+            } else {
+                const plan = readingPlan({
+                    entry: framingReadingEntry(
+                        reference,
+                        framingAuthority.selectedCandidate,
+                    ),
+                    frozen: framingAuthority.replay
+                        ? {
+                              kind: "replay",
+                              materialHash:
+                                  framingAuthority.replay.materialHash,
+                          }
+                        : undefined,
+                });
+                const step = framingSecStep ? "sec_filing_read" : framingStep;
+                if (
+                    !step ||
+                    step === "exa_contents_batch" ||
+                    !plan.includes(step)
+                )
+                    throw sourcePreparationError("attempt_identity_conflict");
+                const expected = readingStepInput(
+                    legacyFramingSubmissions ? "sec_submissions" : step,
+                    { url: reference.url, sec: reference.confirmedSec },
+                );
+                if (
+                    !expected ||
+                    args.inputHash !==
+                        framingProviderInputHash(
+                            expected,
+                            framingAuthority.acquisitionInputHash,
+                        )
+                )
+                    throw sourcePreparationError("attempt_identity_conflict");
+                if (
+                    step === "reading_exa_fallback" &&
+                    (!framingScope ||
+                        !(await hasExaFallbackReceipt(
+                            ctx,
+                            args,
+                            readingStepIdentity(framingScope, "reading_direct"),
+                            framingProviderInputHash(
+                                readingStepInput("reading_direct", reference),
+                                framingAuthority.acquisitionInputHash,
+                            ),
+                        )))
                 )
                     throw sourcePreparationError("attempt_identity_conflict");
             }
-        }
-        if (framingAuthority?.suppliedReference?.confirmedSec) {
-            const input = framingSecReadInput(
-                framingAuthority.suppliedReference,
-                args.stepKey,
-            );
-            if (
-                !input ||
-                args.inputHash !==
-                    framingProviderInputHash(
-                        input,
-                        framingAuthority.acquisitionInputHash,
-                    )
-            )
-                throw sourcePreparationError("attempt_identity_conflict");
         }
         if (
             framingAuthority &&
@@ -702,6 +954,8 @@ export const recordAttempt = internalMutation({
                                     "resolve_company",
                                     "retrieve_filing_html",
                                 ].includes(args.operation)) ||
+                            (args.service === "url_metadata" &&
+                                sourcesDirect) ||
                             (args.service === "exa" &&
                                 args.preparationId &&
                                 ["source_need_search", "get_contents"].includes(
@@ -825,7 +1079,7 @@ export const recordAttempt = internalMutation({
                         (args.service === "exa" || args.service === "sec") &&
                         args.operation === "source_need_search"
                     )) ||
-                args.stepKey !== "source_preparation"
+                (args.stepKey !== "source_preparation" && !sourcesRead)
             ) {
                 throw sourcePreparationError("stale_execution");
             }
@@ -902,7 +1156,7 @@ export const recordAttempt = internalMutation({
                     ? run?.executionStatus === "paused" &&
                       run.lifecycleState === "awaiting_source_review" &&
                       run.pauseReason === "source_review"
-                    : args.service === "url_metadata"
+                    : args.service === "url_metadata" && !sourcesDirect
                       ? run?.executionStatus === "paused" &&
                         [
                             "awaiting_evidence_sufficiency_review",
@@ -1055,29 +1309,12 @@ export const recordAttempt = internalMutation({
                 const preparation = await ctx.db.get(args.preparationId);
                 if (!preparation)
                     throw sourcePreparationError("stale_execution");
-                const calls = await ctx.db
-                    .query("providerCalls")
-                    .withIndex("by_run_operation_input_and_attempt", (q) =>
-                        q
-                            .eq("runId", args.runId)
-                            .eq("operation", args.operation)
-                            .eq("inputHash", args.inputHash),
-                    )
-                    .order("desc")
-                    .take(MAX_PREPARATION_ATTEMPT_HISTORY);
-                if (!args.operation.startsWith("source_")) {
-                    const legacy = await ctx.db
-                        .query("providerCalls")
-                        .withIndex("by_run_source_operation", (q) =>
-                            q
-                                .eq("runId", args.runId)
-                                .eq("sourceId", args.sourceId)
-                                .eq("operation", args.operation),
-                        )
-                        .order("desc")
-                        .take(MAX_PREPARATION_ATTEMPT_HISTORY);
-                    calls.push(...legacy.filter((c) => !c.inputHash));
-                }
+                const calls = await readPreparationAttemptHistory(ctx.db, {
+                    runId: preparation.runId,
+                    sourceId: args.sourceId,
+                    operation: args.operation,
+                    inputHash: args.inputHash,
+                });
                 const plan = nextPreparationAttempt(calls, preparation, now);
                 if (plan.attempt !== args.attempt)
                     throw sourcePreparationError(
@@ -1255,18 +1492,10 @@ export const recordAttempt = internalMutation({
                         qualificationModelReservationUsd(capacity);
                 }
                 qualificationReservationUsd =
-                    args.service === "model"
-                        ? modelReservationUsd
-                        : args.service === "exa"
-                          ? [
-                                "source_need_search",
-                                "framing_context_search",
-                            ].includes(args.operation)
-                              ? 0.007
-                              : args.operation === "framing_context_read"
-                                ? 0.001 * SOURCES_MAX_EVIDENCE_REFERENCES
-                                : 0.001
-                          : 0;
+                    qualificationAttemptReservationUsd(
+                        args,
+                        modelReservationUsd,
+                    );
                 await assertProviderQualificationAllowance(
                     ctx,
                     args,

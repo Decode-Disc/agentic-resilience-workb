@@ -1,3 +1,4 @@
+import { textDateEvidence } from "@convex/domain/documentDates";
 import {
     documentaryReference,
     referencedSavedMaterialOperation,
@@ -18,8 +19,8 @@ import {
     researchSlotBlock,
 } from "@convex/execution/authority";
 import { ensureDossierConversation } from "@convex/execution/conversations";
-import { initialCampaignWorkbenchModel } from "@convex/execution/fixtures";
 import { requireLocalFixtureRun } from "@convex/execution/fixtureRunScope";
+import { initialCampaignWorkbenchModel } from "@convex/execution/fixtures";
 import { missionObjectiveKey } from "@convex/execution/missionData";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
@@ -163,6 +164,7 @@ export const seed = internalMutation({
             },
         );
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: run._id,
             canonicalUrl: initialDocumentaryMaterial.url,
             title: initialDocumentaryMaterial.title,
@@ -371,6 +373,7 @@ export const install = internalAction({
             storageId,
         });
         await ctx.runMutation(internal.sourceCaptures.finalize, {
+            dateEvidence: textDateEvidence(text),
             preparationId: state.preparationId,
             captureId: state.captureId,
             contentHash: sha256Hex(text),

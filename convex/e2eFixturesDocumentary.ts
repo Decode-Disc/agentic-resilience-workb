@@ -127,6 +127,7 @@ export async function seedDocumentaryRevision(
     });
     await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
     const sourceId = await ctx.db.insert("sources", {
+        dateEvidence: [],
         runId,
         canonicalUrl: "https://example.com/e2e/ccc-10k",
         title: "CCC 2025 Form 10-K",

@@ -8,7 +8,6 @@ import {
 
 import { internal } from "@convex/_generated/api";
 import type { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
-import { sourceDocumentMetadata } from "@convex/domain/sourceRetrievalPolicy";
 import { runPiMission } from "@convex/integrations/piMission";
 import {
     nodeActionGenerationDeadline,
@@ -726,15 +725,13 @@ test("documentary control sends the filing date to the model without its SEC fet
             settledAt: Date.now(),
         }),
     );
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.captureId, {
-            document: sourceDocumentMetadata({
-                origin: "sec",
-                category: "regulatory",
-                title: "10-K",
-                secForm: "10-K",
-                publishedAt: undefined,
-                publishedDate: {
+    await f.t.run(({ db }) =>
+        db.patch(f.sourceId, {
+            origin: "sec",
+            title: "10-K",
+            secForm: "10-K",
+            dateEvidence: [
+                {
                     kind: "filing",
                     value: "2026-02-24",
                     precision: "day",
@@ -745,7 +742,7 @@ test("documentary control sends the filing date to the model without its SEC fet
                         fetchId,
                     },
                 },
-            }),
+            ],
         }),
     );
     const bodies: string[] = [];
@@ -777,8 +774,8 @@ test("documentary control sends the filing date to the model without its SEC fet
         },
     ]);
     expect(bodies[0]).not.toContain(fetchId);
-    const capture = await f.t.run((ctx) => ctx.db.get(f.captureId));
-    expect(capture?.document?.dates?.filing.evidence[0]?.origin).toHaveProperty(
+    const source = await f.t.run(({ db }) => db.get(f.sourceId));
+    expect(source?.dateEvidence?.[0]?.origin).toHaveProperty(
         "fetchId",
         fetchId,
     );

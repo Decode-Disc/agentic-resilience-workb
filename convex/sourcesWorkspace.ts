@@ -16,6 +16,7 @@ import { hasSourcesLibrary } from "@convex/domain/sourcePreparationAuthority";
 import {
     findCaptureIndex,
     sourceCaptureScopeKey,
+    sourcePublishedAt,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
@@ -27,6 +28,7 @@ import {
 } from "@convex/domain/sourceRevisionHistory";
 import {
     classifySourceCandidate,
+    hasAnalystSourceProvenance,
     sourceAuthorityTierValidator,
     sourceDocumentKindValidator,
     sourceFamilyValidator,
@@ -160,6 +162,7 @@ const sourceRowValidator = v.object({
         v.literal("exa"),
         v.literal("analyst_url"),
     ),
+    analystSupplied: v.boolean(),
     publishedAt: v.optional(v.number()),
     secForm: v.optional(v.string()),
     family: v.union(
@@ -332,6 +335,7 @@ async function sourceRows(
                     preparation.corpusRevisionId,
                     source._id,
                 ));
+            const publishedAt = sourcePublishedAt(source);
             const classified = classifySourceCandidate(
                 {
                     sourceId: source._id,
@@ -339,7 +343,7 @@ async function sourceRows(
                     title: source.title,
                     origin: source.origin,
                     category: source.category,
-                    publishedAt: source.publishedAt,
+                    publishedAt,
                     providerReference: source.providerReference,
                     secForm: source.secForm,
                     secAccessionNumber: source.secAccessionNumber,
@@ -356,9 +360,8 @@ async function sourceRows(
                 url: source.canonicalUrl,
                 host: hostOf(source.canonicalUrl),
                 origin: source.origin,
-                ...(source.publishedAt !== undefined
-                    ? { publishedAt: source.publishedAt }
-                    : {}),
+                analystSupplied: hasAnalystSourceProvenance(source),
+                ...(publishedAt !== undefined ? { publishedAt } : {}),
                 ...(source.secForm ? { secForm: source.secForm } : {}),
                 family: classified.sourceFamily,
                 documentKind: classified.documentKind,

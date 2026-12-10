@@ -566,6 +566,7 @@ test("initial fixture retention refuses cancellation after the adopted documenta
         storageId,
     });
     await f.t.mutation(internal.sourceCaptures.finalize, {
+        dateEvidence: [],
         preparationId: state.preparationId,
         captureId: state.captureId,
         contentHash: sha256Hex(text),
@@ -854,14 +855,21 @@ test.each([
                         )
                         .at(-1).content,
                 );
-                expect(result.kind).toBe("success");
+                expect(
+                    result.kind,
+                    JSON.stringify({ generation, result }),
+                ).toBe("success");
                 if (generation === 2) {
                     searchId = result.value.searchId;
                     return nativeToolReply("read_public_context", {
                         target: { kind: "candidate", searchId, index: 0 },
                     });
                 }
-                if (generation === 3)
+                if (generation === 3) {
+                    expect(result.value).toMatchObject({
+                        status: "observed",
+                        reference: { excerpt: expect.stringMatching(/\S/u) },
+                    });
                     return nativeToolReply("adjust_framing", {
                         content: { scope, questions },
                         eventBasis: {
@@ -880,6 +888,7 @@ test.each([
                             ],
                         },
                     });
+                }
                 return nativeTextReply(
                     "The provisional estimate-review program is saved. Choose Start research when ready.",
                 );

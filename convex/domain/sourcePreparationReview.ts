@@ -2,6 +2,7 @@ import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
 import { MAX_HISTORICAL_SOURCE_CANDIDATES } from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
 import { type Infer, v } from "convex/values";
+import { storedReadingTarget } from "./documentaryAccess";
 import {
     SOURCE_COMPARISON_VERSION,
     sourceFindingNeedsComparison,
@@ -18,6 +19,7 @@ import {
     readPreparationBudget,
     readPreparationConcurrency,
     readPreparationLimits,
+    readPreparationReadingPlan,
     sourcePreparationError,
     type sourcePreparationOutcomeValidator,
 } from "./sourcePreparationAuthority";
@@ -277,6 +279,10 @@ export async function readPreparationRecovery(
         input.preparations ??
         (await readPreparationHistory(db, input.runId, input.corpusRevisionId));
     const run = await db.get(input.runId);
+    const cik =
+        run?.companySnapshot?.cik ??
+        (run?.companyId ? (await db.get(run.companyId))?.cik : undefined) ??
+        "";
     let modelBudgetBlocked:
         | ReturnType<typeof preparationBudgetBlock>
         | "preparation_configuration_invalid";
@@ -404,19 +410,23 @@ export async function readPreparationRecovery(
             ? "source_comparison"
             : reading.captured
               ? "source_qualification"
-              : source.origin === "sec"
-                ? "retrieve_filing_html"
-                : "get_contents";
-        let calls = await db
-            .query("providerCalls")
-            .withIndex("by_run_source_operation", (q) =>
-                q
-                    .eq("runId", input.runId)
-                    .eq("sourceId", source._id)
-                    .eq("operation", operation),
-            )
-            .order("desc")
-            .take(121);
+              : undefined;
+        const recovery = {
+            resumesPreparationId: input.preparation._id,
+            createdAt: input.now,
+        };
+        let calls = operation
+            ? await db
+                  .query("providerCalls")
+                  .withIndex("by_run_source_operation", (q) =>
+                      q
+                          .eq("runId", input.runId)
+                          .eq("sourceId", source._id)
+                          .eq("operation", operation),
+                  )
+                  .order("desc")
+                  .take(121)
+            : [];
         if (reading.qualification)
             calls = calls.filter((call) => {
                 const task = comparisonTasks.find(
@@ -431,18 +441,33 @@ export async function readPreparationRecovery(
                     ["compared", "not_run"].includes(task.output.checkStatus)
                 );
             });
-        const latest = calls[0];
-        const exactCalls = latest
-            ? calls.filter((c) => c.inputHash === latest.inputHash)
-            : [];
-        const plan = nextPreparationAttempt(
-            exactCalls,
-            {
-                resumesPreparationId: input.preparation._id,
-                createdAt: input.now,
-            },
-            input.now,
-        );
+        let plan: ReturnType<typeof nextPreparationAttempt>;
+        if (operation) {
+            const exactCalls = calls.filter(
+                (call) => call.inputHash === calls[0]?.inputHash,
+            );
+            plan = nextPreparationAttempt(exactCalls, recovery, input.now);
+        } else {
+            const capture = await db
+                .query("sourceCaptures")
+                .withIndex("by_source_and_updated_at", (q) =>
+                    q.eq("sourceId", source._id),
+                )
+                .filter((q) =>
+                    q.eq(q.field("corpusRevisionId"), input.corpusRevisionId),
+                )
+                .order("desc")
+                .first();
+            const readingRecovery = await readPreparationReadingPlan(
+                db,
+                source,
+                storedReadingTarget(source, cik),
+                capture?.requestInputHash,
+                recovery,
+                input.now,
+            );
+            ({ calls, plan } = readingRecovery);
+        }
         const previousOutcome = preparations
             .flatMap((p) => p.sourceOutcomes ?? [])
             .find((o) => o.sourceId === source._id);
@@ -452,7 +477,7 @@ export async function readPreparationRecovery(
                 : undefined;
         const terminalReading =
             !reading.captured &&
-            !latest &&
+            !calls.length &&
             previousFailure &&
             ![
                 "missing_configuration",

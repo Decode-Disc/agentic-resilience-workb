@@ -1,3 +1,13 @@
+import {
+    readingEntry,
+    storedReadingTarget,
+} from "@convex/domain/documentaryAccess";
+import { originForReadingEntry } from "@convex/domain/documentReadingPlan";
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
+import {
+    hasAnalystSourceProvenance,
+    sourceRoleAvailabilityValidator,
+} from "@convex/domain/sourceSelectionPolicy";
 import { recordContextObservation } from "@convex/execution/journal";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import {
@@ -24,7 +34,6 @@ import {
     sourceReadingStatusValidator,
 } from "./domain/sourcePreparationReview";
 import { upsertSourceReviewItem } from "./domain/sourceReviewProjection";
-import { sourceRoleAvailabilityValidator } from "./domain/sourceSelectionPolicy";
 import {
     projectSourceQualificationForReview,
     sourceQualificationReviewValidator,
@@ -128,12 +137,31 @@ export async function insertPendingManualSource(
         now: number;
     },
 ): Promise<Id<"sources">> {
+    const run = await ctx.db.get(input.runId);
+    const company = mergeRunCompanyMetadata(
+        run?.companySnapshot,
+        run?.companyId ? await ctx.db.get(run.companyId) : null,
+    );
+    const origin = company
+        ? originForReadingEntry(
+              readingEntry(input.canonicalUrl, company.cik, "analyst"),
+          )
+        : "analyst_url";
+    const sec = company
+        ? storedReadingTarget(
+              { canonicalUrl: input.canonicalUrl, origin },
+              company.cik,
+          ).sec
+        : undefined;
     const sourceId = await ctx.db.insert("sources", {
+        dateEvidence: [],
         runId: input.runId,
         canonicalUrl: input.canonicalUrl,
         title: input.title,
-        origin: "analyst_url",
+        origin,
         category: "analyst_supplied",
+        secAccessionNumber: sec?.accession,
+        secPrimaryDocument: sec?.primaryDocument,
         providerReference: input.providerReference,
         createdAt: input.now,
     });
@@ -274,7 +302,7 @@ export const listForReviewPage = query({
                     title: source.title,
                     origin: source.origin,
                     category: source.category,
-                    publishedAt: source.publishedAt,
+                    publishedAt: sourcePublishedAt(source),
                     decision: item.decision,
                     reason: item.reason,
                     documentKind: classification?.documentKind,
@@ -368,7 +396,7 @@ export const getReviewSource = query({
             title: source.title,
             origin: source.origin,
             category: source.category,
-            publishedAt: source.publishedAt,
+            publishedAt: sourcePublishedAt(source),
             decision: item.decision,
             reason: item.reason,
             documentKind: currentClassification?.documentKind,
@@ -714,7 +742,7 @@ export const findManualCandidateByProviderReference = internalQuery({
             .take(MAX_HISTORICAL_SOURCE_CANDIDATES + 1);
         const source = sources.find(
             (candidate) =>
-                candidate.origin === "analyst_url" &&
+                hasAnalystSourceProvenance(candidate) &&
                 (candidate.providerReference === args.providerReference ||
                     (args.legacyRequestSuffix !== undefined &&
                         candidate.providerReference?.includes(

@@ -5,7 +5,7 @@ import {
 import { describe, expect, test, vi } from "vitest";
 
 describe("Exa Contents Adapter", () => {
-    test("records a provider text limit before trimming trailing whitespace", async () => {
+    test("records a provider text limit and preserves trailing whitespace", async () => {
         const adapter = createExaContentsAdapter({
             getContents: async () => ({
                 results: [
@@ -21,7 +21,7 @@ describe("Exa Contents Adapter", () => {
             await adapter.retrieveText("https://example.com/bounded", {
                 maxCharacters: 10,
             }),
-        ).toMatchObject({ text: "A report", textLimitReached: true });
+        ).toMatchObject({ text: "A report\n\n", textLimitReached: true });
     });
 
     test("retrieves text-only contents for one canonical URL", async () => {

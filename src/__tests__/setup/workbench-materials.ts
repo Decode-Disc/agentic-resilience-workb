@@ -38,6 +38,7 @@ export async function seedWorkbenchMaterials(
         const {
             _id: _sourceId,
             _creationTime: _sourceTime,
+            dateEvidence,
             ...sourceFields
         } = source;
         const {
@@ -49,6 +50,7 @@ export async function seedWorkbenchMaterials(
         for (let index = 1; index < sourceCount; index++) {
             const nextSource = await ctx.db.insert("sources", {
                 ...sourceFields,
+                dateEvidence: [],
                 canonicalUrl: `https://example.com/material/${index}`,
                 title: `Material ${index}`,
             });
@@ -56,6 +58,15 @@ export async function seedWorkbenchMaterials(
                 ...captureFields,
                 sourceId: nextSource,
                 captureKey: `material-${index}`,
+            });
+            await ctx.db.patch(nextSource, {
+                dateEvidence: dateEvidence.flatMap((item) =>
+                    !item.captureId
+                        ? [item]
+                        : item.captureId === capture._id
+                          ? [{ ...item, captureId: nextCapture }]
+                          : [],
+                ),
             });
             await ctx.db.insert("sourceSelectionProposalItems", {
                 ...itemFields,

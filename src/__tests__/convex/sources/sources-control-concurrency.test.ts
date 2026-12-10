@@ -146,6 +146,7 @@ test("overlapping native qualifications cannot admit material that exceeds final
         const documents = [{ sourceId: f.sourceId, captureId: f.captureId }];
         for (let i = 1; i < 6; i++) {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/control-${i}`,
                 title: `Document ${i}`,

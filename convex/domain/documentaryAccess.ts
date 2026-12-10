@@ -1,3 +1,4 @@
+import { framingSourceCategory } from "@convex/domain/sourceSelectionPolicy";
 import {
     canonicalFramingUrl,
     messageSuppliesFramingUrl,
@@ -17,6 +18,12 @@ export { requireSavedMaterialScope } from "./savedMaterialAuthority";
 import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
+import {
+    originForReadingEntry,
+    type ReadingEntry,
+    type ReadingTarget,
+    readingEntryForOrigin,
+} from "@convex/domain/documentReadingPlan";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import { referencedContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { requireMissionAuthority } from "@convex/execution/authority";
@@ -38,7 +45,11 @@ import {
     parseDocumentaryReference,
 } from "./savedMaterialOperations";
 import { sha256Hex, stableStringify } from "./sourcePassages";
-import { readPreparationSourceDecision } from "./sourcePreparationAuthority";
+import {
+    assertPreparationExecutionFence,
+    readPreparationSourceDecision,
+    sourcePreparationError,
+} from "./sourcePreparationAuthority";
 import { requireSourcesPreparation } from "./sources";
 import {
     explicitFramingPreservation,
@@ -210,7 +221,10 @@ export async function resolveSourcesAcquisition(
         throw executionError("source_rejected");
     const canonicalUrl = observed?.url ?? source?.canonicalUrl;
     if (!canonicalUrl) throw executionError("source_reference_not_observed");
-    const isSec = source?.origin === "sec";
+    const isSec = source
+        ? source.origin === "sec"
+        : readingEntry(canonicalUrl, company.cik, "exa_candidate") ===
+          "sec_filing";
     const normalizerVersion = `${isSec ? SEC_NORMALIZER_VERSION : EXA_NORMALIZER_VERSION}+${QUALIFICATION_NORMALIZER_VERSION}`;
     const requestInputHash = acquisitionIdentity(
         canonicalUrl,
@@ -266,6 +280,80 @@ export async function requireSourcesAcquisitionRequest(
     )
         throw executionError("sources_version_conflict");
     return target;
+}
+
+/** Rebuilds provider authority from the prepared source and its reserved capture. */
+export async function requireSourcesReadingCapture(
+    ctx: QueryCtx,
+    captureId: Id<"sourceCaptures">,
+    args: {
+        runId?: Id<"researchRuns">;
+        sourceId?: Id<"sources">;
+        preparationId?: Id<"sourceSelectionProposalRebuilds">;
+        corpusRevisionId?: Id<"corpusRevisions">;
+        operationRequestId?: Id<"agentOperationRequests">;
+        executionGeneration?: number;
+        workflowVersion?: number;
+    },
+) {
+    const refuse = () => sourcePreparationError("attempt_identity_conflict");
+    if (!args.preparationId || !args.sourceId) throw refuse();
+    const capture = await ctx.db.get(captureId);
+    if (
+        capture?.status !== "reserved" ||
+        capture.runId !== args.runId ||
+        capture.preparationId !== args.preparationId ||
+        capture.sourceId !== args.sourceId ||
+        capture.corpusRevisionId !== args.corpusRevisionId ||
+        capture.executionGeneration !== args.executionGeneration ||
+        capture.operationRequestId !== args.operationRequestId
+    )
+        throw refuse();
+    const { run, preparation } = await assertPreparationExecutionFence(ctx.db, {
+        preparationId: args.preparationId,
+        sourceId: args.sourceId,
+        now: Date.now(),
+    });
+    if (preparation.workflowVersion !== args.workflowVersion) throw refuse();
+    if (args.operationRequestId) {
+        const request = await ctx.db.get(args.operationRequestId);
+        const target = await requireSourcesAcquisitionRequest(
+            ctx,
+            request,
+            capture.executionGeneration,
+        );
+        if (
+            target.pin.target.requestInputHash !== capture.requestInputHash ||
+            target.source?._id !== capture.sourceId ||
+            !target.data.work.some(
+                ({ requestId, sourceId }) =>
+                    requestId === args.operationRequestId &&
+                    sourceId === capture.sourceId,
+            )
+        )
+            throw refuse();
+    }
+    if (
+        (await ctx.runQuery(internal.sourcesSimulation.enabled, {
+            runId: run._id,
+        })) ||
+        (await ctx.runQuery(internal.qualificationSourceReplay.read, {
+            runId: run._id,
+        }))
+    )
+        throw refuse();
+    const source = await ctx.db.get(args.sourceId);
+    const company = mergeRunCompanyMetadata(
+        run.companySnapshot,
+        run.companyId ? await ctx.db.get(run.companyId) : null,
+    );
+    if (!source || !company) throw refuse();
+    return {
+        run,
+        preparation,
+        capture,
+        target: storedReadingTarget(source, company.cik),
+    };
 }
 
 /** An operation-owned attachment remains protected while its admitted worker can still use it. */
@@ -348,6 +436,41 @@ export async function reusableFramingCaptureIds(
 export function confirmedFramingFiling(canonicalUrl: string, cik: string) {
     const filing = secArchiveFiling(canonicalUrl);
     return filing?.cik === cik.replace(/^0+/u, "") ? filing : undefined;
+}
+
+/** Classifies a URL before it becomes a stored source. */
+export function readingEntry(
+    url: string,
+    cik: string,
+    provenance: "exa_candidate" | "analyst",
+): ReadingEntry {
+    if (confirmedFramingFiling(url, cik)) return "sec_filing";
+    return provenance === "analyst" ? "analyst_page" : "exa_candidate";
+}
+
+/** Resolves identity for an existing row without changing its retrieval channel. */
+export function storedReadingTarget(
+    source: Pick<
+        Doc<"sources">,
+        "canonicalUrl" | "origin" | "secAccessionNumber" | "secPrimaryDocument"
+    >,
+    cik: string,
+): ReadingTarget {
+    const url = source.canonicalUrl;
+    const entry = readingEntryForOrigin(source.origin);
+    if (entry !== "sec_filing") return { url, entry };
+    const recovered = confirmedFramingFiling(url, cik);
+    const accession = source.secAccessionNumber ?? recovered?.accession;
+    const primaryDocument =
+        source.secPrimaryDocument ??
+        (recovered ? new URL(url).pathname.split("/").pop() : undefined);
+    return {
+        url,
+        entry,
+        ...(accession && primaryDocument
+            ? { sec: { cik, accession, primaryDocument } }
+            : {}),
+    };
 }
 
 /** Resolve only a lead actually returned by the selected, adopted discovery. */
@@ -695,12 +818,14 @@ export async function resolveFramingAcquisition(
     )
         throw executionError("source_reference_not_observed");
 
-    const confirmedSec = confirmedFramingFiling(canonicalUrl, company.cik);
-    const origin: Doc<"sources">["origin"] = confirmedSec
-        ? "sec"
-        : candidate || refresh?.origin === "exa"
-          ? "exa"
-          : "analyst_url";
+    const provenance =
+        candidate || refresh?.origin === "exa" ? "exa_candidate" : "analyst";
+    const entry = readingEntry(canonicalUrl, company.cik, provenance);
+    const confirmedSec =
+        entry === "sec_filing"
+            ? confirmedFramingFiling(canonicalUrl, company.cik)
+            : undefined;
+    const origin: Doc<"sources">["origin"] = originForReadingEntry(entry);
     const retrievalVersion =
         origin === "sec"
             ? SEC_RETRIEVAL_VERSION
@@ -744,6 +869,7 @@ export async function resolveFramingAcquisition(
             new URL(canonicalUrl).hostname,
         selectedCandidate: origin === "exa",
         origin,
+        category: framingSourceCategory(origin, provenance),
         retrievalVersion,
         normalizerVersion,
     };

@@ -656,8 +656,8 @@ test.each([
     assert(fetch);
     expect(fetch).toMatchObject({ cik: "1818201", rowCount: 2 });
     const expectedFilings = [
-        ["0000950170-25-000001", "2025-04-15", Date.UTC(2025, 3, 15)],
-        ["0000950170-25-000002", "2025-05-01", Date.UTC(2025, 4, 1)],
+        ["0000950170-25-000001", "2025-04-15"],
+        ["0000950170-25-000002", "2025-05-01"],
     ] as const;
     expect(rows).toMatchObject(
         expectedFilings.map(([accessionNumber, filingDate]) => ({
@@ -668,22 +668,23 @@ test.each([
         })),
     );
     expect(sources).toMatchObject(
-        expectedFilings.map(([secAccessionNumber, day, publishedAt]) => ({
+        expectedFilings.map(([secAccessionNumber, day]) => ({
             origin: "sec",
             secAccessionNumber,
             secPrimaryDocument: "filing.htm",
-            publishedAt,
-            publishedDate: {
-                kind: "filing",
-                value: day,
-                precision: "day",
-                origin: {
-                    kind: "sec_field",
-                    label: "filingDate",
-                    raw: day,
-                    fetchId: fetch._id,
+            dateEvidence: [
+                {
+                    kind: "filing",
+                    value: day,
+                    precision: "day",
+                    origin: {
+                        kind: "sec_field",
+                        label: "filingDate",
+                        raw: day,
+                        fetchId: fetch._id,
+                    },
                 },
-            },
+            ],
         })),
     );
 });

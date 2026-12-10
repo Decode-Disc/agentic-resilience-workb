@@ -22,6 +22,7 @@ export const modelDateEvidenceValidator = v.object({
 });
 export const dateEvidenceValidator = v.object({
     ...modelDateEvidenceValidator.fields,
+    captureId: v.optional(v.id("sourceCaptures")),
     origin: v.union(
         v.object({
             kind: v.union(v.literal("metadata"), v.literal("dateline")),
@@ -60,8 +61,21 @@ export type DateEvidence = Infer<typeof dateEvidenceValidator>;
 export type DocumentDates = Infer<typeof documentDatesValidator>;
 export type SecReportSource = "sec" | "exa" | "replay";
 
-/** Exposes the date evidence while keeping the SEC fetch identity in persistence. */
-export function modelDateEvidence({ origin, ...evidence }: DateEvidence) {
+/** Report headers carry event evidence only for a confirmed filing target. */
+export function secReportSourceForReading(
+    channel: "sec" | "exa" | "direct" | "frozen",
+    entry: import("./documentReadingPlan").ReadingEntry,
+): SecReportSource | undefined {
+    if (entry !== "sec_filing" || channel === "direct") return undefined;
+    return channel === "frozen" ? "replay" : channel;
+}
+
+/** Exposes date provenance without internal fetch and capture identifiers. */
+export function modelDateEvidence({
+    origin,
+    captureId: _captureId,
+    ...evidence
+}: DateEvidence) {
     const { kind, label, raw } = origin;
     return { ...evidence, origin: { kind, label, raw } };
 }
@@ -69,7 +83,7 @@ export function modelDateEvidence({ origin, ...evidence }: DateEvidence) {
 export function modelDocumentDates(dates: DocumentDates) {
     const project = ({ status, evidence }: DocumentDates["filing"]) => ({
         status,
-        evidence: evidence.map(modelDateEvidence),
+        evidence: unionDateEvidence([], evidence.map(modelDateEvidence)),
     });
     return {
         publication: project(dates.publication),
@@ -94,10 +108,13 @@ const months = [
 ];
 
 export function parseProviderDate(
-    value: string,
+    raw: string,
 ): Pick<DateEvidence, "value" | "precision"> | undefined {
+    const value = raw.replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+    // RFC 3339 leaves fractional digits unbounded; nanoseconds is the finest
+    // precision emitted by common serializers (Go, Java), and Date.parse keeps milliseconds.
     if (
-        !/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/.test(
+        !/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/.test(
             value,
         )
     )
@@ -135,22 +152,12 @@ export function newer(
         : left >= right + 36 * hour;
 }
 
-/** Reconciles explicit documentary indications without promoting narrative dates or acquisition time. */
-export function documentDates({
-    metadata,
-    text,
-    previous,
-    secReportSource,
-}: {
-    metadata: readonly DateEvidence[];
-    text: string;
-    previous?: DocumentDates;
-    secReportSource?: SecReportSource;
-}): DocumentDates {
-    const evidence = [
-        ...metadata,
-        ...Object.values(previous ?? {}).flatMap((group) => group.evidence),
-    ];
+/** Extracts only explicit documentary indications from the retained text. */
+export function textDateEvidence(
+    text: string,
+    secReportSource?: SecReportSource,
+): DateEvidence[] {
+    const evidence: DateEvidence[] = [];
     const forms = [
         {
             kind: "publication" as const,
@@ -213,21 +220,67 @@ export function documentDates({
         }
     }
     if (firstWire) evidence.push(firstWire.item);
+    return evidence;
+}
+
+export function flattenDateEvidence(
+    dates: DocumentDates | undefined,
+): DateEvidence[] {
+    return dates ? Object.values(dates).flatMap((group) => group.evidence) : [];
+}
+
+export function dateEvidenceKey({
+    kind,
+    value,
+    precision,
+    origin,
+    captureId,
+}: DateEvidence) {
+    return JSON.stringify([
+        kind,
+        value,
+        origin.kind,
+        origin.label,
+        origin.raw,
+        origin.kind === "sec_field" ? (origin.fetchId ?? "") : "",
+        captureId ?? "",
+        precision,
+    ]);
+}
+
+/** Keeps stored observation order and appends each distinct observation once. */
+export function unionDateEvidence<T extends DateEvidence>(
+    stored: readonly T[],
+    added: readonly T[],
+): T[] {
+    const known = new Set(stored.map(dateEvidenceKey));
+    const result = [...stored];
+    for (const item of added) {
+        const key = dateEvidenceKey(item);
+        if (known.has(key)) continue;
+        known.add(key);
+        result.push(item);
+    }
+    return result;
+}
+
+/** Reconciles all observations in canonical order without preferring any origin. */
+export function documentDates(
+    evidence: readonly DateEvidence[],
+): DocumentDates {
+    const canonical = unionDateEvidence([], evidence)
+        .filter(
+            (item) =>
+                parseProviderDate(item.value)?.precision === item.precision,
+        )
+        .map((item) => ({ item, key: dateEvidenceKey(item) }))
+        .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const group = (
         kind: DateEvidence["kind"],
     ): DocumentDates["publication"] => {
-        const items = [
-            ...new Map(
-                evidence
-                    .filter(
-                        (item) =>
-                            item.kind === kind &&
-                            parseProviderDate(item.value)?.precision ===
-                                item.precision,
-                    )
-                    .map((item) => [JSON.stringify(item), item]),
-            ).values(),
-        ];
+        const items = canonical
+            .filter(({ item }) => item.kind === kind)
+            .map(({ item }) => item);
         const day = items.find((item) => item.precision === "day");
         const instant = items.find((item) => item.precision === "instant");
         const conflict =
@@ -252,7 +305,6 @@ export function documentDates({
     };
 }
 
-/** Compatibility aliases are available only when every indication agrees. */
 export function unambiguousDocumentTime(
     group: DocumentDates["publication"],
 ): number | undefined {
@@ -263,7 +315,7 @@ export function unambiguousDocumentTime(
     return evidence ? Date.parse(evidence.value) : undefined;
 }
 
-/** Numeric compatibility fields may originate from day-only dates; midnight never adds unsupported time precision. */
+/** Midnight in a numeric field cannot establish time-of-day precision. */
 export function recordedDocumentDate(
     kind: DateEvidence["kind"],
     timestamp: number,
@@ -279,7 +331,7 @@ export function recordedDocumentDate(
     };
 }
 
-/** Older captures could tag an SEC field solely because its label appeared in third-party text. */
+/** SEC report labels establish an SEC event date only on an SEC filing. */
 export function documentDatesAtUrl(
     dates: DocumentDates | undefined,
     url: string,
@@ -294,5 +346,5 @@ export function documentDatesAtUrl(
     const metadata = dates.event.evidence.filter(
         (item) => item.origin.kind !== "sec_field",
     );
-    return { ...dates, event: documentDates({ metadata, text: "" }).event };
+    return { ...dates, event: documentDates(metadata).event };
 }

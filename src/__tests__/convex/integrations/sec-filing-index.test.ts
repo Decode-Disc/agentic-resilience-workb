@@ -1,7 +1,13 @@
+import {
+    filingIndexInputHash,
+    readingStepIdentity,
+} from "@convex/domain/documentReadingPlan";
 import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
+import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { operationObservationManifest } from "@convex/execution/retainedText";
 import { secSubmissionsFileUrl } from "@convex/integrations/sec";
 import {
@@ -19,6 +25,7 @@ import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { getFunctionName } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, assert, describe, expect, test, vi } from "vitest";
+import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import {
     dispatchLookup,
     enqueueLookup,
@@ -41,6 +48,10 @@ import {
     seedHistoricalResearch,
 } from "@/__tests__/setup/research-launch";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
+import {
+    dispatchSourcesOperation,
+    sourcesTestEnvelope,
+} from "@/__tests__/setup/sources-mission";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -586,8 +597,17 @@ test("a one-reading grant reads an index hit and a repeated fill keeps its origi
     expect(await filingFacts()).toEqual(original);
     const outcome = await dispatchLookup(f);
     assert(outcome.kind === "success");
+    const expectedText =
+        "Date of Report (Date of earliest event reported): April 9, 2025\n\nOn April 9, 2025, the issuer was notified that its export license was required.";
+    const expectedHash = createHash("sha256")
+        .update(expectedText)
+        .digest("hex");
     expect(JSON.parse(outcome.valueJson)).toMatchObject({
         reference: { publishedAt: new Date(row.filingDate).toISOString() },
+        document: {
+            acquisitionCompleteness: "complete",
+            contentHash: expectedHash,
+        },
     });
     expect(
         await f.t.run((ctx) => operationObservationManifest(ctx, f.requestId)),
@@ -603,6 +623,40 @@ test("a one-reading grant reads an index hit and a repeated fill keeps its origi
         {
             operation: "framing_context_read",
             stepKey: "sec_filing",
+            status: "succeeded",
+            dispatchOutcome: "response_received",
+            attempt: 1,
+        },
+    ]);
+});
+
+test("a stored analyst-supplied SEC filing authorizes public context", async () => {
+    simulateSec();
+    const f = await enqueueLookup(
+        secFiling,
+        1,
+        "read_public_context",
+        "Check the filing I added to the dossier.",
+    );
+    await f.t.run(({ db }) =>
+        db.insert("sources", {
+            dateEvidence: [],
+            canonicalUrl: secFiling,
+            title: "Analyst filing",
+            runId: f.runId,
+            origin: "sec",
+            category: "analyst_supplied",
+            secAccessionNumber: "0000950170-25-000001",
+            secPrimaryDocument: "filing.htm",
+            createdAt: Date.now(),
+        }),
+    );
+    expect(await dispatchLookup(f)).toMatchObject({ kind: "success" });
+    expect(await providerReceipts(f)).toMatchObject([
+        { operation: "refresh_filing_index", status: "succeeded" },
+        {
+            service: "sec",
+            operation: "framing_context_read",
             status: "succeeded",
         },
     ]);
@@ -648,27 +702,154 @@ test("scheduled acquisition can download the index without a Pi writer lease", a
     );
     assert(outcome?.kind === "success");
     const acquired = JSON.parse(outcome.valueJson);
-    expect(acquired.document.dates.filing).toMatchObject({
-        status: "known",
-        evidence: [{ origin: { kind: "sec_field" } }],
+    const filing = {
+        kind: "filing",
+        value: "2025-04-15",
+        precision: "day",
+        origin: { kind: "sec_field", label: "filingDate", raw: "2025-04-15" },
+    };
+    const event = {
+        kind: "event",
+        value: "2025-04-09",
+        precision: "day",
+        origin: {
+            kind: "sec_field",
+            label: "Date of Report (Date of earliest event reported)",
+            raw: "Date of Report (Date of earliest event reported): April 9, 2025",
+        },
+    };
+    expect(acquired.document.dates).toEqual({
+        publication: { status: "unknown", evidence: [] },
+        filing: { status: "known", evidence: [filing] },
+        event: { status: "known", evidence: [event] },
     });
-    expect(
-        acquired.document.dates.filing.evidence[0].origin,
-    ).not.toHaveProperty("fetchId");
-    const capture = await f.t.run((ctx) =>
-        ctx.db.get(acquired.captureId as Id<"sourceCaptures">),
-    );
-    expect(capture).toMatchObject({
-        document: {
-            dates: {
-                filing: {
-                    status: "known",
-                    evidence: [{ origin: { fetchId: expect.any(String) } }],
-                },
-            },
+    const { capture, fetch } = await f.t.run(async (ctx) => ({
+        capture: await ctx.db.get(acquired.captureId as Id<"sourceCaptures">),
+        fetch: await ctx.db.query("secFilingIndexFetches").unique(),
+    }));
+    assert(capture && fetch);
+    const source = await f.t.run((ctx) => ctx.db.get(capture.sourceId));
+    expect(source?.dateEvidence).toEqual([
+        {
+            ...filing,
+            captureId: capture._id,
+            origin: { ...filing.origin, fetchId: fetch._id },
+        },
+        { ...event, captureId: capture._id },
+    ]);
+    expect(dispatchedUrls()).toEqual([secSubmissions, secFiling]);
+});
+
+test("a Sources index miss downloads one file under the acquisition fence before reading the filing", async () => {
+    const { t, runId, corpusRevisionId, sourceId, companyId } =
+        await seedSourcePreparation();
+    rateLimiterTest.register(t);
+    simulateSec();
+    await t.run(async ({ db }) => {
+        await db.patch(companyId, { cik: "1818201" });
+        await db.patch(runId, { sourcesProtocol: "sources_mission_v1" });
+        await db.patch(sourceId, {
+            canonicalUrl: secFiling,
+            origin: "sec",
+            secAccessionNumber: accessionNumber,
+            secPrimaryDocument: "filing.htm",
+        });
+    });
+    const preparationId = await t.mutation(internal.sourcesMission.claim, {
+        runId,
+        corpusRevisionId,
+        expectedGeneration: 3,
+        envelope: sourcesTestEnvelope,
+    });
+    const missionId = await t.mutation(internal.execution.missions.start, {
+        runId,
+        definitionId: "sources_v1",
+        scope: { kind: "sources_v1", preparationId },
+        requestKey: "read-index-miss",
+        expectedGeneration: 3,
+    });
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId,
+        expectedGeneration: 3,
+        cause: "read-index-miss",
+        input: {
+            kind: "acquire_document",
+            reference: documentaryReference({ issuer: "source", sourceId }),
         },
     });
+    const outcome = await dispatchSourcesOperation(t, {
+        requestId,
+        expectedGeneration: 3,
+    });
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    expect(JSON.parse(outcome.valueJson).document.dates.filing).toMatchObject({
+        status: "known",
+        evidence: [{ value: "2025-04-15" }],
+    });
     expect(dispatchedUrls()).toEqual([secSubmissions, secFiling]);
+    const receipts = await t.run(({ db }) =>
+        db.query("providerCalls").collect(),
+    );
+    expect(receipts).toMatchObject([
+        {
+            operation: "refresh_filing_index",
+            status: "succeeded",
+            attempt: 1,
+            preparationId,
+            operationRequestId: requestId,
+            executionGeneration: 3,
+        },
+        { operation: "retrieve_filing_html", status: "succeeded", attempt: 1 },
+    ]);
+});
+
+test("an index receipt cannot omit the preparation that owns its capture", async () => {
+    const { t, runId, corpusRevisionId, sourceId, companyId } =
+        await seedSourcePreparation();
+    await t.run(async ({ db }) => {
+        await db.patch(companyId, { cik: "1818201" });
+        await db.patch(sourceId, { canonicalUrl: secFiling, origin: "sec" });
+    });
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    const { capture } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    const preparation = await t.run(({ db }) => db.get(preparationId));
+    assert(preparation);
+    const receipt = {
+        ...readingStepIdentity(
+            { captureId: capture._id },
+            "index_download_on_miss",
+            secSubmissions,
+        ),
+        inputHash: filingIndexInputHash("1818201", secSubmissions),
+        runId,
+        corpusRevisionId,
+        sourceId,
+        executionGeneration: 3,
+        workflowVersion: preparation.workflowVersion,
+        status: "started" as const,
+        attempt: 1,
+    };
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, receipt),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(
+        await t.run(({ db }) => db.query("providerCalls").collect()),
+    ).toEqual([]);
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...receipt,
+            preparationId,
+        }),
+    ).resolves.toMatchObject({ shouldExecute: true });
 });
 
 test("an index miss does not dispatch when a dossier has no reading allowance left", async () => {
@@ -885,9 +1066,10 @@ test.each([
             expectedGeneration: 1,
         },
     );
-    const scope = filingIndexScope({
-        kind: "framing_miss",
-        requestId: f.requestId,
+    const framingIndexAttempt = (url = secSubmissions) => ({
+        ...readingStepIdentity(f, "index_download_on_miss", url),
+        inputHash: filingIndexInputHash(indexCik, url),
+        attempt: 1,
     });
     const binding = {
         runId: f.runId,
@@ -901,7 +1083,7 @@ test.each([
     if (listed) {
         const parent = {
             ...binding,
-            ...receiptInput("filing_index_framing_miss", scope),
+            ...framingIndexAttempt(),
         };
         const { providerCallId } = await f.t.mutation(recordAttempt, {
             ...parent,
@@ -926,7 +1108,7 @@ test.each([
     await expect(
         f.t.mutation(recordAttempt, {
             ...binding,
-            ...receiptInput("filing_index_framing_miss", scope, annexUrl),
+            ...framingIndexAttempt(annexUrl),
             status: "started",
             piLease,
         }),

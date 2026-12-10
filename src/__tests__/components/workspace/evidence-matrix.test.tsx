@@ -1,8 +1,14 @@
 import { api } from "@convex/_generated/api";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    within,
+} from "@testing-library/react";
 import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { assert, beforeEach, expect, test, vi } from "vitest";
 import { EvidenceInventory } from "@/components/workspace/evidence-inventory";
 
 const { responsive } = vi.hoisted(() => ({
@@ -189,7 +195,7 @@ function detailBy(item: ClaimItem): ClaimDetail {
                       canonicalUrl: "https://example.com/report.pdf",
                       title: "Annual report",
                       origin: "sec",
-                      category: "regulatory_annual",
+                      category: "analyst_supplied",
                   },
                   accepted: {
                       acceptedDecisionId: "decision-1",
@@ -456,6 +462,13 @@ test("renders all four classifications with counter evidence and Unknown limits"
         }),
     );
     expect(screen.getByText("Counters this claim")).toBeTruthy();
+    const annualReport = screen.getAllByText("Annual report")[0]?.closest("li");
+    assert(annualReport);
+    expect(within(annualReport).getByText("Added by analyst")).toBeTruthy();
+    expect(screen.getAllByText("Public web source").length).toBeGreaterThan(0);
+    expect(
+        screen.queryAllByText(/^(analyst_supplied|analyst_url|sec|exa)$/),
+    ).toHaveLength(0);
     expect(screen.getByText(/Counter-evidence is visible/i)).toBeTruthy();
     expect(screen.getByText(/Partial evidence/i)).toBeTruthy();
 

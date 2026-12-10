@@ -58,8 +58,8 @@ import {
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { preparationFailureCode } from "./sourcePreparationAuthority";
 import {
+    documentMetadata,
     modelSourceDocumentMetadata,
-    sourceDocumentMetadata,
     sourceMaterialReferenceValidator,
 } from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";
@@ -678,7 +678,7 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                     candidates: candidates.map((candidate) => ({
                         sourceId: candidate._id,
                         ...modelSourceDocumentMetadata(
-                            sourceDocumentMetadata(candidate),
+                            documentMetadata(candidate),
                         ),
                         canonicalUrl: candidate.canonicalUrl,
                         family: candidate.origin,

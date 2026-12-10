@@ -26,6 +26,7 @@ const row = (
     url: `https://example.com/${patch.sourceId}`,
     host: "example.com",
     origin: "exa",
+    analystSupplied: false,
     family: "unrecognized",
     documentKind: "unknown",
     authorityTier: "unverified",
@@ -69,6 +70,30 @@ test("selection filters keep retained, context-only, not retained and excluded a
     expect(ids({ reading: "unread" })).toEqual(["unread"]);
     expect(ids({}, "FILING")).toEqual(["filing"]);
     expect(ids({ use: "unknown-option" })).toHaveLength(rows.length);
+});
+
+test("a manually added SEC filing matches both its provenance and its document kind", () => {
+    const manual = row({
+        sourceId: "manual-filing",
+        family: "regulatory",
+        origin: "sec",
+        analystSupplied: true,
+    });
+    const filings = [manual, ...rows];
+    expect(
+        filterSourcesRows(
+            filings,
+            "",
+            sourcesFilterValues({ kind: "analyst_supplied" }),
+        ),
+    ).toEqual([manual]);
+    expect(
+        filterSourcesRows(
+            filings,
+            "",
+            sourcesFilterValues({ kind: "regulatory" }),
+        ),
+    ).toEqual([manual, rows[0]]);
 });
 
 test("an available representation with unknown completeness remains a captured document", () => {

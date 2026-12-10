@@ -24,6 +24,7 @@ import {
     assertQualificationAllowance,
     patchQualificationReceipt,
     qualificationCategory,
+    qualificationDispatchUnknown,
     qualificationModelReservationUsd,
     updateQualificationUsage,
 } from "@convex/qualificationUsage";
@@ -489,7 +490,7 @@ export async function assertProviderQualificationAllowance(
                       .length >= lotLimit ||
                   calls.some(
                       (call) =>
-                          call.dispatchOutcome === "unknown" ||
+                          qualificationDispatchUnknown(call) ||
                           (call.status === "started" &&
                               (call.leaseExpiresAt ?? 0) <= now),
                   )

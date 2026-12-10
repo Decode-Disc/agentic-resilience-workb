@@ -2,22 +2,35 @@
 
 import { internal } from "@convex/_generated/api";
 import { internalAction } from "@convex/_generated/server";
-import { confirmedFramingFiling } from "@convex/domain/documentaryAccess";
+import {
+    framingReadingAuthority,
+    observeFramingDocumentaryProvider,
+    readDocument,
+    validateDocumentarySearchCandidates,
+} from "@convex/documentReading";
+import { readingEntry } from "@convex/domain/documentaryAccess";
 import {
     type DateEvidence,
     type DocumentDates,
     documentDates,
+    flattenDateEvidence,
     modelDateEvidence,
     modelDocumentDates,
     recordedDocumentDate,
-    type SecReportSource,
+    secReportSourceForReading,
+    textDateEvidence,
     unambiguousDocumentTime,
 } from "@convex/domain/documentDates";
+import {
+    framingContextExcerptCharacters,
+    framingReadingEntry,
+} from "@convex/domain/documentReadingPlan";
 import {
     documentaryReference,
     savedMaterialBinding,
 } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import type {
     publicContextResultValidator,
     publicReadResultValidator,
@@ -32,26 +45,14 @@ import {
 import { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { piDispatchLeaseValidator } from "@convex/execution/piSession";
 import { retainedTextParts } from "@convex/execution/retainedText";
-import { exaPublicationDate } from "@convex/integrations/exa";
-import { validateExaCandidates } from "@convex/integrations/exaCandidateValidation";
-import { configuredExaContentsClient } from "@convex/integrations/exaContentsClient";
+import { isExaConfigured } from "@convex/integrations/exaConfiguration";
 import { configuredExaHttpDiscovery } from "@convex/integrations/exaSearchClient";
-import { resolveDirectFilingUrl } from "@convex/integrations/secEvidence";
 import {
-    DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     EXA_DISCOVERY_TIMEOUT_MS,
-    MAX_EXA_TEXT_CHARACTERS,
-    MAX_OPERATION_RESULT_BYTES,
     nodeActionGenerationDeadline,
-    SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS,
     SOURCES_MAX_EVIDENCE_REFERENCES,
 } from "@convex/resourcePolicy";
-import {
-    acquireWorkbenchPublicDocument,
-    acquireWorkbenchSuppliedReference,
-    observeWorkbenchDocumentaryProvider,
-    resolvePublicDocumentAddresses,
-} from "@convex/sourceCaptureActions";
+import { readFramingDocument } from "@convex/sourceCaptureActions";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { type Infer, v } from "convex/values";
 
@@ -69,40 +70,33 @@ function framingReading(
     publishedAt?: number,
     previous?: DocumentDates,
     metadata: readonly DateEvidence[] = [],
-    secReportSource?: SecReportSource,
+    textEvidence = textDateEvidence(excerpt),
 ): FramingReading {
-    const dates = documentDates({
-        metadata: [
-            ...metadata,
-            ...(publishedAt === undefined ||
-            metadata.some(
-                (item) =>
-                    item.kind !== "event" &&
-                    Date.parse(item.value) === publishedAt,
-            )
-                ? []
-                : [
-                      recordedDocumentDate("publication", publishedAt, {
-                          kind: "metadata",
-                          label: "publishedAt",
-                          raw: String(publishedAt),
-                      }),
-                  ]),
-        ],
-        text: excerpt,
-        previous,
-        secReportSource,
-    });
+    const dateEvidence = [
+        ...metadata,
+        ...(publishedAt === undefined ||
+        metadata.some(
+            (item) =>
+                item.kind !== "event" && Date.parse(item.value) === publishedAt,
+        )
+            ? []
+            : [
+                  recordedDocumentDate("publication", publishedAt, {
+                      kind: "metadata",
+                      label: "publishedAt",
+                      raw: String(publishedAt),
+                  }),
+              ]),
+        ...flattenDateEvidence(previous),
+        ...textEvidence,
+    ];
+    const dates = documentDates(dateEvidence);
     return {
         url,
         publisher: new URL(url).hostname,
         excerpt,
         dates,
-        publishedAt: unambiguousDocumentTime(
-            resolveDirectFilingUrl(url) && dates.filing.status !== "unknown"
-                ? dates.filing
-                : dates.publication,
-        ),
+        publishedAt: sourcePublishedAt({ dateEvidence }),
         eventAt: unambiguousDocumentTime(dates.event),
     };
 }
@@ -277,10 +271,7 @@ export const execute = internalAction({
             const search = configuredExaHttpDiscovery();
             const deadlineAt = Math.min(authority.deadlineAt, hostDeadline);
             const limit = SOURCES_MAX_EVIDENCE_REFERENCES;
-            // Reserve room for JSON escaping and reference metadata in the shared result limit.
-            const maxCharacters = Math.floor(
-                MAX_OPERATION_RESULT_BYTES / (8 * limit),
-            );
+            const maxCharacters = framingContextExcerptCharacters;
             if (authority.operation === "read_public_context") {
                 const reference = authority.suppliedReference;
                 if (!reference)
@@ -288,11 +279,6 @@ export const execute = internalAction({
                         kind: "unavailable",
                         code: "source_reference_not_observed",
                     };
-                const secReportSource = reference.confirmedSec
-                    ? authority.replay
-                        ? "replay"
-                        : "sec"
-                    : undefined;
                 if (authority.retainedRead) {
                     const continued = await ctx.runAction(
                         internal.sourceRetrievalActions
@@ -308,6 +294,13 @@ export const execute = internalAction({
                             kind: "unavailable",
                             code: "source_reference_not_observed",
                         };
+                    const secReportSource = secReportSourceForReading(
+                        authority.replay ? "frozen" : "sec",
+                        framingReadingEntry(
+                            reference,
+                            authority.selectedCandidate,
+                        ),
+                    );
                     const retainedDates =
                         previous.reference.dates ??
                         framingReading(
@@ -332,7 +325,10 @@ export const execute = internalAction({
                                           },
                                       ),
                                   ],
-                            secReportSource,
+                            textDateEvidence(
+                                previous.reference.excerpt,
+                                secReportSource,
+                            ),
                         ).dates;
                     const reading = framingReading(
                         previous.reference.url,
@@ -340,7 +336,10 @@ export const execute = internalAction({
                         undefined,
                         retainedDates,
                         [],
-                        secReportSource,
+                        textDateEvidence(
+                            previous.reference.dates ? "" : page.excerpt,
+                            secReportSource,
+                        ),
                     );
                     return publicReadPageOutcome(
                         args.requestId,
@@ -350,7 +349,7 @@ export const execute = internalAction({
                         authority.replay?.materialHash,
                     );
                 }
-                const acquisition = await acquireWorkbenchPublicDocument(
+                const acquisition = await readFramingDocument(
                     ctx,
                     { ...args, piLease },
                     authority,
@@ -358,15 +357,33 @@ export const execute = internalAction({
                     deadlineAt,
                 );
                 if (acquisition.kind === "unavailable") return acquisition;
-                const { text, url, publishedAt, dateEvidence } =
-                    acquisition.value;
+                const {
+                    text,
+                    url,
+                    publishedAt,
+                    dateEvidence,
+                    copiedDateEvidence,
+                } = acquisition.value;
+                const textEvidence = textDateEvidence(
+                    text,
+                    secReportSourceForReading(
+                        acquisition.value.channel,
+                        acquisition.value.entry,
+                    ),
+                );
                 const reading = framingReading(
                     url,
                     text,
                     publishedAt,
                     undefined,
-                    dateEvidence,
-                    secReportSource,
+                    [
+                        ...copiedDateEvidence,
+                        ...dateEvidence,
+                        ...(url === reference.url
+                            ? (authority.sourceDateEvidence ?? [])
+                            : []),
+                    ],
+                    textEvidence,
                 );
                 const retained = retainedTextParts(text);
                 for (const [index, content] of retained.parts.entries())
@@ -376,7 +393,13 @@ export const execute = internalAction({
                             ...args,
                             fragment: { ...retained.manifest, index, content },
                             ...(index === retained.parts.length - 1
-                                ? { documentDates: reading.dates }
+                                ? {
+                                      documentDates: reading.dates,
+                                      observedDateEvidence: [
+                                          ...dateEvidence,
+                                          ...textEvidence,
+                                      ],
+                                  }
                                 : {}),
                         },
                     );
@@ -388,21 +411,16 @@ export const execute = internalAction({
                     args.requestId,
                     page,
                     { ...reading, excerpt: page.excerpt },
-                    authority.replay
-                        ? "complete"
-                        : authority.selectedCandidate && !reference.confirmedSec
-                          ? text.length >= MAX_EXA_TEXT_CHARACTERS
-                              ? "partial"
-                              : "unknown"
-                          : "complete",
+                    acquisition.value.representationCompleteness,
                     authority.replay?.materialHash,
                 );
             }
             const supplied = authority.suppliedReference;
             if (supplied) {
-                const result = await acquireWorkbenchSuppliedReference(
+                const result = await readFramingDocument(
                     ctx,
                     { ...args, piLease },
+                    authority,
                     supplied,
                     deadlineAt,
                 );
@@ -419,20 +437,32 @@ export const execute = internalAction({
                                   excerpt,
                                   publishedAt,
                                   undefined,
-                                  result.value.dateEvidence,
-                                  supplied.confirmedSec ? "sec" : undefined,
+                                  [
+                                      ...result.value.copiedDateEvidence,
+                                      ...result.value.dateEvidence,
+                                      ...(result.value.url === supplied.url
+                                          ? (authority.sourceDateEvidence ?? [])
+                                          : []),
+                                  ],
+                                  textDateEvidence(
+                                      excerpt,
+                                      secReportSourceForReading(
+                                          result.value.channel,
+                                          result.value.entry,
+                                      ),
+                                  ),
                               ),
                           ]
                         : [],
                 );
             }
-            const read = configuredExaContentsClient();
             if (
                 !search ||
-                (authority.operation === "verify_public_context" && !read)
+                (authority.operation === "verify_public_context" &&
+                    !isExaConfigured())
             )
                 return { kind: "unavailable", code: "missing_configuration" };
-            const found = await observeWorkbenchDocumentaryProvider(
+            const found = await observeFramingDocumentaryProvider(
                 ctx,
                 { ...args, piLease },
                 "framing_context_search",
@@ -454,24 +484,19 @@ export const execute = internalAction({
                 },
             );
             if (found.kind === "unavailable") return found;
-            await ctx.runQuery(
-                internal.workbenchPublicContext.forExecution,
-                args,
-            );
-            const remaining = deadlineAt - Date.now();
-            if (remaining <= 0)
-                return { kind: "unavailable", code: "execution_deadline" };
-            const { candidates } = await validateExaCandidates(
-                found.value.slice(0, limit),
-                resolvePublicDocumentAddresses,
-                AbortSignal.timeout(
-                    Math.min(remaining, SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS),
-                ),
-            );
             if (authority.operation === "search_public_context") {
+                await ctx.runQuery(
+                    internal.workbenchPublicContext.forExecution,
+                    args,
+                );
+                const validated = await validateDocumentarySearchCandidates(
+                    found.value.slice(0, limit),
+                    deadlineAt,
+                );
+                if (validated.kind === "unavailable") return validated;
                 return publicSearchOutcome(
                     args.requestId,
-                    candidates.map((candidate) => ({
+                    validated.value.map((candidate) => ({
                         url: candidate.canonicalUrl,
                         title: candidate.title,
                         publisher: new URL(candidate.canonicalUrl).hostname,
@@ -489,69 +514,44 @@ export const execute = internalAction({
                     authority.workflowVersion,
                 );
             }
-            const references: FramingReading[] = [];
-            if (candidates.length && read) {
-                const urls = [
-                    ...new Set(
-                        candidates.map((candidate) => candidate.canonicalUrl),
-                    ),
-                ];
-                const options = { text: { maxCharacters } };
-                const contents = await observeWorkbenchDocumentaryProvider(
+            const contents = await readDocument(
+                ctx,
+                framingReadingAuthority(
                     ctx,
                     { ...args, piLease },
-                    "framing_context_read",
-                    { urls, options },
+                    authority,
                     deadlineAt,
-                    DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
-                    async (signal, observeDispatch) => {
-                        const result = await read.getContents(urls, options, {
-                            signal,
-                            observeDispatch,
-                        });
-                        return {
-                            value: result.results,
-                            cost: result.costDollars?.total,
-                        };
-                    },
-                );
-                if (contents.kind === "unavailable") return contents;
-                for (const url of urls) {
-                    const candidate = candidates.find(
-                        (entry) => entry.canonicalUrl === url,
-                    );
-                    const matching = contents.value.filter(
-                        (entry) => entry.url === url,
-                    );
-                    const excerpt =
-                        matching.length === 1
-                            ? matching[0]?.text?.slice(0, maxCharacters).trim()
-                            : undefined;
-                    if (excerpt && candidate)
-                        references.push(
-                            framingReading(
-                                url,
+                ),
+                { entry: "exa_batch", candidates: found.value.slice(0, limit) },
+            );
+            if (contents.kind === "unavailable") return contents;
+            const references: FramingReading[] = [];
+            for (const reading of contents.value) {
+                if (reading.kind === "unavailable") continue;
+                const { url, text, evidence, copiedDateEvidence, channel } =
+                    reading.value;
+                const excerpt = text.slice(0, maxCharacters).trim();
+                if (excerpt)
+                    references.push(
+                        framingReading(
+                            url,
+                            excerpt,
+                            undefined,
+                            undefined,
+                            [...copiedDateEvidence, ...evidence],
+                            textDateEvidence(
                                 excerpt,
-                                candidate.publishedAt,
-                                undefined,
-                                [
-                                    candidate.publishedDate,
-                                    exaPublicationDate(
-                                        matching[0]?.publishedDate,
-                                        "contents",
+                                secReportSourceForReading(
+                                    channel,
+                                    readingEntry(
+                                        url,
+                                        authority.companyCik,
+                                        "exa_candidate",
                                     ),
-                                ].filter(
-                                    (item): item is DateEvidence => !!item,
                                 ),
-                                confirmedFramingFiling(
-                                    url,
-                                    authority.companyCik,
-                                )
-                                    ? "exa"
-                                    : undefined,
                             ),
-                        );
-                }
+                        ),
+                    );
             }
             return publicContextOutcome(references);
         } catch (error) {

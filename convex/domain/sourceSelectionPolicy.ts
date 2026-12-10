@@ -14,6 +14,30 @@ import type { SourceComparisonDisposition } from "./sourceComparison";
 import type { SourceQualification } from "./sourceQualification";
 import type { sourceDecisionValidator } from "./validators";
 
+/**
+ * Category of a document first recorded while framing. A filing the analyst supplied is read
+ * through SEC, so its origin names the SEC channel and its category keeps the analyst provenance.
+ */
+export function framingSourceCategory(
+    origin: string,
+    provenance: "analyst" | "exa_candidate",
+) {
+    return provenance === "analyst" && origin === "sec"
+        ? ("analyst_supplied" as const)
+        : ("public_context" as const);
+}
+
+/** An analyst-supplied filing retains its analyst provenance after SEC confirmation. */
+export function hasAnalystSourceProvenance(source: {
+    origin: string;
+    category: string;
+}) {
+    return (
+        source.origin === "analyst_url" ||
+        source.category === "analyst_supplied"
+    );
+}
+
 export const SOURCE_SELECTION_POLICY_VERSION = "source-selection-v14";
 export const SOURCE_PUBLISHER_REGISTRY_VERSION = "source-publishers-v4";
 
@@ -1780,10 +1804,9 @@ export function classifySourceCandidate(
             inspection.status === "unavailable"
                 ? "unavailable"
                 : inspection.readingCompleteness,
-        eligible:
-            candidate.origin === "analyst_url"
-                ? base.eligible
-                : useful.length > 0,
+        eligible: hasAnalystSourceProvenance(candidate)
+            ? base.eligible
+            : useful.length > 0,
         alternativeReason: !subject
             ? "company_identity_unverified"
             : kind === "search_or_index"
@@ -2264,7 +2287,8 @@ export function buildSourceSelectionProposal(input: {
         }
     >();
     const selectedDiscoveryCount = () =>
-        selected.filter(({ origin }) => origin !== "analyst_url").length;
+        selected.filter((candidate) => !hasAnalystSourceProvenance(candidate))
+            .length;
     const select = (
         candidate: ClassifiedCandidate,
         reason: SourceSelectionReasonCode,
@@ -2281,9 +2305,7 @@ export function buildSourceSelectionProposal(input: {
         selections.set(candidate.sourceId, { reason, rationale });
     };
 
-    for (const candidate of selectable.filter(
-        ({ origin }) => origin === "analyst_url",
-    )) {
+    for (const candidate of selectable.filter(hasAnalystSourceProvenance)) {
         select(
             candidate,
             "added_by_analyst",

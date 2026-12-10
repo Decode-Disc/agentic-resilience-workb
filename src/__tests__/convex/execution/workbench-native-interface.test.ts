@@ -3,6 +3,7 @@ import { runPiMission } from "@convex/integrations/piMission";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { assert, expect, test, vi } from "vitest";
 import { originalOperationArguments } from "@/__tests__/setup/agent-harness";
+import { framingFilingDate } from "@/__tests__/setup/framing-date-capture";
 import {
     nativePiFixtureRoute,
     nativeTextReply as reply,
@@ -595,7 +596,7 @@ test("native Workbench retains its active question and recorded document dates t
             origin: "sec",
             title: "Annual filing",
             secForm: "10-K",
-            publishedAt: 1771891200000,
+            dateEvidence: [framingFilingDate],
         }),
     );
     await f.client.mutation(api.execution.conversations.submit, {

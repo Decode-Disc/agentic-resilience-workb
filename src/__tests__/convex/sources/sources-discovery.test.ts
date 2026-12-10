@@ -375,6 +375,7 @@ test("full candidate capacity refuses discovery before provider work and does no
     await f.t.run(async (ctx) => {
         for (let i = 1; i < 48; i++)
             await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/${i}`,
                 title: `Candidate ${i}`,

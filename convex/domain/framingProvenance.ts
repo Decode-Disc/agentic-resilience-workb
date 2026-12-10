@@ -35,11 +35,7 @@ import {
 import { containsDocumentaryReference } from "./savedMaterialOperations";
 import { stableStringify } from "./sourcePassages";
 import { hasSourcesLibrary } from "./sourcePreparationAuthority";
-import {
-    findCaptureIndex,
-    modelSourceDocumentMetadata,
-    storedCaptureDocument,
-} from "./sourceRetrievalPolicy";
+import { findCaptureIndex, shownDatesValid } from "./sourceRetrievalPolicy";
 import {
     framingObservationRefusal,
     observedPublicContext,
@@ -225,20 +221,18 @@ async function requireFreshDocumentaryReferences(
                     ],
                 );
             const capture = await resolveDocumentaryPinCapture(ctx, pin.target);
-            const document = capture && storedCaptureDocument(capture);
+            const source = capture && (await ctx.db.get(capture.sourceId));
             if (
                 capture?.runId !== args.current.runId ||
                 capture?.status !== "committed" ||
                 capture._id !== passage.value.captureId ||
                 capture.sourceId !== passage.value.sourceId ||
                 capture.contentHash !== passage.value.contentHash ||
-                !document ||
-                (stableStringify(modelSourceDocumentMetadata(document)) !==
-                    stableStringify(passage.value.document) &&
-                    (!capture.document ||
-                        stableStringify(
-                            modelSourceDocumentMetadata(capture.document),
-                        ) !== stableStringify(passage.value.document)))
+                !capture.document ||
+                capture.document.title !== passage.value.document.title ||
+                capture.document.form !== passage.value.document.form ||
+                source?.runId !== capture.runId ||
+                !shownDatesValid(passage.value.document, source.dateEvidence)
             )
                 throw executionError("framing_public_lookup_invalid", [
                     {

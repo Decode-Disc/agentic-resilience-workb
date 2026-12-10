@@ -1,5 +1,8 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
-import { SOURCE_EMBEDDING_PROFILE_VERSION } from "@convex/domain/sourceRetrievalPolicy";
+import {
+    SOURCE_EMBEDDING_PROFILE_VERSION,
+    sourcePublishedAt,
+} from "@convex/domain/sourceRetrievalPolicy";
 import { SOURCE_COMPARISON_MAX_CANDIDATES } from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
 import { mergeRunCompanyMetadata } from "./companyMetadata";
@@ -61,7 +64,7 @@ export async function readComparisonPrimaryContext(
                 title: source.title,
                 origin: source.origin,
                 category: source.category,
-                publishedAt: source.publishedAt,
+                publishedAt: sourcePublishedAt(source),
                 providerReference: source.providerReference,
                 secForm: source.secForm,
                 secAccessionNumber: source.secAccessionNumber,
@@ -212,7 +215,7 @@ export function comparisonContextForTarget(
                 title: source.title,
                 canonicalUrl: capture.resolvedUrl ?? source.canonicalUrl,
                 category: source.category,
-                publishedAt: source.publishedAt,
+                publishedAt: sourcePublishedAt(source),
                 captureId: capture._id,
                 contentHash: capture.contentHash,
                 byteCount: capture.byteCount,

@@ -37,11 +37,17 @@ export class SecGrantRefused extends ConvexError<{ code: "sec_rate_limit" }> {
     }
 }
 
-const documentMediaTypes = ["text/html", "application/xhtml+xml", "text/plain"];
+const secDocumentMediaTypes = [
+    "text/html",
+    "application/xhtml+xml",
+    "text/plain",
+    "text/xml",
+    "application/xml",
+];
 const secMediaTypes = {
     json: ["application/json"],
-    document: documentMediaTypes,
-    filing_document: [...documentMediaTypes, "text/xml", "application/xml"],
+    document: secDocumentMediaTypes,
+    filing_document: secDocumentMediaTypes,
 };
 
 /** Checks authority across DNS and grant admission, then sends one bounded, pinned GET. */

@@ -200,6 +200,7 @@ async function createPolicyScenario(
             runId,
             canonicalUrl: "https://example.com/sec/ccc-10k",
             title: "CCC 10-K Annual Report",
+            dateEvidence: [],
             origin: "sec",
             category: "regulatory_filing",
             createdAt: 100,
@@ -695,6 +696,7 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
             if (!target || !passage || !version || !source || !item)
                 throw new Error("Missing policy fixture");
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: scenario.runId,
                 canonicalUrl: "https://example.com/sec/missing-artifact",
                 title: "Missing source artifact",

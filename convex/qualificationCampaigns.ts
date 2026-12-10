@@ -12,6 +12,7 @@ import {
     qualificationCategory,
     qualificationModelReservationUsd,
     qualificationModelScopes,
+    qualificationOutcomeUnknown,
     readQualificationUsage,
 } from "@convex/qualificationUsage";
 import { PERSISTENCE_PAGE_SIZE } from "@convex/resourcePolicy";
@@ -25,7 +26,6 @@ import {
     type QueryCtx,
 } from "./_generated/server";
 import { sha256Hex, stableStringify } from "./domain/sourcePassages";
-import { preparationFailureClass } from "./domain/sourcePreparationAuthority";
 import { getAgentDefinition } from "./execution/agentCatalog";
 import { agentToolSchemas } from "./execution/agentDefinition";
 import { piInputProfileKey } from "./integrations/modelInput";
@@ -888,7 +888,7 @@ export const reconcile = internalMutation({
                     if (isUndispatchedFilingIndexReceipt(call)) continue;
                     if (
                         call.status === "started" ||
-                        preparationFailureClass(call) === "unknown" ||
+                        qualificationOutcomeUnknown(call) ||
                         (call.reportedCost ?? 0) >
                             (call.qualificationReservationUsd ?? 0)
                     )

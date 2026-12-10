@@ -19,6 +19,7 @@ import type * as claimGeneration from "../claimGeneration.js";
 import type * as companyCoverImage from "../companyCoverImage.js";
 import type * as companyResolution from "../companyResolution.js";
 import type * as companyResolutionActions from "../companyResolutionActions.js";
+import type * as documentReading from "../documentReading.js";
 import type * as domain_agentIdentities from "../domain/agentIdentities.js";
 import type * as domain_approvalCopy from "../domain/approvalCopy.js";
 import type * as domain_browserFixtureAccess from "../domain/browserFixtureAccess.js";
@@ -32,6 +33,7 @@ import type * as domain_conversationValidationContracts from "../domain/conversa
 import type * as domain_conversationValidationOperations from "../domain/conversationValidationOperations.js";
 import type * as domain_coverImageUrl from "../domain/coverImageUrl.js";
 import type * as domain_documentDates from "../domain/documentDates.js";
+import type * as domain_documentReadingPlan from "../domain/documentReadingPlan.js";
 import type * as domain_documentaryAccess from "../domain/documentaryAccess.js";
 import type * as domain_documentaryUsePolicy from "../domain/documentaryUsePolicy.js";
 import type * as domain_evidenceArtifacts from "../domain/evidenceArtifacts.js";
@@ -282,6 +284,7 @@ import type * as sources_preparationSec from "../sources/preparationSec.js";
 import type * as sourcesMission from "../sourcesMission.js";
 import type * as sourcesMissionActions from "../sourcesMissionActions.js";
 import type * as sourcesSimulation from "../sourcesSimulation.js";
+import type * as sourcesStartSettings from "../sourcesStartSettings.js";
 import type * as sourcesWorkspace from "../sourcesWorkspace.js";
 import type * as visitors from "../visitors.js";
 import type * as workbench from "../workbench.js";
@@ -308,6 +311,7 @@ declare const fullApi: ApiFromModules<{
   companyCoverImage: typeof companyCoverImage;
   companyResolution: typeof companyResolution;
   companyResolutionActions: typeof companyResolutionActions;
+  documentReading: typeof documentReading;
   "domain/agentIdentities": typeof domain_agentIdentities;
   "domain/approvalCopy": typeof domain_approvalCopy;
   "domain/browserFixtureAccess": typeof domain_browserFixtureAccess;
@@ -321,6 +325,7 @@ declare const fullApi: ApiFromModules<{
   "domain/conversationValidationOperations": typeof domain_conversationValidationOperations;
   "domain/coverImageUrl": typeof domain_coverImageUrl;
   "domain/documentDates": typeof domain_documentDates;
+  "domain/documentReadingPlan": typeof domain_documentReadingPlan;
   "domain/documentaryAccess": typeof domain_documentaryAccess;
   "domain/documentaryUsePolicy": typeof domain_documentaryUsePolicy;
   "domain/evidenceArtifacts": typeof domain_evidenceArtifacts;
@@ -571,6 +576,7 @@ declare const fullApi: ApiFromModules<{
   sourcesMission: typeof sourcesMission;
   sourcesMissionActions: typeof sourcesMissionActions;
   sourcesSimulation: typeof sourcesSimulation;
+  sourcesStartSettings: typeof sourcesStartSettings;
   sourcesWorkspace: typeof sourcesWorkspace;
   visitors: typeof visitors;
   workbench: typeof workbench;

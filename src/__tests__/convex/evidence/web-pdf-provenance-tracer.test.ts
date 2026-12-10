@@ -227,6 +227,7 @@ async function createApprovedCorpusScenario(
                 runId,
                 canonicalUrl: src.url,
                 title: src.title,
+                dateEvidence: [],
                 origin: src.origin,
                 category: "analyst_research",
                 secAccessionNumber: src.secAccessionNumber,

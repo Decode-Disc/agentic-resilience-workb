@@ -67,6 +67,7 @@ async function seedDraft(existing?: TestConvex<typeof schema>) {
             createdAt: 1,
         });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://www.servicenow.com/products.html",
             title: "Products",

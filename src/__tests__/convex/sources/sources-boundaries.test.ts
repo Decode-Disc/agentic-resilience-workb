@@ -220,6 +220,7 @@ test("capacity planning preserves independent qualification when earlier contrib
             ...passage
         } = f.passage;
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: f.runId,
             canonicalUrl: "https://example.com/independent",
             title: "Independent document",

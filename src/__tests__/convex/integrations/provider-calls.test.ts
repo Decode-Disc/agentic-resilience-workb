@@ -1,15 +1,16 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
+import {
+    filingIndexInputHash,
+    readingStepIdentity,
+} from "@convex/domain/documentReadingPlan";
 import schema from "@convex/schema";
 import {
     filingIndexRequestIdentity,
     filingIndexScope,
 } from "@convex/secFilingIndex";
-import {
-    framingProviderInputHash,
-    framingSecReadInput,
-} from "@convex/workbenchPublicContext";
+import { framingProviderInputHash } from "@convex/workbenchPublicContext";
 import { execute as executePublicContext } from "@convex/workbenchPublicContextActions";
 import {
     type FunctionArgs,
@@ -157,6 +158,49 @@ test("completes one persisted provider attempt", async () => {
         status: "succeeded",
         latencyMs: 42,
     });
+});
+
+test("a preparation capture cannot admit SEC work for an Exa source", async () => {
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    const { capture } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    const preparation = await t.run(({ db }) => db.get(preparationId));
+    assert(preparation);
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            runId,
+            corpusRevisionId,
+            sourceId,
+            preparationId,
+            executionGeneration: 3,
+            workflowVersion: preparation.workflowVersion,
+            ...readingStepIdentity(
+                {
+                    preparationKey: preparation.operationKey,
+                    sourceId,
+                    captureId: capture._id,
+                },
+                "sec_filing_read",
+                capture.requestedUrl,
+            ),
+            status: "started",
+            attempt: 1,
+            inputHash: capture.requestInputHash,
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(
+        await t.run(({ db }) => db.query("providerCalls").collect()),
+    ).toEqual([]);
 });
 
 test("separates runs and retry attempts", async () => {
@@ -375,16 +419,24 @@ test.each([
 });
 
 test.each([
-    { service: "sec", operation: "retrieve_filing_html", rejectsEarly: true },
-    { service: "exa", operation: "retrieve_exa_contents", rejectsEarly: false },
+    { service: "sec", rejectsEarly: true },
+    { service: "exa", rejectsEarly: false },
 ] as const)("preparation retry applies the SEC cooldown only to $service", async ({
     service,
-    operation,
     rejectsEarly,
 }) => {
     vi.useFakeTimers();
     const { t, runId, corpusRevisionId, sourceId } =
         await seedSourcePreparation();
+    if (service === "sec") {
+        await t.run(({ db }) =>
+            db.patch(sourceId, {
+                origin: "sec",
+                canonicalUrl:
+                    "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/filing.htm",
+            }),
+        );
+    }
     const preparationId = await t.mutation(
         internal.sourcePreparation.claimForDiscovery,
         {
@@ -395,22 +447,34 @@ test.each([
     );
     const preparation = await t.run((ctx) => ctx.db.get(preparationId));
     assert(preparation);
+    const { capture } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
     const args = {
+        ...readingStepIdentity(
+            {
+                preparationKey: preparation.operationKey,
+                sourceId,
+                captureId: capture._id,
+            },
+            service === "sec" ? "sec_filing_read" : "exa_contents",
+            capture.requestedUrl,
+        ),
         runId,
         corpusRevisionId,
         sourceId,
         preparationId,
         executionGeneration: 3,
         workflowVersion: preparation.workflowVersion,
-        stepKey: "source_preparation",
-        service,
-        operation,
-        inputHash: "retry-boundary",
+        inputHash: capture.requestInputHash,
     };
     const admit = (attempt: number) =>
         t.mutation(internal.providerCalls.recordAttempt, {
             ...args,
-            operationKey: `prepare:${operation}:attempt:${attempt}`,
             attempt,
             status: "started",
         });
@@ -418,7 +482,6 @@ test.each([
     const failedAt = Date.now();
     await t.mutation(internal.providerCalls.recordAttempt, {
         ...args,
-        operationKey: `prepare:${operation}:attempt:1`,
         attempt: 1,
         status: "failed",
         dispatchOutcome: "response_received",
@@ -613,6 +676,7 @@ test("H1: recordAttempt atomically enforces execution fence for extracting_evide
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/item",
             title: "Test Item",
@@ -747,6 +811,7 @@ test("Task5: recordAttempt runs execution fence BEFORE paidWorkControls check an
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/item",
             title: "Test Item",
@@ -788,6 +853,7 @@ test("Task5: recordAttempt runs execution fence BEFORE paidWorkControls check an
 
         // An unauthorized / rejected source
         const rejectedSourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/rejected",
             title: "Rejected Item",
@@ -931,6 +997,7 @@ test("Task5: recordAttempt prevents expired-lease reclaim on unauthorized or rev
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/reclaim-item",
             title: "Reclaim Item",
@@ -1094,6 +1161,7 @@ test("Task5 defect 1: terminal telemetry unchanged after run cancellation", asyn
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/cancel-item",
             title: "Cancel Item",
@@ -1241,6 +1309,7 @@ test("Task5 defect 1: terminal telemetry unchanged after decision revocation", a
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/revoke-item",
             title: "Revoke Item",
@@ -1537,10 +1606,11 @@ test.each([
             missionId: f.missionId,
             runId: f.runId,
             inputHash: framingProviderInputHash(
-                framingSecReadInput(
-                    authority.suppliedReference,
-                    "sec_submissions",
-                ),
+                {
+                    cik: "1818201",
+                    accession: "000095017025000001",
+                    url: "https://data.sec.gov/submissions/CIK0001818201.json",
+                },
                 authority.acquisitionInputHash,
             ),
             workflowVersion: authority.workflowVersion,
@@ -1766,12 +1836,8 @@ test("a framing miss can settle under its mission and cannot take a second SEC a
     );
     const started = {
         ...filingIndexAttempt,
-        stepKey: "filing_index_framing_miss",
-        ...filingIndexRequestIdentity(
-            filingIndexScope({ kind: "framing_miss", requestId: f.requestId }),
-            indexCik,
-            secSubmissions,
-        ),
+        ...readingStepIdentity(f, "index_download_on_miss", secSubmissions),
+        inputHash: filingIndexInputHash(indexCik, secSubmissions),
         status: "started" as const,
         operationRequestId: f.requestId,
         runId: f.runId,

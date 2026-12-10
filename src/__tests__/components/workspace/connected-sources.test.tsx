@@ -152,6 +152,7 @@ const rows: Row[] = [
         url: "https://www.sec.gov/annual",
         host: "sec.gov",
         origin: "sec",
+        analystSupplied: false,
         secForm: "10-K",
         family: "regulatory",
         documentKind: "regulatory_annual",
@@ -172,6 +173,7 @@ const rows: Row[] = [
         url: "https://blog.example.com/post",
         host: "blog.example.com",
         origin: "exa",
+        analystSupplied: false,
         family: "unrecognized",
         documentKind: "community_content",
         authorityTier: "unverified",
@@ -304,6 +306,12 @@ test("Sources opens on the document matrix without a preparation step", () => {
 });
 
 test("the Progress Sources result accounts for every candidate and names conflicts and leads for what they are", () => {
+    convexReactHarness.query(api.sourcesWorkspace.listSources).returns(
+        rows.map((row) => ({
+            ...row,
+            analystSupplied: row.sourceId === sourceId,
+        })),
+    );
     convexReactHarness.query(api.sourcesWorkspace.overview).returns({
         ...overview,
         materialOutcome: "partial",
@@ -391,6 +399,8 @@ test("the Progress Sources result accounts for every candidate and names conflic
         }),
     );
     expect(screen.getByText("Independent scrutiny")).toBeTruthy();
+    expect(screen.getByText("Added by analyst")).toBeTruthy();
+    expect(screen.getByText("SEC filings")).toBeTruthy();
     expect(
         screen.getByText(
             "Sources assessment: No usable independent material found",
@@ -471,6 +481,26 @@ test("the matrix keeps reading, documentary contributions and selection separate
         sourcesView: "reader",
         source: sourceId,
     });
+});
+
+test.each([
+    "matrix",
+    "reader",
+] as const)("the Sources %s labels an analyst-added SEC filing", (sourcesView) => {
+    const source = { ...reading.source, analystSupplied: true };
+    convexReactHarness
+        .query(api.sourcesWorkspace.listSources)
+        .returns([source]);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns({ ...reading, source });
+
+    renderSources({ search: { sourcesView, source: sourceId } });
+
+    expect(screen.getAllByText(/Added by analyst/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(
+        /analyst_supplied|regulator_primary/,
+    );
 });
 
 test.each([

@@ -24,6 +24,7 @@ import type {
     SourcesPreparationView,
 } from "@/components/workspace/sources/sources-screens";
 import {
+    addedByAnalystLabel,
     coveragePresetOptions,
     sourceDocumentKindLabel,
 } from "@/lib/presentation/research-copy";
@@ -229,7 +230,7 @@ const familyLabels: Record<SourcesRow["family"], string> = {
     counter_evidence: "Counter-evidence",
     official_security: "Security pages",
     independent_analysis: "Independent analysis",
-    analyst_supplied: "Added by analyst",
+    analyst_supplied: addedByAnalystLabel,
     unrecognized: "Other web sources",
 };
 const relationshipLabels: Record<SourcesRow["authorityTier"], string> = {
@@ -239,8 +240,9 @@ const relationshipLabels: Record<SourcesRow["authorityTier"], string> = {
     institutional_independent: "Independent",
     qualified_partner: "Partner",
     unverified: "Unverified origin",
-    analyst_supplied: "Added by analyst",
+    analyst_supplied: addedByAnalystLabel,
 };
+
 const docTags: Partial<Record<SourcesRow["documentKind"], string>> = {
     regulatory_annual: "10-K",
     regulatory_interim: "10-Q",
@@ -292,6 +294,12 @@ function rowMeta(row: SourcesRow) {
     ]
         .filter(Boolean)
         .join(" · ");
+}
+
+function relationshipLabel(row: SourcesRow) {
+    return relationshipLabels[
+        row.analystSupplied ? "analyst_supplied" : row.authorityTier
+    ];
 }
 
 function readingState(reading: SourcesRow["reading"]) {
@@ -380,7 +388,7 @@ export function sourcesMatrixRow(row: SourcesRow): SourceMatrixRow {
         docType: docTag(row),
         title: row.title,
         meta: rowMeta(row),
-        relationship: relationshipLabels[row.authorityTier],
+        relationship: relationshipLabel(row),
         reading: readingState(row.reading),
         readingLabel: readingLabels[row.reading],
         missing: readingState(row.reading) === "unavailable",
@@ -427,7 +435,7 @@ export const sourcesMatrixFilters = [
             { id: "investor_relations", label: "Investor relations" },
             { id: "company", label: "Company pages" },
             { id: "independent", label: "Independent" },
-            { id: "analyst_supplied", label: "Added by analyst" },
+            { id: "analyst_supplied", label: addedByAnalystLabel },
             { id: "unrecognized", label: "Other web sources" },
         ],
     },
@@ -509,7 +517,9 @@ export function filterSourcesRows(
                 ? companyFamilies.has(row.family)
                 : kind === "independent"
                   ? independentFamilies.has(row.family)
-                  : row.family === kind)
+                  : kind === "analyst_supplied"
+                    ? row.analystSupplied
+                    : row.family === kind)
         )
             return false;
         const reading = filters.reading;
@@ -667,7 +677,11 @@ export function sourcesPreparationView(
         official: "Official",
         independent: "Independent challenge",
     };
-    const families = new Set(rows.map((row) => row.family));
+    const families = new Set<SourcesRow["family"]>();
+    for (const row of rows) {
+        families.add(row.family);
+        if (row.analystSupplied) families.add("analyst_supplied");
+    }
     return {
         summary,
         ...(stop ? { stop } : {}),
@@ -1246,7 +1260,7 @@ export function sourcesReaderDocument(
             .join(" · "),
         pages,
         contributionLabel: [
-            relationshipLabels[row.authorityTier],
+            relationshipLabel(row),
             sourceDocumentKindLabel(row.documentKind),
             dateLabel(row.publishedAt),
         ]

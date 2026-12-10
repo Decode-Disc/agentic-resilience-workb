@@ -5,11 +5,38 @@ import {
 } from "@convex/domain/sources";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { approvedPassagesForMission } from "@convex/sourceRetrieval";
+import { insertPendingManualSource } from "@convex/sources";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
+import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 afterEach(() => vi.restoreAllMocks());
+
+test("a manually added filing keeps analyst provenance and the issuer's SEC identity", async () => {
+    const { t, runId, corpusRevisionId, visitorId } =
+        await seedSourcePreparation();
+    const canonicalUrl =
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/now-20251231.htm";
+    const sourceId = await t.run((ctx) =>
+        insertPendingManualSource(ctx, {
+            runId,
+            corpusRevisionId,
+            reviewerVisitorId: visitorId,
+            canonicalUrl,
+            title: "Annual report",
+            providerReference: "manual:annual-report",
+            now: Date.now(),
+        }),
+    );
+    expect(await t.run(({ db }) => db.get(sourceId))).toMatchObject({
+        canonicalUrl,
+        origin: "sec",
+        category: "analyst_supplied",
+        secAccessionNumber: "000137371526000001",
+        secPrimaryDocument: "now-20251231.htm",
+    });
+});
 
 test("contextual passage batch RPC declares its return contract", () => {
     assert("exportReturns" in approvedPassagesForMission);
@@ -282,6 +309,7 @@ test("Workbench lists large retained captures within one transaction without hyd
         await ctx.db.patch(f.captureId, { observedDestinations: destinations });
         for (let i = 1; i < 48; i++) {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/${i}`,
                 title: `Document ${i}`,

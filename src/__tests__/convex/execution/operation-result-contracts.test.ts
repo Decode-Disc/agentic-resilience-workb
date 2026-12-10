@@ -27,8 +27,14 @@ import {
 } from "@convex/integrations/modelInput";
 import { MAX_VALIDATION_FEEDBACK_ISSUES } from "@convex/resourcePolicy";
 import { v } from "convex/values";
-import { assert, expect, expectTypeOf, test } from "vitest";
+import { assert, expect, expectTypeOf, onTestFinished, test, vi } from "vitest";
 import { z } from "zod";
+import {
+    anotherPublicationDate,
+    publicationDate,
+    seedFramingDateCapture,
+    shownPublicationDate,
+} from "@/__tests__/setup/framing-date-capture";
 import {
     beginFixtureInvocation,
     claimFixturePiLease,
@@ -650,7 +656,7 @@ test("the legacy saved-material read retains its result fingerprint", () => {
     ).toBe("b10830e5df63d263bd2e33437e5499fec0c27247b6629329427c7f936e75fd1d");
 });
 
-test("a saved-material read retains the SEC date without omitting provenance from the captured document", async () => {
+test("a saved-material read exposes the SEC date and keeps fetch provenance on the source row", async () => {
     const f = await seedCapturedSources();
     const origin = {
         kind: "sec_field" as const,
@@ -675,20 +681,16 @@ test("a saved-material read retains the SEC date without omitting provenance fro
             document: {
                 title: "Quarterly report",
                 form: "10-Q",
-                date: "2025-04-15T00:00:00.000Z",
-                dateKind: "filing",
-                publishedAt: Date.UTC(2025, 3, 15),
-                dates: {
-                    publication: { status: "unknown", evidence: [] },
-                    filing: {
-                        status: "known",
-                        evidence: [
-                            { ...evidence, origin: { ...origin, fetchId } },
-                        ],
-                    },
-                    event: { status: "unknown", evidence: [] },
-                },
             },
+        });
+        await ctx.db.patch(f.sourceId, {
+            dateEvidence: [
+                {
+                    ...evidence,
+                    origin: { ...origin, fetchId },
+                    captureId: f.captureId,
+                },
+            ],
         });
         return fetchId;
     });
@@ -709,12 +711,17 @@ test("a saved-material read retains the SEC date without omitting provenance fro
         requestId,
         expectedGeneration: 4,
     });
-    const { capture, request } = await f.t.run(async (ctx) => ({
+    const { capture, source, request } = await f.t.run(async (ctx) => ({
         capture: await ctx.db.get(f.captureId),
+        source: await ctx.db.get(f.sourceId),
         request: await ctx.db.get(requestId),
     }));
-    expect(capture?.document?.dates?.filing.evidence).toEqual([
-        { ...evidence, origin: { ...origin, fetchId } },
+    expect(capture?.document).toEqual({
+        title: "Quarterly report",
+        form: "10-Q",
+    });
+    expect(source?.dateEvidence).toEqual([
+        { ...evidence, origin: { ...origin, fetchId }, captureId: f.captureId },
     ]);
     const outcome = request?.outcome;
     assert(outcome?.kind === "success");
@@ -729,4 +736,50 @@ test("a saved-material read retains the SEC date without omitting provenance fro
         kind: "success",
         value,
     });
+});
+
+test.each([
+    "prior projection",
+    "unrecorded date",
+    "forged status",
+    "forged alias",
+] as const)("acquisition settlement verifies %s against recorded observations", async (variant) => {
+    onTestFinished(() => {
+        vi.unstubAllEnvs();
+    });
+    const shown = shownPublicationDate(
+        variant === "unrecorded date"
+            ? anotherPublicationDate
+            : publicationDate,
+    );
+    const displayed =
+        variant === "forged status"
+            ? {
+                  ...shown,
+                  dates: {
+                      ...shown.dates,
+                      publication: {
+                          ...shown.dates.publication,
+                          status: "conflict" as const,
+                      },
+                  },
+              }
+            : variant === "forged alias"
+              ? { ...shown, publishedAt: Date.UTC(2026, 4, 6) }
+              : shown;
+    const f = await seedFramingDateCapture();
+    if (variant === "prior projection") {
+        await f.t.run(async (ctx) => {
+            const row = await ctx.db.get(f.source._id);
+            assert(row?.dateEvidence);
+            await ctx.db.patch(row._id, {
+                dateEvidence: [...row.dateEvidence, anotherPublicationDate],
+            });
+        });
+    }
+    expect(await f.settle(displayed)).toMatchObject(
+        variant === "prior projection"
+            ? { kind: "success" }
+            : { kind: "refused", code: "capture_identity_conflict" },
+    );
 });
