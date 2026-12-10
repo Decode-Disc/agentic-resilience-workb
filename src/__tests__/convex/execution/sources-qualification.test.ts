@@ -621,6 +621,28 @@ test.each([
     ).toHaveLength(condition === "unknown" ? 1 : 0);
 });
 
+test("an unanswered free publisher read leaves the Sources lot open", async () => {
+    const f = await fixture();
+    const read = await f.attempt("publisher-read");
+    await f.t.run((ctx) =>
+        ctx.db.insert("providerCalls", {
+            ...read,
+            service: "url_metadata",
+            operation: "retrieve_public_document",
+            stepKey: "reading_direct",
+            status: "failed",
+            dispatchOutcome: "unknown",
+            errorCode: "framing_provider_failed",
+            qualificationReservationUsd: 0,
+            createdAt: Date.now(),
+        }),
+    );
+    expect(
+        (await recordFixtureAttempt(f.t, await f.attempt("after-read")))
+            .shouldExecute,
+    ).toBe(true);
+});
+
 test("search and acquisition admissions stop before exceeding each dossier's shared ceilings", async () => {
     const f = await fixture();
     for (let i = 0; i < 2; i++)

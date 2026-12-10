@@ -60,6 +60,7 @@ import {
 import { readResponseControlPolicy } from "@convex/execution/modelConfigurationCore";
 import {
     patchQualificationReceipt,
+    qualificationAttemptReservationUsd,
     qualificationModelReservationUsd,
 } from "@convex/qualificationUsage";
 import {
@@ -1491,18 +1492,10 @@ export const recordAttempt = internalMutation({
                         qualificationModelReservationUsd(capacity);
                 }
                 qualificationReservationUsd =
-                    args.service === "model"
-                        ? modelReservationUsd
-                        : args.service === "exa"
-                          ? [
-                                "source_need_search",
-                                "framing_context_search",
-                            ].includes(args.operation)
-                              ? 0.007
-                              : args.operation === "framing_context_read"
-                                ? 0.001 * SOURCES_MAX_EVIDENCE_REFERENCES
-                                : 0.001
-                          : 0;
+                    qualificationAttemptReservationUsd(
+                        args,
+                        modelReservationUsd,
+                    );
                 await assertProviderQualificationAllowance(
                     ctx,
                     args,
