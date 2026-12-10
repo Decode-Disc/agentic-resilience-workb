@@ -22,7 +22,10 @@ import {
     enqueueLookup,
     providerReceipts,
 } from "@/__tests__/setup/framing-lookup";
-import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
+import {
+    simulatePublisher,
+    simulateSilentPublisher,
+} from "@/__tests__/setup/framing-publisher";
 import {
     dispatchFixtureOperation,
     recordFixtureAttempt,
@@ -574,6 +577,59 @@ test.each([
 });
 
 test.each([
+    { workflow: "framing", silence: "no response", outcome: "unknown" },
+    { workflow: "Sources", silence: "no response", outcome: "unknown" },
+    {
+        workflow: "Sources",
+        silence: "stalled body",
+        outcome: "response_received",
+    },
+] as const)("$workflow reads through Exa when the publisher times out ($silence)", async ({
+    workflow,
+    silence,
+    outcome,
+}) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const exa = vi.fn(async () =>
+        Response.json({ results: [{ id: "report", url, text }] }),
+    );
+    vi.stubGlobal("fetch", exa);
+    const f =
+        workflow === "framing"
+            ? await framingPage("acquire_document")
+            : await sourcesAcquisition();
+    simulateSilentPublisher({ afterHeaders: silence === "stalled body" });
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(JSON.parse(result.valueJson)).toMatchObject({
+        canonicalUrl: url,
+        contentHash,
+        representationCompleteness: "unknown",
+    });
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({ status: "committed", contentHash });
+    expect(requestPinnedPublicSource).toHaveBeenCalledTimes(1);
+    expect(exa).toHaveBeenCalledTimes(1);
+    expect(await providerReceipts(f)).toMatchObject([
+        {
+            stepKey: "reading_direct",
+            status: "failed",
+            dispatchOutcome: outcome,
+            errorCode: "publisher_unresponsive",
+        },
+        {
+            stepKey: "reading_exa_fallback",
+            status: "succeeded",
+            attempt: 1,
+            dispatchOutcome: "response_received",
+        },
+    ]);
+});
+
+test.each([
     ["missing Exa", "missing_configuration"],
     ["exhausted grant", "public_context_allowance_exhausted"],
     ["publication hold", "provider_publication_held"],
@@ -659,9 +715,11 @@ test.each([
 });
 
 test.each([
-    "response_received",
-    "not_dispatched",
-] as const)("admission checks the direct receipt before Exa fallback (%s)", async (dispatchOutcome) => {
+    ["publisher_refused", "response_received", true],
+    ["publisher_refused", "not_dispatched", false],
+    ["publisher_unresponsive", "unknown", true],
+    ["publisher_unresponsive", "not_dispatched", false],
+] as const)("admission checks the direct receipt before Exa fallback (%s, %s)", async (errorCode, dispatchOutcome, admitted) => {
     const f = await framingPage("acquire_document");
     await f.t.mutation(internal.execution.operations.beginScheduledExecution, {
         requestId: f.requestId,
@@ -718,10 +776,10 @@ test.each([
         ...direct,
         status: "failed",
         dispatchOutcome,
-        errorCode: "publisher_refused",
+        errorCode,
     });
     const result = f.t.mutation(record, fallback);
-    if (dispatchOutcome === "response_received")
+    if (admitted)
         await expect(result).resolves.toMatchObject({ shouldExecute: true });
     else await expect(result).rejects.toThrow("attempt_identity_conflict");
 });

@@ -634,7 +634,15 @@ async function readPinnedPublisher(
                 observeDispatch,
                 maxBytes: MAX_APPROVED_SOURCE_BYTES,
             },
-        );
+        ).catch((error: unknown) => {
+            // The attempt signal only ever aborts on timeout.
+            if (!signal.aborted) throw error;
+            throw executionError(
+                Date.now() >= authority.deadlineAt
+                    ? "execution_deadline"
+                    : "publisher_unresponsive",
+            );
+        });
         if ([301, 302, 303, 307, 308].includes(response.status)) {
             const location = response.headers.get("location");
             await response.body?.cancel();

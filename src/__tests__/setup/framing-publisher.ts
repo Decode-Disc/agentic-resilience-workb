@@ -1,5 +1,6 @@
+import { MANUAL_SOURCE_METADATA_TIMEOUT_MS } from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
-import { expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 
 export const secSubmissions =
     "https://data.sec.gov/submissions/CIK0001818201.json";
@@ -21,6 +22,35 @@ export function simulatePublisher(
             });
             options?.observeDispatch?.("response_received");
             return response;
+        },
+    );
+}
+
+/** Expires the direct-read timeout while the publisher stays silent, before or after its headers. */
+export function simulateSilentPublisher({
+    afterHeaders = false,
+    onTimeout,
+}: {
+    afterHeaders?: boolean;
+    onTimeout?: () => void;
+} = {}) {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const expiry = new AbortController();
+    const clock = vi
+        .spyOn(AbortSignal, "timeout")
+        .mockImplementation((delay) =>
+            delay === MANUAL_SOURCE_METADATA_TIMEOUT_MS
+                ? expiry.signal
+                : timeout(delay),
+        );
+    onTestFinished(() => clock.mockRestore());
+    vi.mocked(requestPinnedPublicSource).mockImplementation(
+        async (_url, _address, options) => {
+            options?.observeDispatch?.("unknown");
+            if (afterHeaders) options?.observeDispatch?.("response_received");
+            onTimeout?.();
+            expiry.abort(new DOMException("Timed out", "TimeoutError"));
+            throw options?.signal?.reason;
         },
     );
 }

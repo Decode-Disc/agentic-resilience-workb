@@ -348,10 +348,16 @@ export function retainedSecReadingUrl(operationKey: string) {
         : operationKey.slice(boundary + marker.length);
 }
 
+/** A publisher that refuses, serves an unsupported type or times out leaves the page readable through Exa. */
 export function qualifiesForExaFallback(
     dispatchOutcome: string | undefined,
     errorCode: string | undefined,
 ) {
+    if (errorCode === "publisher_unresponsive")
+        return (
+            dispatchOutcome === "unknown" ||
+            dispatchOutcome === "response_received"
+        );
     return (
         dispatchOutcome === "response_received" &&
         (errorCode === "publisher_refused" ||

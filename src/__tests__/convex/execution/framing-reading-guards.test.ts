@@ -15,7 +15,10 @@ import {
     enqueueLookup,
     providerReceipts,
 } from "@/__tests__/setup/framing-lookup";
-import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
+import {
+    simulatePublisher,
+    simulateSilentPublisher,
+} from "@/__tests__/setup/framing-publisher";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
@@ -262,7 +265,10 @@ test.each([
     ]);
 });
 
-test("framing does not admit Exa fallback after the reading deadline", async () => {
+test.each([
+    ["refuses", "response_received", "publisher_refused"],
+    ["stays silent", "unknown", "execution_deadline"],
+] as const)("framing does not admit Exa fallback when the publisher %s until the reading deadline", async (behavior, dispatchOutcome, errorCode) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const exa = vi.fn(() => {
@@ -275,10 +281,14 @@ test("framing does not admit Exa fallback after the reading deadline", async () 
         db.patch(f.missionId, { deadlineAt: actionDeadline + 60_000 }),
     );
     const args = await scheduleAcquisition(f, url);
-    simulatePublisher(() => {
-        vi.setSystemTime(actionDeadline);
-        return new Response(null, { status: 403 });
-    });
+    const reachDeadline = () => vi.setSystemTime(actionDeadline);
+    if (behavior === "stays silent")
+        simulateSilentPublisher({ onTimeout: reachDeadline });
+    else
+        simulatePublisher(() => {
+            reachDeadline();
+            return new Response(null, { status: 403 });
+        });
     expect(
         await f.t.action(internal.sourceCaptureActions.acquireDocument, {
             ...args,
@@ -292,8 +302,8 @@ test("framing does not admit Exa fallback after the reading deadline", async () 
         {
             stepKey: "reading_direct",
             status: "failed",
-            dispatchOutcome: "response_received",
-            errorCode: "publisher_refused",
+            dispatchOutcome,
+            errorCode,
         },
     ]);
     expect(exa).not.toHaveBeenCalled();
