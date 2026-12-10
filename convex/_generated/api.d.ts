@@ -284,6 +284,7 @@ import type * as sources_preparationSec from "../sources/preparationSec.js";
 import type * as sourcesMission from "../sourcesMission.js";
 import type * as sourcesMissionActions from "../sourcesMissionActions.js";
 import type * as sourcesSimulation from "../sourcesSimulation.js";
+import type * as sourcesStartSettings from "../sourcesStartSettings.js";
 import type * as sourcesWorkspace from "../sourcesWorkspace.js";
 import type * as visitors from "../visitors.js";
 import type * as workbench from "../workbench.js";
@@ -575,6 +576,7 @@ declare const fullApi: ApiFromModules<{
   sourcesMission: typeof sourcesMission;
   sourcesMissionActions: typeof sourcesMissionActions;
   sourcesSimulation: typeof sourcesSimulation;
+  sourcesStartSettings: typeof sourcesStartSettings;
   sourcesWorkspace: typeof sourcesWorkspace;
   visitors: typeof visitors;
   workbench: typeof workbench;
