@@ -487,19 +487,21 @@ test("coverage handoff freezes unfinished searches for Sources and Workbench", a
             },
         ],
     });
-    await f.t.mutation(internal.execution.operations.recordResult, {
-        requestId,
-        expectedGeneration,
-        outcome: {
-            kind: "success",
-            valueJson: JSON.stringify({
-                needId: "common-context",
-                query: reserved.discovery.query,
-                inserted: 0,
-                total: 0,
-            }),
-        },
-    });
+    await expect(
+        f.t.mutation(internal.execution.operations.recordResult, {
+            requestId,
+            expectedGeneration,
+            outcome: {
+                kind: "success",
+                valueJson: JSON.stringify({
+                    needId: "common-context",
+                    query: reserved.discovery.query,
+                    inserted: 0,
+                    total: 0,
+                }),
+            },
+        }),
+    ).rejects.toThrow("operation_result_conflict");
     expect(
         await owner.query(api.sourcesMission.getPreparedMaterial, {
             runId: f.runId,

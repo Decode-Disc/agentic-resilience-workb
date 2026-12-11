@@ -2,6 +2,7 @@ import { internal } from "@convex/_generated/api";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     assertOperationContract,
+    getAgentDefinition,
     registeredAgentDefinitions,
 } from "@convex/execution/agentCatalog";
 import { commonOperations } from "@convex/execution/commonOperations";
@@ -11,7 +12,7 @@ import {
 } from "@convex/execution/executionProtocol";
 import { commonOperationSuccessValidator } from "@convex/execution/operationContracts";
 import { validate } from "convex-helpers/validators";
-import { afterEach, expect, expectTypeOf, test, vi } from "vitest";
+import { afterEach, assert, expect, expectTypeOf, test, vi } from "vitest";
 import { seedHistoryMission } from "@/__tests__/setup/execution-history";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 
@@ -83,6 +84,30 @@ test("scheduled effects require one valid server-owned action target", () => {
                 "invalid-target",
                 invalid,
             ]),
+        ).toThrow("operation_contract_invalid");
+    }
+});
+
+test("a scheduled operation settles the result its process may lose", () => {
+    const { operations } = getAgentDefinition(
+        "sources_v1",
+        currentVersions.sources_v1,
+    );
+    for (const name of [
+        "submit_documentary_qualification",
+        "discover_sources_for_need",
+    ]) {
+        const operation = operations[name];
+        assert(operation?.scheduledAction);
+        expect(() => assertOperationContract(name, operation)).not.toThrow();
+        const {
+            scheduledRecovery: _scheduledRecovery,
+            recoverScheduledResult: _recoverScheduledResult,
+            unknownOutcome: _unknownOutcome,
+            ...silent
+        } = operation;
+        expect(() =>
+            Reflect.apply(assertOperationContract, undefined, [name, silent]),
         ).toThrow("operation_contract_invalid");
     }
 });

@@ -156,16 +156,8 @@ export type AgentOperationDefinition = AgentOperationContract &
               childMission?: never;
           } & (
               | { execute: EffectExecutor; scheduledAction?: never }
-              | {
+              | ({
                     execute?: never;
-                    scheduledRecovery?: "structured_model_v1";
-                    recoverScheduledResult?: (
-                        ctx: import("@convex/_generated/server").MutationCtx,
-                        request: Doc<"agentOperationRequests">,
-                        generation: number,
-                    ) => Promise<Infer<
-                        typeof operationOutcomeValidator
-                    > | null>;
                     scheduledAction: FunctionReference<
                         "action",
                         "internal",
@@ -176,7 +168,23 @@ export type AgentOperationDefinition = AgentOperationContract &
                         },
                         unknown
                     >;
-                }
+                } & /** A scheduled result its process may lose is recovered or reported, never left to block the mission. */ (
+                    | {
+                          scheduledRecovery: "structured_model_v1";
+                          recoverScheduledResult: (
+                              ctx: MutationCtx,
+                              request: Doc<"agentOperationRequests">,
+                              generation: number,
+                          ) => Promise<Infer<
+                              typeof operationOutcomeValidator
+                          > | null>;
+                      }
+                    | {
+                          scheduledRecovery?: never;
+                          recoverScheduledResult?: never;
+                          unknownOutcome: { kind: "unavailable"; code: string };
+                      }
+                ))
           ))
         | {
               effectKind: "delegation";

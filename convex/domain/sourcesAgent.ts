@@ -218,7 +218,12 @@ const operation = (
                   );
               },
           }
-        : {}),
+        : {
+              unknownOutcome: {
+                  kind: "unavailable" as const,
+                  code: "operation_outcome_unknown",
+              },
+          }),
     scheduledAction: internal.sourcesMissionActions.execute,
 });
 const retainedSourcesPreparationMethod =

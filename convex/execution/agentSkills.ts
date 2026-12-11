@@ -80,6 +80,7 @@ export const readSkillOperation: AgentOperationDefinition = {
             },
         });
     },
+    unknownOutcome: { kind: "unavailable", code: "operation_outcome_unknown" },
     scheduledAction: internal.integrations.agentSkillReader.execute,
     async pin(ctx, mission, input) {
         if (!mission || input.kind !== "read")

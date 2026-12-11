@@ -3,8 +3,12 @@
 import { lookup } from "node:dns/promises";
 import { internal } from "@convex/_generated/api";
 import type { ActionCtx } from "@convex/_generated/server";
+import { documentaryProviderFailureCode } from "@convex/documentReading";
 import { sha256Hex } from "@convex/domain/sourcePassages";
-import { preparationFailureCode } from "@convex/domain/sourcePreparationAuthority";
+import {
+    type ObserveProviderDispatch,
+    preparationFailureCode,
+} from "@convex/domain/sourcePreparationAuthority";
 import { discoveryResult } from "@convex/domain/sourcesOperationResults";
 import { executionFailureCode } from "@convex/execution/errors";
 import type { operationOutcomeValidator } from "@convex/execution/executionProtocol";
@@ -80,6 +84,7 @@ export async function discoverForNeed(
         };
     const startedAt = Date.now();
     let responseReceived = false;
+    let dispatchOutcome: Parameters<ObserveProviderDispatch>[0] | undefined;
     try {
         const found = !searchExa
             ? {
@@ -90,7 +95,15 @@ export async function discoverForNeed(
                   costDollars: 0,
                   searchTime: 0,
               }
-            : await searchExa(query, searchLimit);
+            : await searchExa(
+                  query,
+                  searchLimit,
+                  undefined,
+                  undefined,
+                  (outcome) => {
+                      dispatchOutcome = outcome;
+                  },
+              );
         responseReceived = true;
         if (!frozen)
             await ctx.runMutation(internal.providerCalls.recordAttempt, {
@@ -191,14 +204,20 @@ export async function discoverForNeed(
             },
         );
     } catch (error) {
-        if (!frozen && !responseReceived)
+        if (!frozen && !responseReceived) {
+            const code =
+                documentaryProviderFailureCode(error) ??
+                "discovery_unavailable";
             await ctx.runMutation(internal.providerCalls.recordAttempt, {
                 ...attempt,
                 status: "failed",
                 latencyMs: Date.now() - startedAt,
-                errorCode: "discovery_unavailable",
+                errorCode: code,
                 retryable: false,
+                dispatchOutcome,
             });
+            return { kind: "unavailable", code };
+        }
         const code =
             executionFailureCode(error) ?? preparationFailureCode(error);
         if (code) return { kind: "unavailable", code };

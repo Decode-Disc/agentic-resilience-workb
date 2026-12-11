@@ -97,6 +97,16 @@ function publicSourceUrlFailureCode(error: PublicSourceUrlError) {
         : "source_url_not_public";
 }
 
+/** Names what a documentary provider declared wrong; undefined when it never said. */
+export function documentaryProviderFailureCode(error: unknown) {
+    if (error instanceof PublicSourceUrlError)
+        return publicSourceUrlFailureCode(error);
+    if (error instanceof DiscoveryRequestError) return error.code;
+    if (error instanceof ExaContentsError) return error.errorCode;
+    if (error instanceof ManualSourceIntakeError) return error.data.code;
+    return executionFailureCode(error);
+}
+
 export async function observeFramingDocumentaryProvider<T>(
     ctx: ActionCtx,
     { piLease, ...request }: DocumentaryProviderRequest,
@@ -189,16 +199,7 @@ export async function observeFramingDocumentaryProvider<T>(
         );
     } catch (error) {
         const code =
-            error instanceof PublicSourceUrlError
-                ? publicSourceUrlFailureCode(error)
-                : error instanceof DiscoveryRequestError
-                  ? error.code
-                  : error instanceof ExaContentsError
-                    ? error.errorCode
-                    : error instanceof ManualSourceIntakeError
-                      ? error.data.code
-                      : (executionFailureCode(error) ??
-                        "framing_provider_failed");
+            documentaryProviderFailureCode(error) ?? "framing_provider_failed";
         await ctx.runMutation(internal.providerCalls.recordAttempt, {
             ...attempt,
             status: "failed",
