@@ -9,13 +9,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   VITE_CONVEX_URL: http://127.0.0.1:3210
 
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -32,7 +36,23 @@ jobs:
         run: pnpm test:duplication HEAD^1
 
       - name: Run quality checks
-        run: pnpm check
+        run: pnpm check:static && pnpm test:protocol && pnpm build
+
+  # With quality, covers what `pnpm check` runs locally.
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+      - name: Run unit and integration tests
+        run: pnpm test:unit --shard=${{ matrix.shard }}/3
 
   preview-service:
     runs-on: ubuntu-latest
@@ -52,7 +72,7 @@ jobs:
       - name: Install locked service dependencies
         run: npm ci --ignore-scripts --min-release-age=7 --allow-git=none
       - name: Install Chromium headless shell
-        run: npm exec -- playwright install --with-deps --only-shell chromium
+        run: ../../.github/scripts/retry.sh npm exec -- playwright install --with-deps --only-shell chromium
       - name: Typecheck service
         run: npm run typecheck
       - name: Test HTTP rendering and public-address egress

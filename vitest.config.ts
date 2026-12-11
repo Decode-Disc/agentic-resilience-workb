@@ -18,7 +18,10 @@ export default defineConfig({
                     name: "node",
                     environment: "node",
                     include: ["src/__tests__/**/*.test.ts"],
-                    setupFiles: ["./src/__tests__/setup/offline-network.ts"],
+                    setupFiles: [
+                        "./src/__tests__/setup/offline-network.ts",
+                        "./src/__tests__/setup/fake-timer-context.ts",
+                    ],
                 },
             },
             {
@@ -31,6 +34,7 @@ export default defineConfig({
                     include: ["src/__tests__/**/*.test.tsx"],
                     setupFiles: [
                         "./src/__tests__/setup/offline-network.ts",
+                        "./src/__tests__/setup/fake-timer-context.ts",
                         "./src/__tests__/setup/cleanup.ts",
                     ],
                 },
