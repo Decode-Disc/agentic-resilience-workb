@@ -23,4 +23,4 @@ runs:
     - name: Install Chromium headless shell
       if: inputs.install-chromium-shell == 'true'
       shell: bash
-      run: pnpm exec playwright install --with-deps --only-shell chromium
+      run: .github/scripts/retry.sh pnpm exec playwright install --with-deps --only-shell chromium
