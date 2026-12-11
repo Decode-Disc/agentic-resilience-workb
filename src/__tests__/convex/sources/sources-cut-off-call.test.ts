@@ -1,11 +1,23 @@
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
 import { api, internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
+import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/agentDefinition";
 import { workflow } from "@convex/workflow";
 import { assert, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
+import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { seedPiHistory } from "@/__tests__/setup/pi-mission";
-import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import {
+    nativePiFixtureRoute,
+    nativeToolReply,
+} from "@/__tests__/setup/pi-native";
+import {
+    dispatchSourcesOperation,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 import { client, frameSourcesRun } from "@/__tests__/setup/sources-time-limit";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
@@ -61,10 +73,21 @@ async function seedWorkflowOwnedSources(windowMs: number) {
             workflowId,
         });
     });
+    /** Time also passes while a job runs: the worker sleeps until the document it waits for is read. */
     const settle = async (steps: number) => {
         for (let step = 0; step < steps; step++) {
             vi.advanceTimersByTime(50);
-            await f.t.finishInProgressScheduledFunctions();
+            let running = true;
+            const jobs = f.t
+                .finishInProgressScheduledFunctions()
+                .finally(() => {
+                    running = false;
+                });
+            while (running)
+                await f.t.action(async () => {
+                    await vi.advanceTimersByTimeAsync(10);
+                });
+            await jobs;
         }
     };
     await settle(60);
@@ -75,7 +98,9 @@ async function seedWorkflowOwnedSources(windowMs: number) {
         f.t.run(async (ctx) => ({
             run: await ctx.db.get(f.runId),
             mission: await ctx.db.get(f.missionId),
-            calls: await ctx.db.query("providerCalls").collect(),
+            calls: (await ctx.db.query("providerCalls").collect()).filter(
+                (call) => call.invocationId,
+            ),
         }));
     return { ...f, settle, read };
 }
@@ -86,6 +111,9 @@ async function cutOffCall(
     prepare?: (
         f: Awaited<ReturnType<typeof seedWorkflowOwnedSources>>,
     ) => Promise<void>,
+    readPage: () => Promise<Response> = async () => {
+        throw new Error("No page was expected to be read.");
+    },
 ) {
     vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
         const controller = new AbortController();
@@ -115,7 +143,10 @@ async function cutOffCall(
     });
     let answering = false;
     const network = vi.fn(async (_url: unknown, init?: RequestInit) => {
-        if (answering) return reply(completion);
+        if (answering)
+            return String(init?.body).includes(SUBMIT_COMPLETION_TOOL)
+                ? nativeToolReply(SUBMIT_COMPLETION_TOOL, completion)
+                : reply(completion);
         entered();
         return new Promise<Response>((_resolve, reject) =>
             init?.signal?.addEventListener(
@@ -128,7 +159,12 @@ async function cutOffCall(
             ),
         );
     });
-    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+        const target = input instanceof Request ? input.url : String(input);
+        return target.startsWith("https://api.exa.ai/")
+            ? readPage()
+            : network(input, init);
+    });
     await f.t.mutation(internal.execution.missions.resume, {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -305,6 +341,77 @@ test("Continue replaces a history summary cut off by the Sources window", async 
         ),
     ).toHaveLength(1);
 }, 60_000);
+
+test.each([
+    ["Continue", WINDOW_ENDS],
+    ["Resume", HOST_LIMIT],
+] as const)(
+    "%s reads a failed document again before the call that replaces the cut-off one",
+    async (choice, cut) => {
+        const url = "https://example.org/results";
+        let callsBeforeReading: number | undefined;
+        const f = await cutOffCall(
+            cut,
+            async ({ t, sourceId, missionId }) => {
+                vi.stubEnv("EXA_API_KEY", "fixture-only");
+                simulatePublisher(() => new Response(null, { status: 403 }));
+                vi.stubGlobal(
+                    "fetch",
+                    async () => new Response(null, { status: 503 }),
+                );
+                const failedSourceId = await t.run(async ({ db }) => {
+                    await db.patch(missionId, {
+                        definitionVersion: currentVersions.sources_v1,
+                    });
+                    const source = await db.get(sourceId);
+                    assert(source);
+                    const { _id, _creationTime, ...fields } = source;
+                    return db.insert("sources", {
+                        ...fields,
+                        canonicalUrl: url,
+                        origin: "analyst_url",
+                        category: "analyst_supplied",
+                    });
+                });
+                const requestId = await t.mutation(
+                    internal.execution.operations.enqueue,
+                    {
+                        missionId,
+                        expectedGeneration: 4,
+                        cause: "read-document",
+                        input: {
+                            kind: "acquire_document",
+                            reference: documentaryReference({
+                                issuer: "source",
+                                sourceId: failedSourceId,
+                            }),
+                        },
+                    },
+                );
+                expect(
+                    await dispatchSourcesOperation(t, {
+                        requestId,
+                        expectedGeneration: 4,
+                    }),
+                ).toEqual({ kind: "unavailable", code: "http_503" });
+            },
+            async () => {
+                callsBeforeReading = f.network.mock.calls.length;
+                return Response.json({
+                    results: [{ id: "page", url, text: "Revenue increased." }],
+                });
+            },
+        );
+
+        await (choice === "Continue" ? f.decide("once") : f.resume());
+
+        expect(callsBeforeReading).toBe(1);
+        const [, replacement] = f.network.mock.calls;
+        expect(String(replacement?.[1]?.body)).toContain("capture_available");
+        await expectContinuedOnce(f);
+    },
+    60_000,
+);
 
 test("an unknown outcome recorded before the window closes does not raise the time-limit decision", async () => {
     vi.useFakeTimers();
