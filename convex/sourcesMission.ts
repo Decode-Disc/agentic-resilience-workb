@@ -16,6 +16,10 @@ import {
     requireSourcesAcquisitionRequest,
     sourcesObservedDestination,
 } from "@convex/domain/documentaryAccess";
+import {
+    controlledDocumentaryUses,
+    documentaryControlIssue,
+} from "@convex/domain/documentaryUsePolicy";
 import { requireDocumentaryMaterialRequest } from "@convex/domain/savedMaterial";
 import {
     acquireDocumentRequest,
@@ -28,10 +32,6 @@ import {
     readPreparationSourceDecision,
 } from "@convex/domain/sourcePreparationAuthority";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
-import {
-    controlledDocumentaryUses,
-    documentaryControlIssue,
-} from "@convex/domain/documentaryUsePolicy";
 import {
     assertSourcesCompletionCapacity,
     authorizeDocumentaryDiscovery,
@@ -858,7 +858,7 @@ export const retainControl = internalMutation({
         const issue = documentaryControlIssue(args.contributions, args.control);
         if (issue)
             throw executionError("documentary_control_invalid", [
-                { path: "control", expected: issue },
+                { path: "control", expected: issue.code },
             ]);
         const sourceId = "sourceId" in input ? input.sourceId : undefined;
         if (!sourceId) throw executionError("documentary_control_invalid");

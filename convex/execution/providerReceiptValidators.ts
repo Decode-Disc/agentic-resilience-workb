@@ -107,6 +107,7 @@ export const providerCallsTable = defineTable({
     diagnostic: v.optional(
         v.object({
             reason: v.string(),
+            explanation: v.optional(v.string()),
             finishReason: v.optional(v.string()),
             output: v.optional(v.string()),
             originalBytes: v.number(),

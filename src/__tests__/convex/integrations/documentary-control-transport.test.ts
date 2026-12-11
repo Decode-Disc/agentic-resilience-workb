@@ -722,3 +722,40 @@ test("the examiner gets the documentary method and can retain a restriction with
     );
     expect(JSON.stringify(system)).toContain("A title alone");
 });
+
+test.each([
+    ["the previous reply", 100_000, 64_000, true],
+    ["all feedback", 130_000, 1, false],
+] as const)("a retry whose input has no room for %s is still sent", async (_omitted, evidenceBytes, replyBytes, explained) => {
+    const prompts: string[] = [];
+    await examineDocumentaryContributions(
+        { ...input, evidence: ["e".repeat(evidenceBytes)] },
+        currentRoute,
+        {
+            apiKey: "offline-only",
+            authority: modelAttemptAuthority(),
+            fetch: async (_url: unknown, init?: RequestInit) => {
+                prompts.push(
+                    JSON.parse(String(init?.body)).messages.at(-1).content,
+                );
+                return new Response("Unavailable", { status: 503 });
+            },
+        },
+        null,
+        {
+            reason: "json_invalid",
+            explanation: "x".repeat(explained ? 10 : 2_000),
+            output: "r".repeat(replyBytes),
+            originalBytes: 80_000,
+            truncated: true,
+        },
+    );
+    expect(prompts).toHaveLength(1);
+    const { retryFeedback } = JSON.parse(prompts[0] ?? "");
+    if (explained)
+        expect(retryFeedback).toEqual({
+            reason: "json_invalid",
+            explanation: "x".repeat(10),
+        });
+    else expect(retryFeedback).toBeUndefined();
+});

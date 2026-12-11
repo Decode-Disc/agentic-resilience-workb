@@ -65,6 +65,7 @@ export async function executePreparationModel<
                 | "onVisibleText"
                 | "finishVisibleOutput"
             >,
+            previousDiagnostic?: Doc<"providerCalls">["diagnostic"],
         ) => Promise<Result>;
     },
 ): Promise<
@@ -194,64 +195,72 @@ export async function executePreparationModel<
                 claimed.deadlineAt ?? 0,
                 input.executionDeadlineAt,
             );
-            result = await input.execute(route, {
-                authority: {
-                    resourcePolicy: preparation.resourcePolicy,
-                    structuredOutputPolicy: preparation.structuredOutputPolicy,
-                    deadlineAt,
+            result = await input.execute(
+                route,
+                {
+                    authority: {
+                        resourcePolicy: preparation.resourcePolicy,
+                        structuredOutputPolicy:
+                            preparation.structuredOutputPolicy,
+                        deadlineAt,
+                    },
+                    signal: AbortSignal.timeout(
+                        Math.max(1, deadlineAt - Date.now()),
+                    ),
+                    onReasoningDelta: (text) => {
+                        reasoning.push(text);
+                    },
+                    onVisibleText: async (text, sequence) => {
+                        await ctx.runMutation(
+                            internal.execution.invocationLifecycle
+                                .appendVisibleOutput,
+                            { invocationId, sequence, text },
+                        );
+                    },
+                    finishVisibleOutput: async (complete, terminalReason) => {
+                        await ctx.runMutation(
+                            internal.execution.invocationLifecycle
+                                .sealVisibleOutput,
+                            { invocationId, complete, terminalReason },
+                        );
+                    },
+                    beforeDispatch: async (requestJson, metadata) => {
+                        const retained = await ctx.runMutation(
+                            internal.execution.invocationLifecycle
+                                .retainRequest,
+                            {
+                                invocationId,
+                                expectedGeneration:
+                                    preparation.executionGeneration,
+                                requestJson,
+                                effectiveMaxOutputTokens:
+                                    metadata?.effectiveMaxOutputTokens,
+                            },
+                        );
+                        if (retained.kind === "blocked")
+                            throw sourcePreparationError(retained.code);
+                        await ctx.runQuery(
+                            internal.execution.invocationLifecycle
+                                .authorizeDispatch,
+                            {
+                                invocationId,
+                                expectedGeneration:
+                                    preparation.executionGeneration,
+                            },
+                        );
+                    },
+                    observeProvider: async (observation) => {
+                        await ctx.runMutation(
+                            internal.execution.providerCallReceipts
+                                .observeGeneration,
+                            { invocationId, ...observation },
+                        );
+                        providerIdentityObserved ||=
+                            observation.generationId !== undefined;
+                    },
                 },
-                signal: AbortSignal.timeout(
-                    Math.max(1, deadlineAt - Date.now()),
-                ),
-                onReasoningDelta: (text) => {
-                    reasoning.push(text);
-                },
-                onVisibleText: async (text, sequence) => {
-                    await ctx.runMutation(
-                        internal.execution.invocationLifecycle
-                            .appendVisibleOutput,
-                        { invocationId, sequence, text },
-                    );
-                },
-                finishVisibleOutput: async (complete, terminalReason) => {
-                    await ctx.runMutation(
-                        internal.execution.invocationLifecycle
-                            .sealVisibleOutput,
-                        { invocationId, complete, terminalReason },
-                    );
-                },
-                beforeDispatch: async (requestJson, metadata) => {
-                    const retained = await ctx.runMutation(
-                        internal.execution.invocationLifecycle.retainRequest,
-                        {
-                            invocationId,
-                            expectedGeneration: preparation.executionGeneration,
-                            requestJson,
-                            effectiveMaxOutputTokens:
-                                metadata?.effectiveMaxOutputTokens,
-                        },
-                    );
-                    if (retained.kind === "blocked")
-                        throw sourcePreparationError(retained.code);
-                    await ctx.runQuery(
-                        internal.execution.invocationLifecycle
-                            .authorizeDispatch,
-                        {
-                            invocationId,
-                            expectedGeneration: preparation.executionGeneration,
-                        },
-                    );
-                },
-                observeProvider: async (observation) => {
-                    await ctx.runMutation(
-                        internal.execution.providerCallReceipts
-                            .observeGeneration,
-                        { invocationId, ...observation },
-                    );
-                    providerIdentityObserved ||=
-                        observation.generationId !== undefined;
-                },
-            });
+                plan.previousDiagnostic,
+            );
         } finally {
             if (result === undefined && providerIdentityObserved)
                 await ctx.runMutation(

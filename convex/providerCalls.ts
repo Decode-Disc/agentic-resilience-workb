@@ -400,6 +400,7 @@ const preparationAttemptPlanValidator = v.object({
     retryAt: v.optional(v.number()),
     dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
     diagnosticReason: v.optional(v.string()),
+    previousDiagnostic: schema.tables.providerCalls.validator.fields.diagnostic,
 });
 
 /** Advises actions before dispatch; recordAttempt revalidates atomically before granting work. */
@@ -453,7 +454,15 @@ export const nextPreparationAttemptForInput = internalQuery({
             readPreparationLimits(preparation),
         );
         if (blocked) return { errorCode: blocked };
-        return plan;
+        const previous = calls[0];
+        return {
+            ...plan,
+            ...(previous?.errorCode === "invalid_output" &&
+            previous.diagnostic &&
+            previous.diagnostic.reason !== "finish_reason_invalid"
+                ? { previousDiagnostic: previous.diagnostic }
+                : {}),
+        };
     },
 });
 
