@@ -2,6 +2,7 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import { sourceCaptureScopeKey } from "@convex/domain/sourceRetrievalPolicy";
 import { initializeSources } from "@convex/domain/sources";
@@ -11,7 +12,7 @@ import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
 import { stageObservedBody } from "@convex/execution/observedReply";
 import { preparePiResult } from "@convex/integrations/piInvocation";
-import { secSubmissionsUrl } from "@convex/integrations/sec";
+
 import type { Infer } from "convex/values";
 import { vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";

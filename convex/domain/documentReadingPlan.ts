@@ -1,7 +1,10 @@
 import { canonicalFramingUrl } from "@convex/domain/framingUrls";
+import {
+    resolveDirectFilingUrl,
+    secSubmissionsUrl,
+} from "@convex/domain/secUrls";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import { secSubmissionsUrl } from "@convex/integrations/sec";
-import { resolveDirectFilingUrl } from "@convex/integrations/secEvidence";
+
 import {
     MAX_EXA_TEXT_CHARACTERS,
     MAX_OPERATION_RESULT_BYTES,

@@ -4,8 +4,9 @@ import { readDocument, sourcesReadingAuthority } from "@convex/documentReading";
 import { type DateEvidence, documentDates } from "@convex/domain/documentDates";
 import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { readPreparationRecovery } from "@convex/domain/sourcePreparationReview";
-import { secSubmissionsUrl } from "@convex/integrations/sec";
+
 import { PREPARATION_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";

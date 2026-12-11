@@ -16,6 +16,10 @@ import {
     readingPlan,
     readingStepIdentity,
 } from "@convex/domain/documentReadingPlan";
+import {
+    secSubmissionsFileUrl,
+    secSubmissionsUrl,
+} from "@convex/domain/secUrls";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import {
     earliestRetryAt,
@@ -41,8 +45,6 @@ import type {
 import {
     canonicalSecAccession,
     secSubmissionsFileIdentity,
-    secSubmissionsFileUrl,
-    secSubmissionsUrl,
 } from "@convex/integrations/sec";
 import { patchQualificationReceipt } from "@convex/qualificationUsage";
 import {

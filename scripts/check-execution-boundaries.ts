@@ -4,10 +4,9 @@ import { fileURLToPath } from "node:url";
 import * as ts from "typescript/unstable/ast";
 import { API } from "typescript/unstable/sync";
 
-const TIER1_MODULES = [
+export const TIER1_MUTATION_MODULES = [
     "convex/execution/piStore.ts",
     "convex/execution/piControl.ts",
-    "convex/execution/piControlReads.ts",
     "convex/execution/providerCallReceipts.ts",
 ];
 const TIER2_MODULES = [
@@ -21,11 +20,10 @@ const HEAVY_RUNTIME = [
     "@earendil-works/pi-ai",
     "@convex-dev/auth",
 ];
-const TIER1_FORBIDDEN = [
-    ...HEAVY_RUNTIME,
-    "ai",
-    "zod",
-    "convex-helpers/server/zod4",
+const TIER1_ALLOWED_EXTERNAL = [
+    "convex/server",
+    "convex/values",
+    "convex-helpers/validators",
 ];
 
 function valueDependency(node: ts.Node): string | undefined {
@@ -90,11 +88,23 @@ function checkTierImports(
     imports: ReadonlyMap<string, ValueImport[]>,
 ) {
     const findings: BoundaryFinding[] = [];
-    const tiers = [
-        { name: "Tier 1", modules: TIER1_MODULES, forbidden: TIER1_FORBIDDEN },
+    const tiers: Array<{
+        name: string;
+        modules: readonly string[];
+        forbidden?: readonly string[];
+        allowedExternal?: readonly string[];
+    }> = [
+        {
+            name: "Tier 1",
+            modules: [
+                ...TIER1_MUTATION_MODULES,
+                "convex/execution/piControlReads.ts",
+            ],
+            allowedExternal: TIER1_ALLOWED_EXTERNAL,
+        },
         { name: "Tier 2", modules: TIER2_MODULES, forbidden: HEAVY_RUNTIME },
     ];
-    for (const { name, modules, forbidden } of tiers)
+    for (const { name, modules, forbidden, allowedExternal } of tiers)
         for (const entry of modules) {
             const visited = new Set<string>();
             const walk = (
@@ -120,14 +130,24 @@ function checkTierImports(
                         ? target
                         : target && `${target}.ts`;
                     const next = [...chain, specifier];
+                    const externalDisallowed =
+                        !path &&
+                        !unsupported &&
+                        (allowedExternal
+                            ? !allowedExternal.includes(specifier)
+                            : Boolean(
+                                  forbidden?.some(
+                                      (dependency) =>
+                                          specifier === dependency ||
+                                          specifier.startsWith(
+                                              `${dependency}/`,
+                                          ),
+                                  ),
+                              ));
                     if (
                         unsupported ||
                         path === "convex/schema.ts" ||
-                        forbidden.some(
-                            (dependency) =>
-                                specifier === dependency ||
-                                specifier.startsWith(`${dependency}/`),
-                        )
+                        externalDisallowed
                     ) {
                         findings.push({
                             file: entry,

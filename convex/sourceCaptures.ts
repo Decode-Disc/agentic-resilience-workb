@@ -17,6 +17,7 @@ import {
     retainedDocumentRoot,
 } from "@convex/domain/savedMaterial";
 import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
+import { resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
 import {
     captureDateEvidenceFits,
@@ -55,7 +56,7 @@ import {
     QUALIFICATION_NORMALIZER_VERSION,
     SEC_NORMALIZER_VERSION,
 } from "./integrations/evidenceNormalization";
-import { resolveDirectFilingUrl } from "./integrations/secEvidence";
+
 import {
     CONVEX_MAX_ARRAY_VALUES,
     CONVEX_MAX_DOCUMENT_BYTES,

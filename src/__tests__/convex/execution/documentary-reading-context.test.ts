@@ -1,7 +1,8 @@
 import { api, internal } from "@convex/_generated/api";
+import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
-import { secSubmissionsUrl } from "@convex/integrations/sec";
+
 import { assert, expect, onTestFinished, test, vi } from "vitest";
 import {
     framingFilingDate,
