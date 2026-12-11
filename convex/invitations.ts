@@ -170,7 +170,7 @@ export const listForSetup = internalQuery({
     handler: async (ctx) => ctx.db.query("invitations").collect(),
 });
 
-export const bootstrapConfigured = action({
+export const bootstrapConfigured = internalAction({
     args: {},
     returns: v.object({ created: v.number(), total: v.number() }),
     handler: async (ctx): Promise<{ created: number; total: number }> => {

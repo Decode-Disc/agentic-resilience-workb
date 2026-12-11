@@ -1,0 +1,11 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// Admission has one owner; a second visitor lookup is how copies of its check start.
+`$query.withIndex("by_auth_user_id", $_)` as $lookup where {
+    register_diagnostic(
+        span = $lookup,
+        message = "Use readWorkspace, requireWorkspaceRun, requireAdmin or findAdmittedVisitor instead of looking up the caller's visitor.",
+        severity = "error"
+    )
+}

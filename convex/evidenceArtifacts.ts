@@ -10,7 +10,6 @@ import {
     ARTIFACT_CLEANUP_PAGE_SIZE,
     ARTIFACT_CLEANUP_SAFETY_INTERVAL_DEFAULT_MS,
 } from "@convex/resourcePolicy";
-import { getAuthUserId } from "@convex-dev/auth/server";
 import { type Infer, v } from "convex/values";
 import { doc } from "convex-helpers/validators";
 import {
@@ -21,6 +20,7 @@ import {
     mutation,
     type QueryCtx,
 } from "./_generated/server";
+import { requireAdmin } from "./administrationAuthority";
 import { assertEvidenceExecutionFence } from "./domain/evidenceAuthority";
 import { computePassageKey } from "./domain/sourcePassages";
 import { sourceDossierCandidateLimit } from "./resourceLimits";
@@ -976,22 +976,6 @@ function artifactCleanupSafetyIntervalMs(): number {
     return parsed;
 }
 
-async function requireArtifactCleanupAdmin(ctx: MutationCtx) {
-    const authUserId = await getAuthUserId(ctx);
-    if (!authUserId) {
-        throw new Error("Not authenticated");
-    }
-    const visitor = await ctx.db
-        .query("visitors")
-        .withIndex("by_auth_user_id", (index) =>
-            index.eq("authUserId", authUserId),
-        )
-        .unique();
-    if (visitor?.status !== "active" || visitor.role !== "admin") {
-        throw new Error("Unauthorized");
-    }
-}
-
 function forceStorageDeleteFailure(): boolean {
     if (env.E2E_FIXTURES_ENABLED !== "true") {
         // Test-only seam: forcing delete failures outside a fixture-enabled
@@ -1291,7 +1275,7 @@ export const adminReconcileArtifactStorage = mutation({
     args: reconcileCleanupArgs,
     returns: reconcileCleanupReturns,
     handler: async (ctx, args) => {
-        await requireArtifactCleanupAdmin(ctx);
+        await requireAdmin(ctx);
         return reconcileArtifactStorageCore(ctx, args);
     },
 });
