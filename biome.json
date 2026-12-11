@@ -141,6 +141,43 @@
             }
         },
         {
+            "includes": [
+                "convex/execution/piStore.ts",
+                "convex/execution/piControl.ts",
+                "convex/execution/piControlReads.ts",
+                "convex/execution/providerCallReceipts.ts"
+            ],
+            "linter": {
+                "rules": {
+                    "style": {
+                        "noRestrictedImports": {
+                            "level": "error",
+                            "options": {
+                                "patterns": [
+                                    {
+                                        "group": ["../**", "!../_generated/**"],
+                                        "message": "Use '@convex/' alias."
+                                    },
+                                    {
+                                        "group": [
+                                            "**",
+                                            "!convex/server",
+                                            "!convex/values",
+                                            "!convex-helpers/validators",
+                                            "!@convex/**",
+                                            "!./**",
+                                            "!../_generated/**"
+                                        ],
+                                        "message": "Tier 1 hot-path execution modules may only import convex/server, convex/values, convex-helpers/validators, and lightweight local @convex/* helpers. See scripts/check-execution-boundaries.ts."
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
             "includes": ["src/__tests__/**/*.{ts,tsx}"],
             "linter": {
                 "rules": {

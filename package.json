@@ -29,7 +29,7 @@
         "test:preview": "npm --prefix services/playwright-browser test",
         "test:live": "vitest run --config vitest.live.config.ts",
         "typecheck": "tsc --noEmit && tsc --noEmit -p convex/tsconfig.json",
-        "lint": "node --experimental-strip-types scripts/check-file-lines.ts && biome lint . && node --experimental-strip-types scripts/check-imports.ts && node --experimental-strip-types scripts/check-conversation-styles.ts && node --experimental-strip-types scripts/check-execution-boundaries.ts && pnpm resource-policy:check",
+        "lint": "node --experimental-strip-types scripts/check-file-lines.ts && biome lint . && node --experimental-strip-types scripts/check-imports.ts && node --experimental-strip-types scripts/check-conversation-styles.ts && node --experimental-strip-types scripts/check-execution-boundaries.ts && node --experimental-strip-types scripts/check-hot-path-bundles.ts && pnpm resource-policy:check",
         "format": "biome format --write .",
         "format:check": "biome format .",
         "check": "pnpm agent-skills:check && pnpm docs:check && pnpm design:check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build",

@@ -42,6 +42,12 @@ For instruction or context changes, use the definition's current composition and
 
 When relocating existing operations, move their bodies mechanically and establish preservation before rewriting behavior. Respect pinned records and versions; do not introduce an implicit migration or an extra compatibility layer.
 
+### Hot-Path Execution and Isolation Invariants
+
+`convex-local-backend` reuses warm V8 isolates for queries but evaluates the full transitive module closure on every mutation and V8 action. Keep Tier 1 execution modules (`piStore`, `piControl`, `piControlReads`, `providerCallReceipts`) restricted to the `check-execution-boundaries.ts` external allowlist (`convex/server`, `convex/values`, `convex-helpers/validators`) and within the loaded-size ceiling of `check-hot-path-bundles.ts`; route pure `ctx.db` local operations through `operations.executeLocal` instead of adding a V8 `internalAction` hop.
+
+Enforce `piLease` (`sessionId`, `writer`, `epoch`, `leaseUntil > now`) at every paid or mutating `pi-durable` boundary (`invocations.begin`, `stageRequest`, `retainRequest`, `authorizeDispatch`, `recordMissionModelAttempt`/`recordAttempt`, `operations.claim`/`executeLocal`/`settleLocalRollback`), while keeping post-dispatch factual retention (`recordModelReply`, `observeGeneration`, `requestBilling`) generation-only and never retaining `pi_writer_fenced` as an invocation output. In `scripts/evaluations/workbench-browser/protocol.ts` tests, use temporary `git init` checkouts when testing preflight mechanics instead of hashing the full repository repeatedly.
+
 **Exit:** the real registered path uses the existing executor and owners, with no copied business rule or second retry, budget, history or publication mechanism.
 
 ## 3. Convert Qualification Failures into Shared Regressions

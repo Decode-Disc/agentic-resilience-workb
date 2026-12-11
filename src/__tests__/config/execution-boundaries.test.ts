@@ -140,7 +140,7 @@ test("execution import tiers distinguish heavy dependencies, runtime Zod, and ty
         );
         writeFileSync(
             join(root, "convex/execution/piControlReads.ts"),
-            'export { z } from "zod";',
+            'import { v } from "convex/values"; import { format } from "date-fns"; export const ok = [v, format];',
         );
         writeFileSync(
             join(root, "convex/execution/piControl.ts"),
@@ -161,7 +161,7 @@ test("execution import tiers distinguish heavy dependencies, runtime Zod, and ty
                 expect.objectContaining({
                     file: "convex/execution/piControlReads.ts",
                     rule: "execution-import",
-                    message: expect.stringMatching(/zod/),
+                    message: expect.stringMatching(/date-fns/),
                 }),
                 expect.objectContaining({
                     file: "convex/execution/piControl.ts",

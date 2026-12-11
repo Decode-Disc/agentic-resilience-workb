@@ -8,6 +8,12 @@
             "responsibility": "Agent conduct, authorization, development and verification rules."
         },
         {
+            "path": "convex/execution/AGENTS.md",
+            "role": "reference",
+            "wordWarning": null,
+            "responsibility": "Latency rules for the mutations every agent turn calls."
+        },
+        {
             "path": "PRODUCT.md",
             "role": "reference",
             "wordWarning": null,
