@@ -4,12 +4,10 @@ import { ensureDossierConversation } from "@convex/execution/conversations";
 import { vi } from "vitest";
 import { seedCapturedSources } from "./sources-mission";
 
-/** A framed Sources run whose mission reached its preparation deadline. */
-export async function seedExpiredPreparation(
-    prepared?: Awaited<ReturnType<typeof seedCapturedSources>>,
+/** Turns a captured Sources fixture into a framed run that supports research control. */
+export async function frameSourcesRun(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
 ) {
-    vi.useFakeTimers();
-    const f = prepared ?? (await seedCapturedSources());
     await f.t.run(async (ctx) => {
         const frameId = await ctx.db.insert("framingRevisions", {
             runId: f.runId,
@@ -26,6 +24,15 @@ export async function seedExpiredPreparation(
             fixedFramingRevisionId: frameId,
         });
     });
+}
+
+/** A framed Sources run whose mission reached its preparation deadline. */
+export async function seedExpiredPreparation(
+    prepared?: Awaited<ReturnType<typeof seedCapturedSources>>,
+) {
+    vi.useFakeTimers();
+    const f = prepared ?? (await seedCapturedSources());
+    await frameSourcesRun(f);
     vi.advanceTimersByTime(61_000);
     return f;
 }
