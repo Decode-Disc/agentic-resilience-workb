@@ -2,6 +2,7 @@ import {
     filingIndexInputHash,
     readingStepIdentity,
 } from "@convex/domain/documentReadingPlan";
+import { secSubmissionsFileUrl } from "@convex/domain/secUrls";
 import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { createHash } from "node:crypto";
@@ -9,7 +10,7 @@ import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { operationObservationManifest } from "@convex/execution/retainedText";
-import { secSubmissionsFileUrl } from "@convex/integrations/sec";
+
 import {
     CONVEX_MAX_SCHEDULED_ARGUMENT_BYTES,
     MAX_APPROVED_SOURCE_BYTES,

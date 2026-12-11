@@ -4,6 +4,10 @@ import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { type ActionCtx, internalAction } from "@convex/_generated/server";
 import type { ReadingAuthority } from "@convex/documentReading";
+import {
+    secSubmissionsFileUrl,
+    secSubmissionsUrl,
+} from "@convex/domain/secUrls";
 import { providerRetryAfterAt } from "@convex/domain/sourcePreparationAuthority";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
@@ -13,8 +17,6 @@ import {
     parseSubmissionsFile,
     type SecFilingRow,
     secHttpFailureCode,
-    secSubmissionsFileUrl,
-    secSubmissionsUrl,
     waitForSecRetry,
 } from "@convex/integrations/sec";
 import {

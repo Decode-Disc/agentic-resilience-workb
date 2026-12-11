@@ -2,6 +2,7 @@ import {
     SEC_NORMALIZER_VERSION,
     SEC_RETRIEVAL_VERSION,
 } from "@convex/domain/evidenceArtifacts";
+import { normalizeCik, resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { extractPassagesFromNormalizedText } from "@convex/domain/sourcePassages";
 import type {
     ApprovedSourceRetrievalInput,
@@ -10,22 +11,6 @@ import type {
 } from "@convex/integrations/approvedSourceRetrieval";
 import { normalizeSecHtml } from "@convex/integrations/evidenceNormalization";
 import type { SecCompanyEvidenceResolver } from "@convex/integrations/sec";
-
-function normalizeCik(value: string | number): string {
-    return String(value).replace(/^0+/, "") || "0";
-}
-
-export function resolveDirectFilingUrl(canonicalUrl: string): string | null {
-    if (
-        canonicalUrl.startsWith("https://www.sec.gov/Archives/edgar/data/") &&
-        (canonicalUrl.endsWith(".htm") ||
-            canonicalUrl.endsWith(".html") ||
-            canonicalUrl.endsWith(".txt"))
-    ) {
-        return canonicalUrl;
-    }
-    return null;
-}
 
 export async function retrieveAndNormalizeSecFiling(
     resolver: Pick<SecCompanyEvidenceResolver, "retrieveDocumentHtml">,

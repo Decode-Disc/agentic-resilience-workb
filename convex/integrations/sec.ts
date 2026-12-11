@@ -3,6 +3,7 @@ import type {
     SecCompanyResolver,
 } from "@convex/companyResolution";
 import { parseProviderDate } from "@convex/domain/documentDates";
+import { normalizeCik } from "@convex/domain/secUrls";
 import {
     isTransientProviderHttpStatus,
     type ObserveProviderDispatch,
@@ -169,10 +170,6 @@ export type SecCompanyEvidenceResolver = Pick<SecCompanyResolver, "search"> & {
         options?: { maxBytes?: number },
     ): Promise<string>;
 };
-
-function normalizeCik(value: string | number): string {
-    return String(value).replace(/^0+/, "") || "0";
-}
 
 function normalizeExchange(value: string): string {
     return value.trim().toUpperCase();
@@ -522,17 +519,6 @@ export function parseSubmissionsFile(
     return expected.kind === "recent"
         ? parseRecentSubmissions(value, expected.cik)
         : { ...parseFilingColumns(value), annexes: [] };
-}
-
-/** SEC submissions for the same CIK used to identify a filing. */
-export function secSubmissionsUrl(cik: string): string {
-    return secSubmissionsFileUrl(
-        `CIK${normalizeCik(cik).padStart(10, "0")}.json`,
-    );
-}
-
-export function secSubmissionsFileUrl(name: string): string {
-    return `https://data.sec.gov/submissions/${name}`;
 }
 
 async function readSecBody(

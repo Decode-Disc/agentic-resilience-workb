@@ -78,6 +78,7 @@ import type * as domain_savedMaterialOperationResults from "../domain/savedMater
 import type * as domain_savedMaterialOperations from "../domain/savedMaterialOperations.js";
 import type * as domain_savedMaterialScope from "../domain/savedMaterialScope.js";
 import type * as domain_savedMaterialSimulation from "../domain/savedMaterialSimulation.js";
+import type * as domain_secUrls from "../domain/secUrls.js";
 import type * as domain_showcaseManifest from "../domain/showcaseManifest.js";
 import type * as domain_sourceCandidateCapacity from "../domain/sourceCandidateCapacity.js";
 import type * as domain_sourceCaptureState from "../domain/sourceCaptureState.js";
@@ -370,6 +371,7 @@ declare const fullApi: ApiFromModules<{
   "domain/savedMaterialOperations": typeof domain_savedMaterialOperations;
   "domain/savedMaterialScope": typeof domain_savedMaterialScope;
   "domain/savedMaterialSimulation": typeof domain_savedMaterialSimulation;
+  "domain/secUrls": typeof domain_secUrls;
   "domain/showcaseManifest": typeof domain_showcaseManifest;
   "domain/sourceCandidateCapacity": typeof domain_sourceCandidateCapacity;
   "domain/sourceCaptureState": typeof domain_sourceCaptureState;

@@ -1,6 +1,7 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { secSubmissionsUrl } from "@convex/integrations/sec";
+import { secSubmissionsUrl } from "@convex/domain/secUrls";
+
 import schema from "@convex/schema";
 import {
     secFilingCandidate,

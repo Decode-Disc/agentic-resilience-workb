@@ -1,7 +1,8 @@
 import { api, internal } from "@convex/_generated/api";
+import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { completeSources } from "@convex/domain/sources";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
-import { secSubmissionsUrl } from "@convex/integrations/sec";
+
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
