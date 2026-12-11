@@ -8,6 +8,7 @@ import {
     lookup,
 } from "@/__tests__/setup/documentary-control";
 
+import type { DocumentaryControlV2 } from "@convex/domain/sourcesContracts";
 import { executePreparationModel } from "@convex/sources/preparationModel";
 import { executionError } from "@convex/execution/errors";
 import { api, internal } from "@convex/_generated/api";
@@ -1232,7 +1233,10 @@ test("a safe documentary wait cannot settle Pause while another research operati
 test.each([
     ["unknown need", "documentary_control_target_invalid"],
     ["duplicate target", "documentary_control_target_invalid"],
-    ["split group", "documentary_control_objection_invalid"],
+    [
+        "duplicate target after a repeated objection",
+        "documentary_control_target_invalid",
+    ],
     ["blank diagnostic", "documentary_control_objection_invalid"],
     ["unexplained narrower use", "documentary_control_objection_required"],
 ] as const)("the scheduled examiner rejects %s without adopting a qualification", async (defect, reason) => {
@@ -1269,10 +1273,10 @@ test.each([
                 control.objections = [
                     { ...objection, targets: [target, target] },
                 ];
-            else if (defect === "split group")
+            else if (defect === "duplicate target after a repeated objection")
                 control.objections = [
                     objection,
-                    { ...objection, targets: [{ ...target, needId: null }] },
+                    { ...objection, targets: [target, target] },
                 ];
             else if (defect === "blank diagnostic")
                 control.objections = [{ ...objection, diagnostic: "  " }];
@@ -1309,6 +1313,96 @@ test.each([
         reserved: 0,
         work: 0,
     });
+});
+
+/** Dispatches one examination whose reply carries the given objections, and returns the retained objections. */
+async function retainedObjections(
+    objections: (contributionId: string) => DocumentaryControlV2["objections"],
+) {
+    const f = await fixture();
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) =>
+        fixtureExaminationReply(init, (contributions) => {
+            const [contribution] = contributions;
+            assert(contribution);
+            const control = scopedFixtureControl(contributions, [
+                {
+                    contributionId: contribution.id,
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    diagnostic: "Exact passage",
+                },
+            ]);
+            control.objections = objections(contribution.id);
+            return control;
+        }),
+    );
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId: f.requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+    const state = await f.t.run(async (ctx) => ({
+        preparation: await ctx.db.get(f.preparationId),
+        controls: (await ctx.db.query("aiTaskResults").collect()).filter(
+            (task) => task.taskType === "documentary_control",
+        ),
+        calls: await ctx.db.query("providerCalls").collect(),
+    }));
+    expect(state.preparation?.sourcesMission?.qualifications).toHaveLength(1);
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]?.status).toBe("succeeded");
+    expect(state.controls).toHaveLength(1);
+    const output = state.controls[0]?.output;
+    assert(output?.kind === "documentary_control");
+    assert("control" in output.examination);
+    return output.examination.control.objections;
+}
+
+const limitedEvidence = (contributionId: string) => ({
+    targets: [{ contributionId, needId: "common-context" }],
+    maximumUse: "blocked" as const,
+    diagnostic: "Limited evidence",
+});
+
+test("the scheduled examiner merges repeated objections instead of refusing the reply", async () => {
+    let contributionId = "";
+    const objections = await retainedObjections((id) => {
+        contributionId = id;
+        const objection = limitedEvidence(id);
+        return [
+            objection,
+            {
+                ...objection,
+                targets: [
+                    ...objection.targets,
+                    { contributionId: id, needId: null },
+                ],
+                diagnostic: " Limited evidence ",
+            },
+        ];
+    });
+    expect(objections).toEqual([
+        {
+            targets: [
+                { contributionId, needId: "common-context" },
+                { contributionId, needId: null },
+            ],
+            maximumUse: "blocked",
+            diagnostic: "Limited evidence",
+        },
+    ]);
+});
+
+test.each([
+    ["maximum use", { maximumUse: "context_only" }],
+    ["explanation", { diagnostic: "A different limit" }],
+] as const)("objections with a different %s stay separate", async (_label, difference) => {
+    const objections = await retainedObjections((id) => [
+        limitedEvidence(id),
+        { ...limitedEvidence(id), ...difference },
+    ]);
+    expect(objections).toHaveLength(2);
 });
 
 test("losing the acknowledgement of failed reply retention completes with the retained failure", async () => {

@@ -31,7 +31,7 @@ const documentaryControlExplanations = {
     documentary_control_identity_invalid:
         "Return exactly one finding for every submitted contribution ID, without missing or extra IDs.",
     documentary_control_objection_invalid:
-        "Give each objection at least one target and a nonblank explanation (or null). Combine targets sharing the same contribution, maximum use and explanation into one objection.",
+        "Give each objection at least one target and a nonblank explanation (or null).",
     documentary_control_target_invalid:
         "Use only submitted contribution IDs and their declared need IDs (or null for the whole contribution); do not repeat a target within an objection.",
     documentary_control_permission_invalid:
@@ -89,6 +89,44 @@ function controlIssue(
     };
 }
 
+/**
+ * Merges objections sharing a maximum use and explanation into one objection.
+ * Effective uses are unchanged, so a repeated objection never costs another examination.
+ * An objection repeating a target within itself is kept apart for validation to refuse.
+ */
+export function mergeRepeatedObjections(
+    control: DocumentaryControlV2,
+): DocumentaryControlV2 {
+    type Objection = DocumentaryControlV2["objections"][number];
+    const targetKey = (target: Objection["targets"][number]) =>
+        JSON.stringify([target.contributionId, target.needId]);
+    const objections: Objection[] = [];
+    const merged = new Map<string, Objection>();
+    for (const objection of control.objections) {
+        const keys = objection.targets.map(targetKey);
+        const reason = JSON.stringify([
+            objection.maximumUse,
+            objection.diagnostic?.trim() ?? null,
+        ]);
+        const prior = merged.get(reason);
+        if (new Set(keys).size !== keys.length) {
+            objections.push(objection);
+        } else if (prior) {
+            const present = new Set(prior.targets.map(targetKey));
+            prior.targets.push(
+                ...objection.targets.filter(
+                    (target) => !present.has(targetKey(target)),
+                ),
+            );
+        } else {
+            const copy = { ...objection, targets: [...objection.targets] };
+            merged.set(reason, copy);
+            objections.push(copy);
+        }
+    }
+    return { ...control, objections };
+}
+
 /** Checks the complete examination against the immutable contribution and need identities. */
 export function documentaryControlIssue(
     contributions: readonly DocumentaryContribution[],
@@ -108,7 +146,6 @@ export function documentaryControlIssue(
         );
 
     const explained = new Map<string, Set<string>>();
-    const groups = new Set<string>();
     for (const objection of control.objections) {
         if (!objection.targets.length || objection.diagnostic?.trim() === "")
             return controlIssue(
@@ -116,7 +153,6 @@ export function documentaryControlIssue(
                 objection.targets[0]?.contributionId,
                 objection.targets[0]?.needId,
             );
-        const contributionsInGroup = new Set<string>();
         const targetsInGroup = new Set<string>();
         for (const target of objection.targets) {
             const contribution = byId.get(target.contributionId);
@@ -133,26 +169,12 @@ export function documentaryControlIssue(
                     target.needId,
                 );
             targetsInGroup.add(key);
-            contributionsInGroup.add(target.contributionId);
             if (target.needId !== null) {
                 const needs =
                     explained.get(target.contributionId) ?? new Set<string>();
                 needs.add(target.needId);
                 explained.set(target.contributionId, needs);
             }
-        }
-        for (const id of contributionsInGroup) {
-            const group = JSON.stringify([
-                id,
-                objection.maximumUse,
-                objection.diagnostic?.trim() ?? null,
-            ]);
-            if (groups.has(group))
-                return controlIssue(
-                    "documentary_control_objection_invalid",
-                    id,
-                );
-            groups.add(group);
         }
     }
 

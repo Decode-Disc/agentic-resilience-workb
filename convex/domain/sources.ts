@@ -1429,7 +1429,7 @@ export function sourcesCompletionAccounting(
         if (known.length)
             add(
                 `${path}.workRequestIds`,
-                `Include all ${known.length} omitted work references for this need from activeWork.work. Preserve failed or unknown work as unfinished.`,
+                `Include all ${known.length} omitted work references for this need from activeWork.work, including failed work. Completion names any failed or unknown work that still needs an unfinished explanation.`,
                 "sources_work_unaccounted",
             );
     }
@@ -1590,6 +1590,40 @@ export async function prepareSourcesMaterial(
         const work = data.work.filter((w) =>
             w.needIds.includes(outcome.needId),
         );
+        const submissions = await Promise.all(
+            work
+                .filter(
+                    (w) =>
+                        w.kind === "submit_documentary_qualification" &&
+                        outcome.workRequestIds.includes(w.requestId),
+                )
+                .map((w) => reads.request(w.requestId)),
+        );
+        /** A refused or unavailable qualification leaves no material, so a later success on its capture for this need replaces it. */
+        const recoveredSubmission = (
+            request: Doc<"agentOperationRequests">,
+        ) => {
+            const { input } = request;
+            return (
+                input.kind === "submit_documentary_qualification" &&
+                request.status === "completed" &&
+                (request.outcome?.kind === "unavailable" ||
+                    request.outcome?.kind === "refused") &&
+                submissions.some(
+                    (later) =>
+                        later?.input.kind ===
+                            "submit_documentary_qualification" &&
+                        later.input.captureId === input.captureId &&
+                        later._creationTime > request._creationTime &&
+                        later.runId === run._id &&
+                        later.pin?.kind === "sources_v1" &&
+                        later.pin.preparationId === preparationId &&
+                        later.status === "completed" &&
+                        later.outcome?.kind === "success",
+                )
+            );
+        };
+        const unfinishedRequestIds: Id<"agentOperationRequests">[] = [];
         let examinedNeed = false;
         const readings: NonNullable<
             Infer<
@@ -1698,12 +1732,8 @@ export async function prepareSourcesMaterial(
                 request?.status !== "completed" ||
                 request.outcome?.kind !== "success"
             ) {
-                if (!outcome.unfinished.length)
-                    invalid(
-                        outcome,
-                        "sources_work_unfinished",
-                        "Explain unfinished work explicitly; unperformed, failed or unknown work is not a documentary gap.",
-                    );
+                if (!request || !recoveredSubmission(request))
+                    unfinishedRequestIds.push(requestId);
             } else if (
                 [
                     "discover_sources_for_need",
@@ -1715,6 +1745,12 @@ export async function prepareSourcesMaterial(
             )
                 examinedNeed = true;
         }
+        if (unfinishedRequestIds.length && !outcome.unfinished.length)
+            invalid(
+                outcome,
+                "sources_work_unfinished",
+                `Explain unfinished work for request IDs ${unfinishedRequestIds.join(", ")} explicitly; unperformed, failed or unknown work is not a documentary gap.`,
+            );
         if (
             !coveredNeeds.has(outcome.needId) &&
             !outcome.gap &&
