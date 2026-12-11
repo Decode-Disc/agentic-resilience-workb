@@ -15,6 +15,7 @@ import { validate } from "convex-helpers/validators";
 import {
     resolveFramingAcquisition,
     resolveSourcesAcquisition,
+    sourcesAcquisitionRetry,
 } from "./documentaryAccess";
 import {
     executeReferencedMaterialOperation,
@@ -46,6 +47,7 @@ export const acquireDocumentOperation: AgentOperationDefinition = {
     resultValidator: acquireDocumentResult,
     unknownOutcome: { kind: "unavailable", code: "operation_outcome_unknown" },
     identity: operationReuseIdentity,
+    retryUnavailable: sourcesAcquisitionRetry,
     scheduledAction: internal.sourceCaptureActions.acquireDocument,
     async pin(ctx, mission, input) {
         if (!mission || input.kind !== "acquire_document")

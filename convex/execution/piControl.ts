@@ -32,7 +32,7 @@ import {
 } from "./authority";
 import { successfulAuxiliaryResponse } from "./auxiliaryResponse";
 import { analystTurnDeliveries } from "./conversationBodies";
-import { cancelPendingWake } from "./executionProtocol";
+import { cancelPendingWake, scheduledJobIsOver } from "./executionProtocol";
 import {
     contextObservationSequence,
     hasReceivedResponse,
@@ -364,9 +364,7 @@ async function unchangedScheduledWait(
             : scheduled.phase === "waiting_provider"
               ? scheduled.wakeId
               : undefined;
-    const job = jobId ? await ctx.db.system.get(jobId) : null;
-    if (job?.state.kind === "pending" || job?.state.kind === "inProgress")
-        return true;
+    if (jobId && !(await scheduledJobIsOver(ctx, jobId))) return true;
     if (scheduled.phase !== "waiting_provider") return false;
     const call = await ctx.db.get(scheduled.callId);
     if (
@@ -375,10 +373,7 @@ async function unchangedScheduledWait(
         call.operationEpoch !== scheduled.epoch
     )
         return false;
-    const lookup = await ctx.db.system.get(call.billing.wakeId);
-    return (
-        lookup?.state.kind === "pending" || lookup?.state.kind === "inProgress"
-    );
+    return !(await scheduledJobIsOver(ctx, call.billing.wakeId));
 }
 
 async function blockNativeSettlement(
@@ -1025,6 +1020,13 @@ export const rebind = internalMutation({
                 },
             );
         else {
+            await ctx.runMutation(
+                internal.execution.operations.retryUnavailable,
+                {
+                    missionId: mission._id,
+                    expectedGeneration: args.expectedGeneration,
+                },
+            );
             await ctx.db.patch(mission._id, { piRebinding: undefined });
             await schedulePiMission(ctx, mission._id, args.expectedGeneration);
         }

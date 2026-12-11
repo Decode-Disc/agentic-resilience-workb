@@ -65,6 +65,7 @@ import {
     ownsScheduledEpoch,
     requestInputValidator,
     type ScheduledOperationArgs,
+    scheduledJobIsOver,
     scheduledOperationArgs,
     validateOperationExecutionResult,
 } from "./executionProtocol";
@@ -493,6 +494,8 @@ export async function retainOperationEffect(
     return valueJson;
 }
 
+const UNAVAILABLE_RESULT_RETRY = "unavailable_result_retry";
+
 /** One retained logical request drives both system calls and deferred model tools. */
 export async function persistOperationRequest(
     ctx: MutationCtx,
@@ -506,6 +509,8 @@ export async function persistOperationRequest(
         input: Input;
         sourceMessageId?: Id<"agentMessageDeliveries">;
         interpretedNeed?: string;
+        /** The unavailable request this one repeats, as its owner admitted. */
+        retryOf?: Id<"agentOperationRequests">;
     },
 ) {
     if (!args.cause || args.cause.length > 160)
@@ -588,7 +593,7 @@ export async function persistOperationRequest(
                 input: identityInput,
             }
           : { runId, version, input: identityInput };
-    const logicalKey = sha256Hex(stableStringify(identity));
+    let logicalKey = sha256Hex(stableStringify(identity));
     const turn = mission?.conversationTurnId
         ? await ctx.db.get(mission.conversationTurnId)
         : null;
@@ -597,19 +602,45 @@ export async function persistOperationRequest(
     const expectedGeneration = mission?.generation ?? args.expectedGeneration;
     if (expectedGeneration === undefined)
         throw executionError("stale_execution");
-    const previous = mission
-        ? await ctx.db
-              .query("agentOperationRequests")
-              .withIndex("by_mission_and_logical_key", (q) =>
-                  q.eq("missionId", mission._id).eq("logicalKey", logicalKey),
-              )
-              .unique()
-        : await ctx.db
-              .query("agentOperationRequests")
-              .withIndex("by_run_and_logical_key", (q) =>
-                  q.eq("runId", runId).eq("logicalKey", logicalKey),
-              )
-              .unique();
+    const requestByKey = (key: string) =>
+        mission
+            ? ctx.db
+                  .query("agentOperationRequests")
+                  .withIndex("by_mission_and_logical_key", (q) =>
+                      q.eq("missionId", mission._id).eq("logicalKey", key),
+                  )
+                  .unique()
+            : ctx.db
+                  .query("agentOperationRequests")
+                  .withIndex("by_run_and_logical_key", (q) =>
+                      q.eq("runId", runId).eq("logicalKey", key),
+                  )
+                  .unique();
+    let previous = await requestByKey(logicalKey);
+    // Earlier observations stay immutable: asking again issues a new request instead of reopening them.
+    while (
+        mission &&
+        !outcome &&
+        operation?.retryUnavailable &&
+        previous?.status === "completed" &&
+        previous.outcome?.kind === "unavailable"
+    ) {
+        const retryKey = sha256Hex(
+            stableStringify({ identity, retryOf: previous._id }),
+        );
+        const retry = await requestByKey(retryKey);
+        if (
+            !retry &&
+            previous._id !== args.retryOf &&
+            !(
+                previous.expectedGeneration < expectedGeneration &&
+                (await operation.retryUnavailable(ctx, mission, previous))
+            )
+        )
+            break;
+        logicalKey = retryKey;
+        previous = retry;
+    }
     if (previous) {
         const admissionEventId = await recordEvent(
             ctx,
@@ -698,6 +729,61 @@ export async function persistOperationRequest(
     await ctx.db.patch(requestId, { admissionEventId });
     return requestId;
 }
+
+/** Asks again for an unavailable result whose owner admits a retry. */
+async function askAgain(
+    ctx: MutationCtx,
+    mission: Doc<"agentMissions">,
+    request: Doc<"agentOperationRequests">,
+) {
+    const input = await declaredOperation(
+        request.input,
+        mission,
+    )?.retryUnavailable?.(ctx, mission, request);
+    if (!input) return;
+    await persistOperationRequest(ctx, mission, {
+        actor: "system",
+        cause: UNAVAILABLE_RESULT_RETRY,
+        input,
+        retryOf: request._id,
+    });
+}
+
+/** Asks again, as research resumes, for what it left unavailable. */
+export const retryUnavailable = internalMutation({
+    args: {
+        missionId: v.id("agentMissions"),
+        expectedGeneration: v.number(),
+    },
+    returns: v.null(),
+    handler: async (ctx, { missionId, expectedGeneration }) => {
+        const { mission } = await requireMissionAuthority(
+            ctx,
+            missionId,
+            expectedGeneration,
+        );
+        const { operations } = getAgentDefinition(
+            mission.definitionId,
+            mission.definitionVersion,
+        );
+        for (const [kind, { retryUnavailable }] of Object.entries(operations)) {
+            if (!retryUnavailable) continue;
+            for await (const request of ctx.db
+                .query("agentOperationRequests")
+                .withIndex("by_mission_and_input_kind", (q) =>
+                    q
+                        .eq("missionId", mission._id)
+                        .eq("input.kind", kind as Input["kind"]),
+                ))
+                if (
+                    request.status === "completed" &&
+                    request.outcome?.kind === "unavailable"
+                )
+                    await askAgain(ctx, mission, request);
+        }
+        return null;
+    },
+});
 export const enqueue = internalMutation({
     args: {
         missionId: v.id("agentMissions"),
@@ -866,6 +952,13 @@ async function claimOperationInTx(
     if (request.status === "waiting") {
         if (!request.waitReference)
             throw executionError("wait_reference_unavailable");
+        const interrupted = await settleInterruptedExecution(
+            ctx,
+            request,
+            state,
+        );
+        if (interrupted)
+            return { kind: "outcome" as const, outcome: interrupted };
         return {
             kind: "outcome" as const,
             outcome: {
@@ -1134,11 +1227,9 @@ export const wakeStructuredExecution = internalMutation({
         )
             return null;
         if (execution.phase === "running") {
-            const job = await ctx.db.system.get(execution.jobId);
             if (
                 Date.now() < execution.platformDeadlineAt &&
-                (job?.state.kind === "inProgress" ||
-                    job?.state.kind === "pending")
+                !(await scheduledJobIsOver(ctx, execution.jobId))
             )
                 return null;
             execution = await deferStructuredExecution(ctx, request, call);
@@ -1878,6 +1969,30 @@ async function markOperationUnknown(
         "operation_unknown",
         "operation_outcome_unknown",
     );
+}
+
+/** Settles a scheduled execution whose job ended without a result, instead of waiting for the mission's deadline, and asks once more for its result where its owner admits it. */
+async function settleInterruptedExecution(
+    ctx: MutationCtx,
+    request: Doc<"agentOperationRequests">,
+    {
+        mission,
+        operation,
+    }: Pick<Awaited<ReturnType<typeof authority>>, "mission" | "operation">,
+) {
+    const execution = request.scheduledExecution;
+    const unavailable = unknownObservationOutcome(operation);
+    if (
+        !unavailable ||
+        !execution ||
+        !("jobId" in execution) ||
+        !(await scheduledJobIsOver(ctx, execution.jobId))
+    )
+        return null;
+    await markOperationUnknown(ctx, request);
+    if (mission && request.cause !== UNAVAILABLE_RESULT_RETRY)
+        await askAgain(ctx, mission, request);
+    return unavailable;
 }
 
 /** Settles observed callback failures; an unacknowledged transaction still relies on expiry. */

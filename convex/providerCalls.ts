@@ -36,6 +36,7 @@ import {
     filingIndexOperation,
     framingReadingEntry,
     isAnalystReadingStep,
+    isSourceReadingOperation,
     legacyFramingDirectReadingIdentity,
     qualifiesForExaFallback,
     readingLedgerMatches,
@@ -89,6 +90,7 @@ import {
     MAX_PREPARATION_ATTEMPT_HISTORY,
     nextPreparationAttempt,
     preparationBudgetBlock,
+    preparationDispatchOutcomeValidator,
     preparationFailureClass,
     readPreparationAttemptHistory,
     readPreparationBudget,
@@ -396,7 +398,7 @@ const preparationAttemptPlanValidator = v.object({
     attempt: v.optional(v.number()),
     errorCode: v.optional(v.string()),
     retryAt: v.optional(v.number()),
-    dispatchOutcome: v.optional(v.literal("response_received")),
+    dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
     diagnosticReason: v.optional(v.string()),
 });
 
@@ -491,7 +493,6 @@ async function hasExaFallbackReceipt(
     >,
     direct: ReturnType<typeof readingStepIdentity>,
     inputHash: string,
-    settledBy?: number,
 ) {
     const receipts = await ctx.db
         .query("providerCalls")
@@ -503,7 +504,6 @@ async function hasExaFallbackReceipt(
         (receipt) =>
             readingLedgerMatches(receipt, direct) &&
             receipt.status === "failed" &&
-            receipt.attempt === 1 &&
             receipt.runId === args.runId &&
             receipt.missionId === args.missionId &&
             receipt.corpusRevisionId === args.corpusRevisionId &&
@@ -513,8 +513,6 @@ async function hasExaFallbackReceipt(
             receipt.executionGeneration === args.executionGeneration &&
             receipt.workflowVersion === args.workflowVersion &&
             receipt.inputHash === inputHash &&
-            (settledBy === undefined ||
-                (receipt.completedAt ?? Infinity) <= settledBy) &&
             qualifiesForExaFallback(receipt.dispatchOutcome, receipt.errorCode),
     );
 }
@@ -556,8 +554,7 @@ async function requireSourcesReadAttempt(
         if (!step || !readingPlan(target).includes(step)) continue;
         if (
             args.inputHash !==
-                sourcesReadingInputHash(step, url, capture.requestInputHash) ||
-            (step === "reading_direct" && args.attempt !== 1)
+            sourcesReadingInputHash(step, url, capture.requestInputHash)
         )
             throw refuse();
         if (step !== "reading_exa_fallback") return;
@@ -567,64 +564,30 @@ async function requireSourcesReadAttempt(
             url,
             capture.requestInputHash,
         );
-        if (
-            await hasExaFallbackReceipt(
-                ctx,
-                args,
-                readingStepIdentity(scope, directStep, url),
-                hash,
-            )
-        )
-            return;
-
-        const previous = preparation.resumesPreparationId
-            ? await ctx.db.get(preparation.resumesPreparationId)
-            : null;
-        if (
-            !previous ||
-            previous.runId !== args.runId ||
-            previous.corpusRevisionId !== args.corpusRevisionId
-        )
-            throw refuse();
+        // Resuming research reserves a new capture; its fallback still rests on the earlier direct read.
         const captures = await ctx.db
             .query("sourceCaptures")
             .withIndex("by_preparation_and_source", (q) =>
                 q
-                    .eq("preparationId", previous._id)
+                    .eq("preparationId", preparation._id)
                     .eq("sourceId", capture.sourceId),
             )
             .take(MAX_HISTORICAL_SOURCE_CANDIDATES);
-        for (const priorCapture of captures) {
-            if (
-                priorCapture.requestInputHash !== capture.requestInputHash ||
-                priorCapture.runId !== args.runId ||
-                priorCapture.corpusRevisionId !== args.corpusRevisionId ||
-                priorCapture.requestedUrl !== capture.requestedUrl ||
-                priorCapture.executionGeneration !==
-                    previous.executionGeneration
-            )
-                continue;
+        for (const reader of captures) {
             if (
                 await hasExaFallbackReceipt(
                     ctx,
                     {
                         ...args,
-                        preparationId: previous._id,
-                        executionGeneration: priorCapture.executionGeneration,
-                        workflowVersion: previous.workflowVersion,
-                        operationRequestId: priorCapture.operationRequestId,
+                        executionGeneration: reader.executionGeneration,
+                        operationRequestId: reader.operationRequestId,
                     },
                     readingStepIdentity(
-                        {
-                            ...scope,
-                            preparationKey: previous.operationKey,
-                            captureId: priorCapture._id,
-                        },
+                        { ...scope, captureId: reader._id },
                         directStep,
                         url,
                     ),
                     hash,
-                    preparation.createdAt,
                 )
             )
                 return;
@@ -661,10 +624,7 @@ export const recordAttempt = internalMutation({
             return reserveMissionModelAttempt(ctx, args);
         const now = Date.now();
         const sourcesRead =
-            !!args.preparationId &&
-            readingTransportSteps.some(
-                (step) => readingTransports[step].operation === args.operation,
-            );
+            !!args.preparationId && isSourceReadingOperation(args.operation);
         const sourcesDirect =
             sourcesRead &&
             args.operation === readingTransports.reading_direct.operation &&

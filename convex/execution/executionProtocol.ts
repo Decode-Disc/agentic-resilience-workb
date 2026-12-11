@@ -135,6 +135,7 @@ export type AgentOperationDefinition = AgentOperationContract &
               effectKind: "read";
               childMission?: never;
               scheduledAction?: never;
+              retryUnavailable?: never;
               execute: ReadExecutor;
               executeInTransaction?: ReadExecutor;
           }
@@ -142,6 +143,7 @@ export type AgentOperationDefinition = AgentOperationContract &
               effectKind: "atomic_effect";
               childMission?: never;
               scheduledAction?: never;
+              retryUnavailable?: never;
               executeInTransaction?: (
                   ctx: MutationCtx,
                   args: OperationExecuteArgs,
@@ -155,7 +157,11 @@ export type AgentOperationDefinition = AgentOperationContract &
               unknownOutcome?: { kind: "unavailable"; code: string };
               childMission?: never;
           } & (
-              | { execute: EffectExecutor; scheduledAction?: never }
+              | {
+                    execute: EffectExecutor;
+                    scheduledAction?: never;
+                    retryUnavailable?: never;
+                }
               | ({
                     execute?: never;
                     scheduledAction: FunctionReference<
@@ -178,11 +184,21 @@ export type AgentOperationDefinition = AgentOperationContract &
                           ) => Promise<Infer<
                               typeof operationOutcomeValidator
                           > | null>;
+                          /** The system never pays for the same model call again on its own. */
+                          retryUnavailable?: never;
                       }
                     | {
                           scheduledRecovery?: never;
                           recoverScheduledResult?: never;
                           unknownOutcome: { kind: "unavailable"; code: string };
+                          /** Names the input that asks again for an unavailable result, or null when its owner's policy admits no retry. */
+                          retryUnavailable?: (
+                              ctx: QueryCtx,
+                              mission: Doc<"agentMissions">,
+                              request: Doc<"agentOperationRequests">,
+                          ) => Promise<Infer<
+                              typeof operationInputValidator
+                          > | null>;
                       }
                 ))
           ))
@@ -190,6 +206,7 @@ export type AgentOperationDefinition = AgentOperationContract &
               effectKind: "delegation";
               executeInTransaction?: never;
               scheduledAction?: never;
+              retryUnavailable?: never;
               execute: EffectExecutor;
               childMission(request: Doc<"agentOperationRequests">): {
                   definitionId: Doc<"agentMissions">["definitionId"];
@@ -233,6 +250,15 @@ export async function cancelPendingWake(
 ) {
     const job = await ctx.db.system.get(id);
     if (job?.state.kind === "pending") await ctx.scheduler.cancel(id);
+}
+
+/** Convex runs a scheduled job at most once: one that is no longer pending or in progress will never run again. */
+export async function scheduledJobIsOver(
+    ctx: QueryCtx,
+    id: Id<"_scheduled_functions">,
+) {
+    const job = await ctx.db.system.get(id);
+    return job?.state.kind !== "pending" && job?.state.kind !== "inProgress";
 }
 
 /** Waiting is executable only after the scheduler's worker has claimed its retained job. */

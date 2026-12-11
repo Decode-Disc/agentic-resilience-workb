@@ -32,6 +32,7 @@ import {
     isTransientProviderHttpStatus,
     type ObserveProviderDispatch,
     preparationFailureCode,
+    sourcesReadingDeadline,
 } from "@convex/domain/sourcePreparationAuthority";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import type { PiDispatchLease } from "@convex/execution/piSession";
@@ -66,7 +67,6 @@ import {
     MAX_APPROVED_SOURCE_BYTES,
     MAX_HTML_PUBLICATION_EVIDENCE_BYTES,
     MAX_REDIRECTS,
-    nodeActionGenerationDeadline,
     SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS,
 } from "@convex/resourcePolicy";
 import { findSecFiling } from "@convex/secFilingIndexActions";
@@ -386,10 +386,7 @@ export function sourcesReadingAuthority(
 ): ReadingAuthority {
     const preparationId = preparation._id;
     const sourceId = capture.sourceId;
-    const deadlineAt = Math.min(
-        preparation.deadlineAt ?? 0,
-        nodeActionGenerationDeadline(Date.now()),
-    );
+    const deadlineAt = sourcesReadingDeadline(preparation, Date.now());
     const identity = {
         runId: capture.runId,
         corpusRevisionId: preparation.corpusRevisionId,

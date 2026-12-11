@@ -43,6 +43,7 @@ import {
 import { mergeRunCompanyMetadata } from "./domain/companyMetadata";
 import { sha256Hex } from "./domain/sourcePassages";
 import {
+    admitsReading,
     assertPreparationExecutionFence,
     readPreparationReadingPlan,
     sourcePreparationError,
@@ -559,6 +560,22 @@ function assertSecDocumentUrl(
         throw sourcePreparationError("capture_identity_changed");
 }
 
+/** An unfinished reservation whose own reading request has ended will never be completed. */
+async function readingWasInterrupted(
+    ctx: QueryCtx,
+    capture: Doc<"sourceCaptures">,
+) {
+    if (
+        !["reserved", "uploaded"].includes(capture.status) ||
+        !capture.operationRequestId
+    )
+        return false;
+    const request = await ctx.db.get(capture.operationRequestId);
+    return (
+        !request || !["running", "waiting", "observed"].includes(request.status)
+    );
+}
+
 export const reserveUpload = internalMutation({
     args: {
         preparationId: v.id("sourceSelectionProposalRebuilds"),
@@ -630,13 +647,32 @@ export const reserveUpload = internalMutation({
             .first();
         if (cached)
             return { capture: cached, source, company, shouldExecute: false };
-        const captureKey = `${preparation._id}:${source._id}:${requestInputHash}`;
-        const existing = await ctx.db
-            .query("sourceCaptures")
-            .withIndex("by_capture_key", (q) => q.eq("captureKey", captureKey))
-            .unique();
-        if (existing)
-            return { capture: existing, source, company, shouldExecute: false };
+        const initialKey = `${preparation._id}:${source._id}:${requestInputHash}`;
+        const captureByKey = (key: string) =>
+            ctx.db
+                .query("sourceCaptures")
+                .withIndex("by_capture_key", (q) => q.eq("captureKey", key))
+                .unique();
+        const initial = await captureByKey(initialKey);
+        // Each explicit resume may reserve one more reading of a document that failed before it.
+        let captureKey =
+            initial && initial.executionGeneration !== run.executionGeneration
+                ? `${initialKey}:generation:${run.executionGeneration}`
+                : initialKey;
+        const existing =
+            captureKey === initialKey
+                ? initial
+                : await captureByKey(captureKey);
+        if (existing) {
+            if (!(await readingWasInterrupted(ctx, existing)))
+                return {
+                    capture: existing,
+                    source,
+                    company,
+                    shouldExecute: false,
+                };
+            captureKey = `${initialKey}:after:${existing._id}`;
+        }
         const previousCaptures = await ctx.db
             .query("sourceCaptures")
             .withIndex("by_source_and_input_hash_and_status", (q) =>
@@ -652,7 +688,7 @@ export const reserveUpload = internalMutation({
                 ? previousCaptures.find((capture) => capture.resolvedUrl)
                       ?.resolvedUrl
                 : undefined;
-        const previous = previousCaptures.find(
+        let previous = previousCaptures.find(
             (capture) =>
                 ![
                     "missing_configuration",
@@ -662,23 +698,16 @@ export const reserveUpload = internalMutation({
         );
         if (previous) {
             if (["reserved", "uploaded"].includes(previous.status)) {
-                if (previous.operationRequestId) {
-                    const previousRequest = await ctx.db.get(
-                        previous.operationRequestId,
-                    );
-                    if (
-                        previousRequest &&
-                        ["running", "waiting", "observed"].includes(
-                            previousRequest.status,
-                        )
-                    )
-                        return {
-                            capture: previous,
-                            source,
-                            company,
-                            shouldExecute: false,
-                        };
-                }
+                if (
+                    previous.operationRequestId &&
+                    !(await readingWasInterrupted(ctx, previous))
+                )
+                    return {
+                        capture: previous,
+                        source,
+                        company,
+                        shouldExecute: false,
+                    };
                 const outcome = {
                     status: previous.storageId
                         ? ("orphaned" as const)
@@ -687,12 +716,15 @@ export const reserveUpload = internalMutation({
                     updatedAt: Date.now(),
                 };
                 await ctx.db.patch(previous._id, outcome);
-                return {
-                    capture: { ...previous, ...outcome },
-                    source,
-                    company,
-                    shouldExecute: false,
-                };
+                previous = { ...previous, ...outcome };
+                // Only the preparation that research resumed may repeat its own unfinished reading.
+                if (previous.preparationId !== preparation._id)
+                    return {
+                        capture: previous,
+                        source,
+                        company,
+                        shouldExecute: false,
+                    };
             }
             const { calls, plan } = await readPreparationReadingPlan(
                 ctx.db,
@@ -702,7 +734,7 @@ export const reserveUpload = internalMutation({
                 preparation,
                 Date.now(),
             );
-            if (!plan.attempt || !calls.length)
+            if (!admitsReading(plan, preparation, Date.now()))
                 return {
                     capture: previous,
                     source,

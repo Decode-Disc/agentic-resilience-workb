@@ -1,6 +1,7 @@
 import { internal } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import { sourceCaptureScopeKey } from "@convex/domain/sourceRetrievalPolicy";
 import { initializeSources } from "@convex/domain/sources";
@@ -10,14 +11,19 @@ import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
 import { stageObservedBody } from "@convex/execution/observedReply";
 import { preparePiResult } from "@convex/integrations/piInvocation";
+import { secSubmissionsUrl } from "@convex/integrations/sec";
 import type { Infer } from "convex/values";
 import { vi } from "vitest";
+import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import {
     claimFixtureOperation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { retainFixtureOutput } from "./pi-mission";
-import { seedInspectedEvidence } from "./source-preparation";
+import {
+    seedInspectedEvidence,
+    seedSourcePreparation,
+} from "./source-preparation";
 
 /** Declares an already-adopted read for capacity/history fixtures; reading behavior tests dispatch the real operation. */
 export async function recordDocumentaryRead(
@@ -118,6 +124,117 @@ export async function dispatchSourcesOperation(
             epoch: request.scheduledExecution.epoch,
         })) ?? dispatchFixtureOperation(t, args)
     );
+}
+
+/** Starts a Sources mission on one source; each read dispatches a new acquisition under the dossier's current generation. */
+export async function seedSourcesAcquisition(
+    source: Partial<
+        Pick<
+            Doc<"sources">,
+            | "canonicalUrl"
+            | "origin"
+            | "category"
+            | "secAccessionNumber"
+            | "secPrimaryDocument"
+            | "secForm"
+        >
+    > = {},
+) {
+    const fixture = await seedSourcePreparation();
+    const { t, sourceId, runId, corpusRevisionId } = fixture;
+    await t.run(async ({ db }) => {
+        await db.patch(sourceId, {
+            origin: "analyst_url",
+            category: "analyst_supplied",
+            ...source,
+        });
+        await db.patch(runId, { sourcesProtocol: "sources_mission_v1" });
+    });
+    const preparationId = await t.mutation(internal.sourcesMission.claim, {
+        runId,
+        corpusRevisionId,
+        expectedGeneration: 3,
+        envelope: sourcesTestEnvelope,
+    });
+    const missionId = await t.mutation(internal.execution.missions.start, {
+        runId,
+        definitionId: "sources_v1",
+        scope: { kind: "sources_v1", preparationId },
+        requestKey: "read-source",
+        expectedGeneration: 3,
+    });
+    const request = async (expectedGeneration: number, cause: string) => {
+        const requestId = await t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId,
+                expectedGeneration,
+                cause,
+                input: {
+                    kind: "acquire_document",
+                    reference: documentaryReference({
+                        issuer: "source",
+                        sourceId,
+                    }),
+                },
+            },
+        );
+        return {
+            requestId,
+            execute: () =>
+                dispatchSourcesOperation(t, { requestId, expectedGeneration }),
+        };
+    };
+    return {
+        ...fixture,
+        preparationId,
+        missionId,
+        ...(await request(3, "acquire-document")),
+        read: async (cause: string) => {
+            const run = await t.run(({ db }) => db.get(runId));
+            if (!run) throw new Error("Missing Sources dossier");
+            return (await request(run.executionGeneration, cause)).execute();
+        },
+    };
+}
+
+/** A Sources mission on one indexed filing of the dossier company. */
+export async function seedSecFilingAcquisition() {
+    const cik = "1373715";
+    const accessionNumber = "0001373715-26-000001";
+    const primaryDocument = "filing.htm";
+    const canonicalUrl =
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/filing.htm";
+    const f = await seedSourcesAcquisition({
+        canonicalUrl,
+        origin: "sec",
+        category: "regulatory",
+        secAccessionNumber: accessionNumber,
+        secPrimaryDocument: primaryDocument,
+        secForm: "10-K",
+    });
+    rateLimiterTest.register(f.t);
+    const fetchId = await f.t.run(({ db }) =>
+        db.insert("secFilingIndexFetches", {
+            cik,
+            url: secSubmissionsUrl(cik),
+            source: "recent",
+            rowCount: 1,
+            settledAt: Date.UTC(2026, 1, 2),
+        }),
+    );
+    await f.t.mutation(internal.secFilingIndex.fill, {
+        fetchId,
+        rows: [
+            {
+                accessionNumber,
+                filingDate: "2026-02-01",
+                primaryDocument,
+                form: "10-K",
+            },
+        ],
+    });
+    return { ...f, canonicalUrl };
 }
 
 /** Enters the worker's start boundary for tests that exercise reservation/settlement separately. */

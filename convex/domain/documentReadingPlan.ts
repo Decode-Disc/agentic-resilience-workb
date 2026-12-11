@@ -198,6 +198,13 @@ export const readingTransportSteps = Object.keys(
     readingTransports,
 ) as ReadingTransportStep[];
 
+/** Operations that read a source document, as opposed to finding, indexing or assessing it. */
+export function isSourceReadingOperation(operation: string) {
+    return readingTransportSteps.some(
+        (step) => readingTransports[step].operation === operation,
+    );
+}
+
 export const filingIndexOperation = "refresh_filing_index";
 
 export function filingIndexInputHash(cik: string, url: string) {

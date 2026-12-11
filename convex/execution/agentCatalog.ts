@@ -90,6 +90,10 @@ export function assertOperationContract(
                 (typeof operation.recoverScheduledResult === "function") ||
                 (operation.scheduledRecovery === undefined &&
                     operation.unknownOutcome === undefined))) ||
+        (operation.retryUnavailable !== undefined &&
+            (typeof operation.retryUnavailable !== "function" ||
+                operation.scheduledAction === undefined ||
+                operation.scheduledRecovery !== undefined)) ||
         (operation.executeInTransaction !== undefined &&
             ((operation.effectKind !== "read" &&
                 operation.effectKind !== "atomic_effect") ||

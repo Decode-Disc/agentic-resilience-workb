@@ -112,6 +112,37 @@ test("a scheduled operation settles the result its process may lose", () => {
     }
 });
 
+test("an operation that pays for a model call cannot ask for it again on its own", () => {
+    const scheduled = registeredAgentDefinitions()
+        .flatMap(({ operations }) => Object.values(operations))
+        .flatMap((operation) =>
+            "scheduledRecovery" in operation && operation.scheduledRecovery
+                ? [operation]
+                : [],
+        );
+    expect(scheduled).not.toEqual([]);
+    for (const operation of scheduled) {
+        const retryUnavailable = async () => null;
+        // @ts-expect-error The system never pays for the same model call again on its own.
+        const retried: AgentOperationDefinition = {
+            ...operation,
+            retryUnavailable,
+        };
+        expect(() => assertOperationContract("paid", retried)).toThrow(
+            "operation_contract_invalid",
+        );
+    }
+    expect(() =>
+        Reflect.apply(assertOperationContract, undefined, [
+            "local-read",
+            {
+                ...commonOperations.consult_run_state,
+                retryUnavailable: async () => null,
+            },
+        ]),
+    ).toThrow("operation_contract_invalid");
+});
+
 test("read_cannot_wait_or_receive_mutation_capabilities", async () => {
     const operation = commonOperations.consult_run_state;
     type Read = typeof operation;
