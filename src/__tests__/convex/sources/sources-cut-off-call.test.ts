@@ -4,21 +4,20 @@ import { api, internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/agentDefinition";
-import { workflow } from "@convex/workflow";
 import { assert, expect, test, vi } from "vitest";
-import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
-import { installModel } from "@/__tests__/setup/model-configuration";
 import { seedPiHistory } from "@/__tests__/setup/pi-mission";
-import {
-    nativePiFixtureRoute,
-    nativeToolReply,
-} from "@/__tests__/setup/pi-native";
+import { nativeToolReply } from "@/__tests__/setup/pi-native";
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
-import { client, frameSourcesRun } from "@/__tests__/setup/sources-time-limit";
+import {
+    client,
+    decideTimeLimit,
+    frameSourcesRun,
+} from "@/__tests__/setup/sources-time-limit";
+import { seedWorkflowOwnedSources } from "@/__tests__/setup/sources-workflow";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
@@ -37,72 +36,6 @@ function reply(content: string) {
         ].join("\n\n"),
         { headers: { "content-type": "text/event-stream" } },
     );
-}
-
-/** A framed Sources mission owned by the real research workflow, with only the model network replaced. */
-async function seedWorkflowOwnedSources(windowMs: number) {
-    vi.useFakeTimers();
-    vi.stubEnv("OPENROUTER_API_KEY", "test-only-key");
-    const f = await seedCapturedSources();
-    await installModel(f.t, nativePiFixtureRoute, "sources");
-    await frameSourcesRun(f);
-    workflowTest.register(f.t);
-    await f.t.run(async (ctx) => {
-        const deadlineAt = Date.now() + windowMs;
-        await ctx.db.patch(f.preparationId, {
-            deadlineAt,
-            leaseExpiresAt: deadlineAt,
-        });
-        await ctx.db.patch(f.missionId, { deadlineAt });
-        const workflowId = await workflow.start(
-            ctx,
-            internal.researchWorkflow.run,
-            {
-                runId: f.runId,
-                executionGeneration: 4,
-                controlled: true,
-                reattachSources: { preparationId: f.preparationId },
-            },
-            {
-                onComplete: internal.researchWorkflow.onComplete,
-                context: { runId: f.runId },
-            },
-        );
-        await ctx.db.patch(f.runId, {
-            executionHarnessDeadlineAt: deadlineAt,
-            workflowId,
-        });
-    });
-    /** Time also passes while a job runs: the worker sleeps until the document it waits for is read. */
-    const settle = async (steps: number) => {
-        for (let step = 0; step < steps; step++) {
-            vi.advanceTimersByTime(50);
-            let running = true;
-            const jobs = f.t
-                .finishInProgressScheduledFunctions()
-                .finally(() => {
-                    running = false;
-                });
-            while (running)
-                await f.t.action(async () => {
-                    await vi.advanceTimersByTimeAsync(10);
-                });
-            await jobs;
-        }
-    };
-    await settle(60);
-    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
-        completionEventId: expect.any(String),
-    });
-    const read = () =>
-        f.t.run(async (ctx) => ({
-            run: await ctx.db.get(f.runId),
-            mission: await ctx.db.get(f.missionId),
-            calls: (await ctx.db.query("providerCalls").collect()).filter(
-                (call) => call.invocationId,
-            ),
-        }));
-    return { ...f, settle, read };
 }
 
 /** Runs the worker until its model call is cut off while the provider is still answering. */
@@ -184,15 +117,7 @@ async function cutOffCall(
     assert(call);
     expect(call.dispatchOutcome).toBeUndefined();
     const decide = async (choice: "once" | "alternative") => {
-        const { sourcesDecisionRequestId } = await client(f).query(
-            api.researchRuns.getMine,
-            { runId: f.runId },
-        );
-        assert(sourcesDecisionRequestId);
-        await client(f).mutation(api.execution.approvals.decide, {
-            requestId: sourcesDecisionRequestId,
-            choice,
-        });
+        await decideTimeLimit(f, choice);
         await f.settle(300);
     };
     const resume = async () => {

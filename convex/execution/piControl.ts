@@ -977,13 +977,38 @@ export const rebind = internalMutation({
         const page = await ctx.db
             .query("agentOperationRequests")
             .withIndex("by_mission_and_status", (q) =>
-                q.eq("missionId", mission._id).eq("status", status),
+                // The last stage reads both adjacent statuses: "unknown" and "waiting".
+                status === "waiting"
+                    ? q
+                          .eq("missionId", mission._id)
+                          .gte("status", "unknown")
+                          .lte("status", "waiting")
+                    : q.eq("missionId", mission._id).eq("status", status),
             )
             .paginate({
                 numItems: PERSISTENCE_PAGE_SIZE.nativeRebind,
                 cursor: args.cursor,
             });
         for (const request of page.page) {
+            if (request.status === "unknown") {
+                if (
+                    mission.executionScope === "research" &&
+                    request.expectedGeneration !== args.expectedGeneration &&
+                    request.deadlineAt !== undefined &&
+                    request.deadlineAt <= Date.now()
+                ) {
+                    // Explicit continuation abandons the expired operation, not its financial receipt.
+                    await ctx.db.patch(request._id, {
+                        status: "completed",
+                        outcome: {
+                            kind: "unavailable",
+                            code: "operation_outcome_unknown",
+                        },
+                        completedAt: Date.now(),
+                    });
+                }
+                continue;
+            }
             await ctx.db.patch(
                 request._id,
                 request.status === "pending"

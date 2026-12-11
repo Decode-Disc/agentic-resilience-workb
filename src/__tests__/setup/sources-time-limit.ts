@@ -1,7 +1,7 @@
-import { internal } from "@convex/_generated/api";
+import { api, internal } from "@convex/_generated/api";
 import { requireDossierAuthority } from "@convex/execution/authority";
 import { ensureDossierConversation } from "@convex/execution/conversations";
-import { vi } from "vitest";
+import { assert, vi } from "vitest";
 import { seedCapturedSources } from "./sources-mission";
 
 /** Turns a captured Sources fixture into a framed run that supports research control. */
@@ -68,3 +68,19 @@ export async function reachTimeLimit(
 
 export const client = (f: Awaited<ReturnType<typeof seedExpiredPreparation>>) =>
     f.t.withIdentity({ subject: f.userId });
+
+/** The analyst answers the pending time-limit decision: continue once, or use what is prepared. */
+export async function decideTimeLimit(
+    f: Parameters<typeof client>[0],
+    choice: "once" | "alternative",
+) {
+    const { sourcesDecisionRequestId } = await client(f).query(
+        api.researchRuns.getMine,
+        { runId: f.runId },
+    );
+    assert(sourcesDecisionRequestId);
+    await client(f).mutation(api.execution.approvals.decide, {
+        requestId: sourcesDecisionRequestId,
+        choice,
+    });
+}
