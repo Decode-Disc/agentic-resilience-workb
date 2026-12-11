@@ -45,14 +45,28 @@ import { cancelRunExecution } from "./domain/runCancellation";
 
 type AccessDenied = (code: "not_authenticated" | "not_authorized") => Error;
 
+/** The signed-in caller's visitor record, whatever its status. */
+async function visitorForAuthUser(ctx: QueryCtx, authUserId: Id<"users">) {
+    return ctx.db
+        .query("visitors")
+        .withIndex("by_auth_user_id", (q) => q.eq("authUserId", authUserId))
+        .unique();
+}
+
+/** For callers that treat a missing admission as a state rather than a refusal. */
+export async function findAdmittedVisitor(ctx: QueryCtx) {
+    const authUserId = await getAuthUserId(ctx);
+    const visitor = authUserId
+        ? await visitorForAuthUser(ctx, authUserId)
+        : null;
+    return visitor?.status === "active" ? visitor : null;
+}
+
 export async function readWorkspace(ctx: QueryCtx, denied?: AccessDenied) {
     const authUserId = await getAuthUserId(ctx);
     if (!authUserId)
         throw denied?.("not_authenticated") ?? new Error("Not authenticated");
-    const visitor = await ctx.db
-        .query("visitors")
-        .withIndex("by_auth_user_id", (q) => q.eq("authUserId", authUserId))
-        .unique();
+    const visitor = await visitorForAuthUser(ctx, authUserId);
     if (visitor?.status !== "active")
         throw denied?.("not_authorized") ?? new Error("Unauthorized");
     return { visitor, workspace: await workspaceForVisitor(ctx, visitor) };
@@ -226,14 +240,7 @@ export const authorizeProvider = internalQuery({
     handler: async (ctx, args) => {
         if (args.runId) await requireWorkspaceRun(ctx, args.runId);
         const userId = await getAuthUserId(ctx);
-        const visitor = userId
-            ? await ctx.db
-                  .query("visitors")
-                  .withIndex("by_auth_user_id", (q) =>
-                      q.eq("authUserId", userId),
-                  )
-                  .unique()
-            : null;
+        const visitor = userId ? await visitorForAuthUser(ctx, userId) : null;
         if (visitor && (await workspaceForVisitor(ctx, visitor)).isTestData)
             return false;
         return true;

@@ -56,6 +56,7 @@ async function createVisitors(t: ReturnType<typeof convexTest>) {
             analysesReserved: 0,
             admittedAt: 1,
         });
+        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
         return { adminUserId, visitorId };
     });
     const analyst = await t.run(async (ctx) => {
@@ -77,6 +78,7 @@ async function createVisitors(t: ReturnType<typeof convexTest>) {
             analysesReserved: 1,
             admittedAt: 1,
         });
+        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
         return { analystUserId, visitorId };
     });
     return {
@@ -98,6 +100,25 @@ test("analyst is unauthorized; admin is authorized", async () => {
     await expect(
         asAdmin.mutation(adminReconcileArtifactStorage, {}),
     ).resolves.toMatchObject({ done: true });
+});
+
+test("cleanup refuses an admin whose invitation is claimed by another visitor", async () => {
+    const t = convexTest(schema, modules);
+    const { asAdmin } = await createVisitors(t);
+    await t.run(async (ctx) => {
+        const invitation = await ctx.db
+            .query("invitations")
+            .withIndex("by_slot_key", (q) => q.eq("slotKey", "admin-cleanup"))
+            .unique();
+        const other = (await ctx.db.query("visitors").collect()).find(
+            (visitor) => visitor.role === "analyst",
+        );
+        if (!invitation || !other) throw new Error("Missing fixture");
+        await ctx.db.patch(invitation._id, { claimedByVisitorId: other._id });
+    });
+    await expect(
+        asAdmin.mutation(adminReconcileArtifactStorage, {}),
+    ).rejects.toThrow("Unauthorized");
 });
 
 test("expired unreferenced storage is deleted; referenced object is kept", async () => {

@@ -1,11 +1,14 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
 import { purgePreviewCacheForSource } from "./domain/previewCache";
 import { rateLimiter } from "./rateLimiter";
-import { runMatchesWorkspace, workspaceForVisitor } from "./runWorkspace";
+import {
+    findAdmittedVisitor,
+    runMatchesWorkspace,
+    workspaceForVisitor,
+} from "./runWorkspace";
 
 // ─── Internal query: validate source ownership and return decision ────────────
 
@@ -96,16 +99,8 @@ export const authorizeCompanyPreview = internalMutation({
         }),
     ),
     handler: async (ctx) => {
-        const authUserId = await getAuthUserId(ctx);
-        const visitor = authUserId
-            ? await ctx.db
-                  .query("visitors")
-                  .withIndex("by_auth_user_id", (q) =>
-                      q.eq("authUserId", authUserId),
-                  )
-                  .unique()
-            : null;
-        if (visitor?.status !== "active")
+        const visitor = await findAdmittedVisitor(ctx);
+        if (!visitor)
             return { status: "unavailable", error: "unauthorized" } as const;
         const invitation = await ctx.db.get(visitor.invitationId);
         if (
@@ -151,12 +146,7 @@ export const getPreview = query({
     args: { sourceId: v.id("sources") },
     returns: v.union(v.object({ dataUrl: v.string() }), v.null()),
     handler: async (ctx, args) => {
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) return null;
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (q) => q.eq("authUserId", authUserId))
-            .unique();
+        const visitor = await findAdmittedVisitor(ctx);
         if (!visitor) return null;
         const source = await readSourceForPreview(ctx, {
             sourceId: args.sourceId,

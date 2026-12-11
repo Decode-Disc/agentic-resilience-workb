@@ -13,6 +13,7 @@ import {
     COMPANY_PREFLIGHT_TTL_MS as PREFLIGHT_TTL_MS,
     COMPANY_WEBSITE_TIMEOUT_MS as WEBSITE_TIMEOUT_MS,
 } from "./resourcePolicy";
+import { findAdmittedVisitor, requireWorkspaceRun } from "./runWorkspace";
 
 const secCompanyMatchValidator = companySnapshotValidator;
 
@@ -246,12 +247,7 @@ export const persistPreflight = internalMutation({
         if (!authUserId) {
             throw new Error("Not authenticated");
         }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (query) =>
-                query.eq("authUserId", authUserId),
-            )
-            .unique();
+        const visitor = await findAdmittedVisitor(ctx);
 
         const now = Date.now();
         const existingCompany = await ctx.db
@@ -291,8 +287,7 @@ export const persistPreflight = internalMutation({
 
         const preflightId = await ctx.db.insert("companyPreflights", {
             ownerAuthUserId: authUserId,
-            ownerVisitorId:
-                visitor?.status === "active" ? visitor._id : undefined,
+            ownerVisitorId: visitor?._id,
             query: args.query,
             companyId,
             companySnapshot: persistedCompany,
@@ -311,10 +306,7 @@ export const persistPreflight = internalMutation({
 });
 
 export const getRunCompanyForWebsiteBackfill = internalQuery({
-    args: {
-        runId: v.id("researchRuns"),
-        authUserId: v.id("users"),
-    },
+    args: { runId: v.id("researchRuns") },
     returns: v.object({
         runId: v.id("researchRuns"),
         companyId: v.id("companies"),
@@ -322,19 +314,7 @@ export const getRunCompanyForWebsiteBackfill = internalQuery({
         companySnapshot: v.optional(secCompanyMatchValidator),
     }),
     handler: async (ctx, args) => {
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (query) =>
-                query.eq("authUserId", args.authUserId),
-            )
-            .unique();
-        const run = await ctx.db.get(args.runId);
-        if (
-            visitor?.status !== "active" ||
-            run?.ownerVisitorId !== visitor._id
-        ) {
-            throw new Error("Unauthorized");
-        }
+        const { run } = await requireWorkspaceRun(ctx, args.runId);
         if (!run.companyId) {
             throw new Error("Research run has no confirmed company");
         }

@@ -195,7 +195,7 @@ type RunCompanyForWebsiteBackfill = {
 
 const getRunCompanyForWebsiteBackfillRef = makeFunctionReference<
     "query",
-    { runId: Id<"researchRuns">; authUserId: Id<"users"> },
+    { runId: Id<"researchRuns"> },
     RunCompanyForWebsiteBackfill
 >("companyResolution:getRunCompanyForWebsiteBackfill");
 
@@ -232,7 +232,7 @@ export const ensureRunCompanyWebsite = action({
         }
         const runCompany: RunCompanyForWebsiteBackfill = await ctx.runQuery(
             getRunCompanyForWebsiteBackfillRef,
-            { runId: args.runId, authUserId },
+            { runId: args.runId },
         );
         return backfillRunCompanyWebsiteWithResolver(runCompany, {
             resolveWebsite: (company) =>

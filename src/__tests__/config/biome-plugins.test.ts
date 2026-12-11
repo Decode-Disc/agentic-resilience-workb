@@ -1,6 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 
 const root = process.cwd();
@@ -19,14 +26,28 @@ export const deepConstant = ((({ value: 1 } as const))) as const;
 `;
 
 function lintFixture(parent: string, input: string) {
-    const directory = mkdtempSync(join(root, parent, "biome-assertion-"));
-    const file = join(directory, "fixture.ts");
+    // Biome stdin emits source instead of plugin diagnostics. An isolated config
+    // copy preserves real overrides without creating loadable Convex modules.
+    const directory = mkdtempSync(join(tmpdir(), "biome-admission-"));
+    const config = JSON.parse(readFileSync(join(root, "biome.json"), "utf8"));
+    config.vcs.enabled = false;
+    for (const override of config.overrides)
+        if (override.plugins)
+            override.plugins = override.plugins.map((path: string) =>
+                join(root, path),
+            );
+    const file = join(
+        directory,
+        parent.endsWith(".ts") ? parent : `${parent}/fixture.ts`,
+    );
     try {
+        writeFileSync(join(directory, "biome.json"), JSON.stringify(config));
+        mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, input);
         const result = spawnSync(
             join(root, "node_modules/.bin/biome"),
             ["lint", file, "--reporter=json", "--max-diagnostics=none"],
-            { cwd: root, encoding: "utf8" },
+            { cwd: directory, encoding: "utf8" },
         );
         if (result.error) throw result.error;
         const report: {
@@ -92,4 +113,34 @@ test("tests cannot assert the current agent definition version as a literal but 
             item.severity,
         ]),
     ).toEqual([4, 5, 7, 8].map((line) => [line, "error"]));
+});
+
+const visitorLookups = `declare const db: { query(table: string): { withIndex(name: string, range?: unknown): unknown } };
+export const direct = db.query("visitors").withIndex("by_auth_user_id", () => null);
+export const multiline = db
+    .query("visitors")
+    .withIndex("by_auth_user_id", () => null);
+const indexName = "by_auth_user_id";
+export const computed = db.query("visitors").withIndex(indexName, () => null);
+export const contexts = db.query("browserTestContexts").withIndex("by_auth_user_id_and_status", () => null);
+`;
+
+test("literal visitor indexes are flagged outside the admission owner; computed names are not", () => {
+    expect(
+        lintFixture("convex/runWorkspace.ts", visitorLookups).diagnostics,
+    ).toEqual([]);
+    const result = lintFixture("convex", visitorLookups);
+    expect(result.status).toBe(1);
+    expect(
+        result.diagnostics.map((item) => [
+            item.location.start.line,
+            item.severity,
+        ]),
+    ).toEqual([
+        [2, "error"],
+        [3, "error"],
+    ]);
+    expect(lintFixture("src/__tests__", visitorLookups).diagnostics).toEqual(
+        [],
+    );
 });

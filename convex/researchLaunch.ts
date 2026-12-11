@@ -1,4 +1,3 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -8,7 +7,7 @@ import { assertSourceCandidateRequestFits } from "./domain/sourceCandidateCapaci
 import { coveragePresetValidator } from "./domain/validators";
 import { sourceCandidateLimit } from "./resourceLimits";
 import { MAX_ANALYSES_PER_VISITOR } from "./resourcePolicy";
-import { workspaceForVisitor } from "./runWorkspace";
+import { readWorkspace } from "./runWorkspace";
 import { insertPendingManualSource } from "./sources";
 
 export const createFramingDossier = internalMutation({
@@ -26,21 +25,7 @@ export const createFramingDossier = internalMutation({
         remainingAnalyses: v.number(),
     }),
     handler: async (ctx, args) => {
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) {
-            throw new Error("Not authenticated");
-        }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (query) =>
-                query.eq("authUserId", authUserId),
-            )
-            .unique();
-        if (visitor?.status !== "active") {
-            throw new Error("Unauthorized");
-        }
-
-        const workspace = await workspaceForVisitor(ctx, visitor);
+        const { visitor, workspace } = await readWorkspace(ctx);
         if (!workspace.canStartDossier)
             throw new Error("New research is unavailable for this workspace");
         const idempotencyKey = args.idempotencyKey.trim();
@@ -92,7 +77,10 @@ export const createFramingDossier = internalMutation({
         >();
         for (const preparationId of args.manualSourcePreparationIds ?? []) {
             const preparation = await ctx.db.get(preparationId);
-            if (!preparation || preparation.ownerAuthUserId !== authUserId) {
+            if (
+                !preparation ||
+                preparation.ownerAuthUserId !== visitor.authUserId
+            ) {
                 throw new ConvexError(
                     manualSourceIntakeError("not_authorized", {
                         preparationId,
@@ -117,7 +105,7 @@ export const createFramingDossier = internalMutation({
         const preflight = await ctx.db.get(args.preflightId);
         const preflightBelongsToSession =
             preflight?.ownerAuthUserId !== undefined
-                ? preflight.ownerAuthUserId === authUserId
+                ? preflight.ownerAuthUserId === visitor.authUserId
                 : preflight?.ownerVisitorId === visitor._id;
         if (
             !preflight ||
