@@ -129,7 +129,7 @@ test("literal visitor indexes are flagged outside the admission owner; computed 
     expect(
         lintFixture("convex/runWorkspace.ts", visitorLookups).diagnostics,
     ).toEqual([]);
-    const result = lintFixture("convex", visitorLookups);
+    const result = lintFixture("convex/visitors.ts", visitorLookups);
     expect(result.status).toBe(1);
     expect(
         result.diagnostics.map((item) => [

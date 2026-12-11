@@ -45,8 +45,11 @@ import { cancelRunExecution } from "./domain/runCancellation";
 
 type AccessDenied = (code: "not_authenticated" | "not_authorized") => Error;
 
-/** The signed-in caller's visitor record, whatever its status. */
-async function visitorForAuthUser(ctx: QueryCtx, authUserId: Id<"users">) {
+/** Looks up an identity-linked visitor without granting admission. */
+export async function visitorForAuthUser(
+    ctx: QueryCtx,
+    authUserId: Id<"users">,
+) {
     return ctx.db
         .query("visitors")
         .withIndex("by_auth_user_id", (q) => q.eq("authUserId", authUserId))

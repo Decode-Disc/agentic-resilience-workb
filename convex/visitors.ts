@@ -1,6 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { query } from "./_generated/server";
-import { workspaceForVisitor } from "./runWorkspace";
+import { visitorForAuthUser, workspaceForVisitor } from "./runWorkspace";
 
 export const current = query({
     args: {},
@@ -9,12 +9,7 @@ export const current = query({
         if (!authUserId) {
             return null;
         }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (builder) =>
-                builder.eq("authUserId", authUserId),
-            )
-            .unique();
+        const visitor = await visitorForAuthUser(ctx, authUserId);
         return visitor
             ? {
                   ...visitor,

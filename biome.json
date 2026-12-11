@@ -94,12 +94,7 @@
             "plugins": ["./tools/biome/no-chained-type-assertions-error.grit"]
         },
         {
-            "includes": [
-                "convex/**",
-                "!convex/runWorkspace.ts",
-                "!convex/visitors.ts",
-                "!convex/invitations.ts"
-            ],
+            "includes": ["convex/**", "!convex/runWorkspace.ts"],
             "plugins": ["./tools/biome/no-inline-visitor-lookup.grit"]
         },
         {
