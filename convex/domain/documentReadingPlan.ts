@@ -198,6 +198,13 @@ export const readingTransportSteps = Object.keys(
     readingTransports,
 ) as ReadingTransportStep[];
 
+/** Operations that read a source document, as opposed to finding, indexing or assessing it. */
+export function isSourceReadingOperation(operation: string) {
+    return readingTransportSteps.some(
+        (step) => readingTransports[step].operation === operation,
+    );
+}
+
 export const filingIndexOperation = "refresh_filing_index";
 
 export function filingIndexInputHash(cik: string, url: string) {
@@ -348,10 +355,16 @@ export function retainedSecReadingUrl(operationKey: string) {
         : operationKey.slice(boundary + marker.length);
 }
 
+/** A publisher that refuses, serves an unsupported type or times out leaves the page readable through Exa. */
 export function qualifiesForExaFallback(
     dispatchOutcome: string | undefined,
     errorCode: string | undefined,
 ) {
+    if (errorCode === "publisher_unresponsive")
+        return (
+            dispatchOutcome === "unknown" ||
+            dispatchOutcome === "response_received"
+        );
     return (
         dispatchOutcome === "response_received" &&
         (errorCode === "publisher_refused" ||

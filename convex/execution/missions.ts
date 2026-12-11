@@ -34,6 +34,7 @@ import {
     DEFAULT_AGENT_BACKEND,
     requireSupportedMissionBackend,
 } from "./executionProtocol";
+import { relinquishUnknownCalls } from "./invocationLifecycle";
 import { hasReceivedResponse } from "./journal";
 import {
     isRecoverableInterruption,
@@ -268,8 +269,9 @@ export const resume = internalMutation({
                       args.expectedGeneration,
                   );
         requireSupportedMissionBackend(retained);
+        // A renewed window binds every research mission of the run, whether it was stopped at its limit or idle during a pause.
         if (
-            retained.blockCode === "execution_time_limit" &&
+            retained.executionScope !== "conversation" &&
             run.executionHarnessDeadlineAt !== undefined &&
             retained.deadlineAt < run.executionHarnessDeadlineAt
         )
@@ -277,6 +279,14 @@ export const resume = internalMutation({
                 deadlineAt: run.executionHarnessDeadlineAt,
             });
         const recoverable = isRecoverableInterruption(retained, run);
+        // Only an explicit resume opens a new generation, so a replay within one never reaches this.
+        const resumesInNewGeneration =
+            retained.generation !== args.expectedGeneration &&
+            (recoverable ||
+                !["blocked", "cancelled", "completed"].includes(
+                    retained.status,
+                ));
+        if (resumesInNewGeneration) await relinquishUnknownCalls(ctx, retained);
         const observed = retained.lastInvocationId
             ? await ctx.db.get(retained.lastInvocationId)
             : null;
@@ -313,13 +323,7 @@ export const resume = internalMutation({
             });
         }
         // The business owner has already claimed the dossier's running slot; this method never crosses a human checkpoint.
-        if (
-            retained.generation !== args.expectedGeneration &&
-            (recoverable ||
-                !["blocked", "cancelled", "completed"].includes(
-                    retained.status,
-                ))
-        ) {
+        if (resumesInNewGeneration) {
             await ctx.db.patch(retained._id, {
                 generation: args.expectedGeneration,
                 workflowId: undefined,
@@ -352,8 +356,6 @@ export const resume = internalMutation({
                 last?.status === "started" ||
                 (last?.status === "returned" && hasReceivedResponse(last))
             ) {
-                if (last.providerCallId && !hasReceivedResponse(last))
-                    throw executionError("attempt_outcome_unknown");
                 if (hasReceivedResponse(last)) {
                     if (!canAdoptRetainedResponse(retained, last))
                         throw executionError("retained_response_not_reusable");

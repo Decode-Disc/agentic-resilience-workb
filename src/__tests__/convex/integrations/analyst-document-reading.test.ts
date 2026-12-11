@@ -2,10 +2,8 @@ import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
-import type { Doc } from "@convex/_generated/dataModel";
 import { readingStepIdentity } from "@convex/domain/documentReadingPlan";
-import { documentaryReference } from "@convex/domain/savedMaterialOperations";
-import { secSubmissionsUrl } from "@convex/integrations/sec";
+import { run as runWorker } from "@convex/execution/piWorker";
 import {
     CONVEX_MAX_ARRAY_VALUES,
     CONVEX_MAX_DOCUMENT_BYTES,
@@ -14,15 +12,18 @@ import {
     RATE_LIMITS,
 } from "@convex/resourcePolicy";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
+import { acquireDocument } from "@convex/sourceCaptureActions";
 import { framingProviderInputHash } from "@convex/workbenchPublicContext";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import {
     dispatchLookup,
     enqueueLookup,
     providerReceipts,
 } from "@/__tests__/setup/framing-lookup";
-import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
+import {
+    simulatePublisher,
+    simulateSilentPublisher,
+} from "@/__tests__/setup/framing-publisher";
 import {
     dispatchFixtureOperation,
     recordFixtureAttempt,
@@ -30,8 +31,8 @@ import {
 import { pinnedLookup } from "@/__tests__/setup/public-dns";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 import {
-    dispatchSourcesOperation,
-    sourcesTestEnvelope,
+    seedSecFilingAcquisition,
+    seedSourcesAcquisition,
 } from "@/__tests__/setup/sources-mission";
 
 const url = "https://example.org/analyst-report";
@@ -43,6 +44,7 @@ afterEach(() => {
     pinnedLookup.mockReset();
     vi.useRealTimers();
     vi.clearAllMocks();
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
 });
@@ -86,99 +88,16 @@ async function framingPage(mode: FramingMode, readings = 2) {
     };
 }
 
-async function sourcesAcquisition(
-    source: Partial<
-        Pick<
-            Doc<"sources">,
-            | "canonicalUrl"
-            | "origin"
-            | "category"
-            | "secAccessionNumber"
-            | "secPrimaryDocument"
-            | "secForm"
-        >
-    > = {},
-) {
-    const fixture = await seedSourcePreparation();
-    const { t, sourceId, runId, corpusRevisionId } = fixture;
-    await t.run(async ({ db }) => {
-        await db.patch(sourceId, {
-            canonicalUrl: url,
-            origin: "analyst_url",
-            category: "analyst_supplied",
-            ...source,
-        });
-        await db.patch(runId, { sourcesProtocol: "sources_mission_v1" });
-    });
-    const preparationId = await t.mutation(internal.sourcesMission.claim, {
-        runId,
-        corpusRevisionId,
-        expectedGeneration: 3,
-        envelope: sourcesTestEnvelope,
-    });
-    const missionId = await t.mutation(internal.execution.missions.start, {
-        runId,
-        definitionId: "sources_v1",
-        scope: { kind: "sources_v1", preparationId },
-        requestKey: "read-analyst-page",
-        expectedGeneration: 3,
-    });
-    const requestId = await t.mutation(internal.execution.operations.enqueue, {
-        missionId,
-        expectedGeneration: 3,
-        cause: "acquire-analyst-page",
-        input: {
-            kind: "acquire_document",
-            reference: documentaryReference({ issuer: "source", sourceId }),
-        },
-    });
-    return {
-        ...fixture,
-        requestId,
-        execute: () =>
-            dispatchSourcesOperation(t, { requestId, expectedGeneration: 3 }),
-    };
-}
+const sourcesAcquisition = (
+    source: Parameters<typeof seedSourcesAcquisition>[0] = {},
+) => seedSourcesAcquisition({ canonicalUrl: url, ...source });
 
 test.each([
     ["HTTP 403", 403, "source_read_unavailable"],
     ["HTTP 429", 429, "sec_rate_limit"],
     ["grant refusal", undefined, "sec_rate_limit"],
 ] as const)("Sources records the typed SEC filing failure on %s", async (_failure, status, code) => {
-    const cik = "1373715";
-    const accessionNumber = "0001373715-26-000001";
-    const primaryDocument = "filing.htm";
-    const canonicalUrl =
-        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/filing.htm";
-    const f = await sourcesAcquisition({
-        canonicalUrl,
-        origin: "sec",
-        category: "regulatory",
-        secAccessionNumber: accessionNumber,
-        secPrimaryDocument: primaryDocument,
-        secForm: "10-K",
-    });
-    rateLimiterTest.register(f.t);
-    const fetchId = await f.t.run(({ db }) =>
-        db.insert("secFilingIndexFetches", {
-            cik,
-            url: secSubmissionsUrl(cik),
-            source: "recent",
-            rowCount: 1,
-            settledAt: Date.UTC(2026, 1, 2),
-        }),
-    );
-    await f.t.mutation(internal.secFilingIndex.fill, {
-        fetchId,
-        rows: [
-            {
-                accessionNumber,
-                filingDate: "2026-02-01",
-                primaryDocument,
-                form: "10-K",
-            },
-        ],
-    });
+    const f = await seedSecFilingAcquisition();
     if (status === undefined) {
         vi.useFakeTimers({ toFake: ["Date"] });
         for (let i = 0; i < RATE_LIMITS.secRequests.rate; i++)
@@ -197,7 +116,7 @@ test.each([
         vi
             .mocked(requestPinnedPublicSource)
             .mock.calls.map(([target]) => target),
-    ).toEqual(status === undefined ? [] : [canonicalUrl]);
+    ).toEqual(status === undefined ? [] : [f.canonicalUrl]);
     expect(await providerReceipts(f)).toMatchObject([
         {
             status: "failed",
@@ -574,6 +493,59 @@ test.each([
 });
 
 test.each([
+    { workflow: "framing", silence: "no response", outcome: "unknown" },
+    { workflow: "Sources", silence: "no response", outcome: "unknown" },
+    {
+        workflow: "Sources",
+        silence: "stalled body",
+        outcome: "response_received",
+    },
+] as const)("$workflow reads through Exa when the publisher times out ($silence)", async ({
+    workflow,
+    silence,
+    outcome,
+}) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const exa = vi.fn(async () =>
+        Response.json({ results: [{ id: "report", url, text }] }),
+    );
+    vi.stubGlobal("fetch", exa);
+    const f =
+        workflow === "framing"
+            ? await framingPage("acquire_document")
+            : await sourcesAcquisition();
+    simulateSilentPublisher({ afterHeaders: silence === "stalled body" });
+
+    const result = await f.execute();
+
+    assert(result?.kind === "success", JSON.stringify(result));
+    expect(JSON.parse(result.valueJson)).toMatchObject({
+        canonicalUrl: url,
+        contentHash,
+        representationCompleteness: "unknown",
+    });
+    expect(
+        await f.t.run(({ db }) => db.query("sourceCaptures").unique()),
+    ).toMatchObject({ status: "committed", contentHash });
+    expect(requestPinnedPublicSource).toHaveBeenCalledTimes(1);
+    expect(exa).toHaveBeenCalledTimes(1);
+    expect(await providerReceipts(f)).toMatchObject([
+        {
+            stepKey: "reading_direct",
+            status: "failed",
+            dispatchOutcome: outcome,
+            errorCode: "publisher_unresponsive",
+        },
+        {
+            stepKey: "reading_exa_fallback",
+            status: "succeeded",
+            attempt: 1,
+            dispatchOutcome: "response_received",
+        },
+    ]);
+});
+
+test.each([
     ["missing Exa", "missing_configuration"],
     ["exhausted grant", "public_context_allowance_exhausted"],
     ["publication hold", "provider_publication_held"],
@@ -659,9 +631,11 @@ test.each([
 });
 
 test.each([
-    "response_received",
-    "not_dispatched",
-] as const)("admission checks the direct receipt before Exa fallback (%s)", async (dispatchOutcome) => {
+    ["publisher_refused", "response_received", true],
+    ["publisher_refused", "not_dispatched", false],
+    ["publisher_unresponsive", "unknown", true],
+    ["publisher_unresponsive", "not_dispatched", false],
+] as const)("admission checks the direct receipt before Exa fallback (%s, %s)", async (errorCode, dispatchOutcome, admitted) => {
     const f = await framingPage("acquire_document");
     await f.t.mutation(internal.execution.operations.beginScheduledExecution, {
         requestId: f.requestId,
@@ -718,12 +692,45 @@ test.each([
         ...direct,
         status: "failed",
         dispatchOutcome,
-        errorCode: "publisher_refused",
+        errorCode,
     });
     const result = f.t.mutation(record, fallback);
-    if (dispatchOutcome === "response_received")
+    if (admitted)
         await expect(result).resolves.toMatchObject({ shouldExecute: true });
     else await expect(result).rejects.toThrow("attempt_identity_conflict");
+});
+
+test("a framing document whose reading process dies is reported unavailable without holding the conversation", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const handler = (action: unknown) =>
+        vi.spyOn(
+            action as { _handler(...args: unknown[]): Promise<unknown> },
+            "_handler",
+        );
+    handler(runWorker).mockResolvedValue(null);
+    const reader = handler(acquireDocument).mockRejectedValueOnce(
+        new Error("Process died"),
+    );
+    const reported = vi.spyOn(console, "error").mockReturnValueOnce();
+    const f = await framingPage("acquire_document");
+    await vi.advanceTimersByTimeAsync(1);
+    await f.t.finishInProgressScheduledFunctions();
+    expect(reported).toHaveBeenCalledTimes(1);
+
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId: f.requestId,
+            expectedGeneration: 1,
+        }),
+    ).toEqual({ kind: "unavailable", code: "operation_outcome_unknown" });
+
+    expect(reader).toHaveBeenCalledTimes(1);
+    const requests = await f.t.run(({ db }) =>
+        db.query("agentOperationRequests").collect(),
+    );
+    expect(
+        requests.filter(({ input }) => input.kind === "acquire_document"),
+    ).toMatchObject([{ status: "completed" }]);
 });
 
 test("legacy Sources preparation can retain a directly read analyst page", async () => {

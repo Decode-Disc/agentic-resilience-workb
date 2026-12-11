@@ -28,7 +28,7 @@ import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import { referencedContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { requireMissionAuthority } from "@convex/execution/authority";
 import { conversationInstructions } from "@convex/execution/conversationCore";
-import { executionError } from "@convex/execution/errors";
+import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { operationHasStarted } from "@convex/execution/executionProtocol";
 import { missionScope } from "@convex/execution/missionData";
 import {
@@ -46,11 +46,14 @@ import {
 } from "./savedMaterialOperations";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import {
+    admitsReading,
     assertPreparationExecutionFence,
+    preparationFailureCode,
+    readPreparationReadingPlan,
     readPreparationSourceDecision,
     sourcePreparationError,
 } from "./sourcePreparationAuthority";
-import { requireSourcesPreparation } from "./sources";
+import { requireSourcesPreparation, sourcesResourceStatus } from "./sources";
 import {
     explicitFramingPreservation,
     explicitResearchCommand,
@@ -235,6 +238,7 @@ export async function resolveSourcesAcquisition(
     );
     return {
         ...state,
+        company,
         source,
         observed,
         normalizerVersion,
@@ -248,6 +252,57 @@ export async function resolveSourcesAcquisition(
             target: { kind: "acquisition", canonicalUrl, requestInputHash },
         } as const,
     };
+}
+
+/** Names how to ask again for a document that could not be read; null when the attempt policy or the allowance admits no further reading. */
+export async function sourcesAcquisitionRetry(
+    ctx: QueryCtx,
+    mission: Doc<"agentMissions">,
+    request: Doc<"agentOperationRequests">,
+) {
+    const scope = missionScope(mission);
+    if (
+        scope.kind !== "sources_v1" ||
+        request.input.kind !== "acquire_document"
+    )
+        return null;
+    try {
+        const { data } = await requireSourcesPreparation(
+            ctx,
+            scope.preparationId,
+        );
+        if (sourcesResourceStatus(data).acquisitions.blockCode) return null;
+        const sourceId = data.work.find(
+            ({ requestId }) => requestId === request._id,
+        )?.sourceId;
+        // A link shown by an earlier reading expires with its generation; the source it became does not.
+        const reference =
+            sourceId &&
+            request.expectedGeneration < mission.generation &&
+            parseDocumentaryReference(request.input.reference)?.issuer ===
+                "operation"
+                ? documentaryReference({ issuer: "source", sourceId })
+                : request.input.reference;
+        const { source, company, preparation, pin } =
+            await resolveSourcesAcquisition(ctx, mission, reference);
+        if (!source) return null;
+        const now = Date.now();
+        const { plan } = await readPreparationReadingPlan(
+            ctx.db,
+            source,
+            storedReadingTarget(source, company.cik),
+            pin.target.requestInputHash,
+            preparation,
+            now,
+        );
+        return admitsReading(plan, preparation, now)
+            ? { kind: "acquire_document" as const, reference }
+            : null;
+    } catch (error) {
+        if (!executionFailureCode(error) && !preparationFailureCode(error))
+            throw error;
+        return null;
+    }
 }
 
 export async function requireSourcesAcquisitionRequest(

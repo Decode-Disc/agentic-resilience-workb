@@ -14,6 +14,7 @@ import {
     examineDocumentaryContributions,
 } from "@convex/integrations/documentaryControl";
 import { isOpenRouterConfigured } from "@convex/integrations/openRouterConfiguration";
+import { MAX_CONTEXT_BYTES } from "@convex/resourcePolicy";
 import { simulatedDocumentaryControl } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { Infer } from "convex/values";
@@ -133,8 +134,7 @@ export async function examineContributions(
                         evidence,
                         needs: needContext,
                     }),
-                ).length >
-                128 * 1024
+                ).length > MAX_CONTEXT_BYTES
             )
                 return {
                     kind: "unavailable",
@@ -189,12 +189,13 @@ export async function examineContributions(
                       args,
                   );
               },
-              execute: (route, dependencies) =>
+              execute: (route, dependencies, previousDiagnostic) =>
                   examineDocumentaryContributions(
                       examination,
                       route,
                       dependencies,
                       method,
+                      previousDiagnostic,
                   ),
           });
     if ("reasonCode" in outcome && outcome.pendingProviderCallId)

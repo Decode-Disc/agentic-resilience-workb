@@ -2,6 +2,7 @@ import { internal } from "@convex/_generated/api";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     assertOperationContract,
+    getAgentDefinition,
     registeredAgentDefinitions,
 } from "@convex/execution/agentCatalog";
 import { commonOperations } from "@convex/execution/commonOperations";
@@ -11,7 +12,7 @@ import {
 } from "@convex/execution/executionProtocol";
 import { commonOperationSuccessValidator } from "@convex/execution/operationContracts";
 import { validate } from "convex-helpers/validators";
-import { afterEach, expect, expectTypeOf, test, vi } from "vitest";
+import { afterEach, assert, expect, expectTypeOf, test, vi } from "vitest";
 import { seedHistoryMission } from "@/__tests__/setup/execution-history";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 
@@ -85,6 +86,61 @@ test("scheduled effects require one valid server-owned action target", () => {
             ]),
         ).toThrow("operation_contract_invalid");
     }
+});
+
+test("a scheduled operation settles the result its process may lose", () => {
+    const { operations } = getAgentDefinition(
+        "sources_v1",
+        currentVersions.sources_v1,
+    );
+    for (const name of [
+        "submit_documentary_qualification",
+        "discover_sources_for_need",
+    ]) {
+        const operation = operations[name];
+        assert(operation?.scheduledAction);
+        expect(() => assertOperationContract(name, operation)).not.toThrow();
+        const {
+            scheduledRecovery: _scheduledRecovery,
+            recoverScheduledResult: _recoverScheduledResult,
+            unknownOutcome: _unknownOutcome,
+            ...silent
+        } = operation;
+        expect(() =>
+            Reflect.apply(assertOperationContract, undefined, [name, silent]),
+        ).toThrow("operation_contract_invalid");
+    }
+});
+
+test("an operation that pays for a model call cannot ask for it again on its own", () => {
+    const scheduled = registeredAgentDefinitions()
+        .flatMap(({ operations }) => Object.values(operations))
+        .flatMap((operation) =>
+            "scheduledRecovery" in operation && operation.scheduledRecovery
+                ? [operation]
+                : [],
+        );
+    expect(scheduled).not.toEqual([]);
+    for (const operation of scheduled) {
+        const retryUnavailable = async () => null;
+        // @ts-expect-error The system never pays for the same model call again on its own.
+        const retried: AgentOperationDefinition = {
+            ...operation,
+            retryUnavailable,
+        };
+        expect(() => assertOperationContract("paid", retried)).toThrow(
+            "operation_contract_invalid",
+        );
+    }
+    expect(() =>
+        Reflect.apply(assertOperationContract, undefined, [
+            "local-read",
+            {
+                ...commonOperations.consult_run_state,
+                retryUnavailable: async () => null,
+            },
+        ]),
+    ).toThrow("operation_contract_invalid");
 });
 
 test("read_cannot_wait_or_receive_mutation_capabilities", async () => {

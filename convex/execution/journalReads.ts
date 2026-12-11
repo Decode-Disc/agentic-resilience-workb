@@ -117,6 +117,9 @@ export function hasReceivedResponse(invocation: Doc<"agentInvocations">) {
     );
 }
 
+/** Block code of a call whose outcome stays unknown after an explicit resume: it remains recorded and counted, and is never sent again. */
+export const RELINQUISHED_CALL = "call_relinquished";
+
 /** Without provider admission, a retained live response is a known local refusal. */
 export function hasKnownNonDispatch(invocation: Doc<"agentInvocations">) {
     return (

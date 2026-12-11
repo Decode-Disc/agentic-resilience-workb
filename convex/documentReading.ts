@@ -32,6 +32,7 @@ import {
     isTransientProviderHttpStatus,
     type ObserveProviderDispatch,
     preparationFailureCode,
+    sourcesReadingDeadline,
 } from "@convex/domain/sourcePreparationAuthority";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import type { PiDispatchLease } from "@convex/execution/piSession";
@@ -66,7 +67,6 @@ import {
     MAX_APPROVED_SOURCE_BYTES,
     MAX_HTML_PUBLICATION_EVIDENCE_BYTES,
     MAX_REDIRECTS,
-    nodeActionGenerationDeadline,
     SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS,
 } from "@convex/resourcePolicy";
 import { findSecFiling } from "@convex/secFilingIndexActions";
@@ -95,6 +95,16 @@ function publicSourceUrlFailureCode(error: PublicSourceUrlError) {
     return error.data.code === "dns_failed"
         ? "source_url_unavailable"
         : "source_url_not_public";
+}
+
+/** Names what a documentary provider declared wrong; undefined when it never said. */
+export function documentaryProviderFailureCode(error: unknown) {
+    if (error instanceof PublicSourceUrlError)
+        return publicSourceUrlFailureCode(error);
+    if (error instanceof DiscoveryRequestError) return error.code;
+    if (error instanceof ExaContentsError) return error.errorCode;
+    if (error instanceof ManualSourceIntakeError) return error.data.code;
+    return executionFailureCode(error);
 }
 
 export async function observeFramingDocumentaryProvider<T>(
@@ -189,16 +199,7 @@ export async function observeFramingDocumentaryProvider<T>(
         );
     } catch (error) {
         const code =
-            error instanceof PublicSourceUrlError
-                ? publicSourceUrlFailureCode(error)
-                : error instanceof DiscoveryRequestError
-                  ? error.code
-                  : error instanceof ExaContentsError
-                    ? error.errorCode
-                    : error instanceof ManualSourceIntakeError
-                      ? error.data.code
-                      : (executionFailureCode(error) ??
-                        "framing_provider_failed");
+            documentaryProviderFailureCode(error) ?? "framing_provider_failed";
         await ctx.runMutation(internal.providerCalls.recordAttempt, {
             ...attempt,
             status: "failed",
@@ -385,10 +386,7 @@ export function sourcesReadingAuthority(
 ): ReadingAuthority {
     const preparationId = preparation._id;
     const sourceId = capture.sourceId;
-    const deadlineAt = Math.min(
-        preparation.deadlineAt ?? 0,
-        nodeActionGenerationDeadline(Date.now()),
-    );
+    const deadlineAt = sourcesReadingDeadline(preparation, Date.now());
     const identity = {
         runId: capture.runId,
         corpusRevisionId: preparation.corpusRevisionId,
@@ -634,7 +632,15 @@ async function readPinnedPublisher(
                 observeDispatch,
                 maxBytes: MAX_APPROVED_SOURCE_BYTES,
             },
-        );
+        ).catch((error: unknown) => {
+            // The attempt signal only ever aborts on timeout.
+            if (!signal.aborted) throw error;
+            throw executionError(
+                Date.now() >= authority.deadlineAt
+                    ? "execution_deadline"
+                    : "publisher_unresponsive",
+            );
+        });
         if ([301, 302, 303, 307, 308].includes(response.status)) {
             const location = response.headers.get("location");
             await response.body?.cancel();

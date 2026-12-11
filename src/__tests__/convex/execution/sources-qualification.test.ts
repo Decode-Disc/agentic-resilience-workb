@@ -632,7 +632,7 @@ test("an unanswered free publisher read leaves the Sources lot open", async () =
             stepKey: "reading_direct",
             status: "failed",
             dispatchOutcome: "unknown",
-            errorCode: "framing_provider_failed",
+            errorCode: "publisher_unresponsive",
             qualificationReservationUsd: 0,
             createdAt: Date.now(),
         }),

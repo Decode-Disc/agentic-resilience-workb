@@ -1,15 +1,13 @@
-import { internal } from "@convex/_generated/api";
+import { api, internal } from "@convex/_generated/api";
 import { requireDossierAuthority } from "@convex/execution/authority";
 import { ensureDossierConversation } from "@convex/execution/conversations";
-import { vi } from "vitest";
+import { assert, vi } from "vitest";
 import { seedCapturedSources } from "./sources-mission";
 
-/** A framed Sources run whose mission reached its preparation deadline. */
-export async function seedExpiredPreparation(
-    prepared?: Awaited<ReturnType<typeof seedCapturedSources>>,
+/** Turns a captured Sources fixture into a framed run that supports research control. */
+export async function frameSourcesRun(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
 ) {
-    vi.useFakeTimers();
-    const f = prepared ?? (await seedCapturedSources());
     await f.t.run(async (ctx) => {
         const frameId = await ctx.db.insert("framingRevisions", {
             runId: f.runId,
@@ -26,6 +24,15 @@ export async function seedExpiredPreparation(
             fixedFramingRevisionId: frameId,
         });
     });
+}
+
+/** A framed Sources run whose mission reached its preparation deadline. */
+export async function seedExpiredPreparation(
+    prepared?: Awaited<ReturnType<typeof seedCapturedSources>>,
+) {
+    vi.useFakeTimers();
+    const f = prepared ?? (await seedCapturedSources());
+    await frameSourcesRun(f);
     vi.advanceTimersByTime(61_000);
     return f;
 }
@@ -61,3 +68,19 @@ export async function reachTimeLimit(
 
 export const client = (f: Awaited<ReturnType<typeof seedExpiredPreparation>>) =>
     f.t.withIdentity({ subject: f.userId });
+
+/** The analyst answers the pending time-limit decision: continue once, or use what is prepared. */
+export async function decideTimeLimit(
+    f: Parameters<typeof client>[0],
+    choice: "once" | "alternative",
+) {
+    const { sourcesDecisionRequestId } = await client(f).query(
+        api.researchRuns.getMine,
+        { runId: f.runId },
+    );
+    assert(sourcesDecisionRequestId);
+    await client(f).mutation(api.execution.approvals.decide, {
+        requestId: sourcesDecisionRequestId,
+        choice,
+    });
+}

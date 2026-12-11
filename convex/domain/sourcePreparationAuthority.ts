@@ -7,6 +7,7 @@ import {
     LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_SEC_ATTEMPTS,
+    nodeActionGenerationDeadline,
     PREPARATION_RECOVERY_COOLDOWN_MS,
     RESOURCE_POLICY_VERSION,
 } from "@convex/resourcePolicy";
@@ -14,6 +15,7 @@ import type { GenericDatabaseReader } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
 import {
     isAnalystReadingStep,
+    isSourceReadingOperation,
     qualifiesForExaFallback,
     type ReadingTarget,
     readingPlan,
@@ -362,13 +364,24 @@ type PreparationAttemptPlan = {
     attempt?: number;
     errorCode?: string;
     retryAt?: number;
-    dispatchOutcome?: "response_received";
+    dispatchOutcome?: Infer<typeof preparationDispatchOutcomeValidator>;
 };
 
 type PreparationRetry = Pick<
     Doc<"sourceSelectionProposalRebuilds">,
     "resumesPreparationId" | "createdAt"
-> & { _id?: Id<"sourceSelectionProposalRebuilds"> };
+> &
+    Partial<
+        Pick<
+            Doc<"sourceSelectionProposalRebuilds">,
+            "_id" | "executionGeneration"
+        >
+    >;
+
+/** A call without an observed result is only known to be over once its dispatch lease has expired. */
+function mayStillAnswer(call: Doc<"providerCalls">, now: number) {
+    return call.status === "started" && (call.leaseExpiresAt ?? 0) > now;
+}
 
 /** Selects the next lifetime attempt; explicit recovery never renews an input's allowance. */
 export function nextPreparationAttempt(
@@ -386,17 +399,36 @@ export function nextPreparationAttempt(
             : { attempt: 1 };
     const kind = preparationFailureClass(last);
     if (kind === "succeeded") return { errorCode: "result_already_recorded" };
-    if (kind === "unknown") return { errorCode: "attempt_outcome_unknown" };
+    if (
+        last.stepKey === "reading_direct" &&
+        qualifiesForExaFallback(last.dispatchOutcome, last.errorCode)
+    )
+        return {
+            errorCode: last.errorCode,
+            dispatchOutcome: last.dispatchOutcome,
+        };
+    const samePreparation = last.preparationId === preparation._id;
+    // A read repeats after research resumes, which alone advances a running preparation's generation, or when its process never settled it.
+    const repeatedRead =
+        samePreparation &&
+        isSourceReadingOperation(last.operation) &&
+        (last.status === "started" ||
+            (preparation.executionGeneration !== undefined &&
+                (last.executionGeneration ?? Infinity) <
+                    preparation.executionGeneration));
+    if (kind === "unknown") {
+        // Repeating a read costs at most one more page; repeating a model call could pay twice for the same work.
+        if (!repeatedRead) return { errorCode: "attempt_outcome_unknown" };
+        if (mayStillAnswer(last, now))
+            return {
+                errorCode: "attempt_outcome_unknown",
+                retryAt: last.leaseExpiresAt,
+            };
+    }
     if (calls.some((call) => call.billing?.state === "conflict"))
         return { errorCode: "billing_conflict" };
     if (kind === "terminal")
-        return {
-            errorCode: last.errorCode ?? "terminal_failure",
-            ...(last.stepKey === "reading_direct" &&
-            qualifiesForExaFallback(last.dispatchOutcome, last.errorCode)
-                ? { dispatchOutcome: "response_received" as const }
-                : {}),
-        };
+        return { errorCode: last.errorCode ?? "terminal_failure" };
     const modelOperation = [
         "source_qualification",
         "source_comparison",
@@ -405,18 +437,17 @@ export function nextPreparationAttempt(
         return { errorCode: "recovery_attempt_exhausted" };
     if ((last.retryAfterAt ?? 0) > now)
         return { errorCode: "recovery_cooldown", retryAt: last.retryAfterAt };
-    if (last.preparationId !== preparation._id) {
-        if (
-            !preparation.resumesPreparationId ||
-            (preparation._id &&
-                (last.completedAt ?? Infinity) > preparation.createdAt)
-        )
-            return { errorCode: "explicit_recovery_required" };
-        const retryAt = earliestRetryAt(last);
-        if (now < retryAt) return { errorCode: "recovery_cooldown", retryAt };
-    } else if (last.attempt >= INITIAL_PREPARATION_ATTEMPTS)
+    const recovered = samePreparation
+        ? repeatedRead
+        : !!preparation.resumesPreparationId &&
+          (!preparation._id ||
+              (last.completedAt ?? Infinity) <= preparation.createdAt);
+    if (
+        !recovered &&
+        (!samePreparation || last.attempt >= INITIAL_PREPARATION_ATTEMPTS)
+    )
         return { errorCode: "explicit_recovery_required" };
-    else if (last.service === "sec" && kind === "transient") {
+    if (recovered || (last.service === "sec" && kind === "transient")) {
         const retryAt = earliestRetryAt(last);
         if (now < retryAt) return { errorCode: "recovery_cooldown", retryAt };
     }
@@ -509,6 +540,30 @@ export async function readPreparationReadingPlan(
         return { calls: [...calls, ...priorCalls], plan };
     }
     return { calls: [], plan: {} };
+}
+
+/** A reading's own deadline, within the action that runs it. */
+export function sourcesReadingDeadline(
+    preparation: Pick<Doc<"sourceSelectionProposalRebuilds">, "deadlineAt">,
+    startedAt: number,
+) {
+    return Math.min(
+        preparation.deadlineAt ?? 0,
+        nodeActionGenerationDeadline(startedAt),
+    );
+}
+
+/** A reading waits out its cooldown, or an earlier call that may still answer, while its deadline allows. */
+export function admitsReading(
+    plan: PreparationAttemptPlan,
+    preparation: Pick<Doc<"sourceSelectionProposalRebuilds">, "deadlineAt">,
+    now: number,
+) {
+    return (
+        plan.attempt !== undefined ||
+        (plan.retryAt !== undefined &&
+            plan.retryAt < sourcesReadingDeadline(preparation, now))
+    );
 }
 
 export function reservedSourcesCaptures(

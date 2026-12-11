@@ -102,6 +102,7 @@ import {
     retainInvocationRawOutput,
     retainInvocationResponse,
 } from "./journal";
+import { RELINQUISHED_CALL } from "./journalReads";
 import { invocationScopeFields, missionScope } from "./missionData";
 import { hasOutstandingOperations } from "./operations";
 import {
@@ -449,6 +450,37 @@ export const retainRequest = internalMutation({
     },
 });
 
+/** An explicit resume moves past calls that may have reached the provider without a known result, so the mission can go on without repeating them. */
+export async function relinquishUnknownCalls(
+    ctx: MutationCtx,
+    mission: Doc<"agentMissions">,
+) {
+    const started = await ctx.db
+        .query("agentInvocations")
+        .withIndex("by_mission_and_status", (q) =>
+            q.eq("missionId", mission._id).eq("status", "started"),
+        )
+        .collect();
+    for (const invocation of started) {
+        if (!invocation.providerCallId || hasReceivedResponse(invocation))
+            continue;
+        const call = await ctx.db.get(invocation.providerCallId);
+        if (call?.dispatchOutcome === "not_dispatched") continue;
+        await ctx.db.patch(invocation._id, {
+            status: "blocked",
+            blockCode: RELINQUISHED_CALL,
+        });
+        await recordMissionEvent(ctx, mission, {
+            kind: "invocation_relinquished",
+            cause: "research_resume",
+            invocationId: invocation._id,
+            actor: { type: "system" },
+        });
+        if (mission.lastInvocationId === invocation._id)
+            await ctx.db.patch(mission._id, { lastInvocationId: undefined });
+    }
+}
+
 export const begin = internalMutation({
     args: {
         missionId: v.id("agentMissions"),
@@ -510,13 +542,22 @@ export const begin = internalMutation({
             )
                 throw executionError("pi_writer_fenced");
         }
-        const taskKey = `${args.piSessionId ?? mission._id}:${args.taskKey}`;
-        const existing = await ctx.db
-            .query("agentInvocations")
-            .withIndex("by_run_and_task_key", (q) =>
-                q.eq("runId", mission.runId).eq("taskKey", taskKey),
-            )
-            .unique();
+        let taskKey = `${args.piSessionId ?? mission._id}:${args.taskKey}`;
+        const retainedInvocation = () =>
+            ctx.db
+                .query("agentInvocations")
+                .withIndex("by_run_and_task_key", (q) =>
+                    q.eq("runId", mission.runId).eq("taskKey", taskKey),
+                )
+                .unique();
+        let existing = await retainedInvocation();
+        if (existing?.blockCode === RELINQUISHED_CALL) {
+            if (!args.purpose)
+                return { kind: "blocked" as const, code: RELINQUISHED_CALL };
+            // A turn can move past its relinquished call; a history summary is still needed, so it becomes a distinct call.
+            taskKey = `${taskKey}:generation:${args.expectedGeneration}`;
+            existing = await retainedInvocation();
+        }
         if (existing) {
             if (
                 existing.provenance !== args.provenance ||
