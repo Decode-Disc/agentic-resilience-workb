@@ -102,7 +102,7 @@ The citation note shows the current effective use first and names the review or 
 
 A targeted check or selection challenge from the reader prepares a Workbench message about the source; the analyst edits and sends it, and Sources treats it through the instruction contract. Nothing is sent without the analyst.
 
-The corpus-approval review was retired on 2026-11-15 at the analyst's request, with its interface archived outside the build. Dossiers prepared on that path no longer show their sources; their backend records remain for historical evaluation until a separate cleanup.
+The corpus-approval review was retired on 2026-11-15 at the analyst's request. Its code and interface were deleted from the working tree and are preserved verbatim in Git history; only the minimal schema tables Phase 5 still reads remain until Phase 8. Dossiers prepared on that path no longer show their sources; their stored records remain readable for historical evaluation.
 
 ### Evidence matrix and analytical review
 

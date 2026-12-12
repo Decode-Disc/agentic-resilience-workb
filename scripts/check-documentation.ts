@@ -163,6 +163,34 @@ function collect(directory: string, rules: Rule[], rootOnly = false) {
     }
 }
 
+/** Retired code belongs in Git history, never in the working tree. */
+function checkArchive() {
+    const directory = "archive";
+    if (!existsSync(resolve(root, directory))) return;
+    const rootArchive = realpathSync(resolve(root, directory));
+    if (!insideRoot(rootArchive)) {
+        errors.push(`${directory}: archive directory outside repository`);
+        return;
+    }
+    if (!statSync(rootArchive).isDirectory()) {
+        errors.push(`${directory}: archive must not exist in the working tree`);
+        return;
+    }
+    const visit = (path: string) => {
+        for (const entry of readdirSync(resolve(root, path), {
+            withFileTypes: true,
+        }).sort((a, b) => a.name.localeCompare(b.name))) {
+            const child = `${path}/${entry.name}`;
+            if (entry.isDirectory()) visit(child);
+            else
+                errors.push(
+                    `${child}: retired files must not be kept under archive/`,
+                );
+        }
+    };
+    visit(directory);
+}
+
 /** Preserve offsets for diagnostics while ignoring code examples and comments. */
 function prose(content: string) {
     let fence: { character: string; length: number } | undefined;
@@ -388,6 +416,7 @@ function checkLink(path: string, content: string, link: Link) {
 try {
     const rules = readPolicy();
     collect("", rules, true);
+    checkArchive();
     for (const directory of [
         "context",
         "convex/execution",
