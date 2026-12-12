@@ -168,19 +168,17 @@ export async function sourcesQualificationPhase(
             for (const item of cases.cases) {
                 const fixtureKey = `${protocol.contextKey}-${item.id}`;
                 const result = await client.mutation(
-                    ref(internal.e2eFixtures.seedSourceReviewScenario),
+                    ref(internal.e2eFixtures.seedFramingScenario),
                     {
                         slotKey: "analyst-4",
                         fixtureKey,
-                        emptyDocumentaryMaterial: true,
-                        recordedScenario: {
-                            companyName: item.companyName,
-                            companyCik: item.companyCik,
+                        company: {
+                            name: item.companyName,
+                            cik: item.companyCik,
                             ticker: item.ticker,
                             websiteUrl: item.websiteUrl,
-                            researchAngle: item.scope,
-                            sources: [],
                         },
+                        researchAngle: item.scope,
                     },
                 );
                 prepared.push({ id: item.id, runId: result.runId, fixtureKey });

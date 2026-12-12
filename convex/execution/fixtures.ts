@@ -5,6 +5,7 @@ import {
     internalAction,
     internalMutation,
     internalQuery,
+    type MutationCtx,
     type QueryCtx,
 } from "@convex/_generated/server";
 import { REQUEST_APPROVAL_FIXTURE_CAUSE } from "@convex/domain/conversationValidationContracts";
@@ -21,6 +22,7 @@ import {
     readSourcesMission,
 } from "@convex/domain/sources";
 import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
+import { SOURCE_READING_FIXTURE_TEXT } from "@convex/e2eFixtureSeeding";
 import { publishTurn } from "@convex/execution/conversationCore";
 import {
     readResponseControlPolicy,
@@ -57,7 +59,7 @@ import {
     requireBrowserTestRunOwner,
 } from "@convex/runWorkspace";
 import schema from "@convex/schema";
-import { workflow } from "@convex/workflow";
+import { corpusRevisionApproved, workflow } from "@convex/workflow";
 import type { WorkflowId } from "@convex-dev/workflow";
 import { paginationOptsValidator } from "convex/server";
 import { type Infer, v } from "convex/values";
@@ -104,6 +106,13 @@ const campaignDossier = v.object({
     fixtureKey: v.string(),
     scenarioId: v.string(),
 });
+
+function fixtureCompany(fixtureKey: string) {
+    return {
+        name: "Reactive Systems Test Company",
+        cik: `e2e-${fixtureKey}`,
+    };
+}
 async function requireCampaignScenarios(
     ctx: QueryCtx,
     dossiers: {
@@ -198,6 +207,137 @@ export const bindCampaignScenarios = internalMutation({
     },
 });
 
+/** Stages the paused source-review checkpoint the local validation and conversation fixtures claim. */
+export const stageSourceReviewCheckpoint = internalMutation({
+    args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
+    returns: v.null(),
+    handler: async (ctx: MutationCtx, args) => {
+        const { run } = await requireLocalFixtureRun(ctx, args);
+        if (
+            run.lifecycleState !== "awaiting_source_review" ||
+            run.executionStatus !== "paused" ||
+            run.pauseReason !== "source_review"
+        )
+            await ctx.db.patch(run._id, {
+                lifecycleState: "awaiting_source_review",
+                executionStatus: "paused",
+                pauseReason: "source_review",
+            });
+        return null;
+    },
+});
+
+/**
+ * Seeds one committed capture and its proposal pin directly, so the saved-material
+ * simulation reads retained text without the retired source-review fixture.
+ */
+export const seedSavedMaterialFixture = internalMutation({
+    args: {
+        runId: v.id("researchRuns"),
+        fixtureKey: v.string(),
+        storageId: v.id("_storage"),
+        contentHash: v.string(),
+        byteCount: v.number(),
+    },
+    returns: v.null(),
+    handler: async (ctx: MutationCtx, args) => {
+        const { run } = await requireLocalFixtureRun(ctx, args);
+        const revisionId = run.activeCorpusRevisionId;
+        if (!revisionId) throw new Error("Local simulation scope required");
+        const now = Date.now();
+        const canonicalUrl = "https://example.com/e2e/annual-report";
+        const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
+            runId: run._id,
+            canonicalUrl,
+            title: "Illustrative workflow argument",
+            origin: "analyst_url",
+            category: "analyst_supplied",
+            providerReference: `e2e:${args.fixtureKey}:0`,
+            createdAt: now,
+        });
+        const preparationId = await ctx.db.insert(
+            "sourceSelectionProposalRebuilds",
+            {
+                runId: run._id,
+                corpusRevisionId: revisionId,
+                kind: "preparation",
+                entryPoint: "initial_discovery",
+                executionGeneration: run.executionGeneration,
+                policyVersion: "fixture-v1",
+                operationKey: `e2e:${run._id}:saved-material`,
+                status: "complete",
+                deadlineAt: now + 600_000,
+                leaseExpiresAt: now + 600_000,
+                createdAt: now,
+                completedAt: now,
+            },
+        );
+        const captureId = await ctx.db.insert("sourceCaptures", {
+            runId: run._id,
+            corpusRevisionId: revisionId,
+            sourceId,
+            preparationId,
+            executionGeneration: run.executionGeneration,
+            captureKey: `e2e:${run._id}:source-reading`,
+            requestInputHash: sha256Hex(`e2e:${run._id}:source-reading`),
+            status: "committed",
+            requestedUrl: canonicalUrl,
+            resolvedUrl: canonicalUrl,
+            storageId: args.storageId,
+            contentHash: args.contentHash,
+            byteCount: args.byteCount,
+            mediaType: "text/plain",
+            normalizerVersion: "e2e-illustrative-source-v1",
+            retrievalVersion: "e2e-illustrative-source-v1",
+            readingCompleteness: "partial",
+            omittedPassageCount: 0,
+            createdAt: now,
+            updatedAt: now,
+        });
+        const proposalId = await ctx.db.insert("sourceSelectionProposals", {
+            runId: run._id,
+            corpusRevisionId: revisionId,
+            sourcePreparationId: preparationId,
+            version: 1,
+            policyVersion: "fixture-v1",
+            coveragePreset: run.coveragePreset ?? "balanced",
+            researchAngle: run.researchAngle,
+            recommendedTarget: 1,
+            recommendationCeiling: 1,
+            rebuildOutcome: "partial",
+            candidateFingerprint: sha256Hex(`e2e:${run._id}:saved-material`),
+            status: "ready",
+            counts: { recommended: 1, needsAttention: 0, alternative: 0 },
+            gaps: [],
+            coverageGaps: [],
+            createdAt: now,
+        });
+        await ctx.db.insert("sourceSelectionProposalItems", {
+            runId: run._id,
+            corpusRevisionId: revisionId,
+            proposalId,
+            sourceId,
+            sourceCaptureId: captureId,
+            disposition: "recommended",
+            sourceFamily: "analyst_supplied",
+            rank: 0,
+            reasonCodes: [],
+            createdAt: now,
+        });
+        await ctx.db.patch(revisionId, {
+            sourceSelectionProposalId: proposalId,
+        });
+        await ctx.db.patch(run._id, {
+            sourcePreparationId: preparationId,
+            lifecycleState: "awaiting_source_review",
+            executionStatus: "paused",
+            pauseReason: "source_review",
+        });
+        return null;
+    },
+});
+
 /** Uses the admitted local test workspace; an approved corpus is deliberately unnecessary. */
 export const startValidation = internalAction({
     args: {
@@ -210,9 +350,17 @@ export const startValidation = internalAction({
     handler: async (ctx, args): Promise<Id<"agentMissions">> => {
         const slotKey = args.slotKey?.trim() || BROWSER_TEST_SLOT;
         await ctx.runQuery(internal.execution.fixtures.authorize, { slotKey });
-        const base = await ctx.runAction(
-            internal.e2eFixtures.seedInspectedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+        const base = await ctx.runMutation(
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
+        );
+        await ctx.runMutation(
+            internal.execution.fixtures.stageSourceReviewCheckpoint,
+            { runId: base.runId, fixtureKey: args.fixtureKey },
         );
         return ctx.runMutation(internal.execution.fixtures.activateValidation, {
             runId: base.runId,
@@ -391,9 +539,30 @@ export const start = internalAction({
     handler: async (ctx, args): Promise<Id<"agentMissions">> => {
         const slotKey = args.slotKey?.trim() || BROWSER_TEST_SLOT;
         await ctx.runQuery(internal.execution.fixtures.authorize, { slotKey });
-        const base = await ctx.runAction(
-            internal.e2eFixtures.seedInspectedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+        const base = await ctx.runMutation(
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
+        );
+        const storageId = await ctx.storage.store(
+            new Blob([SOURCE_READING_FIXTURE_TEXT], {
+                type: "text/plain; charset=utf-8",
+            }),
+        );
+        await ctx.runMutation(
+            internal.execution.fixtures.seedSavedMaterialFixture,
+            {
+                runId: base.runId,
+                fixtureKey: args.fixtureKey,
+                storageId,
+                contentHash: sha256Hex(SOURCE_READING_FIXTURE_TEXT),
+                byteCount: new TextEncoder().encode(
+                    SOURCE_READING_FIXTURE_TEXT,
+                ).length,
+            },
         );
         return ctx.runMutation(internal.execution.fixtures.activate, {
             runId: base.runId,
@@ -997,9 +1166,17 @@ export const startConversation = internalAction({
     handler: async (ctx, args): Promise<Id<"agentMissions">> => {
         const slotKey = args.slotKey?.trim() || BROWSER_TEST_SLOT;
         await ctx.runQuery(internal.execution.fixtures.authorize, { slotKey });
-        const base = await ctx.runAction(
-            internal.e2eFixtures.seedInspectedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+        const base = await ctx.runMutation(
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
+        );
+        await ctx.runMutation(
+            internal.execution.fixtures.stageSourceReviewCheckpoint,
+            { runId: base.runId, fixtureKey: args.fixtureKey },
         );
         const created = await ctx.runMutation(
             internal.execution.fixtures.activateConversation,
@@ -1430,8 +1607,12 @@ export const startWorkbench = internalAction({
         const slotKey = args.slotKey?.trim() || BROWSER_TEST_SLOT;
         await ctx.runQuery(internal.execution.fixtures.authorize, { slotKey });
         const base = await ctx.runMutation(
-            internal.e2eFixtures.seedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
         );
         return ctx.runMutation(internal.execution.fixtures.activateWorkbench, {
             runId: base.runId,
@@ -1542,7 +1723,82 @@ export const activateWorkbench = internalMutation({
     },
 });
 
-/** Reveals the existing labelled documentary fixture after framing; no acquisition or provider is simulated as live. */
+export const completeRevealedSourceReview = internalMutation({
+    args: {
+        runId: v.id("researchRuns"),
+        corpusRevisionId: v.id("corpusRevisions"),
+        decisionId: v.id("checkpointDecisions"),
+        expectedExecutionGeneration: v.number(),
+    },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const fixtureRun = await ctx.db.get(args.runId);
+        if (fixtureRun?.purpose !== "browser_test")
+            throw new Error("E2E source review scenario not found");
+        await ctx.runMutation(
+            internal.evidenceExecution.completeSourceReview,
+            args,
+        );
+        const run = await ctx.db.get(args.runId);
+        if (run?.executionStatus !== "running") return null;
+        const sources = await ctx.runQuery(
+            internal.evidenceArtifacts.listFrozenSourcesForRun,
+            {
+                runId: run._id,
+                executionGeneration: run.executionGeneration,
+            },
+        );
+        for (const source of sources) {
+            const prepared = await ctx.runQuery(
+                internal.evidenceArtifacts.getFrozenSourceForExecution,
+                {
+                    runId: run._id,
+                    corpusRevisionId: source.corpusRevisionId,
+                    sourceId: source.sourceId,
+                    acceptedDecisionId: source.acceptedDecisionId,
+                    executionGeneration: run.executionGeneration,
+                },
+            );
+            if (prepared?.preparedCapture !== undefined) continue;
+            await ctx.runMutation(
+                internal.evidenceArtifacts.updateEvidenceSourceStatus,
+                {
+                    runId: run._id,
+                    corpusRevisionId: source.corpusRevisionId,
+                    sourceId: source.sourceId,
+                    acceptedDecisionId: source.acceptedDecisionId,
+                    executionGeneration: run.executionGeneration,
+                    status: "failed",
+                    failureReason: "e2e_fixture_acquisition_unavailable",
+                },
+            );
+        }
+        return null;
+    },
+});
+
+export const revealSourceReviewWorkflow = workflow
+    .define({
+        args: {
+            runId: v.id("researchRuns"),
+        },
+        returns: v.null(),
+    })
+    .handler(async (step, args): Promise<null> => {
+        const approval = await step.awaitEvent(corpusRevisionApproved);
+        await step.runMutation(
+            internal.execution.fixtures.completeRevealedSourceReview,
+            {
+                runId: args.runId,
+                corpusRevisionId: approval.corpusRevisionId,
+                decisionId: approval.decisionId,
+                expectedExecutionGeneration: approval.executionGeneration,
+            },
+        );
+        return null;
+    });
+
+/** Reveals labelled documentary sources after framing; no acquisition or provider is simulated as live. */
 export const revealWorkbenchSources = internalMutation({
     args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
     returns: v.null(),
@@ -1558,9 +1814,87 @@ export const revealWorkbenchSources = internalMutation({
         )
             throw new Error("Unlaunched START fixture required");
         if (run.fixedFramingRevisionId) return null;
+        const existingSources = await ctx.db
+            .query("sources")
+            .withIndex("by_run_and_url", (query) =>
+                query.eq("runId", run._id),
+            )
+            .take(1);
+        if (!existingSources.length) {
+            const revisionId = run.activeCorpusRevisionId;
+            if (!revisionId)
+                throw new Error("Unlaunched START fixture required");
+            const now = Date.now();
+            const sourceInputs = [
+                {
+                    canonicalUrl: "https://example.com/e2e/annual-report",
+                    title: "Annual report",
+                    origin: "analyst_url" as const,
+                    category: "analyst_supplied",
+                },
+                {
+                    canonicalUrl: "https://example.com/e2e/product-architecture",
+                    title: "Product architecture overview",
+                    origin: "analyst_url" as const,
+                    category: "analyst_supplied",
+                },
+                {
+                    canonicalUrl:
+                        "https://www.morningstar.com/stocks/opaque-e2e-analysis",
+                    title: "Reactive Systems Test Company analysis",
+                    origin: "exa" as const,
+                    category: "counter_evidence",
+                },
+            ];
+            const sourceIds = [];
+            for (const [index, source] of sourceInputs.entries()) {
+                sourceIds.push(
+                    await ctx.db.insert("sources", {
+                        dateEvidence: [],
+                        runId: run._id,
+                        canonicalUrl: source.canonicalUrl,
+                        title: source.title,
+                        origin: source.origin,
+                        category: source.category,
+                        providerReference: `e2e:${args.fixtureKey}:${index}`,
+                        createdAt: now + index,
+                    }),
+                );
+            }
+            await ctx.db.patch(run._id, {
+                lifecycleState: "discovering_sources",
+                executionStatus: "running",
+            });
+            const preparationId = await ctx.runMutation(
+                internal.sourcePreparation.claimForDiscovery,
+                {
+                    runId: run._id,
+                    corpusRevisionId: revisionId,
+                    expectedExecutionGeneration: run.executionGeneration,
+                },
+            );
+            for (const sourceId of sourceIds)
+                await ctx.runMutation(
+                    internal.sourcePreparation.recordResult,
+                    {
+                        preparationId,
+                        outcome: {
+                            sourceId,
+                            result: {
+                                status: "unavailable",
+                                reasonCode: "illustrative_source_not_read",
+                            },
+                        },
+                    },
+                );
+            await ctx.runMutation(internal.sourcePreparation.finish, {
+                preparationId,
+                expectedExecutionGeneration: run.executionGeneration,
+            });
+        }
         const workflowId = await workflow.start(
             ctx,
-            internal.e2eFixtures.sourceReviewWorkflow,
+            internal.execution.fixtures.revealSourceReviewWorkflow,
             { runId: run._id },
         );
         await ctx.db.patch(run._id, {
@@ -2244,8 +2578,12 @@ export const prepareSkillReadFixture = internalMutation({
         const slotKey = args.slotKey ?? BROWSER_TEST_SLOT;
         await requireBrowserTestOwner(ctx, slotKey);
         const base = await ctx.runMutation(
-            internal.e2eFixtures.seedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
         );
         if (args.agent === "sources") {
             const owned = await requireLocalFixtureRun(ctx, {

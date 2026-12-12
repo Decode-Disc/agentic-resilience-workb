@@ -397,10 +397,14 @@ export async function runWorkbenchQualification(
             );
         runId = (
             await client.mutation(
-                localReference(internal.e2eFixtures.seedSourceReviewScenario),
+                localReference(internal.e2eFixtures.seedFramingScenario),
                 {
                     slotKey: "analyst-4",
                     fixtureKey,
+                    company: {
+                        name: "Reactive Systems Test Company",
+                        cik: `e2e-${fixtureKey}`,
+                    },
                 },
             )
         ).runId;

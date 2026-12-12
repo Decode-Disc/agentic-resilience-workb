@@ -404,7 +404,7 @@ test.each([
                 case "runWorkspace:openBrowserTestContext":
                     value = "context";
                     break;
-                case "e2eFixtures:seedSourceReviewScenario":
+                case "e2eFixtures:seedFramingScenario":
                     value = { runId: "run" };
                     break;
                 case "qualificationCampaigns:bind":

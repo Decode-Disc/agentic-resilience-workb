@@ -1,13 +1,19 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import {
+    env,
     internalAction,
     internalMutation,
     internalQuery,
+    type MutationCtx,
 } from "./_generated/server";
 import { SOURCE_COMPARISON_DISPOSITIONS } from "./domain/sourceComparison";
+import { coveragePresetValidator } from "./domain/validators";
+import { isAdmitted } from "./domain/visitorAdmission";
 import {
     evidenceMatrixScenarioValidator,
+    fixtureReservationKey,
     sourceReviewFixtureResultValidator,
 } from "./e2eFixtureSeeding";
 import {
@@ -33,8 +39,6 @@ import {
 import {
     advanceSourcePreparation,
     advanceSourcePreparationFixtureArgs,
-    seedAdministrationPagination,
-    seedAdministrationPaginationScenarioArgs,
     stageSourcePreparationRecovery,
     stageSourcePreparationRecoveryFixtureArgs,
 } from "./e2eFixturesPreparation";
@@ -52,6 +56,11 @@ import {
     seedSourceReview,
     seedSourceReviewScenarioArgs,
 } from "./e2eFixturesSourceReview";
+import {
+    BROWSER_TEST_SLOT,
+    requireBrowserFixtureContext,
+    requireBrowserTestOwner,
+} from "./runWorkspace";
 import schema from "./schema";
 import { readerValidator } from "./sourcesWorkspace";
 import { corpusRevisionApproved, workflow } from "./workflow";
@@ -75,6 +84,152 @@ export const sourceReviewWorkflow = workflow
         );
         return null;
     });
+
+export const seedFramingScenarioArgs = {
+    slotKey: v.string(),
+    fixtureKey: v.string(),
+    company: v.object({
+        name: v.string(),
+        cik: v.string(),
+        ticker: v.optional(v.string()),
+        websiteUrl: v.optional(v.string()),
+    }),
+    researchAngle: v.optional(v.string()),
+    coveragePreset: v.optional(coveragePresetValidator),
+};
+
+/**
+ * Seeds a minimal framed dossier for qualification: a browser-test run and one
+ * draft corpus revision, with no sources, planning, or selection proposals.
+ * startMode stays unset so activateWorkbench still initializes framing.
+ */
+export const seedFramingScenario = internalMutation({
+    args: seedFramingScenarioArgs,
+    returns: v.object({
+        runId: v.id("researchRuns"),
+        corpusRevisionId: v.id("corpusRevisions"),
+    }),
+    handler: async (
+        ctx: MutationCtx,
+        args: {
+            slotKey: string;
+            fixtureKey: string;
+            company: {
+                name: string;
+                cik: string;
+                ticker?: string;
+                websiteUrl?: string;
+            };
+            researchAngle?: string;
+            coveragePreset?: "balanced" | "first_party_depth" | "independent_scrutiny";
+        },
+    ): Promise<{ runId: Id<"researchRuns">; corpusRevisionId: Id<"corpusRevisions"> }> => {
+        if (env.E2E_FIXTURES_ENABLED !== "true") {
+            throw new Error("E2E fixtures are disabled");
+        }
+        const slotKey = args.slotKey.trim();
+        const fixtureKey = args.fixtureKey.trim();
+        if (!slotKey || !fixtureKey || fixtureKey.length > 80) {
+            throw new Error("Invalid E2E fixture identifier");
+        }
+        const invitation = await ctx.db
+            .query("invitations")
+            .withIndex("by_slot_key", (query) => query.eq("slotKey", slotKey))
+            .unique();
+        if (invitation?.status !== "claimed" || !invitation.claimedByVisitorId) {
+            throw new Error("Claimed E2E invitation not found");
+        }
+        const visitor = await ctx.db.get(invitation.claimedByVisitorId);
+        if (!isAdmitted(visitor, invitation)) {
+            throw new Error("Active E2E visitor not found");
+        }
+        const browserTestContextId = await requireBrowserFixtureContext(
+            ctx,
+            visitor,
+        );
+        const reservationKey = fixtureReservationKey(
+            fixtureKey,
+            browserTestContextId,
+        );
+        const existingRun = await ctx.db
+            .query("researchRuns")
+            .withIndex("by_owner_and_reservation_key", (query) =>
+                query
+                    .eq("ownerVisitorId", visitor._id)
+                    .eq("reservationKey", reservationKey),
+            )
+            .unique();
+        if (existingRun?.activeCorpusRevisionId) {
+            if (
+                existingRun.purpose !== "browser_test" ||
+                existingRun.browserTestContextId !== browserTestContextId
+            )
+                throw new Error("Fixture belongs to another browser test context");
+            if (
+                existingRun.companySnapshot?.cik !== args.company.cik ||
+                existingRun.companySnapshot?.legalName !== args.company.name ||
+                (args.coveragePreset !== undefined &&
+                    existingRun.coveragePreset !== args.coveragePreset) ||
+                (args.researchAngle !== undefined &&
+                    existingRun.researchAngle !== args.researchAngle)
+            )
+                throw new Error("Framing fixture replay mismatch");
+            return {
+                runId: existingRun._id,
+                corpusRevisionId: existingRun.activeCorpusRevisionId,
+            };
+        }
+        const now = Date.now();
+        const existingCompany = await ctx.db
+            .query("companies")
+            .withIndex("by_cik", (q) => q.eq("cik", args.company.cik))
+            .unique();
+        const companyId =
+            existingCompany?._id ??
+            (await ctx.db.insert("companies", {
+                cik: args.company.cik,
+                legalName: args.company.name,
+                ticker: args.company.ticker ?? "RXT",
+                exchange: "NASDAQ",
+                websiteUrl: args.company.websiteUrl ?? "https://example.com/",
+                canonicalizedAt: now,
+            }));
+        const runId = await ctx.db.insert("researchRuns", {
+            purpose: "browser_test",
+            browserTestContextId,
+            ownerVisitorId: visitor._id,
+            reservationKey,
+            reservationStatus: "consumed",
+            companyId,
+            companySnapshot: {
+                cik: args.company.cik,
+                legalName: args.company.name,
+                ticker: args.company.ticker ?? "RXT",
+                exchange: "NASDAQ",
+                websiteUrl: args.company.websiteUrl ?? "https://example.com/",
+            },
+            coveragePreset: args.coveragePreset ?? "balanced",
+            researchAngle:
+                args.researchAngle ??
+                "Simulation: propose a claims workflow research program.",
+            lifecycleState: "framing",
+            executionStatus: "idle",
+            executionGeneration: 1,
+            nextEventSequence: 1,
+            workflowVersion: 1,
+            createdAt: now,
+            updatedAt: now,
+        });
+        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
+            runId,
+            revision: 1,
+            status: "draft",
+            createdAt: now,
+        });
+        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
+        return { runId, corpusRevisionId };
+    },
+});
 
 export const completeSourceReviewScenario = internalMutation({
     args: completeSourceReviewScenarioArgs,
@@ -276,6 +431,87 @@ export const advanceSourcePreparationFixture = internalMutation({
     returns: v.literal(true),
     handler: advanceSourcePreparation,
 });
+
+export const seedAdministrationPaginationScenarioArgs = {
+    fixtureKey: v.string(),
+    slotKey: v.optional(v.string()),
+};
+
+async function seedAdministrationPagination(
+    ctx: MutationCtx,
+    args: { fixtureKey: string; slotKey?: string },
+): Promise<{
+    evaluationRunIds: Array<Id<"researchRuns">>;
+    browserRunIds: Array<Id<"researchRuns">>;
+}> {
+    const visitor = await requireBrowserTestOwner(
+        ctx,
+        args.slotKey?.trim() || BROWSER_TEST_SLOT,
+    );
+    const contextId = await requireBrowserFixtureContext(ctx, visitor);
+    const key = args.fixtureKey.trim();
+    if (!/^[a-zA-Z0-9._:-]{1,80}$/.test(key))
+        throw new Error("Invalid pagination fixture key");
+    const result: {
+        evaluationRunIds: Array<Id<"researchRuns">>;
+        browserRunIds: Array<Id<"researchRuns">>;
+    } = { evaluationRunIds: [], browserRunIds: [] };
+    const now = Date.now();
+    for (const purpose of ["evaluation", "browser_test"] as const) {
+        const ids =
+            purpose === "evaluation"
+                ? result.evaluationRunIds
+                : result.browserRunIds;
+        for (
+            let index = 0;
+            index < (purpose === "evaluation" ? 40 : 20);
+            index++
+        ) {
+            const reservationKey = fixtureReservationKey(
+                `${key}:${purpose}:${index}`,
+                contextId,
+            );
+            const existing = await ctx.db
+                .query("researchRuns")
+                .withIndex("by_owner_and_reservation_key", (q) =>
+                    q
+                        .eq("ownerVisitorId", visitor._id)
+                        .eq("reservationKey", reservationKey),
+                )
+                .unique();
+            if (existing) {
+                if (
+                    existing.purpose !== purpose ||
+                    existing.browserTestContextId !== contextId
+                )
+                    throw new Error("Pagination fixture identity mismatch");
+                ids.push(existing._id);
+                continue;
+            }
+            ids.push(
+                await ctx.db.insert("researchRuns", {
+                    purpose,
+                    browserTestContextId: contextId,
+                    ownerVisitorId: visitor._id,
+                    reservationKey,
+                    companySnapshot: {
+                        cik: `e2e-pagination-${index}`,
+                        legalName: `Pagination fixture ${purpose} ${index + 1} · Not live`,
+                        ticker: "TEST",
+                        exchange: "TEST",
+                    },
+                    lifecycleState: "draft",
+                    executionStatus: "idle",
+                    executionGeneration: 0,
+                    nextEventSequence: 0,
+                    createdAt: now,
+                    updatedAt: now,
+                }),
+            );
+        }
+    }
+    return result;
+}
 
 /** Supplies pagination data on a fresh deployment without starting work or reserving research. */
 export const seedAdministrationPaginationScenario = internalMutation({

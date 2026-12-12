@@ -15,7 +15,7 @@ import { test, bindBrowserTestContext } from "./support/browser-workspace";
 import { expect, type Page, type Request } from "@playwright/test";
 
 import { accessCodeField, submitAccessCode } from "./support/admission";
-import { admitAnalyst, isExternalImageFixtureRequest } from "./support/source-review-fixture";
+import { admitAnalyst, isExternalImageFixtureRequest } from "./support/analyst-admission";
 import {
     startSanitizedTrace,
     stopSanitizedTrace,

@@ -702,7 +702,7 @@ test("scenario preparation uses the declared duration instead of the former fort
                     duration = args.durationMs;
                     return "fixture-context";
                 }
-                if (name === "e2eFixtures:seedSourceReviewScenario")
+                if (name === "e2eFixtures:seedFramingScenario")
                     return { runId: `fixture-run-${++seeded}` };
                 return null;
             },

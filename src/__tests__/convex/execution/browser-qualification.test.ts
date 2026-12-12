@@ -641,11 +641,18 @@ test.each([
     ).toEqual([]);
 });
 
-test("the existing source-review fixture can receive its grant before activation initializes the first Workbench turn", async () => {
+test("a framing fixture can receive its grant before activation initializes the first Workbench turn", async () => {
     const f = await fixture();
     const seeded = await f.t.mutation(
-        internal.e2eFixtures.seedSourceReviewScenario,
-        { slotKey: "analyst-4", fixtureKey: "new-qualification" },
+        internal.e2eFixtures.seedFramingScenario,
+        {
+            slotKey: "analyst-4",
+            fixtureKey: "new-qualification",
+            company: {
+                name: "Reactive Systems Test Company",
+                cik: "e2e-new-qualification",
+            },
+        },
     );
     await expect(
         f.t.mutation(
@@ -654,7 +661,7 @@ test("the existing source-review fixture can receive its grant before activation
         ),
     ).resolves.toBeNull();
     expect(await f.t.run((ctx) => ctx.db.get(seeded.runId))).toMatchObject({
-        lifecycleState: "awaiting_source_review",
+        lifecycleState: "framing",
     });
 });
 
@@ -1203,37 +1210,20 @@ test.each([
 
 test("a fresh Sources qualification fixture contains its real company but no seeded documentary material", async () => {
     const f = await fixture();
-    const seed = makeFunctionReference<
-        "mutation",
+    const result = await f.t.mutation(
+        internal.e2eFixtures.seedFramingScenario,
         {
-            slotKey: string;
-            fixtureKey: string;
-            emptyDocumentaryMaterial: boolean;
-            recordedScenario: {
-                companyName: string;
-                companyCik: string;
-                ticker: string;
-                websiteUrl: string;
-                researchAngle: string;
-                sources: [];
-            };
-        },
-        { runId: Id<"researchRuns">; sourceIds: Array<Id<"sources">> }
-    >("e2eFixtures:seedSourceReviewScenario");
-    const result = await f.t.mutation(seed, {
-        slotKey: "analyst-4",
-        fixtureKey: "fresh-sources",
-        emptyDocumentaryMaterial: true,
-        recordedScenario: {
-            companyName: "Adobe Inc.",
-            companyCik: "796343",
-            ticker: "ADBE",
-            websiteUrl: "https://www.adobe.com/",
+            slotKey: "analyst-4",
+            fixtureKey: "fresh-sources",
+            company: {
+                name: "Adobe Inc.",
+                cik: "796343",
+                ticker: "ADBE",
+                websiteUrl: "https://www.adobe.com/",
+            },
             researchAngle: "Creative Cloud production workflow",
-            sources: [],
         },
-    });
-    expect(result.sourceIds).toEqual([]);
+    );
     expect(await f.t.run((ctx) => ctx.db.get(result.runId))).toMatchObject({
         lifecycleState: "framing",
         executionStatus: "idle",

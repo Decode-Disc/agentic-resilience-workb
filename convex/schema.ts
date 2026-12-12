@@ -636,6 +636,7 @@ export default defineSchema({
             "updatedAt",
         ])
         .index("by_status_and_updated_at", ["status", "updatedAt"]),
+    // Corpus revision boundary for a run's source set; retained across preparation and evidence reads.
     corpusRevisions: defineTable({
         runId: v.id("researchRuns"),
         revision: v.number(),
@@ -645,6 +646,7 @@ export default defineSchema({
         sourceSelectionProposalId: v.optional(v.id("sourceSelectionProposals")),
         createdAt: v.number(),
     }).index("by_run_and_revision", ["runId", "revision"]),
+    // Phase 5 Evidence Matrix direct-read tables only; no active proposal API; scheduled for removal in Phase 8.
     sourceSelectionProposals: defineTable({
         documentaryCoverageGaps: v.optional(
             v.array(sourceCoverageRoleValidator),
@@ -683,6 +685,7 @@ export default defineSchema({
         "corpusRevisionId",
         "version",
     ]),
+    // Active Sources mission preparation table despite legacy name.
     sourceSelectionProposalRebuilds: defineTable({
         resourcePolicy: v.optional(v.string()),
         structuredOutputPolicy: v.optional(structuredOutputPolicyValidator),
@@ -774,6 +777,7 @@ export default defineSchema({
             "leaseExpiresAt",
         ])
         .index("by_revision_and_created_at", ["corpusRevisionId", "createdAt"]),
+    // Phase 5 Evidence Matrix direct-read tables only; no active proposal API; scheduled for removal in Phase 8.
     sourceSelectionProposalItems: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
@@ -836,6 +840,7 @@ export default defineSchema({
             "rank",
             "sourceId",
         ]),
+    // Append-only analyst source decisions per corpus revision; accepted decisions anchor evidence artifacts.
     sourceDecisions: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
@@ -854,6 +859,7 @@ export default defineSchema({
             "occurredAt",
         ])
         .index("by_run_and_decision_key", ["runId", "decisionKey"]),
+    // Projected source-review queue materialized from sourceDecisions for a corpus revision.
     sourceReviewItems: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
