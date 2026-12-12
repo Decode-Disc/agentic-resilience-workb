@@ -107,6 +107,7 @@ import type * as domain_sourcesSettlement from "../domain/sourcesSettlement.js";
 import type * as domain_sourcesSimulation from "../domain/sourcesSimulation.js";
 import type * as domain_transitions from "../domain/transitions.js";
 import type * as domain_validators from "../domain/validators.js";
+import type * as domain_visitorAdmission from "../domain/visitorAdmission.js";
 import type * as domain_workbenchAgent from "../domain/workbenchAgent.js";
 import type * as domain_workbenchAgentOperations from "../domain/workbenchAgentOperations.js";
 import type * as domain_workbenchCompletionAdmission from "../domain/workbenchCompletionAdmission.js";
@@ -400,6 +401,7 @@ declare const fullApi: ApiFromModules<{
   "domain/sourcesSimulation": typeof domain_sourcesSimulation;
   "domain/transitions": typeof domain_transitions;
   "domain/validators": typeof domain_validators;
+  "domain/visitorAdmission": typeof domain_visitorAdmission;
   "domain/workbenchAgent": typeof domain_workbenchAgent;
   "domain/workbenchAgentOperations": typeof domain_workbenchAgentOperations;
   "domain/workbenchCompletionAdmission": typeof domain_workbenchCompletionAdmission;

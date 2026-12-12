@@ -174,7 +174,7 @@ function WorkbenchHeader({ activeRunId }: { activeRunId?: string }) {
                     ) : null}
                     <DossierSwitcher
                         activeRunId={activeRunId}
-                        enabled={visitor !== undefined && visitor !== null}
+                        enabled={visitor?.admitted === true}
                         isAdmissionLoading={visitor === undefined}
                         className="min-w-0 w-full justify-center md:justify-start"
                     />

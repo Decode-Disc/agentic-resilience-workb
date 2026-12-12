@@ -24,6 +24,7 @@ export function mockDossierList() {
 
 export function mockResearchWorkspace() {
     convexReactHarness.query(api.visitors.current).returns({
+        admitted: true,
         workspace: {
             key: "research:visitor",
             isTestData: false,

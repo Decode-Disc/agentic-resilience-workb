@@ -143,6 +143,28 @@ describe("ProtectedWorkspaceRoute", () => {
         expect(navigate).not.toHaveBeenCalledWith({ to: "/workspace/start" });
     });
 
+    test("keeps admission closed after the visitor cancels it while leaving the route", async () => {
+        convexReactHarness.query(api.visitors.current).returns(null);
+
+        render(
+            <InvitationAccessProvider>
+                <ProtectedWorkspaceRoute />
+            </InvitationAccessProvider>,
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+        expect(navigate).toHaveBeenCalledExactlyOnceWith({
+            to: "/workspace/start",
+        });
+        await waitFor(() =>
+            expect(
+                screen.queryByRole("form", { name: "Workspace access" }),
+            ).toBeNull(),
+        );
+        expect(screen.queryByText("Protected route content")).toBeNull();
+    });
+
     test("retries anonymous session preparation", () => {
         useAnonymousSession.mockReturnValue({
             isSessionLoading: false,
