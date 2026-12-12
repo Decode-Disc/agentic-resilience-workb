@@ -2,7 +2,7 @@
 
 import { lookup } from "node:dns/promises";
 import type { Id } from "@convex/_generated/dataModel";
-import { pinnedSecFetch } from "@convex/sources/pinnedSecRequest";
+import { pinnedSecFetch } from "@convex/integrations/pinnedSecRequest";
 import type { FunctionReturnType } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";

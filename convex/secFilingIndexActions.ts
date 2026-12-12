@@ -12,6 +12,11 @@ import { providerRetryAfterAt } from "@convex/domain/sourcePreparationAuthority"
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
 import {
+    pinnedSecFetch,
+    requestPinnedSec,
+    type SecRequestGuard,
+} from "@convex/integrations/pinnedSecRequest";
+import {
     admitSecAttempt,
     canonicalSecAccession,
     parseSubmissionsFile,
@@ -30,11 +35,6 @@ import {
     filingIndexRequestIdentity,
     filingIndexScope,
 } from "@convex/secFilingIndex";
-import {
-    pinnedSecFetch,
-    requestPinnedSec,
-    type SecRequestGuard,
-} from "@convex/sources/pinnedSecRequest";
 import { getConvexSize, type Infer, v } from "convex/values";
 
 type Attempt = Omit<Infer<typeof providerAttemptValidator>, "status">;

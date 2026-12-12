@@ -55,6 +55,10 @@ import { configuredExaContentsClient } from "@convex/integrations/exaContentsCli
 import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
 import { DiscoveryRequestError } from "@convex/integrations/exaSearchClient";
 import {
+    requestPinnedSec,
+    SecGrantRefused,
+} from "@convex/integrations/pinnedSecRequest";
+import {
     createSecCompanyResolver,
     type SecFetchInit,
     waitForSecRetry,
@@ -71,10 +75,6 @@ import {
 } from "@convex/resourcePolicy";
 import { findSecFiling } from "@convex/secFilingIndexActions";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
-import {
-    requestPinnedSec,
-    SecGrantRefused,
-} from "@convex/sources/pinnedSecRequest";
 import { framingProviderInputHash } from "@convex/workbenchPublicContext";
 import type { Infer } from "convex/values";
 

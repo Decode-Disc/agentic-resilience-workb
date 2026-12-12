@@ -51,14 +51,13 @@ const secMediaTypes = {
     filing_document: secDocumentMediaTypes,
 };
 
-/** Checks authority across DNS and grant admission, then sends one bounded, pinned GET. */
+/** Checks authority, then the SEC identity, before DNS and grant admission, then sends one bounded, pinned GET. */
 export async function requestPinnedSec(
     url: string,
     accept: keyof typeof secMediaTypes,
     guard: SecRequestGuard,
     extraSignal?: AbortSignal,
 ): Promise<Response> {
-    const userAgent = secUserAgent();
     const initialRemaining = guard.deadlineAt - Date.now();
     if (initialRemaining <= 0) throw executionError("execution_deadline");
     const signal = AbortSignal.any([
@@ -68,6 +67,7 @@ export async function requestPinnedSec(
     ]);
     await guard.checkAuthority();
     signal.throwIfAborted();
+    const userAgent = secUserAgent();
     let abort: ReturnType<typeof addAbortListener> | undefined;
     const destination = await Promise.race([
         validatePublicSourceUrl(url, async (hostname) =>

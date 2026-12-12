@@ -2,6 +2,7 @@
 
 import { companySnapshotValidator } from "@convex/domain/validators";
 import { configuredExaWebsiteSearch } from "@convex/integrations/exaSdkSearch";
+import { pinnedSecFetch } from "@convex/integrations/pinnedSecRequest";
 import {
     classifyIrAsWebsite,
     createSecCompanyResolver,
@@ -9,7 +10,6 @@ import {
 import { resolveWebsiteUrl } from "@convex/integrations/websiteResolver";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { refreshCompanyFilings } from "@convex/secFilingIndexActions";
-import { pinnedSecFetch } from "@convex/sources/pinnedSecRequest";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
