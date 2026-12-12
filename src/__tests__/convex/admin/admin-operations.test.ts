@@ -4,6 +4,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 const modules = import.meta.glob("/convex/**/*.ts");
 const getOperations = api.adminOperations.get;
@@ -61,11 +62,10 @@ async function createVisitors(t: ReturnType<typeof convexTest>) {
         await ctx.db.patch(adminInvitationId, {
             claimedByVisitorId: adminVisitorId,
         });
-        await ctx.db.insert("visitors", {
+        await seedAdmittedVisitor(ctx, {
             authUserId: analystUserId,
             invitationId: analystInvitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });

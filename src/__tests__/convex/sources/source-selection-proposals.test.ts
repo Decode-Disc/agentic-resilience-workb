@@ -3,6 +3,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 const modules = import.meta.glob("/convex/**/*.ts");
 afterEach(() => vi.unstubAllEnvs());
@@ -314,11 +315,10 @@ test("marks and refreshes a proposal after current company website enrichment", 
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -503,11 +503,10 @@ test("returns no current proposal for an authorized legacy approved revision", a
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 0,
             admittedAt: 1,
         });
@@ -609,11 +608,10 @@ test("creates a missing proposal for an authorized legacy draft idempotently", a
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -697,11 +695,10 @@ test("hydrates legacy proposal items without automatic role metadata", async () 
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -820,11 +817,10 @@ test("projects recommendation pages and adjustment sets through analyst decision
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -1140,11 +1136,10 @@ test("creates a new draft revision and reopens the source checkpoint", async () 
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -1230,11 +1225,10 @@ test("rejects starting a new revision when the current corpus is not approved", 
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -1295,11 +1289,10 @@ test("rejects an unauthorized visitor", async () => {
             status: "claimed",
             createdAt: 1,
         });
-        const ownerVisitorId = await ctx.db.insert("visitors", {
+        const ownerVisitorId = await seedAdmittedVisitor(ctx, {
             authUserId: ownerUserId,
             invitationId: ownerInvitation,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -1341,11 +1334,10 @@ test("rejects an unauthorized visitor", async () => {
             status: "claimed",
             createdAt: 1,
         });
-        await ctx.db.insert("visitors", {
+        await seedAdmittedVisitor(ctx, {
             authUserId: intruderUserId,
             invitationId: intruderInvitation,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });

@@ -42,6 +42,9 @@ export {
 } from "./domain/browserFixtureAccess";
 
 import { cancelRunExecution } from "./domain/runCancellation";
+import { isAdmitted } from "./domain/visitorAdmission";
+
+export { isAdmitted } from "./domain/visitorAdmission";
 
 type AccessDenied = (code: "not_authenticated" | "not_authorized") => Error;
 
@@ -62,7 +65,8 @@ export async function findAdmittedVisitor(ctx: QueryCtx) {
     const visitor = authUserId
         ? await visitorForAuthUser(ctx, authUserId)
         : null;
-    return visitor?.status === "active" ? visitor : null;
+    const invitation = visitor ? await ctx.db.get(visitor.invitationId) : null;
+    return isAdmitted(visitor, invitation) ? visitor : null;
 }
 
 export async function readWorkspace(ctx: QueryCtx, denied?: AccessDenied) {
@@ -70,9 +74,13 @@ export async function readWorkspace(ctx: QueryCtx, denied?: AccessDenied) {
     if (!authUserId)
         throw denied?.("not_authenticated") ?? new Error("Not authenticated");
     const visitor = await visitorForAuthUser(ctx, authUserId);
-    if (visitor?.status !== "active")
+    const invitation = visitor ? await ctx.db.get(visitor.invitationId) : null;
+    if (!isAdmitted(visitor, invitation))
         throw denied?.("not_authorized") ?? new Error("Unauthorized");
-    return { visitor, workspace: await workspaceForVisitor(ctx, visitor) };
+    return {
+        visitor,
+        workspace: await workspaceForVisitor(ctx, visitor, invitation),
+    };
 }
 
 export async function requireWorkspaceRun(

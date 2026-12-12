@@ -18,6 +18,7 @@ import type schema from "@convex/schema";
 import type { Infer } from "convex/values";
 import type { TestConvex } from "convex-test";
 import { inject, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 import { SOURCES_TEST_WINDOW_MINUTES } from "./sources-mission";
 
 /** An explicit current grant for deterministic transport fixtures, evaluated at fixture creation. */
@@ -203,15 +204,13 @@ export async function admittedModelAdmin(t: TestConvex<typeof schema>) {
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "admin",
-            status: "active",
             analysesReserved: 0,
             admittedAt: 1,
         });
-        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
         return userId;
     });
     return t.withIdentity({ subject: userId });

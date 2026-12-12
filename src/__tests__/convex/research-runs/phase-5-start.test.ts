@@ -1,3 +1,4 @@
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 /// <reference types="vite/client" />
 
 import { api, internal } from "@convex/_generated/api";
@@ -80,19 +81,17 @@ async function createApprovedCorpusScenario(
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
-        const otherVisitorId = await ctx.db.insert("visitors", {
+        const otherVisitorId = await seedAdmittedVisitor(ctx, {
             authUserId: otherUserId,
             invitationId: otherInvitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });

@@ -11,7 +11,14 @@ const modules = import.meta.glob([
     "/convex/**/*.ts",
     "!/convex/**/convex.config.ts",
 ]);
-const CALLERS = ["anonymous", "unadmitted", "revoked", "foreign"] as const;
+const CALLERS = [
+    "anonymous",
+    "unadmitted",
+    "revoked",
+    "misclaimed",
+    "unclaimed",
+    "foreign",
+] as const;
 type Caller = (typeof CALLERS)[number];
 type Outcomes = Record<Caller, string>;
 
@@ -20,12 +27,16 @@ const REFUSED: Outcomes = {
     anonymous: "not_authenticated",
     unadmitted: "not_authorized",
     revoked: "not_authorized",
+    misclaimed: "not_authorized",
+    unclaimed: "not_authorized",
     foreign: "not_authorized",
 };
 const EVERYONE: Outcomes = {
     anonymous: "reached",
     unadmitted: "reached",
     revoked: "reached",
+    misclaimed: "reached",
+    unclaimed: "reached",
     foreign: "reached",
 };
 const SIGNED_IN: Outcomes = { ...EVERYONE, anonymous: "not_authenticated" };
@@ -34,6 +45,8 @@ const HIDDEN: Outcomes = {
     anonymous: "null",
     unadmitted: "null",
     revoked: "null",
+    misclaimed: "null",
+    unclaimed: "null",
     foreign: "null",
 };
 
@@ -43,6 +56,8 @@ function errorForSignedIn(message: string, anonymous = false): Outcomes {
         anonymous: anonymous ? error : "not_authenticated",
         unadmitted: error,
         revoked: error,
+        misclaimed: error,
+        unclaimed: error,
         foreign: error,
     };
 }
@@ -66,6 +81,8 @@ const EXCEPTIONS: Record<string, { reason: string; outcomes: Outcomes }> = {
         outcomes: {
             ...HIDDEN,
             revoked: "reached",
+            misclaimed: "reached",
+            unclaimed: "reached",
             foreign: "reached",
         },
     },
@@ -107,11 +124,13 @@ const EXCEPTIONS: Record<string, { reason: string; outcomes: Outcomes }> = {
         outcomes: HIDDEN,
     },
     "browserPreview:renderPreview": {
-        reason: "Returns visitor_not_found when visitors.current has no record; revoked and foreign visitors are hidden as source_not_found by the source-ownership check.",
+        reason: "Returns visitor_not_found when visitors.current has no record; revoked, invalidly claimed and foreign visitors are hidden as source_not_found by admission and source ownership.",
         outcomes: {
             anonymous: "unauthorized",
             unadmitted: "visitor_not_found",
             revoked: "source_not_found",
+            misclaimed: "source_not_found",
+            unclaimed: "source_not_found",
             foreign: "source_not_found",
         },
     },
@@ -121,6 +140,8 @@ const EXCEPTIONS: Record<string, { reason: string; outcomes: Outcomes }> = {
             anonymous: "unauthorized",
             unadmitted: "unauthorized",
             revoked: "unauthorized",
+            misclaimed: "unauthorized",
+            unclaimed: "unauthorized",
             foreign: "fetch_failed",
         },
     },
@@ -434,16 +455,28 @@ async function seedCallers() {
         const owner = await visitor("analyst-1", "active");
         const foreign = await visitor("analyst-2", "active");
         const revoked = await visitor("analyst-3", "revoked");
+        const misclaimed = await visitor("misclaimed", "active");
+        const unclaimed = await visitor("unclaimed", "active");
+        await ctx.db.patch(misclaimed.invitationId, {
+            claimedByVisitorId: foreign.visitorId,
+        });
+        await ctx.db.patch(unclaimed.invitationId, { status: "available" });
         return {
             users: {
                 anonymous: null,
                 unadmitted: await ctx.db.insert("users", { isAnonymous: true }),
                 revoked: revoked.userId,
+                misclaimed: misclaimed.userId,
+                unclaimed: unclaimed.userId,
                 foreign: foreign.userId,
                 owner: owner.userId,
             },
             ownedIds: await dossier(owner),
-            revokedIds: await dossier(revoked),
+            refusedIds: {
+                revoked: await dossier(revoked),
+                misclaimed: await dossier(misclaimed),
+                unclaimed: await dossier(unclaimed),
+            },
             foreignIds: await dossier(foreign),
         };
     });
@@ -456,16 +489,22 @@ async function seedCallers() {
         const session = userId
             ? t.withIdentity({ subject: `${userId}|${caller}` })
             : t;
+        const callerIds =
+            caller === "revoked" ||
+            caller === "misclaimed" ||
+            caller === "unclaimed"
+                ? seeded.refusedIds[caller]
+                : seeded.ownedIds;
         const generated = argumentFor(
             JSON.parse(definition.exportArgs()),
-            caller === "revoked" ? seeded.revokedIds : seeded.ownedIds,
+            callerIds,
         );
         const args = {
             ...(generated as Record<string, unknown>),
             ...ARGUMENTS[name],
             ...(name === "researchRuns:listMine"
                 ? {
-                      workspaceKey: `research:${caller === "foreign" ? seeded.foreignIds.visitors : caller === "revoked" ? seeded.revokedIds.visitors : seeded.ownedIds.visitors}`,
+                      workspaceKey: `research:${caller === "foreign" ? seeded.foreignIds.visitors : callerIds.visitors}`,
                   }
                 : {}),
             ...suppliedArgs,
@@ -582,8 +621,13 @@ test("every public function refuses callers without access unless it is a listed
             const outcomes = { ...REFUSED };
             for (const caller of CALLERS) {
                 const callerArgs = {
-                    ...((caller === "revoked"
-                        ? argumentVariants(validator, seeded.revokedIds)[index]
+                    ...((caller === "revoked" ||
+                    caller === "misclaimed" ||
+                    caller === "unclaimed"
+                        ? argumentVariants(
+                              validator,
+                              seeded.refusedIds[caller],
+                          )[index]
                         : args) as Record<string, unknown>),
                     ...ARGUMENTS[entry.name],
                 };

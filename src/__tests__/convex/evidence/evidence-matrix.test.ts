@@ -5,6 +5,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 const modules = import.meta.glob("/convex/**/*.ts");
 
@@ -57,11 +58,10 @@ async function createFixture(
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: ownerUserId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -710,11 +710,10 @@ describe("Evidence matrix projection", () => {
                 status: "claimed",
                 createdAt: 1,
             });
-            await ctx.db.insert("visitors", {
+            await seedAdmittedVisitor(ctx, {
                 authUserId: uid,
                 invitationId: iid,
                 role: "analyst",
-                status: "active",
                 analysesReserved: 0,
                 admittedAt: 1,
             });
@@ -742,11 +741,10 @@ describe("Evidence matrix projection", () => {
                 status: "claimed",
                 createdAt: 1,
             });
-            const otherVisitorId = await ctx.db.insert("visitors", {
+            const otherVisitorId = await seedAdmittedVisitor(ctx, {
                 authUserId: otherUserId,
                 invitationId: iid,
                 role: "analyst",
-                status: "active",
                 analysesReserved: 0,
                 admittedAt: 1,
             });

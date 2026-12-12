@@ -19,6 +19,7 @@ import {
 } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 import {
     enqueueLookup,
     providerReceipts,
@@ -638,11 +639,10 @@ test("H1: recordAttempt atomically enforces execution fence for extracting_evide
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -773,11 +773,10 @@ test("Task5: recordAttempt runs execution fence BEFORE paidWorkControls check an
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -959,11 +958,10 @@ test("Task5: recordAttempt prevents expired-lease reclaim on unauthorized or rev
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -1123,11 +1121,10 @@ test("Task5 defect 1: terminal telemetry unchanged after run cancellation", asyn
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -1271,11 +1268,10 @@ test("Task5 defect 1: terminal telemetry unchanged after decision revocation", a
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });

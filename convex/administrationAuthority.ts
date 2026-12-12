@@ -5,11 +5,5 @@ import { readWorkspace } from "./runWorkspace";
 export async function requireAdmin(ctx: QueryCtx | MutationCtx) {
     const { visitor } = await readWorkspace(ctx);
     if (visitor.role !== "admin") throw new Error("Unauthorized");
-    const invitation = await ctx.db.get(visitor.invitationId);
-    if (
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== visitor._id
-    )
-        throw new Error("Unauthorized");
     return visitor;
 }

@@ -14,6 +14,7 @@ import { computePassageKey, sha256Hex } from "@convex/domain/sourcePassages";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 import {
     buildCccShowcaseManifest,
@@ -61,11 +62,10 @@ async function createShowcaseClaimScenario(
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });

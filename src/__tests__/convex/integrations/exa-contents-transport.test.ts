@@ -2,6 +2,7 @@ import { internal } from "@convex/_generated/api";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 const modules = import.meta.glob("/convex/**/*.ts");
 
@@ -25,11 +26,10 @@ async function seedApprovedSource(
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             invitationId,
             authUserId: userId,
             role: "analyst",
-            status: "active",
             admittedAt: 1,
             analysesReserved: 1,
         });
