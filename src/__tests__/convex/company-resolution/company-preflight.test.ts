@@ -471,6 +471,55 @@ test("the deferred refresh retries a confirmed SEC failure after its advertised 
     });
 });
 
+test("an admitted preflight without SEC_USER_AGENT refuses as unconfigured after one undispatched attempt", async () => {
+    const { t, preflight } = await offlinePreflight();
+    vi.stubEnv("SEC_USER_AGENT", "");
+    const publisher = vi.fn();
+    simulatePublisher(publisher);
+
+    await expect(preflight()).rejects.toMatchObject({
+        data: { code: "sec_not_configured" },
+    });
+    expect(publisher).not.toHaveBeenCalled();
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toMatchObject([
+        {
+            operation: "refresh_filing_index",
+            attempt: 1,
+            status: "failed",
+            errorCode: "sec_not_configured",
+            dispatchOutcome: "not_dispatched",
+        },
+    ]);
+});
+
+test("a company search without SEC_USER_AGENT refuses after one undispatched attempt even when the company index is cached", async () => {
+    const { t, session } = await offlinePreflight();
+    simulatePreflightCompany();
+    await expect(
+        session.action(searchCompanies, { query: company.ticker }),
+    ).resolves.toEqual([expect.objectContaining({ cik: company.cik })]);
+    vi.stubEnv("SEC_USER_AGENT", "");
+    const publisher = vi.fn();
+    simulatePublisher(publisher);
+
+    await expect(
+        session.action(searchCompanies, { query: company.ticker }),
+    ).rejects.toMatchObject({ data: { code: "sec_not_configured" } });
+    expect(publisher).not.toHaveBeenCalled();
+    const refusals = (
+        await t.run((ctx) => ctx.db.query("providerCalls").collect())
+    ).filter((receipt) => receipt.status === "failed");
+    expect(refusals).toMatchObject([
+        {
+            operation: "resolve_company",
+            errorCode: "sec_not_configured",
+            dispatchOutcome: "not_dispatched",
+        },
+    ]);
+});
+
 async function offlinePreflight(admitted = true) {
     vi.stubEnv("SEC_USER_AGENT", "Evidence Test research@example.com");
     vi.stubEnv("EXA_API_KEY", "");

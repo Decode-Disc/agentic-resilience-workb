@@ -55,6 +55,10 @@ import { configuredExaContentsClient } from "@convex/integrations/exaContentsCli
 import { EXA_RETRIEVAL_VERSION } from "@convex/integrations/exaEvidence";
 import { DiscoveryRequestError } from "@convex/integrations/exaSearchClient";
 import {
+    requestPinnedSec,
+    SecGrantRefused,
+} from "@convex/integrations/pinnedSecRequest";
+import {
     createSecCompanyResolver,
     type SecFetchInit,
     waitForSecRetry,
@@ -71,11 +75,6 @@ import {
 } from "@convex/resourcePolicy";
 import { findSecFiling } from "@convex/secFilingIndexActions";
 import { requestPinnedPublicSource } from "@convex/sourceActions";
-import {
-    requestPinnedSec,
-    SecGrantRefused,
-    secUserAgentOrDefault,
-} from "@convex/sources/pinnedSecRequest";
 import { framingProviderInputHash } from "@convex/workbenchPublicContext";
 import type { Infer } from "convex/values";
 
@@ -899,9 +898,7 @@ export async function readDocument(
                 timeoutMs: DEFAULT_SEC_TIMEOUT_MS,
             },
             async (signal, observeDispatch, telemetry) => {
-                const userAgent = secUserAgentOrDefault();
                 const guard = {
-                    userAgent,
                     signal,
                     checkAuthority: authority.check,
                     deadlineAt: authority.deadlineAt,
@@ -912,7 +909,6 @@ export async function readDocument(
                         ),
                 };
                 const resolver = createSecCompanyResolver({
-                    userAgent,
                     signal,
                     fetch: (_input, init?: SecFetchInit) => {
                         init?.observeDispatch?.("not_dispatched");

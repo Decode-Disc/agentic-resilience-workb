@@ -236,7 +236,6 @@ describe("createSecCompanyResolver", () => {
     test("shares one company list across independently configured fetch functions", async () => {
         const dependencies = {
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: async () => ({ shouldExecute: true }),
         };
         const first = createSecCompanyResolver({
@@ -271,7 +270,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: external,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: async (attempt) => ({
                 shouldExecute: attempt.status === "started",
                 retryAt: 1_000,
@@ -306,7 +304,6 @@ describe("createSecCompanyResolver", () => {
                     });
                 },
                 now: () => Date.now() + 1,
-                userAgent: "Evidence Workbench test@example.com",
                 recordAttempt: (attempt) =>
                     t.mutation(internal.providerCalls.recordAttempt, {
                         service: "sec",
@@ -367,7 +364,6 @@ describe("createSecCompanyResolver", () => {
             const resolver = createSecCompanyResolver({
                 fetch,
                 now: Date.now,
-                userAgent: "Evidence Workbench test@example.com",
                 deadlineAt,
                 recordAttempt: (attempt) =>
                     t.mutation(internal.providerCalls.recordAttempt, {
@@ -412,7 +408,6 @@ describe("createSecCompanyResolver", () => {
                 ),
             ),
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: vi.fn(async (attempt: { status: string }) => ({
                 shouldExecute: attempt.status === "started",
             })),
@@ -460,7 +455,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt,
         });
 
@@ -519,7 +513,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: () => currentTime,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt,
             companyIndexCacheTtlMs: 60_000,
         });
@@ -565,7 +558,6 @@ describe("createSecCompanyResolver", () => {
                 ),
             ),
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: vi.fn(async (attempt: { status: string }) => ({
                 shouldExecute: attempt.status === "started",
             })),
@@ -607,7 +599,6 @@ describe("createSecCompanyResolver", () => {
                 ),
             ),
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: vi.fn(async (attempt: { status: string }) => ({
                 shouldExecute: attempt.status === "started",
             })),
@@ -647,7 +638,6 @@ describe("createSecCompanyResolver", () => {
                 ),
             ),
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: vi.fn(async (attempt: { status: string }) => ({
                 shouldExecute: attempt.status === "started",
             })),
@@ -667,7 +657,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: vi.fn(async () => ({ shouldExecute: false })),
             operationScope: "run:one:generation:1",
         });
@@ -689,7 +678,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt,
             operationScope: "run:one:generation:1",
         });
@@ -718,7 +706,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: vi.fn(async (attempt: { status: string }) => ({
                 shouldExecute: attempt.status === "started",
             })),
@@ -744,7 +731,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: Date.now,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt,
             timeoutMs: 5,
         });
@@ -762,11 +748,10 @@ describe("createSecCompanyResolver", () => {
         );
     });
 
-    test("retrieves SEC document HTML with identifying User-Agent and records provider attempts", async () => {
+    test("retrieves SEC document HTML and records provider attempts", async () => {
         const fetchImplementation = vi.fn(
             async (_input: string | URL | Request, init?: RequestInit) => {
                 expect(init?.headers).toMatchObject({
-                    "User-Agent": "Evidence Workbench test@example.com",
                     Accept: "text/html,application/xhtml+xml,text/plain,*/*",
                 });
                 return new Response(
@@ -784,7 +769,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt,
             operationScope: "run:test:gen:1",
         });
@@ -824,7 +808,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: vi.fn(async (a: { status: string }) => ({
                 shouldExecute: a.status === "started",
             })),
@@ -863,7 +846,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: vi.fn(async (a: { status: string }) => ({
                 shouldExecute: a.status === "started",
             })),
@@ -898,7 +880,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: Date.now,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt,
             timeoutMs: 10,
         });
@@ -953,7 +934,6 @@ describe("createSecCompanyResolver", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchImplementation,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: vi.fn(async (a: { status: string }) => ({
                 shouldExecute: a.status === "started",
             })),

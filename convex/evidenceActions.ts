@@ -2,10 +2,7 @@
 
 import { lookup } from "node:dns/promises";
 import type { Id } from "@convex/_generated/dataModel";
-import {
-    pinnedSecFetch,
-    secUserAgentOrDefault,
-} from "@convex/sources/pinnedSecRequest";
+import { pinnedSecFetch } from "@convex/integrations/pinnedSecRequest";
 import type { FunctionReturnType } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -443,12 +440,9 @@ export const retrieveAndNormalizeSecSource = internalAction({
             };
         }
 
-        const userAgent = secUserAgentOrDefault();
-
         const deadlineAt = nodeActionGenerationDeadline(Date.now());
         const resolver = createSecCompanyResolver({
             fetch: pinnedSecFetch({
-                userAgent,
                 deadlineAt,
                 checkAuthority: async () => {
                     const active = await ctx.runQuery(
@@ -469,7 +463,6 @@ export const retrieveAndNormalizeSecSource = internalAction({
                 reserveGrant: () => ctx.runMutation(reserveSecRateLimitRef, {}),
             }),
             now: Date.now,
-            userAgent,
             deadlineAt,
             recordAttempt: (attempt) =>
                 ctx.runMutation(recordAttemptRef, {

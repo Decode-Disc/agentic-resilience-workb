@@ -8,13 +8,14 @@ import {
     preparePassageReproduction,
 } from "@convex/domain/sourcePassages";
 import type { ApprovedSourceRetrievalInput } from "@convex/integrations/approvedSourceRetrieval";
+import { pinnedSecFetch } from "@convex/integrations/pinnedSecRequest";
 import { createSecCompanyResolver } from "@convex/integrations/sec";
 import { retrieveAndNormalizeSecFiling } from "@convex/integrations/secEvidence";
 import {
     MAX_APPROVED_SOURCE_BYTES,
     MAX_PASSAGES_PER_SOURCE,
 } from "@convex/resourcePolicy";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 // Verified against SEC submissions for this CIK: the 2023 annual report filed
 // on 2024-02-28. Offline workflow fixtures may use synthetic accession numbers.
@@ -27,27 +28,103 @@ const FROZEN_SEC_ARCHIVES_URL = `https://www.sec.gov/Archives/edgar/data/${FROZE
 // (MAX_SEC_ATTEMPTS = 2).
 const SEC_MAX_FETCH_ATTEMPTS = 2;
 
-test("retrieves and normalizes one frozen CCC SEC filing through the production adapter", async () => {
-    const userAgent = process.env.SEC_USER_AGENT?.trim();
-    if (!userAgent) {
-        throw new Error(
-            "SEC_USER_AGENT is required for live SEC evidence retrieval tests",
-        );
-    }
+afterEach(() => vi.unstubAllEnvs());
 
+/** Builds the production resolver over the real pinned SEC transport, which alone adds the SEC identity. */
+function liveSecResolver(
+    operationScope: string,
+    companyIndexCacheTtlMs?: number,
+) {
     const requestedUrls: string[] = [];
-    let requests = 0;
+    const statuses: number[] = [];
+    const dispatches: string[] = [];
+    const attempts: { errorCode?: string; dispatchOutcome?: string }[] = [];
+    const fetch = pinnedSecFetch({
+        checkAuthority: async () => {},
+        reserveGrant: async () => ({}),
+        observeDispatch: (outcome) => dispatches.push(outcome),
+        observeResponse: (response) => statuses.push(response.status),
+    });
     const resolver = createSecCompanyResolver({
-        fetch: async (input, init) => {
-            requests += 1;
+        fetch: (input, init) => {
             requestedUrls.push(String(input));
             return fetch(input, init);
         },
         now: Date.now,
-        userAgent,
-        recordAttempt: async () => ({ shouldExecute: true }),
-        operationScope: "live-contract",
+        recordAttempt: async (attempt) => {
+            if (attempt.status !== "started") attempts.push(attempt);
+            return { shouldExecute: true };
+        },
+        operationScope,
+        companyIndexCacheTtlMs,
     });
+    return { resolver, requestedUrls, statuses, dispatches, attempts };
+}
+
+function requireConfiguredIdentity() {
+    if (!process.env.SEC_USER_AGENT?.trim()) {
+        throw new Error(
+            "SEC_USER_AGENT is required for live SEC contract tests",
+        );
+    }
+}
+
+test("finds a company by name through the pinned SEC transport", async () => {
+    requireConfiguredIdentity();
+    const live = liveSecResolver("live-contract-search");
+    const startedAt = Date.now();
+    const matches = await live.resolver.search("Apple");
+    console.info(
+        "LIVE_PROVIDER_EVIDENCE",
+        JSON.stringify({
+            provider: "sec-company-search",
+            utcDateTime: new Date().toISOString(),
+            requestedHosts: live.requestedUrls.map((url) => new URL(url).host),
+            httpStatuses: live.statuses,
+            dispatches: live.dispatches,
+            latencyMs: Date.now() - startedAt,
+            matchCount: matches.length,
+            firstCik: matches[0]?.cik,
+        }),
+    );
+    expect(live.statuses.length).toBeGreaterThanOrEqual(1);
+    expect(live.statuses.every((status) => status === 200)).toBe(true);
+    expect(live.dispatches).toContain("response_received");
+    expect(matches.map((match) => Number(match.cik))).toContain(320193);
+}, 60_000);
+
+test("without SEC_USER_AGENT, the pinned SEC transport refuses and sends nothing", async () => {
+    vi.stubEnv("SEC_USER_AGENT", "");
+    // The process keeps the company index for a few minutes; bypass it so this search must reach the transport.
+    const live = liveSecResolver("live-contract-unconfigured", 0);
+    await expect(live.resolver.search("Apple")).rejects.toMatchObject({
+        data: { code: "sec_not_configured" },
+    });
+    console.info(
+        "LIVE_PROVIDER_EVIDENCE",
+        JSON.stringify({
+            provider: "sec-company-search-unconfigured",
+            utcDateTime: new Date().toISOString(),
+            httpStatuses: live.statuses,
+            dispatches: live.dispatches,
+            attempts: live.attempts.map(({ errorCode, dispatchOutcome }) => ({
+                errorCode,
+                dispatchOutcome,
+            })),
+        }),
+    );
+    expect(live.statuses).toEqual([]);
+    expect(live.dispatches).toEqual([]);
+    expect(live.attempts).toMatchObject([
+        { errorCode: "sec_not_configured", dispatchOutcome: "not_dispatched" },
+    ]);
+});
+
+test("retrieves and normalizes one frozen CCC SEC filing through the production adapter", async () => {
+    requireConfiguredIdentity();
+    const live = liveSecResolver("live-contract");
+    const { resolver, requestedUrls } = live;
+    const requestCount = () => requestedUrls.length;
 
     const input: ApprovedSourceRetrievalInput = {
         runId: "live-sec-run" as Id<"researchRuns">,
@@ -70,8 +147,8 @@ test("retrieves and normalizes one frozen CCC SEC filing through the production 
 
     let locatorReproduction = "none";
     if (result.status === "succeeded") {
-        expect(requests).toBeGreaterThanOrEqual(1);
-        expect(requests).toBeLessThanOrEqual(SEC_MAX_FETCH_ATTEMPTS);
+        expect(requestCount()).toBeGreaterThanOrEqual(1);
+        expect(requestCount()).toBeLessThanOrEqual(SEC_MAX_FETCH_ATTEMPTS);
         expect(result.normalizedText?.length).toBeGreaterThan(0);
         expect(result.byteCount).toBeGreaterThan(0);
         expect(result.byteCount).toBeLessThanOrEqual(MAX_APPROVED_SOURCE_BYTES);
@@ -113,7 +190,8 @@ test("retrieves and normalizes one frozen CCC SEC filing through the production 
             adapterVersion: SEC_RETRIEVAL_VERSION,
             locatorVersion: LOCATOR_VERSION,
             normalizerVersion: SEC_NORMALIZER_VERSION,
-            requests,
+            requests: requestCount(),
+            httpStatuses: live.statuses,
             latencyMs,
             byteCount: result.byteCount ?? 0,
             passageCount: result.passages?.length ?? 0,

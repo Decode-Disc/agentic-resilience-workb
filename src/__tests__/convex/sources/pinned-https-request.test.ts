@@ -40,7 +40,10 @@ vi.mock("node:https", async (importOriginal) => {
 
 import { requestPinnedPublicSource } from "@convex/sourceActions";
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+});
 
 describe("requestPinnedPublicSource", () => {
     test.each([
@@ -378,7 +381,7 @@ test("caller cancellation destroys an open response after body bytes arrive", as
 test("the pinned SEC transport gets only the timeout remaining after DNS", async () => {
     vi.useFakeTimers();
     const { requestPinnedSec } = await import(
-        "@convex/sources/pinnedSecRequest"
+        "@convex/integrations/pinnedSecRequest"
     );
     const deadlineAt = Date.now() + 200;
     pinnedLookup.mockImplementationOnce(async () => {
@@ -398,7 +401,6 @@ test("the pinned SEC transport gets only the timeout remaining after DNS", async
             reserveGrant: async () => ({}),
             signal: new AbortController().signal,
             deadlineAt,
-            userAgent: "Evidence Test research@example.com",
         },
     );
     const timedOut = expect(pending).rejects.toThrow("request_timeout");
@@ -430,7 +432,7 @@ test.each([
         return [{ address: "93.184.216.34", family: 4 }];
     });
     const { requestPinnedSec } = await import(
-        "@convex/sources/pinnedSecRequest"
+        "@convex/integrations/pinnedSecRequest"
     );
     let check = 0;
     await expect(
@@ -448,7 +450,6 @@ test.each([
                 },
                 signal: new AbortController().signal,
                 deadlineAt: Date.now() + 1_000,
-                userAgent: "Evidence Test research@example.com",
             },
         ),
     ).rejects.toBe(refused);
@@ -456,6 +457,44 @@ test.each([
     expect(dns).toHaveBeenCalledTimes(expected.includes("DNS") ? 1 : 0);
     expect(mockHttpsRequest).not.toHaveBeenCalled();
     dns.mockReset();
+});
+
+test.each([
+    { stale: true, expected: "stale_execution" },
+    { stale: false, expected: "sec_not_configured" },
+])("without an SEC identity, a stale=$stale request refuses with $expected before DNS or a grant", async ({
+    stale,
+    expected,
+}) => {
+    vi.stubEnv("SEC_USER_AGENT", "   ");
+    const stages: string[] = [];
+    mockHttpsRequest.mockClear();
+    const dns = pinnedLookup.mockClear();
+    const { executionError } = await import("@convex/execution/errors");
+    const { requestPinnedSec } = await import(
+        "@convex/integrations/pinnedSecRequest"
+    );
+    await expect(
+        requestPinnedSec(
+            "https://data.sec.gov/submissions/CIK0000320193.json",
+            "json",
+            {
+                async checkAuthority() {
+                    stages.push("authority");
+                    if (stale) throw executionError("stale_execution");
+                },
+                async reserveGrant() {
+                    stages.push("grant");
+                    return {};
+                },
+                signal: new AbortController().signal,
+                deadlineAt: Date.now() + 1_000,
+            },
+        ),
+    ).rejects.toMatchObject({ data: { code: expected } });
+    expect(stages).toEqual(["authority"]);
+    expect(dns).not.toHaveBeenCalled();
+    expect(mockHttpsRequest).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -491,7 +530,7 @@ test.each([
         }),
     );
     const { requestPinnedSec } = await import(
-        "@convex/sources/pinnedSecRequest"
+        "@convex/integrations/pinnedSecRequest"
     );
     const failed = await requestPinnedSec(
         "https://data.sec.gov/submissions/CIK0000320193.json",
@@ -501,7 +540,6 @@ test.each([
             reserveGrant: async () => ({}),
             signal: new AbortController().signal,
             deadlineAt: Date.now() + 1000,
-            userAgent: "Evidence Test research@example.com",
         },
     );
     expect(failed.status).toBe(status);

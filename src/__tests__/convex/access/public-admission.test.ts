@@ -100,7 +100,7 @@ const EXCEPTIONS: Record<string, { reason: string; outcomes: Outcomes }> = {
     },
     "companyResolutionActions:search": {
         reason: "Company search precedes admission.",
-        outcomes: errorForSignedIn("SEC company resolution is not configured"),
+        outcomes: errorForSignedIn("sec_not_configured"),
     },
     "companyResolutionActions:preflight": {
         reason: "Preflight precedes admission.",

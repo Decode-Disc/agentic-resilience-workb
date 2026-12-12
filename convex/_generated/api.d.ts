@@ -221,6 +221,7 @@ import type * as integrations_piModelProfiles from "../integrations/piModelProfi
 import type * as integrations_piNativeInput from "../integrations/piNativeInput.js";
 import type * as integrations_piStorage from "../integrations/piStorage.js";
 import type * as integrations_piToolArguments from "../integrations/piToolArguments.js";
+import type * as integrations_pinnedSecRequest from "../integrations/pinnedSecRequest.js";
 import type * as integrations_publicPdfEvidence from "../integrations/publicPdfEvidence.js";
 import type * as integrations_responseCoherence from "../integrations/responseCoherence.js";
 import type * as integrations_sec from "../integrations/sec.js";
@@ -280,9 +281,7 @@ import type * as sourceSelectionProposals from "../sourceSelectionProposals.js";
 import type * as sources from "../sources.js";
 import type * as sources_discoverForNeed from "../sources/discoverForNeed.js";
 import type * as sources_examineContributions from "../sources/examineContributions.js";
-import type * as sources_pinnedSecRequest from "../sources/pinnedSecRequest.js";
 import type * as sources_preparationModel from "../sources/preparationModel.js";
-import type * as sources_preparationSec from "../sources/preparationSec.js";
 import type * as sourcesMission from "../sourcesMission.js";
 import type * as sourcesMissionActions from "../sourcesMissionActions.js";
 import type * as sourcesSimulation from "../sourcesSimulation.js";
@@ -515,6 +514,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/piNativeInput": typeof integrations_piNativeInput;
   "integrations/piStorage": typeof integrations_piStorage;
   "integrations/piToolArguments": typeof integrations_piToolArguments;
+  "integrations/pinnedSecRequest": typeof integrations_pinnedSecRequest;
   "integrations/publicPdfEvidence": typeof integrations_publicPdfEvidence;
   "integrations/responseCoherence": typeof integrations_responseCoherence;
   "integrations/sec": typeof integrations_sec;
@@ -574,9 +574,7 @@ declare const fullApi: ApiFromModules<{
   sources: typeof sources;
   "sources/discoverForNeed": typeof sources_discoverForNeed;
   "sources/examineContributions": typeof sources_examineContributions;
-  "sources/pinnedSecRequest": typeof sources_pinnedSecRequest;
   "sources/preparationModel": typeof sources_preparationModel;
-  "sources/preparationSec": typeof sources_preparationSec;
   sourcesMission: typeof sourcesMission;
   sourcesMissionActions: typeof sourcesMissionActions;
   sourcesSimulation: typeof sourcesSimulation;

@@ -5,7 +5,7 @@ import { addAbortListener } from "node:events";
 import { validatePublicSourceUrl } from "@convex/domain/publicSourceUrl";
 import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
 import { executionError } from "@convex/execution/errors";
-import type { SecFetchInit } from "@convex/integrations/sec";
+import { type SecFetchInit, secUserAgent } from "@convex/integrations/sec";
 import {
     DEFAULT_SEC_TIMEOUT_MS,
     MAX_APPROVED_SOURCE_BYTES,
@@ -20,16 +20,7 @@ export type SecRequestGuard = {
     deadlineAt: number;
     observeDispatch?: ObserveProviderDispatch;
     observeResponse?: (response: Response) => void;
-    userAgent: string;
 };
-
-/** SEC asks every client to identify itself; deployments without SEC_USER_AGENT use the project's public contact. */
-export function secUserAgentOrDefault(): string {
-    return (
-        process.env.SEC_USER_AGENT?.trim() ||
-        "Evidence Workbench research@evidence-workbench.org"
-    );
-}
 
 export class SecGrantRefused extends ConvexError<{ code: "sec_rate_limit" }> {
     constructor(readonly retryAfter: number) {
@@ -50,7 +41,7 @@ const secMediaTypes = {
     filing_document: secDocumentMediaTypes,
 };
 
-/** Checks authority across DNS and grant admission, then sends one bounded, pinned GET. */
+/** Checks authority, then the SEC identity, before DNS and grant admission, then sends one bounded, pinned GET. */
 export async function requestPinnedSec(
     url: string,
     accept: keyof typeof secMediaTypes,
@@ -66,6 +57,7 @@ export async function requestPinnedSec(
     ]);
     await guard.checkAuthority();
     signal.throwIfAborted();
+    const userAgent = secUserAgent();
     let abort: ReturnType<typeof addAbortListener> | undefined;
     const destination = await Promise.race([
         validatePublicSourceUrl(url, async (hostname) =>
@@ -101,7 +93,7 @@ export async function requestPinnedSec(
                 ...(accept === "filing_document"
                     ? { Accept: secMediaTypes.filing_document.join(",") }
                     : {}),
-                "User-Agent": guard.userAgent,
+                "User-Agent": userAgent,
             },
         },
     );

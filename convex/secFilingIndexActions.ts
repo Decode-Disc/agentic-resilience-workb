@@ -12,6 +12,11 @@ import { providerRetryAfterAt } from "@convex/domain/sourcePreparationAuthority"
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
 import {
+    pinnedSecFetch,
+    requestPinnedSec,
+    type SecRequestGuard,
+} from "@convex/integrations/pinnedSecRequest";
+import {
     admitSecAttempt,
     canonicalSecAccession,
     parseSubmissionsFile,
@@ -30,12 +35,6 @@ import {
     filingIndexRequestIdentity,
     filingIndexScope,
 } from "@convex/secFilingIndex";
-import {
-    pinnedSecFetch,
-    requestPinnedSec,
-    type SecRequestGuard,
-    secUserAgentOrDefault,
-} from "@convex/sources/pinnedSecRequest";
 import { getConvexSize, type Infer, v } from "convex/values";
 
 type Attempt = Omit<Infer<typeof providerAttemptValidator>, "status">;
@@ -213,7 +212,10 @@ export async function findSecFiling(
           fetchId: Id<"secFilingIndexFetches">;
       }
     | { status: "unknown" }
-    | { status: "unavailable"; code: "sec_rate_limit" | "execution_deadline" }
+    | {
+          status: "unavailable";
+          code: "sec_rate_limit" | "execution_deadline" | "sec_not_configured";
+      }
 > {
     const accession = canonicalSecAccession(identity.accession);
     if (!accession) return { status: "unknown" };
@@ -223,7 +225,6 @@ export async function findSecFiling(
         checkAuthority: authority.check,
         reserveGrant: () =>
             ctx.runMutation(internal.providerCalls.reserveSecRateLimit, {}),
-        userAgent: secUserAgentOrDefault(),
         deadlineAt: authority.deadlineAt,
     };
     const download = (url: string, source: SubmissionsSource) =>
@@ -275,6 +276,8 @@ export async function findSecFiling(
             return { status: "unavailable", code: "sec_rate_limit" };
         if (result.errorCode === "execution_deadline")
             return { status: "unavailable", code: "execution_deadline" };
+        if (result.errorCode === "sec_not_configured")
+            return { status: "unavailable", code: "sec_not_configured" };
         if (result.authorityFailure) throw result.authorityFailure.error;
     }
     return { status: "unknown" };
@@ -309,8 +312,6 @@ export async function refreshCompanyFilings(
     cik: string,
     cause: CompanyCause,
 ) {
-    const userAgent = process.env.SEC_USER_AGENT?.trim();
-    if (!userAgent) throw executionError("sec_not_configured");
     const startedAt = Date.now();
     const scope = filingIndexScope(
         cause.kind === "preflight"
@@ -335,7 +336,6 @@ export async function refreshCompanyFilings(
                 };
     const deadlineAt = nodeActionGenerationDeadline(startedAt);
     const guard = {
-        userAgent,
         deadlineAt,
         reserveGrant: () =>
             ctx.runMutation(internal.providerCalls.reserveSecRateLimit, {}),
@@ -402,7 +402,8 @@ export async function refreshCompanyFilings(
         if (result.authorityFailure) throw result.authorityFailure.error;
         if (
             result.errorCode === "sec_identity_mismatch" ||
-            result.errorCode === "execution_deadline"
+            result.errorCode === "execution_deadline" ||
+            result.errorCode === "sec_not_configured"
         )
             throw executionError(result.errorCode);
         if (
