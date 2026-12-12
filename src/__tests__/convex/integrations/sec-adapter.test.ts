@@ -533,6 +533,31 @@ describe("createSecCompanyResolver", () => {
         expect(fetchImplementation).toHaveBeenCalledTimes(2);
     });
 
+    test("a warm-up loads the company index so the next search, from another action, needs no SEC request", async () => {
+        const fetchImplementation = vi.fn(async () =>
+            Response.json({
+                fields: ["cik", "name", "ticker", "exchange"],
+                data: [[1373715, "ServiceNow, Inc.", "NOW", "NYSE"]],
+            }),
+        );
+        const dependencies = {
+            fetch: fetchImplementation,
+            now: () => 1_000,
+            recordAttempt: vi.fn(async (attempt: { status: string }) => ({
+                shouldExecute: attempt.status === "started",
+            })),
+            companyIndexCacheTtlMs: 60_000,
+        };
+
+        await createSecCompanyResolver(dependencies).warmUp();
+        expect(fetchImplementation).toHaveBeenCalledTimes(1);
+
+        await expect(
+            createSecCompanyResolver(dependencies).search("now"),
+        ).resolves.toEqual([expect.objectContaining({ ticker: "NOW" })]);
+        expect(fetchImplementation).toHaveBeenCalledTimes(1);
+    });
+
     test.each([
         "service now",
         "servce now",
@@ -573,6 +598,33 @@ describe("createSecCompanyResolver", () => {
                 websiteUrl: undefined,
                 websiteUrlSource: undefined,
             },
+        ]);
+    });
+
+    test("lists a company once, under its best-ranked ticker, when the SEC index has several tickers for it", async () => {
+        const resolver = createSecCompanyResolver({
+            fetch: vi.fn(async () =>
+                Response.json({
+                    fields: ["cik", "name", "ticker", "exchange"],
+                    data: [
+                        [3000000, "Dual Class Inc.", "DUALW", "Nasdaq"],
+                        [3000000, "Dual Class Inc.", "DUAL", "Nasdaq"],
+                        [3000001, "Dualite Corp.", "DLT", "NYSE"],
+                    ],
+                }),
+            ),
+            now: () => 1_000,
+            recordAttempt: vi.fn(async (attempt: { status: string }) => ({
+                shouldExecute: attempt.status === "started",
+            })),
+            companyIndexCacheTtlMs: 0,
+        });
+
+        const results = await resolver.search("dual");
+
+        expect(results.map(({ cik, ticker }) => ({ cik, ticker }))).toEqual([
+            { cik: "3000000", ticker: "DUAL" },
+            { cik: "3000001", ticker: "DLT" },
         ]);
     });
 

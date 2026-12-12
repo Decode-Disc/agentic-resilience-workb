@@ -29,6 +29,11 @@ const preflightCompany = makeFunctionReference<
     { cik: string },
     { company: { cik: string; websiteUrl?: string } }
 >("companyResolutionActions:preflight");
+const knownWebsites = makeFunctionReference<
+    "query",
+    { ciks: string[] },
+    Array<{ cik: string; websiteUrl: string }>
+>("companyResolution:knownWebsites");
 const originalSecUserAgent = process.env.SEC_USER_AGENT;
 const originalExaApiKey = process.env.EXA_API_KEY;
 
@@ -111,7 +116,7 @@ test("checks the paid-work switch before Exa website enrichment", async () => {
     expect(exaSearch).not.toHaveBeenCalled();
 });
 
-test("uses a fresh CIK website cache without calling Exa in search or preflight", async () => {
+test("search answers from the SEC list alone; the known website is read separately, without Exa", async () => {
     process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
     process.env.EXA_API_KEY = "test-key";
     mockSecCompanyIndex();
@@ -131,13 +136,13 @@ test("uses a fresh CIK website cache without calling Exa in search or preflight"
     );
     const session = await createSession(t);
 
+    const [result] = await session.action(searchCompanies, { query: "CCCS" });
+    expect(result?.cik).toBe("1818201");
+    expect(result?.websiteUrl).toBeUndefined();
     await expect(
-        session.action(searchCompanies, { query: "CCCS" }),
+        session.query(knownWebsites, { ciks: ["1818201", "1373715"] }),
     ).resolves.toEqual([
-        expect.objectContaining({
-            cik: "1818201",
-            websiteUrl: "https://www.cccis.com/",
-        }),
+        { cik: "1818201", websiteUrl: "https://www.cccis.com/" },
     ]);
     await expect(
         session.action(preflightCompany, { cik: "1818201" }),
@@ -148,6 +153,36 @@ test("uses a fresh CIK website cache without calling Exa in search or preflight"
         },
     });
     expect(exaSearch).not.toHaveBeenCalled();
+});
+
+test("known websites need a session and a bounded list of valid CIKs", async () => {
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    await t.run((ctx) =>
+        ctx.db.insert("companies", {
+            cik: "1818201",
+            legalName: "CCC Intelligent Solutions Holdings Inc.",
+            ticker: "CCCS",
+            exchange: "NASDAQ",
+            websiteUrl: "https://www.cccis.com/",
+            websiteUrlSource: "exa",
+            websiteResolvedAt: Date.now(),
+            canonicalizedAt: 1,
+        }),
+    );
+
+    await expect(
+        t.query(knownWebsites, { ciks: ["1818201"] }),
+    ).resolves.toEqual([]);
+    const session = await createSession(t);
+    await expect(
+        session.query(knownWebsites, { ciks: ["not-a-cik"] }),
+    ).rejects.toThrow();
+    await expect(
+        session.query(knownWebsites, {
+            ciks: Array.from({ length: 41 }, (_, index) => String(index + 1)),
+        }),
+    ).rejects.toThrow();
 });
 
 test("does not call Exa during search for uncached companies to preserve Exa rate limits", async () => {
@@ -254,9 +289,9 @@ test("persists a partial Exa website result on preflight and replays it from the
         company: { websiteUrl: "https://www.cccis.com/" },
     });
     await expect(
-        session.action(searchCompanies, { query: "CCCS" }),
+        session.query(knownWebsites, { ciks: ["1818201"] }),
     ).resolves.toEqual([
-        expect.objectContaining({ websiteUrl: "https://www.cccis.com/" }),
+        { cik: "1818201", websiteUrl: "https://www.cccis.com/" },
     ]);
     expect(exaSearch).toHaveBeenCalledOnce();
     await expect(

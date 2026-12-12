@@ -2,6 +2,7 @@
 
 .entry {
     width: min(610px, 100%);
+    container: start-entry / inline-size;
     @apply my-0 mx-auto pt-[56px] px-0 pb-[40px] flex flex-col gap-[24px];
 }
 .entry > :first-child {
@@ -15,75 +16,52 @@
     font: 500 11px / 1.5 var(--font-mono);
     @apply tracking-[0.12em] uppercase text-muted-foreground;
 }
+/* Suggested angles sit inside the question field, above the toolbar. */
 .angles {
-    @apply flex flex-col gap-[10px];
+    @apply px-[18px] pb-[14px];
 }
-.angles > .label {
-    @apply pl-[4px];
+.angleList {
+    @apply flex flex-wrap gap-[6px];
 }
-.angles button {
-    @apply flex justify-start gap-[10px] py-[11px] px-[14px] rounded-[14px];
+.angleList button {
+    @apply flex h-auto max-w-full justify-start gap-[4px] py-[6px] px-[10px] rounded-full text-left whitespace-normal;
     border: 0;
-    @apply h-auto bg-card/70 bg-none;
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent);
-    font: 400 14px / 19px var(--font-sans);
-    @apply whitespace-normal text-left;
+    background: color-mix(in oklab, var(--foreground) 6%, transparent);
+    box-shadow: none;
+    color: var(--foreground);
+    font: 400 12.5px / 18px var(--font-sans);
 }
-.angles svg {
+.angleList button:hover {
+    background: color-mix(in oklab, var(--brand-purple) 10%, var(--card));
+}
+.angleList svg {
     @apply shrink-0 text-brand-purple;
 }
-.showcase {
-    @apply flex flex-col items-stretch justify-normal gap-[14px] mt-[6px] py-[20px] px-[22px] w-[100%] h-auto whitespace-normal text-left;
-    border: 0;
-    @apply rounded-[4px] bg-card/70 bg-none;
-    backdrop-filter: blur(24px);
-    @apply text-foreground font-normal;
-    box-shadow:
-        inset 0 1px 0 color-mix(in oklab, var(--popover) 90%, transparent),
-        0 0 0 1px color-mix(in oklab, var(--brand-purple) 26%, transparent),
-        0 24px 56px -30px
-        color-mix(in oklab, var(--brand-purple) 55%, transparent);
+.angles .moreAngles {
+    display: none;
 }
-.showcaseHeader {
-    @apply flex items-center gap-[10px];
+.angles .moreAngles:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+.showcase {
+    @apply flex items-center justify-normal gap-[12px] mt-[6px] py-[14px] px-[16px] w-[100%] h-auto whitespace-normal text-left;
+    border: 0;
+    @apply rounded-[12px] font-normal text-[13px] text-muted-foreground;
+    background: color-mix(in oklab, var(--card) 60%, transparent);
+    box-shadow: 0 0 0 1px var(--divider);
 }
 .curated {
-    @apply py-[4px] px-[8px] rounded-[4px];
+    @apply shrink-0 py-[2px] px-[6px] rounded-[4px] text-foreground;
     box-shadow: inset 0 0 0 1px var(--foreground);
     font: 500 11px / 1.5 var(--font-mono);
-    @apply tracking-[0.12em] uppercase;
+    @apply tracking-[0.14em] uppercase;
+}
+.showcaseText {
+    @apply min-w-0 flex-[1];
 }
 .showcaseOpen {
-    @apply ml-auto flex items-center gap-[6px] text-brand-purple text-[13.5px] font-medium;
-}
-.showcaseIdentity {
-    @apply flex items-center gap-[14px];
-}
-.showcaseIdentity > span:last-child {
-    @apply flex-[1] flex flex-col gap-[3px] min-w-[0];
-}
-.showcaseIdentity b {
-    @apply text-[17px] leading-[22px] font-medium tracking-[-0.02em];
-}
-.description {
-    @apply text-[13px] text-muted-foreground;
-}
-.showcaseFooter {
-    @apply flex items-start gap-[28px] pt-[12px];
-    border-top: 1px solid var(--divider);
-}
-.stat {
-    @apply flex flex-col gap-[1px];
-}
-.stat b {
-    @apply text-[20px] leading-[22px] font-medium tracking-[-0.03em];
-}
-.stat > span {
-    font: 400 11px / 1.5 var(--font-mono);
-    @apply text-muted-foreground;
-}
-.integrity {
-    @apply ml-auto self-end text-[12px] text-muted-foreground;
+    @apply ml-auto flex shrink-0 items-center gap-[4px] text-brand-purple whitespace-nowrap;
 }
 .messageGroup {
     @apply flex flex-col items-end gap-[8px];
@@ -252,25 +230,54 @@
         0 0 0 1px var(--chip-edge),
         var(--shadow-focal);
 }
-.handoff > [role="status"] > span {
-    @apply flex-wrap;
+/* Narrow entry: two one-line angle chips and "+N more", which expands into a divided list; the showcase wraps and recedes. */
+@container start-entry (max-width: 600px) {
+    .angleList:not([data-expanded]) .angleText {
+        @apply min-w-0 truncate;
+    }
+    .angleList:not([data-expanded]) button {
+        @apply whitespace-nowrap;
+    }
+    .angleList:not([data-expanded]) [data-compact-hidden] {
+        display: none;
+    }
+    .angleList:not([data-expanded]) .moreAngles {
+        @apply inline-flex items-center h-auto py-[6px] px-[6px] rounded-[6px] text-[12.5px] leading-[18px] font-medium text-brand-purple;
+        background: none;
+        cursor: pointer;
+    }
+    .angleList[data-expanded] {
+        @apply flex-col gap-[0];
+    }
+    .angles:has(.angleList[data-expanded]) {
+        @apply px-[8px] pb-[8px];
+    }
+    .angleList[data-expanded] button {
+        @apply rounded-none py-[10px] px-[6px] text-[14px] leading-[19px];
+        background: none;
+        border-top: 1px solid var(--divider);
+    }
+    .angleList[data-expanded] button:first-child {
+        border-top: 0;
+    }
+    .angleList[data-expanded] button:hover {
+        background: none;
+        color: var(--brand-purple);
+    }
+    .showcase {
+        @apply mt-[40px] flex-wrap gap-y-[6px] gap-x-[10px] p-[12px] text-[12.5px];
+        opacity: 0.85;
+    }
+    .showcaseText {
+        flex-basis: 100%;
+    }
+    .showcaseOpen {
+        @apply ml-[0];
+    }
 }
 @media (max-width: 760px) {
     .entry {
         @apply pt-[32px];
-    }
-    .showcaseHeader,
-    .showcaseFooter {
-        @apply flex-wrap gap-[12px];
-    }
-    .integrity {
-        @apply ml-[0];
-    }
-    .showcaseOpen {
-        @apply text-[12px];
-    }
-    .showcaseIdentity {
-        @apply items-start;
     }
     .handoff button {
         @apply whitespace-normal h-auto min-h-[40px];
@@ -461,6 +468,9 @@
 }
 .framingQuestions > li {
     @apply grid grid-cols-[2rem_minmax(0,1fr)] gap-x-[8px] text-[14px] leading-[21px];
+}
+.eventTrigger span:last-child {
+    @apply flex items-center gap-1 text-xs text-muted-foreground;
 }
 .framingQuestions > li > span:last-child {
     @apply flex flex-col gap-[2px];
@@ -845,9 +855,6 @@
 .eventTrigger {
     @apply flex min-h-11 w-full items-center justify-between gap-2 text-left text-sm;
 }
-.eventTrigger span:last-child {
-    @apply flex items-center gap-1 text-xs text-muted-foreground;
-}
 .citationSheet[data-side="right"] {
     @apply w-full sm:max-w-xl motion-reduce:transition-none;
 }
@@ -969,4 +976,7 @@
 .newQuestion {
     --question-number-offset: 12px;
     @apply grid grid-cols-[22px_minmax(0,1fr)] items-start gap-[10px] px-[10px] pt-[6px] pb-[10px];
+}
+.handoff > [role="status"] > span {
+    @apply flex-wrap;
 }

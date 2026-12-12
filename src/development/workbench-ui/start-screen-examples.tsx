@@ -31,7 +31,6 @@ import {
     CollapsibleContent,
     CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { SmoothDropdwon } from "@/components/ui/smooth-dropdown";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { WorkbenchShellSurface } from "@/components/workbench-shell/workbench-shell-surface";
 import { WorkbenchIcon } from "@/components/workbench-ui/glyphs";
@@ -50,13 +49,7 @@ import {
     type FramingUncertainty,
 } from "@/components/workspace/start/framing-citations";
 import { programLabels } from "@/components/workspace/start/program-slots";
-import {
-    CompanyCandidateLabel,
-    CompanyContextBadge,
-    CompanyLookup,
-    CompanyPickerTrigger,
-    ResearchComposerView,
-} from "@/components/workspace/start/research-composer-view";
+import { ResearchComposerView } from "@/components/workspace/start/research-composer-view";
 import { StartDossierHeading } from "@/components/workspace/start/start-dossier-heading";
 import {
     CompanyMandatePanel,
@@ -73,6 +66,7 @@ import {
     StartSourceStages,
     StartSourcesHeader,
 } from "@/components/workspace/start/start-screens";
+import { useCompanySearch } from "@/components/workspace/start/use-company-search";
 import { useQuickTextFill } from "@/hooks/use-quick-text-fill";
 import { useResponsive } from "@/hooks/use-responsive";
 import { dossierStages } from "@/lib/presentation/sources";
@@ -287,6 +281,59 @@ function PreviewResearchContext({
         />
     );
 }
+const galleryCompanies = [
+    company,
+    {
+        legalName: "Guidewire Software, Inc.",
+        ticker: "GWRE",
+        exchange: "NYSE",
+        cik: "1528396",
+    },
+    {
+        legalName: "Duck Creek Technologies, Inc.",
+        ticker: "DCT",
+        exchange: "Nasdaq",
+        cik: "1160951",
+    },
+    {
+        legalName: "Lemonade, Inc.",
+        ticker: "LMND",
+        exchange: "NYSE",
+        cik: "1691421",
+    },
+    {
+        legalName: "Salesforce, Inc.",
+        ticker: "CRM",
+        exchange: "NYSE",
+        cik: "1108524",
+    },
+    {
+        legalName: "CrowdStrike Holdings, Inc.",
+        ticker: "CRWD",
+        exchange: "Nasdaq",
+        cik: "1535527",
+    },
+    {
+        legalName: "Palantir Technologies Inc.",
+        ticker: "PLTR",
+        exchange: "Nasdaq",
+        cik: "1321655",
+    },
+];
+
+/** Illustrative company search: "fail" shows the unavailable state, "inc" fills two pages. */
+async function searchGalleryCompanies({ query }: { query: string }) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const needle = query.toLowerCase();
+    if (needle.includes("fail")) throw new Error("Illustrative failure");
+    return galleryCompanies.filter(
+        (entry) =>
+            entry.legalName.toLowerCase().includes(needle) ||
+            entry.ticker.toLowerCase().startsWith(needle) ||
+            entry.cik.includes(needle),
+    );
+}
+
 function EntryExample({
     modelControls,
 }: {
@@ -294,19 +341,18 @@ function EntryExample({
 }) {
     const [value, setValue] = useState("");
     const { inputRef: composerRef, fill: fillComposer } =
-        useQuickTextFill<HTMLTextAreaElement>(setValue);
-    const [query, setQuery] = useState("");
-    const [open, setOpen] = useState(false);
-    const [selected, setSelected] = useState(false);
-    const [searchTerm, setSearchTerm] = useState("");
-    const [hasSearched, setHasSearched] = useState(false);
+        useQuickTextFill<HTMLElement>(setValue);
+    const search = useCompanySearch({
+        search: searchGalleryCompanies,
+        ready: true,
+    });
+    const [slotOpen, setSlotOpen] = useState(false);
+    const [selected, setSelected] = useState<
+        (typeof galleryCompanies)[number] | null
+    >(null);
+    const [selectingCik, setSelectingCik] = useState<string | null>(null);
     const [referencesOpen, setReferencesOpen] = useState(false);
     const [references, setReferences] = useState<string[]>([]);
-    const { isMobile } = useResponsive();
-    const companyLabel = `${company.legalName} ${company.ticker} ${company.exchange} CIK ${company.cik}`;
-    const matches =
-        !hasSearched ||
-        companyLabel.toLowerCase().includes(searchTerm.toLowerCase());
     return (
         <>
             <StartEntryScreen
@@ -314,94 +360,39 @@ function EntryExample({
                     <ResearchComposerView
                         value={value}
                         onValueChange={setValue}
-                        textareaRef={composerRef}
-                        placeholder="Describe the resilience question to focus on for research. Or choose a company to start."
-                        companyAdornment={
-                            selected ? (
-                                <CompanyContextBadge
-                                    company={company}
-                                    onRemove={() => setSelected(false)}
-                                />
-                            ) : undefined
+                        inputRef={composerRef}
+                        placeholder="Describe the resilience question (optional). Type @ to add the company."
+                        company={selected}
+                        selectingCik={selectingCik}
+                        selectionError={null}
+                        search={search}
+                        onSelectCompany={async (candidate) => {
+                            setSelectingCik(candidate.cik);
+                            await new Promise((resolve) =>
+                                setTimeout(resolve, 300),
+                            );
+                            setSelectingCik(null);
+                            setSelected(candidate);
+                            setSlotOpen(false);
+                            return true;
+                        }}
+                        onRemoveCompany={() => {
+                            setSelected(null);
+                            search.reset();
+                        }}
+                        slotOpen={slotOpen}
+                        onSlotOpenChange={setSlotOpen}
+                        suggestions={
+                            <StartAngleSuggestions
+                                angles={angles.map((label) => ({
+                                    id: label,
+                                    label,
+                                }))}
+                                onSelect={fillComposer}
+                            />
                         }
                         toolbar={
                             <ComposerToolbar
-                                context={
-                                    <SmoothDropdwon
-                                        open={open}
-                                        onOpenChange={setOpen}
-                                        openWidth={isMobile ? 300 : 400}
-                                        closedWidth={215}
-                                        closedHeight={36}
-                                        className={`min-w-0 max-w-[calc(100cqw-10.25rem)] [&:not([data-open])>div]:max-w-full ${open ? "z-10" : ""}`}
-                                        itemsAriaLabel="Company search results"
-                                        trigger={
-                                            <CompanyPickerTrigger
-                                                label={
-                                                    selected
-                                                        ? company.legalName
-                                                        : "Company to investigate"
-                                                }
-                                                ticker={
-                                                    selected
-                                                        ? company.ticker
-                                                        : undefined
-                                                }
-                                                highlighted={open}
-                                            />
-                                        }
-                                        header={
-                                            <CompanyLookup
-                                                companyQuery={query}
-                                                onCompanyQueryChange={(
-                                                    next,
-                                                ) => {
-                                                    setQuery(next);
-                                                    setHasSearched(false);
-                                                }}
-                                                isSearching={false}
-                                                lookupError={null}
-                                                hasResolution={selected}
-                                                hasSearched={hasSearched}
-                                                resultCount={matches ? 1 : 0}
-                                                onClear={() => {
-                                                    setSelected(false);
-                                                    setQuery("");
-                                                    setHasSearched(false);
-                                                }}
-                                                onSearch={() => {
-                                                    setSearchTerm(query.trim());
-                                                    setHasSearched(true);
-                                                }}
-                                                sessionReady
-                                            />
-                                        }
-                                        items={
-                                            matches
-                                                ? [
-                                                      {
-                                                          id: company.cik,
-                                                          label: companyLabel,
-                                                          onSelect: () => {
-                                                              setSelected(true);
-                                                              setOpen(false);
-                                                          },
-                                                          renderLabel: () => (
-                                                              <CompanyCandidateLabel
-                                                                  company={
-                                                                      company
-                                                                  }
-                                                                  selecting={
-                                                                      false
-                                                                  }
-                                                              />
-                                                          ),
-                                                      },
-                                                  ]
-                                                : []
-                                        }
-                                    />
-                                }
                                 tools={
                                     <>
                                         <ComposerToolsMenu
@@ -428,12 +419,12 @@ function EntryExample({
                                         aria-label={
                                             selected
                                                 ? "Continue"
-                                                : "Send request"
+                                                : "Choose the company to continue"
                                         }
                                         onClick={() =>
                                             selected
                                                 ? report("Continue")
-                                                : setOpen(true)
+                                                : setSlotOpen(true)
                                         }>
                                         <Icon
                                             iconNode={ArrowRight01Icon}
@@ -445,28 +436,10 @@ function EntryExample({
                         }
                     />
                 }
-                suggestions={
-                    <StartAngleSuggestions
-                        angles={angles.map((label) => ({
-                            id: label,
-                            label,
-                        }))}
-                        onSelect={fillComposer}
-                    />
-                }
                 showcase={
                     <StartShowcaseCard
-                        avatar={
-                            <CompanyFaviconAvatar company={company} size="lg" />
-                        }
                         title="Who holds the photo-led claim workflow?"
-                        description="CCC Intelligent Solutions · a prepared dossier, from sources to the mechanism"
-                        metrics={[
-                            { value: 4, label: "questions" },
-                            { value: 38, label: "sources" },
-                            { value: 126, label: "assertions" },
-                            { value: 1, label: "mechanism" },
-                        ]}
+                        description="CCC Intelligent Solutions · illustrative, not live research"
                         onOpen={() => report("Open showcase")}
                     />
                 }
@@ -1401,7 +1374,10 @@ export function StartScreenPreview({
                         />
                     </div>
                 ) : (
-                    <EntryExample modelControls={modelControls} />
+                    // Mirrors WorkbenchShell's main container, which owns the page gutters.
+                    <main className="max-width-container py-4">
+                        <EntryExample modelControls={modelControls} />
+                    </main>
                 )}
             </WorkbenchShellSurface>
         </WorkbenchUiRoot>

@@ -66,8 +66,8 @@ Most exports below live in [start-screens.tsx](workspace/start/start-screens.tsx
 
 | Need | Component or module | What the consumer supplies |
 | --- | --- | --- |
-| Initial research input | [ResearchComposerView and company lookup pieces](workspace/start/research-composer-view.tsx) | Controlled intention, company candidates/selection, reference tools and actions. [StartResearchPage](workspace/start/start-research-page.tsx) owns the connected dossier-creation journey and page composition; the input view does not own page layout. |
-| Entry and showcase composition | StartEntryScreen, StartShowcaseCard, StartAngleSuggestions | Composer, example content and selection callbacks. |
+| Initial research input | [ResearchComposerView](workspace/start/research-composer-view.tsx) with [useCompanySearch](workspace/start/use-company-search.ts) | Controlled question text (an `@` company block serializes as a directive; `researchAngleText` returns the sendable sentence), the selected company, one company search instance, selection/removal callbacks, slot open state, optional suggestions rendered inside the question field, and the toolbar. [StartResearchPage](workspace/start/start-research-page.tsx) owns the connected dossier-creation journey and page composition; the input view does not own page layout. |
+| Entry and showcase composition | StartEntryScreen, StartShowcaseCard, StartAngleSuggestions | Heading, composer and optional showcase strip (title, description that keeps the not-live disclosure, open callback); angle labels and selection callback, passed to the composer as its suggestions. |
 | Company confirmation | CompanyMandatePanel | Company identity, mandate, coverage controls, pending/error feedback and confirmation callback. |
 | Framing conversation | StartFramingScreen | One supplied runtime, history, identity/context, pending action and composer slots. It places the action/composer dock outside scrolling messages. |
 | Context clarification | FramingClarification | Question, proposed choices and submission callback; it composes AgentQuestion rather than owning the research scope. |
