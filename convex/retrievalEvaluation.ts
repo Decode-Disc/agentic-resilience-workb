@@ -3,6 +3,7 @@ import {
     SOURCE_RETRIEVAL_VERSION,
     sourceEmbeddingScopeKey,
 } from "@convex/domain/sourceRetrievalPolicy";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 /** Local, internal fixture operations for the frozen retrieval experiment. Never exposes test endpoints. */
 
 import {
@@ -67,7 +68,7 @@ export const seed = internalMutation({
         const visitor = invitation?.claimedByVisitorId
             ? await ctx.db.get(invitation.claimedByVisitorId)
             : null;
-        if (invitation?.status !== "claimed" || visitor?.status !== "active")
+        if (!isAdmitted(visitor, invitation))
             throw new Error("Admitted fixture visitor required");
         const reservationKey = `retrieval-evaluation:${args.fixtureKey}`;
         const existing = await ctx.db

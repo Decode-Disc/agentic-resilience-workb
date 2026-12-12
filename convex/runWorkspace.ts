@@ -41,10 +41,8 @@ export {
     workspaceForVisitor,
 } from "./domain/browserFixtureAccess";
 
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { cancelRunExecution } from "./domain/runCancellation";
-import { isAdmitted } from "./domain/visitorAdmission";
-
-export { isAdmitted } from "./domain/visitorAdmission";
 
 type AccessDenied = (code: "not_authenticated" | "not_authorized") => Error;
 
@@ -79,7 +77,7 @@ export async function readWorkspace(ctx: QueryCtx, denied?: AccessDenied) {
         throw denied?.("not_authorized") ?? new Error("Unauthorized");
     return {
         visitor,
-        workspace: await workspaceForVisitor(ctx, visitor, invitation),
+        workspace: await workspaceForVisitor(ctx, visitor),
     };
 }
 

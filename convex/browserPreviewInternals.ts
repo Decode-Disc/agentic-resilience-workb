@@ -1,3 +1,4 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -6,7 +7,6 @@ import { purgePreviewCacheForSource } from "./domain/previewCache";
 import { rateLimiter } from "./rateLimiter";
 import {
     findAdmittedVisitor,
-    isAdmitted,
     runMatchesWorkspace,
     workspaceForVisitor,
 } from "./runWorkspace";
@@ -51,10 +51,7 @@ async function readSourceForPreview(
     if (
         !run ||
         run.ownerVisitorId !== args.visitorId ||
-        !runMatchesWorkspace(
-            run,
-            await workspaceForVisitor(ctx, visitor, invitation),
-        )
+        !runMatchesWorkspace(run, await workspaceForVisitor(ctx, visitor))
     )
         return null;
     return {

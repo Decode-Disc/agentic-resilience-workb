@@ -47,12 +47,8 @@ export function localBrowserFixturesEnabled() {
 export async function workspaceForVisitor(
     ctx: QueryCtx,
     visitor: Doc<"visitors">,
-    loadedInvitation?: Doc<"invitations"> | null,
 ) {
-    const invitation =
-        loadedInvitation === undefined
-            ? await ctx.db.get(visitor.invitationId)
-            : loadedInvitation;
+    const invitation = await ctx.db.get(visitor.invitationId);
     if (!isBrowserTestSlot(invitation?.slotKey))
         return {
             key: `research:${visitor._id}`,

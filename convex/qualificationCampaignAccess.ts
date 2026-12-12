@@ -1,7 +1,7 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import type { Id } from "./_generated/dataModel";
 import { env, type QueryCtx } from "./_generated/server";
 import { BROWSER_TEST_SLOT } from "./domain/browserFixtureAccess";
-import { isAdmitted } from "./domain/visitorAdmission";
 export async function ownedCampaign(
     ctx: QueryCtx,
     campaignId: Id<"qualificationCampaigns">,

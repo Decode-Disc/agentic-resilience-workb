@@ -1,3 +1,4 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { query } from "./_generated/server";
 import { visitorForAuthUser, workspaceForVisitor } from "./runWorkspace";
@@ -10,13 +11,17 @@ export const current = query({
             return null;
         }
         const visitor = await visitorForAuthUser(ctx, authUserId);
+        const invitation = visitor
+            ? await ctx.db.get(visitor.invitationId)
+            : null;
+        const admitted = isAdmitted(visitor, invitation);
         return visitor
             ? {
                   ...visitor,
-                  workspace:
-                      visitor.status === "active"
-                          ? await workspaceForVisitor(ctx, visitor)
-                          : null,
+                  admitted,
+                  workspace: admitted
+                      ? await workspaceForVisitor(ctx, visitor)
+                      : null,
               }
             : null;
     },

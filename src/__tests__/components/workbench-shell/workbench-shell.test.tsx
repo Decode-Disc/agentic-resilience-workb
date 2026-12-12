@@ -1,9 +1,9 @@
-import { submitWorkspaceAccessCode } from "@/__tests__/helpers/workspace-access";
 import { api } from "@convex/_generated/api";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "next-themes";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { submitWorkspaceAccessCode } from "@/__tests__/helpers/workspace-access";
 
 const { claimInvitation, navigate, signIn, signOut } = vi.hoisted(() => ({
     claimInvitation: vi.fn(),
@@ -225,10 +225,33 @@ describe("WorkbenchShell", () => {
         );
     });
 
+    it("shows workspace access for an active visitor without admission", () => {
+        convexReactHarness.query(api.visitors.current).returns({
+            role: "analyst",
+            status: "active",
+            admitted: false,
+            workspace: null,
+        } as never);
+        render(
+            <InvitationAccessProvider>
+                <WorkbenchShell>
+                    <div>Page content</div>
+                </WorkbenchShell>
+            </InvitationAccessProvider>,
+        );
+        expect(
+            screen.queryByRole("button", { name: "Workspace menu" }),
+        ).toBeNull();
+        expect(
+            screen.getByRole("button", { name: /Go to Workspace/i }),
+        ).toBeTruthy();
+    });
+
     it("lets an admitted analyst sign out without exposing administration", async () => {
         convexReactHarness.query(api.visitors.current).returns({
             role: "analyst",
             status: "active",
+            admitted: true,
         } as never);
 
         render(
@@ -259,6 +282,7 @@ describe("WorkbenchShell", () => {
         convexReactHarness.query(api.visitors.current).returns({
             role: "admin",
             status: "active",
+            admitted: true,
         } as never);
 
         render(

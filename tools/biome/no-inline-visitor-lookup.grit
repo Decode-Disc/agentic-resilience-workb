@@ -5,7 +5,7 @@ language js(typescript, jsx)
 `$query.withIndex("by_auth_user_id", $_)` as $lookup where {
     register_diagnostic(
         span = $lookup,
-        message = "Use readWorkspace, requireWorkspaceRun, requireAdmin or findAdmittedVisitor instead of looking up the caller's visitor.",
+        message = "Use readWorkspace, requireWorkspaceRun, requireAdmin or findAdmittedVisitor for admission; visitorForAuthUser is the raw-record lookup and grants no admission.",
         severity = "error"
     )
 }

@@ -181,7 +181,7 @@ function WorkbenchHeader({ activeRunId }: { activeRunId?: string }) {
                 </div>
                 <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
                     <ThemeToggle />
-                    {visitor?.status === "active" ? (
+                    {visitor?.admitted ? (
                         <NestedMenu
                             sections={sessionMenuSections}
                             side="bottom"
@@ -203,7 +203,7 @@ function WorkbenchHeader({ activeRunId }: { activeRunId?: string }) {
                                 </Button>
                             }
                         />
-                    ) : visitor === null ? (
+                    ) : visitor !== undefined ? (
                         <Button
                             type="button"
                             variant="secondary"

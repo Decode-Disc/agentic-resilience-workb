@@ -1,3 +1,4 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -270,7 +271,7 @@ export const claimDigest = internalMutation({
                 throw new Error("Access code is not available");
             if (
                 existingInvitation?.codeDigest === args.codeDigest &&
-                existingVisitor.status === "active"
+                isAdmitted(existingVisitor, existingInvitation)
             ) {
                 return {
                     visitorId: existingVisitor._id,

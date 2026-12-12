@@ -8,6 +8,7 @@ export function isAdmitted(
     return (
         visitor?.status === "active" &&
         invitation?.status === "claimed" &&
+        visitor.invitationId === invitation._id &&
         invitation.claimedByVisitorId === visitor._id
     );
 }

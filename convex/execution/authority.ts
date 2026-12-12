@@ -83,12 +83,7 @@ export async function requireDossierAuthority(
         run.withdrawnAt !== undefined
     )
         throw executionError("not_authorized");
-    if (
-        !runMatchesWorkspace(
-            run,
-            await workspaceForVisitor(ctx, visitor, invitation),
-        )
-    )
+    if (!runMatchesWorkspace(run, await workspaceForVisitor(ctx, visitor)))
         throw executionError("not_authorized");
     if (run.executionStatus === "cancelled")
         throw executionError("stale_execution");

@@ -1,3 +1,4 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { type Infer, type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -94,10 +95,7 @@ export async function commitEvidenceMatrixSeedHandler(
         throw new Error("Claimed E2E invitation not found");
     }
     const visitor = await ctx.db.get(invitation.claimedByVisitorId);
-    if (
-        visitor?.status !== "active" ||
-        visitor.invitationId !== invitation._id
-    ) {
+    if (!isAdmitted(visitor, invitation)) {
         throw new Error("Active E2E visitor not found");
     }
 

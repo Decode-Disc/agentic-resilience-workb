@@ -1,9 +1,15 @@
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
+import { api, internal } from "@convex/_generated/api";
 import type { Id, TableNames } from "@convex/_generated/dataModel";
+import { requireDossierAuthority } from "@convex/execution/authority";
+import { ownedCampaign } from "@convex/qualificationCampaignAccess";
 import schema from "@convex/schema";
 import { defineSchema, makeFunctionReference } from "convex/server";
 import { ConvexError, type ValidatorJSON } from "convex/values";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 
 // Component configuration holds no functions and only loads inside Convex.
@@ -460,7 +466,10 @@ async function seedCallers() {
         await ctx.db.patch(misclaimed.invitationId, {
             claimedByVisitorId: foreign.visitorId,
         });
-        await ctx.db.patch(unclaimed.invitationId, { status: "available" });
+        await ctx.db.patch(unclaimed.invitationId, {
+            status: "available",
+            claimedByVisitorId: undefined,
+        });
         return {
             users: {
                 anonymous: null,
@@ -848,3 +857,211 @@ test("mixed dossier identifiers are refused", async () => {
         expect.arrayContaining(Object.keys(MIXED_REFUSALS)),
     );
 });
+
+test.each([
+    "misclaimed",
+    "unclaimed",
+    "revoked",
+] as const)("current reports no admission or workspace for %s", async (caller) => {
+    const { t, seeded } = await seedCallers();
+    const session = t.withIdentity({
+        subject: `${seeded.users[caller]}|admission`,
+    });
+    expect(await session.query(api.visitors.current, {})).toMatchObject({
+        admitted: false,
+        workspace: null,
+    });
+});
+
+test.each([
+    "misclaimed",
+    "unclaimed",
+] as const)("same-code reentry refuses %s without changing the claim", async (caller) => {
+    const { t, seeded } = await seedCallers();
+    const invitationId = seeded.refusedIds[caller]
+        .invitations as Id<"invitations">;
+    const before = await t.run((ctx) => ctx.db.get(invitationId));
+    await expect(
+        t.mutation(internal.invitations.claimDigest, {
+            authUserId: seeded.users[caller],
+            codeDigest: caller,
+        }),
+    ).rejects.toThrow("Authenticated user is already linked to a visitor");
+    expect(await t.run((ctx) => ctx.db.get(invitationId))).toEqual(before);
+});
+
+test("execution authority refuses a misclaimed owner mid-run", async () => {
+    const { t, seeded } = await seedCallers();
+    const runId = seeded.ownedIds.researchRuns as Id<"researchRuns">;
+    await expect(
+        t.run((ctx) => requireDossierAuthority(ctx, runId)),
+    ).resolves.toMatchObject({ run: { _id: runId } });
+    await t.run((ctx) =>
+        ctx.db.patch(seeded.ownedIds.invitations as Id<"invitations">, {
+            claimedByVisitorId: seeded.foreignIds.visitors as Id<"visitors">,
+        }),
+    );
+    await expect(
+        t.run((ctx) => requireDossierAuthority(ctx, runId)),
+    ).rejects.toThrow("not_authorized");
+});
+
+test("discovery refuses a misclaimed owner mid-run before creating preparation", async () => {
+    const { t, ids, runId } = await seedMisclaimedRun();
+    await t.run((ctx) =>
+        ctx.db.patch(runId, {
+            executionStatus: "running",
+            lifecycleState: "discovering_sources",
+        }),
+    );
+    const before = await t.run((ctx) => ctx.db.get(runId));
+    await expect(
+        t.mutation(internal.sourcePreparation.claimForDiscovery, {
+            runId,
+            corpusRevisionId: ids.corpusRevisions as Id<"corpusRevisions">,
+            expectedExecutionGeneration: 1,
+        }),
+    ).rejects.toThrow("Source preparation execution is not active");
+    expect(await t.run((ctx) => ctx.db.get(runId))).toEqual(before);
+});
+
+test("campaign ownership requires a claimed invitation", async () => {
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    const { t, seeded } = await seedCallers();
+    const campaignId = seeded.ownedIds
+        .qualificationCampaigns as Id<"qualificationCampaigns">;
+    const invitationId = seeded.ownedIds.invitations as Id<"invitations">;
+    await t.run(async (ctx) => {
+        await ctx.db.patch(invitationId, { slotKey: "analyst-4" });
+        await ctx.db.patch(campaignId, {
+            ownerVisitorId: seeded.ownedIds.visitors as Id<"visitors">,
+        });
+    });
+    await expect(
+        t.run((ctx) => ownedCampaign(ctx, campaignId)),
+    ).resolves.toMatchObject({ _id: campaignId });
+    await t.run((ctx) => ctx.db.patch(invitationId, { status: "available" }));
+    await expect(
+        t.run((ctx) => ownedCampaign(ctx, campaignId)),
+    ).rejects.toThrow("Campaign owner unavailable");
+});
+
+test("a misclaimed visitor preflight defers filings and schedules no refresh", async () => {
+    vi.stubEnv("SEC_USER_AGENT", "Admission Test research@example.com");
+    vi.stubEnv("EXA_API_KEY", "");
+    const requested: string[] = [];
+    simulatePublisher((url) => {
+        requested.push(url);
+        expect(url).toBe(
+            "https://www.sec.gov/files/company_tickers_exchange.json",
+        );
+        return Response.json({
+            fields: ["cik", "name", "ticker", "exchange"],
+            data: [[320193, "Fixture Company", "FIX", "NASDAQ"]],
+        });
+    });
+    const { t, seeded } = await seedCallers();
+    const session = t.withIdentity({
+        subject: `${seeded.users.misclaimed}|preflight`,
+    });
+    const previousFetches = await t.run((ctx) =>
+        ctx.db.query("secFilingIndexFetches").collect(),
+    );
+    const result = await session.action(
+        api.companyResolutionActions.preflight,
+        { cik: "320193" },
+    );
+    const saved = await t.run((ctx) => ctx.db.get(result.preflightId));
+    expect(saved).toMatchObject({
+        filingIndexDeferred: true,
+        companySnapshot: { cik: "320193" },
+    });
+    expect(requested).toEqual([
+        "https://www.sec.gov/files/company_tickers_exchange.json",
+    ]);
+    expect(
+        await t.run((ctx) => ctx.db.query("secFilingIndexFetches").collect()),
+    ).toEqual(previousFetches);
+    expect(
+        await t.run((ctx) =>
+            ctx.db.system.query("_scheduled_functions").collect(),
+        ),
+    ).toEqual([]);
+});
+
+test("an active visitor with a revoked invitation has no admission", async () => {
+    const { t, seeded } = await seedCallers();
+    await t.run((ctx) =>
+        ctx.db.patch(seeded.ownedIds.invitations as Id<"invitations">, {
+            status: "revoked",
+        }),
+    );
+    const session = t.withIdentity({
+        subject: `${seeded.users.owner}|revoked-invitation`,
+    });
+    expect(await session.query(api.visitors.current, {})).toMatchObject({
+        status: "active",
+        admitted: false,
+        workspace: null,
+    });
+});
+
+test("same-code reentry preserves a consistent admitted visitor", async () => {
+    const { t, seeded } = await seedCallers();
+    const session = t.withIdentity({
+        subject: `${seeded.users.owner}|readmission`,
+    });
+    const before = await session.query(api.visitors.current, {});
+    expect(before).toMatchObject({
+        admitted: true,
+        workspace: { purpose: "research" },
+    });
+    await expect(
+        t.mutation(internal.invitations.claimDigest, {
+            authUserId: seeded.users.owner,
+            codeDigest: "analyst-1",
+        }),
+    ).resolves.toEqual({
+        visitorId: seeded.ownedIds.visitors,
+        role: "analyst",
+    });
+    expect(await session.query(api.visitors.current, {})).toEqual(before);
+});
+
+test("approved corpus handoff refuses a misclaimed owner before advancing the run", async () => {
+    const { t, ids, runId } = await seedMisclaimedRun();
+    const corpusRevisionId = ids.corpusRevisions as Id<"corpusRevisions">;
+    const decisionId = ids.checkpointDecisions as Id<"checkpointDecisions">;
+    const visitorId = ids.visitors as Id<"visitors">;
+    await t.run(async (ctx) => {
+        await ctx.db.patch(runId, {
+            executionStatus: "running",
+            lifecycleState: "awaiting_source_review",
+        });
+        await ctx.db.patch(corpusRevisionId, {
+            status: "approved",
+            approvedByVisitorId: visitorId,
+        });
+        await ctx.db.patch(decisionId, {
+            checkpoint: "source_review",
+            decision: "approved",
+            reviewerVisitorId: visitorId,
+        });
+    });
+    const before = await t.run((ctx) => ctx.db.get(runId));
+    await expect(
+        t.mutation(internal.evidenceExecution.completeSourceReview, {
+            runId,
+            corpusRevisionId,
+            decisionId,
+            expectedExecutionGeneration: 1,
+        }),
+    ).rejects.toThrow("Approved corpus handoff authority is invalid");
+    expect(await t.run((ctx) => ctx.db.get(runId))).toEqual(before);
+});
+
+async function seedMisclaimedRun() {
+    const { t, seeded } = await seedCallers();
+    const ids = seeded.refusedIds.misclaimed;
+    return { t, ids, runId: ids.researchRuns as Id<"researchRuns"> };
+}
