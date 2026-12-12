@@ -2,10 +2,6 @@
 
 import { lookup } from "node:dns/promises";
 import type { Id } from "@convex/_generated/dataModel";
-import {
-    readSecUserAgent,
-    SEC_NOT_CONFIGURED,
-} from "@convex/integrations/secConfiguration";
 import { pinnedSecFetch } from "@convex/sources/pinnedSecRequest";
 import type { FunctionReturnType } from "convex/server";
 import { v } from "convex/values";
@@ -444,43 +440,9 @@ export const retrieveAndNormalizeSecSource = internalAction({
             };
         }
 
-        const operationScope = `run:${args.runId}:gen:${args.executionGeneration}:source:${args.sourceId}${args.workerKey ? `:${args.workerKey}` : ""}`;
-        const userAgent = readSecUserAgent();
-        if (!userAgent) {
-            try {
-                await ctx.runMutation(recordConfigurationFailureRef, {
-                    runId: args.runId,
-                    corpusRevisionId: args.corpusRevisionId,
-                    sourceId: args.sourceId,
-                    acceptedDecisionId: args.acceptedDecisionId,
-                    executionGeneration: args.executionGeneration,
-                    service: "sec",
-                    operation: "retrieve_filing_html",
-                    operationKey: `${operationScope}:retrieve_filing_html:${source.canonicalUrl}`,
-                    errorCode: SEC_NOT_CONFIGURED,
-                });
-            } catch {
-                // Best effort telemetry
-            }
-            await ctx.runMutation(updateEvidenceSourceStatusRef, {
-                runId: args.runId,
-                corpusRevisionId: args.corpusRevisionId,
-                sourceId: args.sourceId,
-                acceptedDecisionId: args.acceptedDecisionId,
-                executionGeneration: args.executionGeneration,
-                status: "failed",
-                failureReason: SEC_NOT_CONFIGURED,
-            });
-            return {
-                status: "failed" as const,
-                failureReason: SEC_NOT_CONFIGURED,
-            };
-        }
-
         const deadlineAt = nodeActionGenerationDeadline(Date.now());
         const resolver = createSecCompanyResolver({
             fetch: pinnedSecFetch({
-                userAgent,
                 deadlineAt,
                 checkAuthority: async () => {
                     const active = await ctx.runQuery(
@@ -501,7 +463,6 @@ export const retrieveAndNormalizeSecSource = internalAction({
                 reserveGrant: () => ctx.runMutation(reserveSecRateLimitRef, {}),
             }),
             now: Date.now,
-            userAgent,
             deadlineAt,
             recordAttempt: (attempt) =>
                 ctx.runMutation(recordAttemptRef, {
@@ -515,7 +476,7 @@ export const retrieveAndNormalizeSecSource = internalAction({
                     service: "sec",
                     ...attempt,
                 }),
-            operationScope,
+            operationScope: `run:${args.runId}:gen:${args.executionGeneration}:source:${args.sourceId}${args.workerKey ? `:${args.workerKey}` : ""}`,
         });
 
         const input: ApprovedSourceRetrievalInput = {

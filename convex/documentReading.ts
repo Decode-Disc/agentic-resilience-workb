@@ -60,10 +60,6 @@ import {
     waitForSecRetry,
 } from "@convex/integrations/sec";
 import {
-    readSecUserAgent,
-    SEC_NOT_CONFIGURED,
-} from "@convex/integrations/secConfiguration";
-import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     DEFAULT_SEC_TIMEOUT_MS,
     DOCUMENT_READING_DNS_TIMEOUT_MS,
@@ -862,9 +858,6 @@ export async function readDocument(
     }
     await authority.check();
     if (plan.includes("sec_filing_read")) {
-        const userAgent = readSecUserAgent();
-        if (!userAgent)
-            return { kind: "unavailable", code: SEC_NOT_CONFIGURED };
         const sec = target.sec;
         if (!sec)
             return { kind: "unavailable", code: "source_read_unavailable" };
@@ -906,7 +899,6 @@ export async function readDocument(
             },
             async (signal, observeDispatch, telemetry) => {
                 const guard = {
-                    userAgent,
                     signal,
                     checkAuthority: authority.check,
                     deadlineAt: authority.deadlineAt,
@@ -917,7 +909,6 @@ export async function readDocument(
                         ),
                 };
                 const resolver = createSecCompanyResolver({
-                    userAgent,
                     signal,
                     fetch: (_input, init?: SecFetchInit) => {
                         init?.observeDispatch?.("not_dispatched");

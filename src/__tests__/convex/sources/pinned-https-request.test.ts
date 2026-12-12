@@ -398,7 +398,6 @@ test("the pinned SEC transport gets only the timeout remaining after DNS", async
             reserveGrant: async () => ({}),
             signal: new AbortController().signal,
             deadlineAt,
-            userAgent: "Evidence Test research@example.com",
         },
     );
     const timedOut = expect(pending).rejects.toThrow("request_timeout");
@@ -448,7 +447,6 @@ test.each([
                 },
                 signal: new AbortController().signal,
                 deadlineAt: Date.now() + 1_000,
-                userAgent: "Evidence Test research@example.com",
             },
         ),
     ).rejects.toBe(refused);
@@ -501,7 +499,6 @@ test.each([
             reserveGrant: async () => ({}),
             signal: new AbortController().signal,
             deadlineAt: Date.now() + 1000,
-            userAgent: "Evidence Test research@example.com",
         },
     );
     expect(failed.status).toBe(status);

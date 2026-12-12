@@ -45,7 +45,6 @@ type ProviderAttempt = {
 type SecCompanyResolverDependencies = {
     fetch: typeof globalThis.fetch;
     now: () => number;
-    userAgent: string;
     recordAttempt: (
         attempt: ProviderAttempt,
     ) => Promise<{ shouldExecute: boolean; retryAt?: number }>;
@@ -647,7 +646,6 @@ export function createSecCompanyResolver(
                         media === "json"
                             ? "application/json"
                             : "text/html,application/xhtml+xml,text/plain,*/*",
-                    "User-Agent": dependencies.userAgent,
                 },
                 redirect: "manual",
                 signal,

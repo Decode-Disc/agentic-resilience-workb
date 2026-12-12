@@ -19,7 +19,6 @@ import {
     secHttpFailureCode,
     waitForSecRetry,
 } from "@convex/integrations/sec";
-import { requireSecUserAgent } from "@convex/integrations/secConfiguration";
 import {
     CONVEX_MAX_ARRAY_VALUES,
     CONVEX_MAX_SCHEDULED_ARGUMENT_BYTES,
@@ -213,18 +212,19 @@ export async function findSecFiling(
           fetchId: Id<"secFilingIndexFetches">;
       }
     | { status: "unknown" }
-    | { status: "unavailable"; code: "sec_rate_limit" | "execution_deadline" }
+    | {
+          status: "unavailable";
+          code: "sec_rate_limit" | "execution_deadline" | "sec_not_configured";
+      }
 > {
     const accession = canonicalSecAccession(identity.accession);
     if (!accession) return { status: "unknown" };
-    const userAgent = requireSecUserAgent();
     const { cik } = identity;
     await authority.check();
     const guard = {
         checkAuthority: authority.check,
         reserveGrant: () =>
             ctx.runMutation(internal.providerCalls.reserveSecRateLimit, {}),
-        userAgent,
         deadlineAt: authority.deadlineAt,
     };
     const download = (url: string, source: SubmissionsSource) =>
@@ -276,6 +276,8 @@ export async function findSecFiling(
             return { status: "unavailable", code: "sec_rate_limit" };
         if (result.errorCode === "execution_deadline")
             return { status: "unavailable", code: "execution_deadline" };
+        if (result.errorCode === "sec_not_configured")
+            return { status: "unavailable", code: "sec_not_configured" };
         if (result.authorityFailure) throw result.authorityFailure.error;
     }
     return { status: "unknown" };
@@ -310,7 +312,6 @@ export async function refreshCompanyFilings(
     cik: string,
     cause: CompanyCause,
 ) {
-    const userAgent = requireSecUserAgent();
     const startedAt = Date.now();
     const scope = filingIndexScope(
         cause.kind === "preflight"
@@ -335,7 +336,6 @@ export async function refreshCompanyFilings(
                 };
     const deadlineAt = nodeActionGenerationDeadline(startedAt);
     const guard = {
-        userAgent,
         deadlineAt,
         reserveGrant: () =>
             ctx.runMutation(internal.providerCalls.reserveSecRateLimit, {}),
@@ -402,7 +402,8 @@ export async function refreshCompanyFilings(
         if (result.authorityFailure) throw result.authorityFailure.error;
         if (
             result.errorCode === "sec_identity_mismatch" ||
-            result.errorCode === "execution_deadline"
+            result.errorCode === "execution_deadline" ||
+            result.errorCode === "sec_not_configured"
         )
             throw executionError(result.errorCode);
         if (

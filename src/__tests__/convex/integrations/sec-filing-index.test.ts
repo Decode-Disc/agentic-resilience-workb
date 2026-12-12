@@ -820,7 +820,14 @@ test("a framing SEC read without SEC_USER_AGENT is refused as unconfigured befor
         code: "sec_not_configured",
     });
     expect(dispatchedUrls()).toEqual([]);
-    expect(await providerReceipts(f)).toEqual([]);
+    expect(await providerReceipts(f)).toMatchObject([
+        {
+            stepKey: "filing_index_framing_miss",
+            status: "failed",
+            errorCode: "sec_not_configured",
+            dispatchOutcome: "not_dispatched",
+        },
+    ]);
 });
 
 test("a Sources SEC acquisition without SEC_USER_AGENT is refused as unconfigured before any request", async () => {
@@ -834,7 +841,14 @@ test("a Sources SEC acquisition without SEC_USER_AGENT is refused as unconfigure
     expect(dispatchedUrls()).toEqual([]);
     expect(
         await t.run(({ db }) => db.query("providerCalls").collect()),
-    ).toEqual([]);
+    ).toMatchObject([
+        {
+            operation: "refresh_filing_index",
+            status: "failed",
+            errorCode: "sec_not_configured",
+            dispatchOutcome: "not_dispatched",
+        },
+    ]);
 });
 
 test("an index receipt cannot omit the preparation that owns its capture", async () => {

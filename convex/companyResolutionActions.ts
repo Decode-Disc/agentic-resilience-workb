@@ -6,7 +6,6 @@ import {
     classifyIrAsWebsite,
     createSecCompanyResolver,
 } from "@convex/integrations/sec";
-import { requireSecUserAgent } from "@convex/integrations/secConfiguration";
 import { resolveWebsiteUrl } from "@convex/integrations/websiteResolver";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { refreshCompanyFilings } from "@convex/secFilingIndexActions";
@@ -31,11 +30,9 @@ import { COMPANY_WEBSITE_CACHE_TTL_MS as WEBSITE_CACHE_TTL_MS } from "./resource
 const WEBSITE_RESOLVER_VERSION = "exa-company-website-v1";
 
 function createPublicCompanyResolver(ctx: ActionCtx, operationScope: string) {
-    const userAgent = requireSecUserAgent();
     const deadlineAt = nodeActionGenerationDeadline(Date.now());
     return createSecCompanyResolver({
         fetch: pinnedSecFetch({
-            userAgent,
             deadlineAt,
             checkAuthority: async () => {
                 if (
@@ -50,7 +47,6 @@ function createPublicCompanyResolver(ctx: ActionCtx, operationScope: string) {
                 ctx.runMutation(internal.providerCalls.reserveSecRateLimit, {}),
         }),
         now: Date.now,
-        userAgent,
         deadlineAt,
         recordAttempt: (attempt) =>
             ctx.runMutation(internal.providerCalls.recordAttempt, {

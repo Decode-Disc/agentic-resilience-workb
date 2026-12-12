@@ -20,8 +20,17 @@ export type SecRequestGuard = {
     deadlineAt: number;
     observeDispatch?: ObserveProviderDispatch;
     observeResponse?: (response: Response) => void;
-    userAgent: string;
 };
+
+/**
+ * SEC requires every client to identify itself and answers an undeclared or unacceptable identity with a definitive 403, so no SEC request is sent without `SEC_USER_AGENT`.
+ * Read per request because Convex can replace the environment between Node invocations.
+ */
+function secUserAgent(): string {
+    const userAgent = process.env.SEC_USER_AGENT?.trim();
+    if (!userAgent) throw executionError("sec_not_configured");
+    return userAgent;
+}
 
 export class SecGrantRefused extends ConvexError<{ code: "sec_rate_limit" }> {
     constructor(readonly retryAfter: number) {
@@ -49,6 +58,7 @@ export async function requestPinnedSec(
     guard: SecRequestGuard,
     extraSignal?: AbortSignal,
 ): Promise<Response> {
+    const userAgent = secUserAgent();
     const initialRemaining = guard.deadlineAt - Date.now();
     if (initialRemaining <= 0) throw executionError("execution_deadline");
     const signal = AbortSignal.any([
@@ -93,7 +103,7 @@ export async function requestPinnedSec(
                 ...(accept === "filing_document"
                     ? { Accept: secMediaTypes.filing_document.join(",") }
                     : {}),
-                "User-Agent": guard.userAgent,
+                "User-Agent": userAgent,
             },
         },
     );

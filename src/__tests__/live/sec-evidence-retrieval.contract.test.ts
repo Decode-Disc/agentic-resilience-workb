@@ -38,13 +38,15 @@ test("retrieves and normalizes one frozen CCC SEC filing through the production 
     const requestedUrls: string[] = [];
     let requests = 0;
     const resolver = createSecCompanyResolver({
+        // This contract calls SEC directly instead of through the pinned transport, so it declares the identity that transport would add.
         fetch: async (input, init) => {
             requests += 1;
             requestedUrls.push(String(input));
-            return fetch(input, init);
+            const headers = new Headers(init?.headers);
+            headers.set("User-Agent", userAgent);
+            return fetch(input, { ...init, headers });
         },
         now: Date.now,
-        userAgent,
         recordAttempt: async () => ({ shouldExecute: true }),
         operationScope: "live-contract",
     });

@@ -4,6 +4,7 @@ import {
 } from "@convex/domain/evidenceArtifacts";
 import { normalizeCik, resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { extractPassagesFromNormalizedText } from "@convex/domain/sourcePassages";
+import { executionFailureCode } from "@convex/execution/errors";
 import type {
     ApprovedSourceRetrievalInput,
     ApprovedSourceRetrievalResult,
@@ -79,9 +80,10 @@ export async function retrieveAndNormalizeSecFiling(
         };
     } catch (error) {
         const failureReason =
-            error instanceof Error
+            executionFailureCode(error) ??
+            (error instanceof Error
                 ? error.message
-                : "Unknown SEC retrieval error";
+                : "Unknown SEC retrieval error");
         const errorCode =
             error instanceof Error ? error.name : "SecRetrievalError";
         return {

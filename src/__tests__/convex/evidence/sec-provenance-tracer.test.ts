@@ -486,9 +486,10 @@ describe("SEC HTML Provenance Tracer", () => {
         expect(persisted.calls).toMatchObject([
             {
                 service: "sec",
+                operation: "retrieve_filing_html",
                 status: "failed",
-                attempt: 0,
                 errorCode: "sec_not_configured",
+                dispatchOutcome: "not_dispatched",
             },
         ]);
         expect(persisted.status).toMatchObject({
@@ -1428,7 +1429,6 @@ describe("SEC HTML Provenance Tracer", () => {
         const resolver = createSecCompanyResolver({
             fetch: fetchSpy,
             now: () => 1_000,
-            userAgent: "Evidence Workbench test@example.com",
             recordAttempt: async () => ({ shouldExecute: true }),
         });
         const result = await retrieveAndNormalizeSecFiling(resolver, {
