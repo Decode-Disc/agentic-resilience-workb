@@ -671,6 +671,26 @@ function reservePortHints(
     }
 }
 
+function reserveAvailablePortHints(
+    used: Map<number, string>,
+    owner: string,
+    hints: Partial<LocalRuntimePorts>,
+) {
+    for (const role of PORT_ROLES) {
+        const port = hints[role];
+        if (port === undefined) continue;
+        if (!isPort(port))
+            throw new LocalRuntimeError(
+                "Fixed ports must be whole numbers between 1 and 65535.",
+            );
+        if (used.has(port)) {
+            delete hints[role];
+            continue;
+        }
+        used.set(port, `${owner} (${role})`);
+    }
+}
+
 async function reservePortsUnlocked(
     root: string,
     requested: Partial<LocalRuntimePorts>,
@@ -735,9 +755,15 @@ async function reservePortsUnlocked(
                 }
             }
         }
-        if (identity.worktreeId === selected.worktreeId)
+        if (identity.worktreeId === selected.worktreeId) {
             Object.assign(hints, requested);
-        reservePortHints(used, identity.root, hints);
+            reservePortHints(used, identity.root, hints);
+        } else {
+            // An unregistered peer's copied or stale native config must not
+            // block this worktree: registered reservations win, and the peer
+            // surfaces its own port mismatch when it starts itself.
+            reserveAvailablePortHints(used, identity.root, hints);
+        }
         pending.push({ identity, hints });
     }
     for (const { identity, hints } of pending) {
