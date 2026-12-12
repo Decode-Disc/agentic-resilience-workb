@@ -1,3 +1,4 @@
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 /// <reference types="vite/client" />
 import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
@@ -99,11 +100,10 @@ async function createScenarioWithPlan(
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });

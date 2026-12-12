@@ -1,3 +1,4 @@
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 /// <reference types="vite/client" />
 
 import { lookup } from "node:dns/promises";
@@ -162,11 +163,10 @@ async function createApprovedCorpusScenario(
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });

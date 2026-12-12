@@ -145,7 +145,7 @@ export const preflight = action({
         if (!(await ctx.runQuery(internal.runWorkspace.authorizeProvider, {})))
             throw new Error("paid_work_disabled");
         const visitor = await ctx.runQuery(api.visitors.current, {});
-        const filingIndexDeferred = visitor?.status !== "active";
+        const filingIndexDeferred = !visitor?.admitted;
         return preflightCompanyWithResolver(args, {
             revalidate: async (cik) => {
                 if (!filingIndexDeferred) {

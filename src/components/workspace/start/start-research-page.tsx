@@ -771,7 +771,7 @@ function ResearchCompanyConfirmation({
     const { openInvitationDrawer, resolveInvitationDrawer, isOpen } =
         useInvitationAccess();
     useEffect(() => {
-        if (isOpen && visitor?.status === "active") {
+        if (isOpen && visitor?.admitted) {
             void resolveInvitationDrawer(
                 { visitorId: visitor._id, role: visitor.role },
                 "session",
@@ -787,7 +787,7 @@ function ResearchCompanyConfirmation({
         if (isCreatingDossier || !isSessionReady || visitor === undefined) {
             return;
         }
-        if (visitor?.status !== "active") {
+        if (!visitor?.admitted) {
             openInvitationDrawer({
                 onSuccess: () => {
                     void onConfirm();

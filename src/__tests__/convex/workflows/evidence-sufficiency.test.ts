@@ -4,6 +4,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 describe("evaluatePublicEvidenceAvailability", () => {
     test.each([
@@ -200,11 +201,10 @@ test("does not resume while another visitor workflow is running", async () => {
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 2,
             admittedAt: 1,
         });

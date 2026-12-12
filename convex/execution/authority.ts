@@ -9,6 +9,7 @@ import {
     isResumableResearchPause,
     isSourcesSettlementPause,
 } from "@convex/domain/transitions";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { validate } from "convex-helpers/validators";
 import { getAgentAuthority } from "./agentAuthorityCatalog";
@@ -78,9 +79,7 @@ export async function requireDossierAuthority(
     const invitation = visitor ? await ctx.db.get(visitor.invitationId) : null;
     if (
         !run ||
-        visitor?.status !== "active" ||
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== visitor._id ||
+        !isAdmitted(visitor, invitation) ||
         run.withdrawnAt !== undefined
     )
         throw executionError("not_authorized");

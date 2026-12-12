@@ -1,3 +1,4 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -17,6 +18,7 @@ import {
     isE2EWorkerSlot,
     isLoopbackDeployment,
     localBrowserFixturesEnabled,
+    visitorForAuthUser,
 } from "./runWorkspace";
 
 const seedEntryValidator = v.object({
@@ -256,12 +258,7 @@ export const claimDigest = internalMutation({
         role: visitorRoleValidator,
     }),
     handler: async (ctx, args) => {
-        const existingVisitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (query) =>
-                query.eq("authUserId", args.authUserId),
-            )
-            .unique();
+        const existingVisitor = await visitorForAuthUser(ctx, args.authUserId);
         if (existingVisitor) {
             const existingInvitation = await ctx.db.get(
                 existingVisitor.invitationId,
@@ -274,7 +271,7 @@ export const claimDigest = internalMutation({
                 throw new Error("Access code is not available");
             if (
                 existingInvitation?.codeDigest === args.codeDigest &&
-                existingVisitor.status === "active"
+                isAdmitted(existingVisitor, existingInvitation)
             ) {
                 return {
                     visitorId: existingVisitor._id,

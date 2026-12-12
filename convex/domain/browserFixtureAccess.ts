@@ -1,5 +1,6 @@
 import type { Doc } from "@convex/_generated/dataModel";
 import { env, type QueryCtx } from "@convex/_generated/server";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 
 export const BROWSER_TEST_SLOT = "analyst-4";
 const WORKER_ANALYST_SLOT_PATTERN = /^analyst-4-w[1-9]\d*$/;
@@ -106,11 +107,7 @@ export async function requireBrowserTestOwner(ctx: QueryCtx, slotKey: string) {
         ? await ctx.db.get(invitation.claimedByVisitorId)
         : null;
     const user = visitor ? await ctx.db.get(visitor.authUserId) : null;
-    if (
-        invitation?.status !== "claimed" ||
-        visitor?.status !== "active" ||
-        !user?.isAnonymous
-    )
+    if (!isAdmitted(visitor, invitation) || !user?.isAnonymous)
         throw new Error("Admitted anonymous browser test visitor required");
     return visitor;
 }

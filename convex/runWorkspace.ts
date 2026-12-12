@@ -41,12 +41,16 @@ export {
     workspaceForVisitor,
 } from "./domain/browserFixtureAccess";
 
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { cancelRunExecution } from "./domain/runCancellation";
 
 type AccessDenied = (code: "not_authenticated" | "not_authorized") => Error;
 
-/** The signed-in caller's visitor record, whatever its status. */
-async function visitorForAuthUser(ctx: QueryCtx, authUserId: Id<"users">) {
+/** Looks up an identity-linked visitor without granting admission. */
+export async function visitorForAuthUser(
+    ctx: QueryCtx,
+    authUserId: Id<"users">,
+) {
     return ctx.db
         .query("visitors")
         .withIndex("by_auth_user_id", (q) => q.eq("authUserId", authUserId))
@@ -59,7 +63,8 @@ export async function findAdmittedVisitor(ctx: QueryCtx) {
     const visitor = authUserId
         ? await visitorForAuthUser(ctx, authUserId)
         : null;
-    return visitor?.status === "active" ? visitor : null;
+    const invitation = visitor ? await ctx.db.get(visitor.invitationId) : null;
+    return isAdmitted(visitor, invitation) ? visitor : null;
 }
 
 export async function readWorkspace(ctx: QueryCtx, denied?: AccessDenied) {
@@ -67,9 +72,13 @@ export async function readWorkspace(ctx: QueryCtx, denied?: AccessDenied) {
     if (!authUserId)
         throw denied?.("not_authenticated") ?? new Error("Not authenticated");
     const visitor = await visitorForAuthUser(ctx, authUserId);
-    if (visitor?.status !== "active")
+    const invitation = visitor ? await ctx.db.get(visitor.invitationId) : null;
+    if (!isAdmitted(visitor, invitation))
         throw denied?.("not_authorized") ?? new Error("Unauthorized");
-    return { visitor, workspace: await workspaceForVisitor(ctx, visitor) };
+    return {
+        visitor,
+        workspace: await workspaceForVisitor(ctx, visitor),
+    };
 }
 
 export async function requireWorkspaceRun(

@@ -16,6 +16,7 @@ import {
     SOURCE_RETRIEVAL_RANKING_POLICY,
     SOURCE_RETRIEVAL_VERSION,
 } from "@convex/domain/sourceRetrievalPolicy";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { applyRequestedResearchPause } from "@convex/execution/researchControlCore";
 import { sourcePreparationWindowMs } from "@convex/resourceLimits";
 import {
@@ -1049,11 +1050,13 @@ export const claimForDiscovery = internalMutation({
         const visitor = run?.ownerVisitorId
             ? await ctx.db.get(run.ownerVisitorId)
             : null;
+        const invitation = visitor
+            ? await ctx.db.get(visitor.invitationId)
+            : null;
         if (
             !run ||
             !revision ||
-            !visitor ||
-            visitor.status !== "active" ||
+            !isAdmitted(visitor, invitation) ||
             run.executionStatus !== "running" ||
             run.lifecycleState !== "discovering_sources" ||
             run.executionGeneration !== args.expectedExecutionGeneration ||

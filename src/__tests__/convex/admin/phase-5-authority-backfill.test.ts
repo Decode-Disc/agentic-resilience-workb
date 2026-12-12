@@ -8,6 +8,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 const modules = import.meta.glob("/convex/**/*.ts");
 
@@ -50,15 +51,13 @@ async function createAdmin(t: ReturnType<typeof convexTest>) {
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "admin",
-            status: "active",
             analysesReserved: 0,
             admittedAt: 1,
         });
-        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
         return { userId };
     });
 }
@@ -123,11 +122,10 @@ test("only admins can run the Phase 5 authority backfill", async () => {
         }),
     );
     await t.run(async (ctx) =>
-        ctx.db.insert("visitors", {
+        seedAdmittedVisitor(ctx, {
             authUserId: analystUserId,
             invitationId: analystInvitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 0,
             admittedAt: 1,
         }),

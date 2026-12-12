@@ -1,4 +1,5 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import {
     preparationMaxConcurrency,
     preparationModelLimits,
@@ -643,10 +644,7 @@ async function readCurrentPreparation(
     if (
         !run ||
         !revision ||
-        !visitor ||
-        visitor.status !== "active" ||
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== visitor._id ||
+        !isAdmitted(visitor, invitation) ||
         (run.executionStatus !== "running" && !pausedObservation) ||
         run.lifecycleState !== expectedLifecycle ||
         (run.executionGeneration !== preparation.executionGeneration &&

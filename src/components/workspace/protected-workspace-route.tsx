@@ -38,7 +38,7 @@ function ProtectedWorkspaceContent() {
         useInvitationAccess();
 
     useEffect(() => {
-        if (visitor?.status === "active" && isOpen) {
+        if (visitor?.admitted && isOpen) {
             void resolveInvitationDrawer(
                 { visitorId: visitor._id, role: visitor.role },
                 "session",
@@ -51,7 +51,7 @@ function ProtectedWorkspaceContent() {
         }
         if (
             visitor !== undefined &&
-            visitor?.status !== "active" &&
+            !visitor?.admitted &&
             !admissionPending &&
             !isOpen
         ) {
@@ -77,14 +77,11 @@ function ProtectedWorkspaceContent() {
         navigate,
     ]);
 
-    if (
-        visitor === undefined ||
-        (admissionPending && visitor?.status !== "active")
-    ) {
+    if (visitor === undefined || (admissionPending && !visitor?.admitted)) {
         return <ProtectedRouteLoading />;
     }
 
-    if (visitor?.status === "active") {
+    if (visitor?.admitted) {
         return <Outlet />;
     }
 

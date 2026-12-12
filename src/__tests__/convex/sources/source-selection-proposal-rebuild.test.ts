@@ -3,6 +3,7 @@ import { SOURCE_SELECTION_POLICY_VERSION } from "@convex/domain/sourceSelectionP
 import schema from "@convex/schema";
 import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 
@@ -31,11 +32,10 @@ async function seedDraft(existing?: TestConvex<typeof schema>) {
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });

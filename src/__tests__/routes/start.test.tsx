@@ -1,7 +1,3 @@
-import {
-    renderWithInvitationAccess,
-    submitWorkspaceAccessCode,
-} from "@/__tests__/helpers/workspace-access";
 import { api } from "@convex/_generated/api";
 import {
     act,
@@ -13,6 +9,10 @@ import {
 import { ConvexError } from "convex/values";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    renderWithInvitationAccess,
+    submitWorkspaceAccessCode,
+} from "@/__tests__/helpers/workspace-access";
 
 const {
     claimInvitation,
@@ -118,7 +118,7 @@ describe("StartResearchPage", () => {
         });
         convexReactHarness
             .query(api.visitors.current)
-            .returns({ status: "active" } as never);
+            .returns({ status: "active", admitted: true } as never);
         useAnonymousSession.mockReset();
         useAnonymousSession.mockReturnValue({
             isSessionLoading: false,
@@ -176,7 +176,7 @@ describe("StartResearchPage", () => {
             .spyOn(console, "error")
             .mockImplementation(() => undefined);
         const visitorQuery = convexReactHarness.query(api.visitors.current);
-        visitorQuery.returns({ status: "active" } as never);
+        visitorQuery.returns({ status: "active", admitted: true } as never);
         searchCompanies.mockResolvedValue(companyCandidates);
         preflight.mockResolvedValue(resolvedCompany);
 
@@ -197,7 +197,7 @@ describe("StartResearchPage", () => {
             </InvitationAccessProvider>,
         );
 
-        visitorQuery.returns({ status: "active" } as never);
+        visitorQuery.returns({ status: "active", admitted: true } as never);
         fireEvent.click(screen.getByRole("button", { name: /Try again/i }));
 
         expect(
@@ -656,8 +656,13 @@ describe("StartResearchPage", () => {
         );
     });
 
-    it("asks for an access code only when an anonymous visitor confirms dossier creation", async () => {
-        convexReactHarness.query(api.visitors.current).returns(null);
+    it.each([
+        null,
+        { status: "active", admitted: false, workspace: null },
+    ])("asks for an access code when a non-admitted visitor confirms dossier creation: %j", async (visitor) => {
+        convexReactHarness
+            .query(api.visitors.current)
+            .returns(visitor as never);
         searchCompanies.mockResolvedValue(companyCandidates);
         preflight.mockResolvedValue(resolvedCompany);
         claimInvitation.mockResolvedValue({

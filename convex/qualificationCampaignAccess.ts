@@ -1,3 +1,4 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import type { Id } from "./_generated/dataModel";
 import { env, type QueryCtx } from "./_generated/server";
 import { BROWSER_TEST_SLOT } from "./domain/browserFixtureAccess";
@@ -20,11 +21,7 @@ export async function ownedCampaign(
         .withIndex("by_slot_key", (q) => q.eq("slotKey", BROWSER_TEST_SLOT))
         .unique();
     const owner = campaign ? await ctx.db.get(campaign.ownerVisitorId) : null;
-    if (
-        !campaign ||
-        invitation?.claimedByVisitorId !== owner?._id ||
-        owner?.status !== "active"
-    )
+    if (!campaign || !isAdmitted(owner, invitation))
         throw new Error("Campaign owner unavailable");
     return campaign;
 }

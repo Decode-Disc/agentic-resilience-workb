@@ -1,3 +1,4 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -42,13 +43,8 @@ async function readSourceForPreview(
     },
 ) {
     const visitor = await ctx.db.get(args.visitorId);
-    if (visitor?.status !== "active") return null;
-    const invitation = await ctx.db.get(visitor.invitationId);
-    if (
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== visitor._id
-    )
-        return null;
+    const invitation = visitor ? await ctx.db.get(visitor.invitationId) : null;
+    if (!isAdmitted(visitor, invitation)) return null;
     const source = await ctx.db.get(args.sourceId);
     if (!source || (args.runId && source.runId !== args.runId)) return null;
     const run = await ctx.db.get(source.runId);
@@ -101,12 +97,6 @@ export const authorizeCompanyPreview = internalMutation({
     handler: async (ctx) => {
         const visitor = await findAdmittedVisitor(ctx);
         if (!visitor)
-            return { status: "unavailable", error: "unauthorized" } as const;
-        const invitation = await ctx.db.get(visitor.invitationId);
-        if (
-            invitation?.status !== "claimed" ||
-            invitation.claimedByVisitorId !== visitor._id
-        )
             return { status: "unavailable", error: "unauthorized" } as const;
         if ((await workspaceForVisitor(ctx, visitor)).isTestData)
             return { status: "unavailable", error: "test_data" } as const;

@@ -1,9 +1,10 @@
 import type { Id } from "@convex/_generated/dataModel";
 import schema from "@convex/schema";
-import { seedHistoricalResearch } from "@/__tests__/setup/research-launch";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
+import { seedHistoricalResearch } from "@/__tests__/setup/research-launch";
 import workflowTest from "./workflow-test-register.js";
 
 const modules = import.meta.glob("/convex/**/*.ts");
@@ -48,11 +49,10 @@ async function createVisitor(t: ReturnType<typeof convexTest>) {
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 0,
             admittedAt: 1,
         });

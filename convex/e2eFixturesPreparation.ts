@@ -1,3 +1,4 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -49,6 +50,9 @@ export async function stageSourcePreparationRecovery(
     const preparation = run?.sourcePreparationId
         ? await ctx.db.get(run.sourcePreparationId)
         : null;
+    const visitor = run?.ownerVisitorId
+        ? await ctx.db.get(run.ownerVisitorId)
+        : null;
     if (
         !run ||
         run.reservationKey !==
@@ -56,8 +60,8 @@ export async function stageSourcePreparationRecovery(
                 args.fixtureKey.trim(),
                 run.browserTestContextId,
             ) ||
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== run.ownerVisitorId ||
+        !isAdmitted(visitor, invitation) ||
+        visitor._id !== run.ownerVisitorId ||
         revision?.status !== "draft" ||
         run.executionStatus !== "paused" ||
         preparation?.kind !== "preparation"
@@ -189,9 +193,8 @@ export async function advanceSourcePreparation(
                 args.fixtureKey.trim(),
                 run.browserTestContextId,
             ) ||
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== run.ownerVisitorId ||
-        visitor?.status !== "active" ||
+        !isAdmitted(visitor, invitation) ||
+        visitor._id !== run.ownerVisitorId ||
         revision?.status !== "draft" ||
         !revision.sourceSelectionProposalId ||
         preparation?.kind !== "preparation"

@@ -1,3 +1,4 @@
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -169,9 +170,12 @@ export const completeSourceReview = internalMutation({
         const visitor = run?.ownerVisitorId
             ? await ctx.db.get(run.ownerVisitorId)
             : null;
+        const invitation = visitor
+            ? await ctx.db.get(visitor.invitationId)
+            : null;
         if (
             !run ||
-            visitor?.status !== "active" ||
+            !isAdmitted(visitor, invitation) ||
             decision?.runId !== run._id ||
             decision.checkpoint !== "source_review" ||
             decision.decision !== "approved" ||

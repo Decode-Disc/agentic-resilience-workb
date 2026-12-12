@@ -1,7 +1,7 @@
-import { submitWorkspaceAccessCode } from "@/__tests__/helpers/workspace-access";
 import { api } from "@convex/_generated/api";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { submitWorkspaceAccessCode } from "@/__tests__/helpers/workspace-access";
 
 const { claimInvitation, navigate, retrySession, useAnonymousSession } =
     vi.hoisted(() => ({
@@ -78,6 +78,7 @@ describe("ProtectedWorkspaceRoute", () => {
             _id: "visitor-analyst",
             role: "analyst",
             status: "active",
+            admitted: true,
         } as never);
         rerender(
             <InvitationAccessProvider>
@@ -96,9 +97,11 @@ describe("ProtectedWorkspaceRoute", () => {
     });
 
     test("renders protected content for an active visitor", () => {
-        convexReactHarness
-            .query(api.visitors.current)
-            .returns({ role: "analyst", status: "active" } as never);
+        convexReactHarness.query(api.visitors.current).returns({
+            role: "analyst",
+            status: "active",
+            admitted: true,
+        } as never);
 
         render(
             <InvitationAccessProvider>
@@ -172,10 +175,37 @@ describe("ProtectedWorkspaceRoute", () => {
             </InvitationAccessProvider>,
         );
 
-        visitorQuery.returns({ role: "analyst", status: "active" } as never);
+        visitorQuery.returns({
+            role: "analyst",
+            status: "active",
+            admitted: true,
+        } as never);
         fireEvent.click(screen.getByRole("button", { name: /Try again/i }));
 
         expect(screen.getByText("Protected route content")).toBeTruthy();
         consoleError.mockRestore();
     });
+});
+
+test("an active but non-admitted visitor sees invitation access instead of protected content", () => {
+    convexReactHarness.reset();
+    convexReactHarness.action(api.invitations.claim).uses(claimInvitation);
+    convexReactHarness.query(api.visitors.current).returns({
+        status: "active",
+        admitted: false,
+        workspace: null,
+    } as never);
+    useAnonymousSession.mockReturnValue({
+        isSessionLoading: false,
+        isSessionReady: true,
+        sessionError: null,
+        retrySession,
+    });
+    render(
+        <InvitationAccessProvider>
+            <ProtectedWorkspaceRoute />
+        </InvitationAccessProvider>,
+    );
+    expect(screen.queryByText("Protected route content")).toBeNull();
+    expect(screen.getByRole("form", { name: "Workspace access" })).toBeTruthy();
 });

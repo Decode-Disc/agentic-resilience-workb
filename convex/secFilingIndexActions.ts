@@ -342,10 +342,7 @@ export async function refreshCompanyFilings(
         checkAuthority: async () => {
             if (cause.kind === "preflight") {
                 const visitor = await ctx.runQuery(api.visitors.current, {});
-                if (
-                    visitor?.status !== "active" ||
-                    visitor.workspace?.isTestData
-                )
+                if (!visitor?.admitted || visitor.workspace?.isTestData)
                     throw executionError("paid_work_disabled");
                 return;
             }
