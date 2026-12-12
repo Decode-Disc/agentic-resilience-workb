@@ -121,3 +121,59 @@ test("the real workspace shell follows the routed dossier when the analyst switc
         ).queryByText("Current dossier"),
     ).toBeNull();
 });
+
+test("the real workspace shell offers access, not a loading dossier switcher, to a revoked visitor", async () => {
+    convexReactHarness.reset();
+    convexReactHarness.query(api.visitors.current).returns({
+        _id: "visitor-revoked",
+        role: "analyst",
+        status: "revoked",
+        admitted: false,
+        workspace: null,
+    } as never);
+    // The Convex SDK reports a skipped paginated query as LoadingFirstPage, never as settled.
+    convexReactHarness
+        .paginatedQuery(api.researchRuns.listMine)
+        .returnsFrom(({ args }) => ({
+            results: [],
+            status: args === "skip" ? "LoadingFirstPage" : "Exhausted",
+            loadMore: vi.fn(),
+        }));
+    convexReactHarness
+        .query(api.researchRuns.getMine)
+        .returnsFrom(() => undefined);
+    convexReactHarness
+        .action(api.companyResolutionActions.ensureRunCompanyWebsite)
+        .uses(vi.fn());
+    convexReactHarness.action(api.invitations.claim).uses(vi.fn());
+    const root = createRootRoute({
+        component: () => (
+            <InvitationAccessProvider>
+                <Outlet />
+            </InvitationAccessProvider>
+        ),
+    });
+    const workspace = createRoute({
+        getParentRoute: () => root,
+        path: "workspace",
+        component: Route.options.component,
+    });
+    const start = createRoute({
+        getParentRoute: () => workspace,
+        path: "start",
+        component: () => <p>Start view</p>,
+    });
+    const router = createRouter({
+        routeTree: root.addChildren([workspace.addChildren([start])]),
+        history: createMemoryHistory({ initialEntries: ["/workspace/start"] }),
+    });
+    render(<RouterProvider router={router} />);
+    expect(
+        await screen.findByRole("button", { name: "Go to Workspace" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Start view")).toBeTruthy();
+    expect(screen.queryByLabelText("Loading research dossiers")).toBeNull();
+    expect(
+        screen.queryByRole("button", { name: "Switch research dossier" }),
+    ).toBeNull();
+});
