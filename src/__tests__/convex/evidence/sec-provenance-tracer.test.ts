@@ -437,6 +437,67 @@ describe("SEC HTML Provenance Tracer", () => {
         });
     });
 
+    test("without SEC_USER_AGENT, retrieval records a configuration failure and sends no SEC request", async () => {
+        vi.stubEnv("SEC_USER_AGENT", "");
+        const t = convexTest(schema, modules);
+        workflowTest.register(t);
+        rateLimiterTest.register(t);
+        const fetchSpy = vi.fn();
+        simulatePublisher(fetchSpy);
+        const scenario = await createSecApprovedCorpusScenario(t);
+        const { executionGeneration } = await scenario.asOwner.mutation(
+            startPhase5,
+            { runId: scenario.runId, requestKey: "sec-not-configured" },
+        );
+        const source = getRequiredSource(scenario, 0);
+
+        const result = await t.action(retrieveAndNormalizeSecSource, {
+            runId: scenario.runId,
+            corpusRevisionId: scenario.corpusRevisionId,
+            sourceId: source.sourceId,
+            acceptedDecisionId: source.lastDecisionId,
+            executionGeneration,
+        });
+
+        expect(result).toEqual({
+            status: "failed",
+            failureReason: "sec_not_configured",
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        const persisted = await t.run(async (ctx) => ({
+            calls: await ctx.db
+                .query("providerCalls")
+                .withIndex("by_run", (q) => q.eq("runId", scenario.runId))
+                .collect(),
+            status: await ctx.db
+                .query("evidenceSourceStatuses")
+                .withIndex("by_run_and_execution_generation_and_source", (q) =>
+                    q
+                        .eq("runId", scenario.runId)
+                        .eq("executionGeneration", executionGeneration)
+                        .eq("sourceId", source.sourceId),
+                )
+                .unique(),
+            versions: await ctx.db
+                .query("sourceVersions")
+                .withIndex("by_run", (q) => q.eq("runId", scenario.runId))
+                .collect(),
+        }));
+        expect(persisted.calls).toMatchObject([
+            {
+                service: "sec",
+                status: "failed",
+                attempt: 0,
+                errorCode: "sec_not_configured",
+            },
+        ]);
+        expect(persisted.status).toMatchObject({
+            status: "failed",
+            failureReason: "sec_not_configured",
+        });
+        expect(persisted.versions).toEqual([]);
+    });
+
     test("happy path: retrieves, normalizes, stores in Convex storage, commits SourceVersion, and reproduces passages", async () => {
         const t = convexTest(schema, modules);
         workflowTest.register(t);

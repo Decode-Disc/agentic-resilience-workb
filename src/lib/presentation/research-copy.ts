@@ -940,6 +940,7 @@ const providerOperationLabels: Record<string, string> = {
 
 const providerErrorLabels: Record<string, string> = {
     exa_not_configured: "Configuration missing",
+    sec_not_configured: "Configuration missing",
     invalid_provider_response: "Provider response rejected",
     stale_execution: "Result arrived after the run stopped",
     ExaLogicalTimeoutError: "Provider timed out",

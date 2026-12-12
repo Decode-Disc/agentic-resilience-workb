@@ -741,11 +741,11 @@ test("scheduled acquisition can download the index without a Pi writer lease", a
     expect(dispatchedUrls()).toEqual([secSubmissions, secFiling]);
 });
 
-test("a Sources index miss downloads one file under the acquisition fence before reading the filing", async () => {
+/** Queues a Sources acquisition of a confirmed SEC filing whose accession is not yet indexed. */
+async function queueSourcesSecAcquisition() {
     const { t, runId, corpusRevisionId, sourceId, companyId } =
         await seedSourcePreparation();
     rateLimiterTest.register(t);
-    simulateSec();
     await t.run(async ({ db }) => {
         await db.patch(companyId, { cik: "1818201" });
         await db.patch(runId, { sourcesProtocol: "sources_mission_v1" });
@@ -778,6 +778,12 @@ test("a Sources index miss downloads one file under the acquisition fence before
             reference: documentaryReference({ issuer: "source", sourceId }),
         },
     });
+    return { t, preparationId, requestId };
+}
+
+test("a Sources index miss downloads one file under the acquisition fence before reading the filing", async () => {
+    simulateSec();
+    const { t, preparationId, requestId } = await queueSourcesSecAcquisition();
     const outcome = await dispatchSourcesOperation(t, {
         requestId,
         expectedGeneration: 3,
@@ -802,6 +808,33 @@ test("a Sources index miss downloads one file under the acquisition fence before
         },
         { operation: "retrieve_filing_html", status: "succeeded", attempt: 1 },
     ]);
+});
+
+test("a framing SEC read without SEC_USER_AGENT is refused as unconfigured before any request", async () => {
+    vi.stubEnv("SEC_USER_AGENT", "");
+    simulateSec();
+    const f = await enqueueLookup(secFiling, 2);
+
+    expect(await dispatchLookup(f)).toMatchObject({
+        kind: "unavailable",
+        code: "sec_not_configured",
+    });
+    expect(dispatchedUrls()).toEqual([]);
+    expect(await providerReceipts(f)).toEqual([]);
+});
+
+test("a Sources SEC acquisition without SEC_USER_AGENT is refused as unconfigured before any request", async () => {
+    vi.stubEnv("SEC_USER_AGENT", "");
+    simulateSec();
+    const { t, requestId } = await queueSourcesSecAcquisition();
+
+    expect(
+        await dispatchSourcesOperation(t, { requestId, expectedGeneration: 3 }),
+    ).toMatchObject({ code: "sec_not_configured" });
+    expect(dispatchedUrls()).toEqual([]);
+    expect(
+        await t.run(({ db }) => db.query("providerCalls").collect()),
+    ).toEqual([]);
 });
 
 test("an index receipt cannot omit the preparation that owns its capture", async () => {

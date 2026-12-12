@@ -19,6 +19,7 @@ import {
     secHttpFailureCode,
     waitForSecRetry,
 } from "@convex/integrations/sec";
+import { requireSecUserAgent } from "@convex/integrations/secConfiguration";
 import {
     CONVEX_MAX_ARRAY_VALUES,
     CONVEX_MAX_SCHEDULED_ARGUMENT_BYTES,
@@ -34,7 +35,6 @@ import {
     pinnedSecFetch,
     requestPinnedSec,
     type SecRequestGuard,
-    secUserAgentOrDefault,
 } from "@convex/sources/pinnedSecRequest";
 import { getConvexSize, type Infer, v } from "convex/values";
 
@@ -217,13 +217,14 @@ export async function findSecFiling(
 > {
     const accession = canonicalSecAccession(identity.accession);
     if (!accession) return { status: "unknown" };
+    const userAgent = requireSecUserAgent();
     const { cik } = identity;
     await authority.check();
     const guard = {
         checkAuthority: authority.check,
         reserveGrant: () =>
             ctx.runMutation(internal.providerCalls.reserveSecRateLimit, {}),
-        userAgent: secUserAgentOrDefault(),
+        userAgent,
         deadlineAt: authority.deadlineAt,
     };
     const download = (url: string, source: SubmissionsSource) =>
@@ -309,8 +310,7 @@ export async function refreshCompanyFilings(
     cik: string,
     cause: CompanyCause,
 ) {
-    const userAgent = process.env.SEC_USER_AGENT?.trim();
-    if (!userAgent) throw executionError("sec_not_configured");
+    const userAgent = requireSecUserAgent();
     const startedAt = Date.now();
     const scope = filingIndexScope(
         cause.kind === "preflight"

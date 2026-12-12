@@ -3,9 +3,10 @@
 import { lookup } from "node:dns/promises";
 import type { Id } from "@convex/_generated/dataModel";
 import {
-    pinnedSecFetch,
-    secUserAgentOrDefault,
-} from "@convex/sources/pinnedSecRequest";
+    readSecUserAgent,
+    SEC_NOT_CONFIGURED,
+} from "@convex/integrations/secConfiguration";
+import { pinnedSecFetch } from "@convex/sources/pinnedSecRequest";
 import type { FunctionReturnType } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -443,7 +444,38 @@ export const retrieveAndNormalizeSecSource = internalAction({
             };
         }
 
-        const userAgent = secUserAgentOrDefault();
+        const operationScope = `run:${args.runId}:gen:${args.executionGeneration}:source:${args.sourceId}${args.workerKey ? `:${args.workerKey}` : ""}`;
+        const userAgent = readSecUserAgent();
+        if (!userAgent) {
+            try {
+                await ctx.runMutation(recordConfigurationFailureRef, {
+                    runId: args.runId,
+                    corpusRevisionId: args.corpusRevisionId,
+                    sourceId: args.sourceId,
+                    acceptedDecisionId: args.acceptedDecisionId,
+                    executionGeneration: args.executionGeneration,
+                    service: "sec",
+                    operation: "retrieve_filing_html",
+                    operationKey: `${operationScope}:retrieve_filing_html:${source.canonicalUrl}`,
+                    errorCode: SEC_NOT_CONFIGURED,
+                });
+            } catch {
+                // Best effort telemetry
+            }
+            await ctx.runMutation(updateEvidenceSourceStatusRef, {
+                runId: args.runId,
+                corpusRevisionId: args.corpusRevisionId,
+                sourceId: args.sourceId,
+                acceptedDecisionId: args.acceptedDecisionId,
+                executionGeneration: args.executionGeneration,
+                status: "failed",
+                failureReason: SEC_NOT_CONFIGURED,
+            });
+            return {
+                status: "failed" as const,
+                failureReason: SEC_NOT_CONFIGURED,
+            };
+        }
 
         const deadlineAt = nodeActionGenerationDeadline(Date.now());
         const resolver = createSecCompanyResolver({
@@ -483,7 +515,7 @@ export const retrieveAndNormalizeSecSource = internalAction({
                     service: "sec",
                     ...attempt,
                 }),
-            operationScope: `run:${args.runId}:gen:${args.executionGeneration}:source:${args.sourceId}${args.workerKey ? `:${args.workerKey}` : ""}`,
+            operationScope,
         });
 
         const input: ApprovedSourceRetrievalInput = {

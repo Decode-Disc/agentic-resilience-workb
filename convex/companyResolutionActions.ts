@@ -6,6 +6,7 @@ import {
     classifyIrAsWebsite,
     createSecCompanyResolver,
 } from "@convex/integrations/sec";
+import { requireSecUserAgent } from "@convex/integrations/secConfiguration";
 import { resolveWebsiteUrl } from "@convex/integrations/websiteResolver";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { refreshCompanyFilings } from "@convex/secFilingIndexActions";
@@ -30,10 +31,7 @@ import { COMPANY_WEBSITE_CACHE_TTL_MS as WEBSITE_CACHE_TTL_MS } from "./resource
 const WEBSITE_RESOLVER_VERSION = "exa-company-website-v1";
 
 function createPublicCompanyResolver(ctx: ActionCtx, operationScope: string) {
-    const userAgent = process.env.SEC_USER_AGENT?.trim();
-    if (!userAgent) {
-        throw new Error("SEC company resolution is not configured");
-    }
+    const userAgent = requireSecUserAgent();
     const deadlineAt = nodeActionGenerationDeadline(Date.now());
     return createSecCompanyResolver({
         fetch: pinnedSecFetch({

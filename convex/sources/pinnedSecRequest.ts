@@ -23,14 +23,6 @@ export type SecRequestGuard = {
     userAgent: string;
 };
 
-/** SEC asks every client to identify itself; deployments without SEC_USER_AGENT use the project's public contact. */
-export function secUserAgentOrDefault(): string {
-    return (
-        process.env.SEC_USER_AGENT?.trim() ||
-        "Evidence Workbench research@evidence-workbench.org"
-    );
-}
-
 export class SecGrantRefused extends ConvexError<{ code: "sec_rate_limit" }> {
     constructor(readonly retryAfter: number) {
         super({ code: "sec_rate_limit" });

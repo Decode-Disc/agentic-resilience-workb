@@ -60,6 +60,10 @@ import {
     waitForSecRetry,
 } from "@convex/integrations/sec";
 import {
+    readSecUserAgent,
+    SEC_NOT_CONFIGURED,
+} from "@convex/integrations/secConfiguration";
+import {
     DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
     DEFAULT_SEC_TIMEOUT_MS,
     DOCUMENT_READING_DNS_TIMEOUT_MS,
@@ -74,7 +78,6 @@ import { requestPinnedPublicSource } from "@convex/sourceActions";
 import {
     requestPinnedSec,
     SecGrantRefused,
-    secUserAgentOrDefault,
 } from "@convex/sources/pinnedSecRequest";
 import { framingProviderInputHash } from "@convex/workbenchPublicContext";
 import type { Infer } from "convex/values";
@@ -859,6 +862,9 @@ export async function readDocument(
     }
     await authority.check();
     if (plan.includes("sec_filing_read")) {
+        const userAgent = readSecUserAgent();
+        if (!userAgent)
+            return { kind: "unavailable", code: SEC_NOT_CONFIGURED };
         const sec = target.sec;
         if (!sec)
             return { kind: "unavailable", code: "source_read_unavailable" };
@@ -899,7 +905,6 @@ export async function readDocument(
                 timeoutMs: DEFAULT_SEC_TIMEOUT_MS,
             },
             async (signal, observeDispatch, telemetry) => {
-                const userAgent = secUserAgentOrDefault();
                 const guard = {
                     userAgent,
                     signal,
