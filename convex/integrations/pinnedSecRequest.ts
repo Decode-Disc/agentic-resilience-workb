@@ -5,7 +5,7 @@ import { addAbortListener } from "node:events";
 import { validatePublicSourceUrl } from "@convex/domain/publicSourceUrl";
 import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
 import { executionError } from "@convex/execution/errors";
-import type { SecFetchInit } from "@convex/integrations/sec";
+import { type SecFetchInit, secUserAgent } from "@convex/integrations/sec";
 import {
     DEFAULT_SEC_TIMEOUT_MS,
     MAX_APPROVED_SOURCE_BYTES,
@@ -21,16 +21,6 @@ export type SecRequestGuard = {
     observeDispatch?: ObserveProviderDispatch;
     observeResponse?: (response: Response) => void;
 };
-
-/**
- * SEC requires every client to identify itself and answers an undeclared or unacceptable identity with a definitive 403, so no SEC request is sent without `SEC_USER_AGENT`.
- * Read per request because Convex can replace the environment between Node invocations.
- */
-function secUserAgent(): string {
-    const userAgent = process.env.SEC_USER_AGENT?.trim();
-    if (!userAgent) throw executionError("sec_not_configured");
-    return userAgent;
-}
 
 export class SecGrantRefused extends ConvexError<{ code: "sec_rate_limit" }> {
     constructor(readonly retryAfter: number) {

@@ -10,7 +10,7 @@ import {
     preparationFailureCode,
     providerRetryAfterAt,
 } from "@convex/domain/sourcePreparationAuthority";
-import { executionFailureCode } from "@convex/execution/errors";
+import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { companySearchResultLimit } from "@convex/resourceLimits";
 import {
     DEFAULT_SEC_TIMEOUT_MS,
@@ -154,6 +154,21 @@ type CachedCompanyIndex = {
     companies: ReadonlyArray<CompanyIndexEntry>;
     fuse: Fuse<CompanyIndexEntry>;
 };
+
+/**
+ * SEC requires every client to identify itself and answers an undeclared or unacceptable identity with a definitive 403, so without `SEC_USER_AGENT` no SEC request is sent and no cached SEC data is served.
+ * Read on every use because Convex can replace the environment between Node invocations.
+ */
+function configuredSecUserAgent(): string | undefined {
+    return process.env.SEC_USER_AGENT?.trim() || undefined;
+}
+
+/** The SEC client identity the pinned transport sends; refuses with `sec_not_configured` when the deployment declares none. */
+export function secUserAgent(): string {
+    const userAgent = configuredSecUserAgent();
+    if (!userAgent) throw executionError("sec_not_configured");
+    return userAgent;
+}
 
 let cachedCompanyIndex: CachedCompanyIndex | null = null;
 let inFlightCompanyIndex: Promise<CachedCompanyIndex> | null = null;
@@ -742,14 +757,16 @@ export function createSecCompanyResolver(
             dependencies.companyIndexCacheTtlMs ??
             SEC_COMPANY_INDEX_CACHE_TTL_MS;
         const now = dependencies.now();
+        // Without an identity the cache is bypassed, so the request path refuses and records the attempt like every other SEC caller.
+        const reusable = ttlMs > 0 && configuredSecUserAgent() !== undefined;
         if (
-            ttlMs > 0 &&
+            reusable &&
             cachedCompanyIndex !== null &&
             now < cachedCompanyIndex.expiresAt
         ) {
             return cachedCompanyIndex;
         }
-        if (ttlMs > 0 && inFlightCompanyIndex) return inFlightCompanyIndex;
+        if (reusable && inFlightCompanyIndex) return inFlightCompanyIndex;
         const loadPromise = (async () => {
             const value = await request(
                 "resolve_company",
