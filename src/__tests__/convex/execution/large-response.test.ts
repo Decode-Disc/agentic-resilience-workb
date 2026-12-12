@@ -60,7 +60,7 @@ afterEach(() => {
 
 async function activeReply(
     limits: Parameters<typeof seedConversation>[1] = true,
-    definitionVersion = 2,
+    definitionVersion = 3,
 ) {
     return beginReply(
         await seedConversation(true, limits),
@@ -86,7 +86,7 @@ test("an oversized invalid operation retains its original arguments and returns 
     const preparedSubmission = preparePiSubmission(
         response,
         stableStringify(response),
-        getAgentDefinition("conversation_validation_v1", 2),
+        getAgentDefinition("conversation_validation_v1", 3),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -197,31 +197,25 @@ test.each([
     ).rejects.toThrow("not_authorized");
 });
 
-test.each([
-    false,
-    true,
-])("blank textual completion remains a bounded refusal (native: %s)", async (native) => {
-    const version = native ? 3 : 2;
-    const f = await activeReply(true, version);
+test("blank textual completion remains a bounded refusal (native: true)", async () => {
+    const f = await activeReply(true, 3);
     const proposal = {
         kind: "complete" as const,
         text: " ".repeat(responseProbeBytes),
     };
-    const response = native
-        ? {
-              kind: "completion_submission" as const,
-              call: {
-                  callId: "blank-completion",
-                  inputJson: stableStringify(proposal),
-              },
-          }
-        : proposal;
+    const response = {
+        kind: "completion_submission" as const,
+        call: {
+            callId: "blank-completion",
+            inputJson: stableStringify(proposal),
+        },
+    };
     const responseJson = stableStringify(response);
     await retainOriginalResponse(f, responseJson);
     const preparedSubmission = preparePiSubmission(
         response,
         responseJson,
-        getAgentDefinition("conversation_validation_v1", version),
+        getAgentDefinition("conversation_validation_v1", 3),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -243,12 +237,10 @@ test.each([
     ).toEqual(outcome);
     expect(await recoverReceivedResponse(f)).toBe(responseJson);
     const invocation = await f.t.run((ctx) => ctx.db.get(f.invocationId));
-    if (native)
-        expect(invocation?.nativeCompletion).toEqual({
-            callId: "blank-completion",
-            responseHash: sha256Hex(responseJson),
-        });
-    else expect(invocation?.nativeCompletion).toBeUndefined();
+    expect(invocation?.nativeCompletion).toEqual({
+        callId: "blank-completion",
+        responseHash: sha256Hex(responseJson),
+    });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.turnId)))?.publishedMessageId,
     ).toBeUndefined();
@@ -321,7 +313,7 @@ test("a schema-valid operation beyond document capacity retains its arguments an
     const preparedSubmission = preparePiSubmission(
         response,
         responseJson,
-        getAgentDefinition("conversation_validation_v1", 2),
+        getAgentDefinition("conversation_validation_v1", 3),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -358,7 +350,7 @@ test("large original JSON formatting does not enlarge canonical operation adopti
     const preparedSubmission = preparePiSubmission(
         response,
         responseJson,
-        getAgentDefinition("conversation_validation_v1", 2),
+        getAgentDefinition("conversation_validation_v1", 3),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -386,7 +378,7 @@ test("large original JSON formatting does not enlarge canonical operation adopti
 async function beginReply(
     f: Awaited<ReturnType<typeof seedConversation>>,
     requestKey: string,
-    definitionVersion = 2,
+    definitionVersion = 3,
 ) {
     await f.client.mutation(api.execution.conversations.submit, {
         runId: f.runId,
@@ -504,7 +496,7 @@ test("recovers the exact retained invocation response beyond one read transactio
             args,
             response,
             restored,
-            getAgentDefinition("conversation_validation_v1", 2),
+            getAgentDefinition("conversation_validation_v1", 3),
         ),
     );
     assert(preparedReply && "textId" in preparedReply);
@@ -588,7 +580,7 @@ test("recovers the exact retained invocation response beyond one read transactio
             { invocationId: second.invocationId, expectedGeneration: 1 },
             secondResponse,
             secondJson,
-            getAgentDefinition("conversation_validation_v1", 2),
+            getAgentDefinition("conversation_validation_v1", 3),
         ),
     );
     assert(secondPrepared && "textId" in secondPrepared);
@@ -726,7 +718,7 @@ test.each([
             args,
             response,
             stableStringify(response),
-            getAgentDefinition("conversation_validation_v1", 2),
+            getAgentDefinition("conversation_validation_v1", 3),
         ),
     );
     assert(preparedReply && "textId" in preparedReply);
@@ -824,10 +816,26 @@ test("Workbench completes with its admitted policy and facts when the original c
         undefined,
         undefined,
         undefined,
-        5,
+        null,
         "balanced",
         { bytesRead: 128 * 1024 },
     );
+    await f.client.mutation(api.framing.save, {
+        runId: f.runId,
+        expectedRevision: 1,
+        requestKey: "large-context-program",
+        content: {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Locate retained rights.",
+                },
+            ],
+        },
+    });
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -852,11 +860,35 @@ test("Workbench completes with its admitted policy and facts when the original c
         t: f.t,
         invocationId: invocation.invocationId,
     });
+    const response = {
+        kind: "complete" as const,
+        text: "Your dossier is available.",
+    };
+    await retainOriginalResponse(
+        {
+            ...f,
+            invocationId: invocation.invocationId,
+        } as Awaited<ReturnType<typeof activeReply>>,
+        stableStringify(response),
+    );
+    const preparedReply = await f.t.action((ctx) =>
+        preparePiReply(
+            ctx,
+            {
+                invocationId: invocation.invocationId,
+                expectedGeneration: 1,
+            },
+            response,
+            stableStringify(response),
+            getAgentDefinition("workbench_v1"),
+        ),
+    );
+    assert(preparedReply && "textId" in preparedReply);
     await expect(
         f.t.mutation(internal.execution.invocations.finish, {
             invocationId: invocation.invocationId,
             expectedGeneration: 1,
-            response: { kind: "complete", text: "Your dossier is available." },
+            preparedReply,
         }),
     ).resolves.toMatchObject({ kind: "completed" });
     const conversation = await f.t.run((ctx) =>
@@ -899,17 +931,32 @@ test("native Workbench publishes a large provider response without retrying gene
             ),
     );
     vi.stubGlobal("fetch", network);
-    // Retained Workbench 4 exercises the same production text-completion transport without requiring framing edits.
     const f = await seedWorkbench(
         false,
         nativePiFixtureRoute,
         undefined,
         undefined,
         undefined,
-        4,
+        null,
         "balanced",
         true,
     );
+    await f.client.mutation(api.framing.save, {
+        runId: f.runId,
+        expectedRevision: 1,
+        requestKey: "large-provider-program",
+        content: {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Locate retained rights.",
+                },
+            ],
+        },
+    });
     await f.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
         500,
@@ -1021,7 +1068,7 @@ test.each([
             args,
             response,
             stableStringify(response),
-            getAgentDefinition("conversation_validation_v1", 2),
+            getAgentDefinition("conversation_validation_v1", 3),
         ),
     );
     assert(preparedReply && "textId" in preparedReply);

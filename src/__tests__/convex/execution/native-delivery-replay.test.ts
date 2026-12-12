@@ -1,5 +1,4 @@
 import { api, internal } from "@convex/_generated/api";
-import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import type { Doc } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
@@ -11,6 +10,7 @@ import {
 import { runPiMission } from "@convex/integrations/piMission";
 import { createNativeInputDelivery } from "@convex/integrations/piNativeInput";
 import { openMissionPiStorage } from "@convex/integrations/piStorage";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getFunctionName } from "convex/server";
@@ -57,6 +57,12 @@ test.each([
         "fetch",
         vi.fn<typeof fetch>(async (_url, init) => {
             requests.push(JSON.parse(String(init?.body)));
+            if (operation === "consult_mission_state" && requests.length === 2)
+                return toolResponse(
+                    "adjust_framing",
+                    { content: program(2), eventBasis: { kind: "none" } },
+                    "save-program-after-read",
+                );
             if (requests.length > 1) {
                 assert(active);
                 sessionsBeforeReply.push(
@@ -101,7 +107,9 @@ test.each([
             nodeActionGenerationDeadline(Date.now()),
         ),
     );
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(
+        operation === "consult_mission_state" ? 3 : 2,
+    );
     const next = requests[1]?.messages ?? [];
     expect(
         next
@@ -125,9 +133,7 @@ test.each([
         };
     });
     expect(state.mission).toMatchObject({ status: "completed" });
-    expect(state.framing?.revision).toBe(
-        operation === "adjust_framing" ? 2 : 1,
-    );
+    expect(state.framing?.revision).toBe(2);
     if (operation === "adjust_framing") {
         const event = (await observations(f.t, f.runId)).find(
             (row) =>
@@ -159,12 +165,27 @@ test.each([
         );
         expect(sessionsBeforeReply[0]?.observationEntry).toBeGreaterThan(0);
     }
-    expect(state.operations).toEqual([
-        expect.objectContaining({
-            status: "completed",
-            input: expect.objectContaining({ kind: operation }),
-        }),
-    ]);
+    expect(state.operations).toEqual(
+        operation === "consult_mission_state"
+            ? [
+                  expect.objectContaining({
+                      status: "completed",
+                      input: { kind: "consult_mission_state" },
+                  }),
+                  expect.objectContaining({
+                      status: "completed",
+                      input: expect.objectContaining({
+                          kind: "adjust_framing",
+                      }),
+                  }),
+              ]
+            : [
+                  expect.objectContaining({
+                      status: "completed",
+                      input: expect.objectContaining({ kind: operation }),
+                  }),
+              ],
+    );
     const published = await readConversationPageWithBodies(f.client, {
         runId: f.runId,
         paginationOpts: { numItems: 20, cursor: null },
@@ -173,7 +194,9 @@ test.each([
         published.page
             .filter((message) => message.role === "assistant")
             .map((message) => message.text),
-    ).toEqual(["The saved research program is ready for your review."]);
+    ).toEqual([
+        "The saved research program is ready for your review.\n\nFraming saved. No public citation was recorded.",
+    ]);
 }, 30000);
 
 test.each([
@@ -186,15 +209,21 @@ test.each([
         "fetch",
         vi.fn<typeof fetch>(async (_url, init) => {
             requests.push(JSON.parse(String(init?.body)));
-            return requests.length <= 2
-                ? toolResponse(
-                      "consult_mission_state",
-                      {},
-                      `read-${requests.length}`,
-                  )
-                : response(
-                      "The saved research program is ready for your review.",
-                  );
+            if (requests.length <= 2)
+                return toolResponse(
+                    "consult_mission_state",
+                    {},
+                    `read-${requests.length}`,
+                );
+            if (requests.length === 3)
+                return toolResponse(
+                    "adjust_framing",
+                    { content: program(2), eventBasis: { kind: "none" } },
+                    "save-program-after-reopen",
+                );
+            return response(
+                "The saved research program is ready for your review.",
+            );
         }),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
@@ -242,7 +271,7 @@ test.each([
         () => vi.advanceTimersByTime(10),
         500,
     );
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
     for (const request of requests) {
         expect(
             request.messages.filter(
@@ -275,11 +304,15 @@ test.each([
             status: "completed",
             input: { kind: "consult_mission_state" },
         }),
+        expect.objectContaining({
+            status: "completed",
+            input: expect.objectContaining({ kind: "adjust_framing" }),
+        }),
     ]);
-    expect(state.calls).toHaveLength(3);
+    expect(state.calls).toHaveLength(4);
     expect(
         state.events.filter((event) => event.kind === "continuation_ready"),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     const published = await readConversationPageWithBodies(f.client, {
         runId: f.runId,
         paginationOpts: { numItems: 20, cursor: null },
@@ -288,7 +321,9 @@ test.each([
         published.page
             .filter((message) => message.role === "assistant")
             .map((message) => message.text),
-    ).toEqual(["The saved research program is ready for your review."]);
+    ).toEqual([
+        "The saved research program is ready for your review.\n\nFraming saved. No public citation was recorded.",
+    ]);
 }, 30000);
 
 test("repeated state reads can complete beyond the former stop without context-change instructions", async () => {
@@ -299,8 +334,14 @@ test("repeated state reads can complete beyond the former stop without context-c
         vi.fn<typeof fetch>(async (_url, init) => {
             requests.push(JSON.parse(String(init?.body)));
             if (requests.length === 6)
+                return toolResponse(
+                    "adjust_framing",
+                    { content: program(2), eventBasis: { kind: "none" } },
+                    "save-program-after-reads",
+                );
+            if (requests.length === 7)
                 return nativeTextReply(
-                    "The current dossier state remains unchanged.",
+                    "The saved research program is ready for your review.",
                 );
             return toolResponse(
                 "consult_mission_state",
@@ -326,9 +367,9 @@ test("repeated state reads can complete beyond the former stop without context-c
     );
     expect(await f.t.run((ctx) => ctx.db.get(active.missionId))).toMatchObject({
         status: "completed",
-        noProgressTurns: 4,
+        noProgressTurns: 0,
     });
-    expect(requests).toHaveLength(6);
+    expect(requests).toHaveLength(7);
     for (const request of requests) {
         expect(
             request.messages.filter(
@@ -343,24 +384,18 @@ test("repeated state reads can complete beyond the former stop without context-c
     const operations = await f.t.run((ctx) =>
         ctx.db.query("agentOperationRequests").collect(),
     );
-    expect(operations).toHaveLength(5);
+    expect(operations).toHaveLength(6);
     expect(
         operations.every((operation) => operation.status === "completed"),
     ).toBe(true);
 }, 30000);
 
-test.each([
-    5, 16,
-] as const)("a reopened v%i worker completes a retained read with its admitted model profile", async (version) => {
+test("a reopened current worker completes a retained read with its admitted model profile", async () => {
     const f = await seedWorkbench(
         false,
         nativePiFixtureRoute,
         60000,
-        version === 16
-            ? "Investigate claims coordination after the recent announcement."
-            : undefined,
-        undefined,
-        version,
+        "Investigate claims coordination after the recent announcement.",
     );
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
@@ -372,56 +407,56 @@ test.each([
         },
     );
     assert(active);
-    if (version === 16)
-        await f.t.run(async (ctx) => {
-            const { getAgentDefinition } = await import(
-                "@convex/execution/agentCatalog"
+    await f.t.run(async (ctx) => {
+        const { getAgentDefinition } = await import(
+            "@convex/execution/agentCatalog"
+        );
+        const { agentToolSchemas } = await import(
+            "@convex/execution/agentDefinition"
+        );
+        const { buildMissionContext } = await import(
+            "@convex/execution/context"
+        );
+        const { revisionRoute } = await import(
+            "@convex/execution/modelConfigurationCore"
+        );
+        const { piInputProfileKey } = await import(
+            "@convex/integrations/modelInput"
+        );
+        const mission = await ctx.db.get(active.missionId);
+        assert(mission?.modelRevisionId);
+        const model = await ctx.db.get(mission.modelRevisionId);
+        assert(model);
+        const context = await buildMissionContext(ctx, mission._id, 1);
+        assert(context.kind === "ready");
+        const definition = getAgentDefinition(
+            "workbench_v1",
+            currentVersions.workbench_v1,
+        );
+        const admittedKeys = new Set<string>();
+        for (const scope of ["", "claims coordination"]) {
+            const snapshot = JSON.parse(context.inputJson);
+            snapshot.domain.framing = { ...snapshot.domain.framing, scope };
+            admittedKeys.add(
+                await piInputProfileKey({
+                    instructions: definition.instructions,
+                    operations: agentToolSchemas(definition, snapshot),
+                    prompt: "",
+                    definitionVersion: currentVersions.workbench_v1,
+                    nativeConversation: definition.nativeConversation,
+                    contextRendering: definition.contextRendering,
+                    completionTransport: definition.completionTransport,
+                    nativeRoute: revisionRoute(model),
+                }),
             );
-            const { agentToolSchemas } = await import(
-                "@convex/execution/agentDefinition"
-            );
-            const { buildMissionContext } = await import(
-                "@convex/execution/context"
-            );
-            const { revisionRoute } = await import(
-                "@convex/execution/modelConfigurationCore"
-            );
-            const { piInputProfileKey } = await import(
-                "@convex/integrations/modelInput"
-            );
-            const mission = await ctx.db.get(active.missionId);
-            assert(mission?.modelRevisionId);
-            const model = await ctx.db.get(mission.modelRevisionId);
-            assert(model);
-            const context = await buildMissionContext(ctx, mission._id, 1);
-            assert(context.kind === "ready");
-            const definition = getAgentDefinition("workbench_v1", version);
-            const admittedKeys = new Set<string>();
-            for (const scope of ["", "claims coordination"]) {
-                const snapshot = JSON.parse(context.inputJson);
-                snapshot.domain.framing = { ...snapshot.domain.framing, scope };
-                admittedKeys.add(
-                    await piInputProfileKey({
-                        instructions: definition.instructions,
-                        operations: agentToolSchemas(definition, snapshot),
-                        prompt: "",
-                        definitionVersion: version,
-                        nativeConversation: definition.nativeConversation,
-                        contextRendering: definition.contextRendering,
-                        completionTransport: definition.completionTransport,
-                        nativeRoute: revisionRoute(model),
-                    }),
-                );
-            }
-            const profiles = await ctx.db
-                .query("nativeInputProfiles")
-                .collect();
-            expect(
-                profiles.filter((row) => admittedKeys.has(row.key)),
-            ).toHaveLength(2);
-            for (const row of profiles)
-                if (!admittedKeys.has(row.key)) await ctx.db.delete(row._id);
-        });
+        }
+        const profiles = await ctx.db.query("nativeInputProfiles").collect();
+        expect(
+            profiles.filter((row) => admittedKeys.has(row.key)),
+        ).toHaveLength(2);
+        for (const row of profiles)
+            if (!admittedKeys.has(row.key)) await ctx.db.delete(row._id);
+    });
     await f.t.action(async (ctx) => {
         const storage = await openMissionPiStorage(
             ctx,
@@ -455,17 +490,11 @@ test.each([
                 { status: "completed", outcome: { kind: "success" } },
             );
             requests.push(JSON.parse(String(init?.body)));
-            if (version === 16 && requests.length === 1)
+            if (requests.length === 1)
                 return toolResponse(
                     "adjust_framing",
                     {
-                        eventBasis: {
-                            kind: "open",
-                            activityExcerpt: "claims coordination",
-                            eventPhrase: "recent announcement",
-                            commonQuestionIds: ["question-0"],
-                            candidates: [],
-                        },
+                        eventBasis: { kind: "none" },
                         content: {
                             ...program(1),
                             scope: "claims coordination",
@@ -478,13 +507,9 @@ test.each([
                     "Unexpected generation after framing save: " +
                         JSON.stringify(requests.at(-1)?.messages.at(-1)),
                 );
-            return version === 16
-                ? nativeTextReply(
-                      "The saved research program is ready for your review.",
-                  )
-                : response(
-                      "The saved research program is ready for your review.",
-                  );
+            return nativeTextReply(
+                "The saved research program is ready for your review.",
+            );
         }),
     );
     await f.t.action((ctx) =>
@@ -495,7 +520,7 @@ test.each([
             nodeActionGenerationDeadline(Date.now()),
         ),
     );
-    expect(requests).toHaveLength(version === 16 ? 2 : 1);
+    expect(requests).toHaveLength(2);
     expect(
         requests[0]?.messages.filter(
             (message) =>
@@ -512,7 +537,7 @@ test.each([
         await f.t.run((ctx) =>
             ctx.db.query("agentOperationRequests").collect(),
         ),
-    ).toHaveLength(version === 16 ? 2 : 1);
+    ).toHaveLength(2);
 }, 30000);
 
 test("an analyst edit during read continuation is delivered before the next provider request", async () => {
@@ -1386,90 +1411,6 @@ test("one observation synchronization freezes its frontier while later changes r
         expect(await delivery.hasPendingObservations()).toBe(true);
     });
 });
-
-test("Sources receives the confirmed source decision in its actual native request with the model output cap", async () => {
-    vi.useFakeTimers();
-    vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
-    const requests: Array<{
-        max_completion_tokens: number;
-        messages: unknown[];
-    }> = [];
-    vi.stubGlobal(
-        "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            return new Response(
-                `data: ${JSON.stringify({ id: "incomplete-sources", choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: "length" }], usage: { prompt_tokens: 10, completion_tokens: 8192 } })}\n\ndata: [DONE]\n\n`,
-                { headers: { "content-type": "text/event-stream" } },
-            );
-        }),
-    );
-    const f = await seedCapturedSources();
-    await installModel(f.t, nativePiFixtureRoute, "sources");
-    await f.t.action(async (ctx) => {
-        const storage = await openMissionPiStorage(
-            ctx,
-            f.missionId,
-            4,
-            "source-state-baseline",
-            BACKGROUND_CONTEXT,
-        );
-        await storage.close(BACKGROUND_CONTEXT);
-    });
-    await f.t.mutation(internal.execution.piControl.closeWorker, {
-        missionId: f.missionId,
-        expectedGeneration: 4,
-        writer: "source-state-baseline",
-    });
-    await f.t.run(async (ctx) => {
-        const decisionId = await ctx.db.insert("sourceDecisions", {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            sourceId: f.sourceId,
-            decision: "rejected",
-            decisionKey: "source-exclusion-before-resume",
-            occurredAt: Date.now(),
-        });
-        const row = await ctx.db.get(f.sourceId);
-        await upsertSourceReviewItem(ctx, {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            sourceId: f.sourceId,
-            decision: "rejected",
-            sourceCreatedAt: row?.createdAt ?? 1,
-            latestDecisionId: decisionId,
-            decisionOccurredAt: Date.now(),
-        });
-    });
-    await f.t.mutation(internal.execution.missions.resume, {
-        missionId: f.missionId,
-        expectedGeneration: 4,
-        simulation: false,
-    });
-    await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(10),
-        500,
-    );
-    expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
-        blockCode: "invalid_output",
-    });
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.max_completion_tokens).toBe(8192);
-    const history = JSON.stringify(requests[0]?.messages);
-    expect(history).toContain("Application observation");
-    expect(history).toContain("source_decided");
-    expect(history).toContain(f.sourceId);
-    expect(history).toContain("rejected");
-    const receipts = await f.t.run((ctx) =>
-        ctx.db.query("providerCalls").collect(),
-    );
-    expect(receipts).toEqual([
-        expect.objectContaining({
-            status: "failed",
-            errorCode: "invalid_output",
-        }),
-    ]);
-}, 30000);
 
 test.each([
     1, 3,

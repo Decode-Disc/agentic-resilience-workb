@@ -109,14 +109,14 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
         await expect(page).not.toHaveURL(/inventory=1/);
         await expect(
             page.getByRole("heading", {
-                name: "Sources view unavailable for this dossier",
+                name: "Sources has not started",
             }),
         ).toBeVisible();
         await page.goto(`/workspace/${source.runId}?section=sources`);
-        // A dossier prepared by the retired corpus review explains why its sources are not shown.
+        // A dossier still in framing explains that Sources has not started yet.
         await expect(
             page.getByRole("heading", {
-                name: "Sources view unavailable for this dossier",
+                name: "Sources has not started",
             }),
         ).toBeVisible();
         for (const theme of ["light", "dark"]) {

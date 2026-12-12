@@ -582,7 +582,6 @@ test.each([
 ] as const)("terminal Sources settlement waits for a claimed acquisition %s", async (stage) => {
     vi.useFakeTimers();
     const f = await seedCompletion();
-    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 7 }));
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {

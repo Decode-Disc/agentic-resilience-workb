@@ -353,25 +353,14 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
     const scenario = qualificationScenarioSchema.parse(scenarios[0]);
     expect(scenario.id).toBe("ccc-balanced");
     assert(scenario?.framingReplay && scenario.framingRequest);
-    assert("documents" in scenario.framingReplay);
-    const document = scenario.framingReplay.documents[0];
-    assert(document);
     const f = await fixture(
         "sources_correction",
         [scenario.coveragePreset],
-        {
-            ...scenario.framingRequest,
-            text: `${scenario.framingRequest.text} ${document.url}`,
-        },
+        scenario.framingRequest,
         scenario.framingReplay,
         scenario.company,
     );
-    const network = vi.fn<typeof fetch>(async (url) => {
-        if (String(url).includes("ir.cccis.com"))
-            return new Response(document.text, {
-                status: 200,
-                headers: { "content-type": "text/html; charset=utf-8" },
-            });
+    const network = vi.fn<typeof fetch>(async () => {
         throw new Error("Campaign replay must not access the network");
     });
     vi.stubGlobal("fetch", network);
@@ -419,13 +408,24 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
         return JSON.parse(result.valueJson);
     };
 
+    const search = await dispatch("find-reinspection", {
+        kind: "search_public_context",
+        messageId: message._id,
+        query: "latest announcement",
+    });
+    const candidate = search.candidates.find(({ url }: { url: string }) =>
+        url.includes(
+            "ir.cccis.com/news-releases/news-release-details/ccc-launches-",
+        ),
+    );
+    assert(candidate?.reference);
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
             missionId: active.missionId,
             expectedGeneration: 1,
             cause: "acquire-reinspection",
-            input: { kind: "acquire_document", reference: document.url },
+            input: { kind: "acquire_document", reference: candidate.reference },
         },
     );
     await dispatchFixtureOperation(f.t, { requestId, expectedGeneration: 1 });
@@ -1142,6 +1142,11 @@ test("original Nvidia request reaches the first native dispatch with an empty pr
 
 test.each([
     ["nvidia", "balanced"],
+    ["ccc", "balanced"],
+    ["ccc", "first_party_depth"],
+    ["ccc", "independent_scrutiny"],
+    ["lookupUnavailable", "balanced"],
+    ["insufficientDatedSupport", "balanced"],
 ] as const)("bound campaign replay supplies actual framing operations without network (%s, %s)", async (replayCase, preset) => {
     const path = resolve(
         "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
@@ -1155,17 +1160,33 @@ test.each([
             case: replayCase,
         }),
     );
-    const document = replay.documents[0];
-    assert(document);
+    const sharedCase = replayCase === "nvidia" && preset === "balanced";
     const f = await fixture(
         "sources_correction",
-        [preset],
+        sharedCase
+            ? ["balanced", "first_party_depth", "independent_scrutiny"]
+            : [preset],
         {
-            text: `will it survive after the recent crisis ? ${document.url}`,
+            text:
+                replayCase === "nvidia"
+                    ? "will it survive after the recent crisis ?"
+                    : "Investigate estimate review after the latest announcement.",
             receivedAt: "2026-11-18T09:00:00.000Z",
         },
         replay,
     );
+    if (sharedCase) {
+        const stored = await f.t.run((ctx) => ctx.db.get(f.campaignId));
+        assert(stored?.manifest.version !== 1 && stored);
+        expect(
+            Object.keys(stored.manifest.sharedFramingDocuments ?? {}),
+        ).toHaveLength(1);
+        expect(
+            stored.manifest.scenarios.every(
+                (s) => s.framingReplay && "documentsRef" in s.framingReplay,
+            ),
+        ).toBe(true);
+    }
     await f.t.mutation(internal.execution.fixtures.activateWorkbench, {
         runId: f.runId,
         fixtureKey: f.args.fixtureKey,
@@ -1195,45 +1216,78 @@ test.each([
     expect(initial.inputJson).not.toContain(replay.materialHash);
     expect(initial.inputJson).not.toContain("Illustrative fixture:");
     expect(initial.inputJson).not.toContain("Huang");
-    expect(initial.inputJson).toContain(document.url);
+    expect(initial.inputJson).not.toContain("nvda-20261111.htm");
     const dns = vi.mocked((await import("node:dns/promises")).lookup);
     dns.mockClear();
     const network = vi.fn<typeof fetch>(async () => {
         throw new Error("Frozen replay must not access network");
     });
     vi.stubGlobal("fetch", network);
-    const id = await f.t.mutation(internal.execution.operations.enqueue, {
+    const searchId = await f.t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
         expectedGeneration: 1,
-        cause: "acquire-frozen-filing",
-        input: { kind: "acquire_document", reference: document.url },
+        cause: "replay-search",
+        input: {
+            kind: "search_public_context",
+            messageId: message._id,
+            query: "latest announcement",
+        },
     });
-    const pending = await dispatchFixtureOperation(f.t, {
-        requestId: id,
+    const searched = await dispatchFixtureOperation(f.t, {
+        requestId: searchId,
         expectedGeneration: 1,
     });
-    assert(pending.kind === "waiting", JSON.stringify(pending));
-    const acquired = await f.t.action(
-        internal.sourceCaptureActions.acquireDocument,
-        { requestId: id, expectedGeneration: 1, epoch: 1 },
-    );
-    assert(acquired?.kind === "success", JSON.stringify(acquired));
-    expect(JSON.parse(acquired.valueJson).document.dates).toMatchObject({
-        publication: {
-            status: "known",
-            evidence: [
+    if (replay.unavailable)
+        expect(searched).toMatchObject({
+            kind: "unavailable",
+            code: "missing_configuration",
+        });
+    else {
+        assert(searched.kind === "success");
+        const result = JSON.parse(searched.valueJson);
+        expect(result.replayCorpusHash).toBe(replay.materialHash);
+        expect(
+            result.candidates.map((lead: { url: string }) => lead.url),
+        ).toEqual(replay.documents.map((doc) => doc.url));
+        expect(result.candidates[0]).not.toHaveProperty("text");
+        const first = result.candidates[0];
+        assert(first?.reference);
+        const id = await f.t.mutation(internal.execution.operations.enqueue, {
+            missionId: active.missionId,
+            expectedGeneration: 1,
+            cause: "acquire-frozen-filing",
+            input: { kind: "acquire_document", reference: first.reference },
+        });
+        const pending = await dispatchFixtureOperation(f.t, {
+            requestId: id,
+            expectedGeneration: 1,
+        });
+        assert(pending.kind === "waiting", JSON.stringify(pending));
+        const acquired = await f.t.action(
+            internal.sourceCaptureActions.acquireDocument,
+            { requestId: id, expectedGeneration: 1, epoch: 1 },
+        );
+        assert(acquired?.kind === "success", JSON.stringify(acquired));
+        if (replayCase === "nvidia")
+            expect(JSON.parse(acquired.valueJson).document.dates).toMatchObject(
                 {
-                    kind: "publication",
-                    origin: {
-                        kind: "metadata",
-                        label: "Frozen corpus publishedAt",
-                        raw: replay.documents[0]?.publishedAt,
+                    publication: {
+                        status: "known",
+                        evidence: [
+                            {
+                                kind: "publication",
+                                origin: {
+                                    kind: "metadata",
+                                    label: "Frozen corpus publishedAt",
+                                    raw: replay.documents[0]?.publishedAt,
+                                },
+                            },
+                        ],
                     },
+                    filing: { status: "unknown", evidence: [] },
                 },
-            ],
-        },
-        filing: { status: "unknown", evidence: [] },
-    });
+            );
+    }
     expect(network).not.toHaveBeenCalled();
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),

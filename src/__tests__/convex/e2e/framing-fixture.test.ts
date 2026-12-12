@@ -59,9 +59,7 @@ test("seedFramingScenario creates a minimal framed dossier that activateWorkbenc
         await f.t.run((ctx) =>
             ctx.db
                 .query("sources")
-                .withIndex("by_run_and_url", (q) =>
-                    q.eq("runId", seeded.runId),
-                )
+                .withIndex("by_run_and_url", (q) => q.eq("runId", seeded.runId))
                 .collect(),
         ),
     ).toEqual([]);

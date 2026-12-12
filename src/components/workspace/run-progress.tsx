@@ -154,7 +154,7 @@ export function RunProgress({
                                   ? "Some research sources were unavailable. Inspect the approved set in Sources and consider any evidence gaps during review."
                                   : canAddManualSource
                                     ? "Independent web discovery is unavailable. Filing sources remain available, and you can add a public source manually."
-                                    : "Independent web discovery is unavailable. Filing sources remain available for the source review checkpoint."}
+                                    : "Independent web discovery is unavailable. Filing sources remain available in Sources."}
                         </p>
                     </div>
                 ) : null}

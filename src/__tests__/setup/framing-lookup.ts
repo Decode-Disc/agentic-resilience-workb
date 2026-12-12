@@ -12,7 +12,7 @@ export async function enqueueLookup(
         | "search_public_context"
         | "read_public_context" = "verify_public_context",
     originalText?: string,
-    version?: 4 | 5 | 6 | 7 | 15 | 16,
+    _version?: number,
     preset:
         | "balanced"
         | "first_party_depth"
@@ -32,7 +32,7 @@ export async function enqueueLookup(
         undefined,
         originalText ?? `Read ${query}`,
         undefined,
-        version ?? (kind !== "verify_public_context" ? 5 : 4),
+        undefined,
         preset,
     );
     rateLimiterTest.register(fixture.t);

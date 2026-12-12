@@ -70,9 +70,15 @@ export const seedFramingScenario = internalMutation({
                 websiteUrl?: string;
             };
             researchAngle?: string;
-            coveragePreset?: "balanced" | "first_party_depth" | "independent_scrutiny";
+            coveragePreset?:
+                | "balanced"
+                | "first_party_depth"
+                | "independent_scrutiny";
         },
-    ): Promise<{ runId: Id<"researchRuns">; corpusRevisionId: Id<"corpusRevisions"> }> => {
+    ): Promise<{
+        runId: Id<"researchRuns">;
+        corpusRevisionId: Id<"corpusRevisions">;
+    }> => {
         if (env.E2E_FIXTURES_ENABLED !== "true") {
             throw new Error("E2E fixtures are disabled");
         }
@@ -85,7 +91,10 @@ export const seedFramingScenario = internalMutation({
             .query("invitations")
             .withIndex("by_slot_key", (query) => query.eq("slotKey", slotKey))
             .unique();
-        if (invitation?.status !== "claimed" || !invitation.claimedByVisitorId) {
+        if (
+            invitation?.status !== "claimed" ||
+            !invitation.claimedByVisitorId
+        ) {
             throw new Error("Claimed E2E invitation not found");
         }
         const visitor = await ctx.db.get(invitation.claimedByVisitorId);
@@ -113,7 +122,9 @@ export const seedFramingScenario = internalMutation({
                 existingRun.purpose !== "browser_test" ||
                 existingRun.browserTestContextId !== browserTestContextId
             )
-                throw new Error("Fixture belongs to another browser test context");
+                throw new Error(
+                    "Fixture belongs to another browser test context",
+                );
             if (
                 existingRun.companySnapshot?.cik !== args.company.cik ||
                 existingRun.companySnapshot?.legalName !== args.company.name ||

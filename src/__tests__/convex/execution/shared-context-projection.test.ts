@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { recordContextObservation } from "@convex/execution/journal";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { assert, expect, test } from "vitest";
 import {
@@ -211,7 +212,13 @@ test("Sources candidate projection omits persistence metadata while retaining se
         expect(candidate).not.toHaveProperty(key);
 });
 
-test("structured completion requirements come from the registered contract in required state", async () => {
+test("native completion requirements come from the registered contract in required state", async () => {
+    const { getAgentDefinition } = await import(
+        "@convex/execution/agentCatalog"
+    );
+    const { operationResultSchema, operationResultValidator } = await import(
+        "@convex/execution/operationResults"
+    );
     const f = await seedCapturedSources();
     const context = await f.t.query(internal.execution.context.build, {
         missionId: f.missionId,
@@ -219,11 +226,16 @@ test("structured completion requirements come from the registered contract in re
     });
     assert(context.kind === "ready");
     const completion = JSON.parse(context.inputJson).constraints.completion;
-    expect(completion.format).toBe("json");
-    expect(JSON.stringify(completion.schema)).toContain("readRequestIds");
-    expect(JSON.stringify(completion.schema)).toContain("unfinished");
-    expect(JSON.stringify(completion.schema)).not.toContain("workRequestIds");
-    expect(JSON.stringify(completion.schema)).not.toContain("needsRevision");
+    expect(completion).toEqual({ format: "tool", tool: "submit_completion" });
+    const schema = operationResultSchema(
+        operationResultValidator(
+            getAgentDefinition("sources_v1").completionValidator,
+        ),
+    );
+    expect(JSON.stringify(schema)).toContain("readRequestIds");
+    expect(JSON.stringify(schema)).toContain("unfinished");
+    expect(JSON.stringify(schema)).not.toContain("workRequestIds");
+    expect(JSON.stringify(schema)).not.toContain("needsRevision");
 });
 
 test("every compact successful observation points to its retained result rather than only admission", async () => {
@@ -560,7 +572,7 @@ test("native preparation binds the method and actual tool declarations as well a
         expectedGeneration: 4,
     });
     assert(context.kind === "ready");
-    const definition = getAgentDefinition("sources_v1", 5);
+    const definition = getAgentDefinition("sources_v1");
     const prepared = {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -609,7 +621,7 @@ test("dispatch rechecks a documentary exclusion committed after native admission
         expectedGeneration: 4,
     });
     assert(context.kind === "ready");
-    const definition = getAgentDefinition("sources_v1", 5);
+    const definition = getAgentDefinition("sources_v1");
     const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -657,6 +669,16 @@ test("dispatch rechecks a documentary exclusion committed after native admission
             sourceCreatedAt: row?.createdAt ?? 1,
             latestDecisionId: decisionId,
             decisionOccurredAt: Date.now(),
+        });
+        await recordContextObservation(ctx, f.runId, {
+            key: `documentary-exclusion:${decisionId}`,
+            topic: "documentary",
+            actor: { type: "system" },
+            value: {
+                event: "source_excluded",
+                sourceId: f.sourceId,
+                decisionId,
+            },
         });
     });
     await expect(authorizeFixtureDispatch(f.t, dispatch)).rejects.toMatchObject(

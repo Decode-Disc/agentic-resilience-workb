@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { runPiMission } from "@convex/integrations/piMission";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { assert, expect, test, vi } from "vitest";
 import { originalOperationArguments } from "@/__tests__/setup/agent-harness";
@@ -13,7 +14,6 @@ import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messa
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 import { seedWorkbenchMaterials } from "@/__tests__/setup/workbench-materials";
-import { nvidia } from "@/__tests__/setup/workbench-native-interface";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:dns/promises")>();
@@ -22,6 +22,48 @@ vi.mock("node:dns/promises", async (importOriginal) => {
 });
 
 restoreTestGlobalsAfterEach();
+
+function issuedDocumentReference(body: string): string {
+    const payload = JSON.parse(body);
+    const stateMessage = payload.messages.find(
+        (m: { content: unknown }) =>
+            typeof m.content === "string" &&
+            m.content.includes("Required current mission state:"),
+    );
+    assert(stateMessage && typeof stateMessage.content === "string");
+    const state = JSON.parse(
+        stateMessage.content
+            .split("Required current mission state:\n")[1]
+            ?.split("\n")[0] ?? "null",
+    );
+    return state.domain.availableMaterials[0].readingReferences[0].reference;
+}
+
+function latestInstructionMessageId(body: string): string {
+    const payload = JSON.parse(body);
+    const stateMessage = payload.messages.find(
+        (m: { content: unknown }) =>
+            typeof m.content === "string" &&
+            m.content.includes("Required current mission state:"),
+    );
+    assert(stateMessage && typeof stateMessage.content === "string");
+    const state = JSON.parse(
+        stateMessage.content
+            .split("Required current mission state:\n")[1]
+            ?.split("\n")[0] ?? "null",
+    );
+    const messages = state.conversationInstructions.messages;
+    return messages.at(-1).messageId;
+}
+
+function lastToolResult(body: string) {
+    const payload = JSON.parse(body);
+    const result = payload.messages
+        .filter((m: { role: string }) => m.role === "tool")
+        .at(-1);
+    assert(result && typeof result.content === "string");
+    return JSON.parse(result.content);
+}
 
 test("framing refusal guides a native correction of the scope without changing the questions", async () => {
     const excerpt =
@@ -43,7 +85,7 @@ test("framing refusal guides a native correction of the scope without changing t
         undefined,
         excerpt,
         undefined,
-        5,
+        currentVersions.workbench_v1,
     );
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     const requests: string[] = [];
@@ -53,7 +95,12 @@ test("framing refusal guides a native correction of the scope without changing t
             requests.push(String(init.body));
             if (requests.length === 1)
                 return toolReply("adjust_framing", {
-                    eventBasis: { kind: "open", activityExcerpt: excerpt },
+                    eventBasis: {
+                        kind: "unresolved_event",
+                        activityExcerpt: excerpt,
+                        eventPhrase: "the latest announcement",
+                        candidates: [],
+                    },
                     content: {
                         ...content,
                         scope: "Estimate-review resilience following an announcement.",
@@ -63,7 +110,12 @@ test("framing refusal guides a native correction of the scope without changing t
                 expect(requests[1]).toContain("content.scope");
                 expect(requests[1]).toContain("verbatim");
                 return toolReply("adjust_framing", {
-                    eventBasis: { kind: "open", activityExcerpt: excerpt },
+                    eventBasis: {
+                        kind: "unresolved_event",
+                        activityExcerpt: excerpt,
+                        eventPhrase: "the latest announcement",
+                        candidates: [],
+                    },
                     content,
                 });
             }
@@ -90,7 +142,7 @@ test("framing refusal guides a native correction of the scope without changing t
             .filter((message) => message.role === "assistant")
             .map((message) => message.text),
     ).toEqual([
-        "The provisional program is saved. Which announcement do you mean?",
+        "The provisional program is saved. Which announcement do you mean?\n\nFraming saved. The event remains open. No public citation was recorded.",
     ]);
     const operations = await t.run((ctx) =>
         ctx.db.query("agentOperationRequests").collect(),
@@ -132,7 +184,7 @@ test.each([
         undefined,
         original,
         undefined,
-        6,
+        currentVersions.workbench_v1,
     );
     vi.stubEnv("EXA_API_KEY", "");
     const originalMessage = await t.run((ctx) =>
@@ -173,7 +225,12 @@ test.each([
                 expect(requests.at(-1)).toContain("adjust_framing");
                 expect(requests.at(-1)).toContain(original);
                 return toolReply("adjust_framing", {
-                    eventBasis: { kind: "open", activityExcerpt: original },
+                    eventBasis: {
+                        kind: "unresolved_event",
+                        activityExcerpt: original,
+                        eventPhrase: "the latest announcement",
+                        candidates: [],
+                    },
                     content,
                 });
             }
@@ -200,7 +257,7 @@ test.each([
             .filter((message) => message.role === "assistant")
             .map((message) => message.text),
     ).toEqual([
-        "The provisional program is saved. Which announcement do you mean?",
+        "The provisional program is saved. Which announcement do you mean?\n\nFraming saved. The event remains open. No public citation was recorded.",
     ]);
     if (unavailable) {
         const operations = await t.run((ctx) =>
@@ -235,7 +292,7 @@ test("exhausted cumulative work budget blocks initial correction without publish
         undefined,
         "Investigate insurer estimate review.",
         undefined,
-        6,
+        currentVersions.workbench_v1,
     );
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     const provider = vi.fn(async () => {
@@ -403,8 +460,23 @@ test("new Workbench publishes native prose and the next response receives the or
         "fetch",
         vi.fn(async (_url, init) => {
             payloads.push(JSON.parse(init.body));
+            if (payloads.length === 1)
+                return toolReply("adjust_framing", {
+                    content: {
+                        scope: "Workflow rules",
+                        questions: [
+                            {
+                                id: "rules",
+                                shortLabel: "Rules",
+                                text: "Who sets the workflow rules?",
+                                rationale: "Locate rule-setting authority.",
+                            },
+                        ],
+                    },
+                    eventBasis: { kind: "none" },
+                });
             return reply(
-                payloads.length === 1
+                payloads.length === 2
                     ? "The workflow owner sets the rules."
                     : "The earlier distinction still applies.",
             );
@@ -422,7 +494,9 @@ test("new Workbench publishes native prose and the next response receives the or
         });
     expect(
         (await messages()).page.find((m) => m.role === "assistant")?.text,
-    ).toBe("The workflow owner sets the rules.");
+    ).toBe(
+        "The workflow owner sets the rules.\n\nFraming saved. No public citation was recorded.",
+    );
     await client.mutation(api.execution.conversations.submit, {
         runId,
         requestKey: "second",
@@ -430,9 +504,9 @@ test("new Workbench publishes native prose and the next response receives the or
         delivery: "queue",
     });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(payloads).toHaveLength(2);
-    assert(payloads[1]);
-    expect(payloads[1].messages).toEqual(
+    expect(payloads).toHaveLength(3);
+    assert(payloads[2]);
+    expect(payloads[2].messages).toEqual(
         expect.arrayContaining([
             expect.objectContaining({
                 role: "assistant",
@@ -443,7 +517,7 @@ test("new Workbench publishes native prose and the next response receives the or
             expect.objectContaining({ role: "user" }),
         ]),
     );
-    expect(JSON.stringify(payloads[1])).toContain("Explain that distinction.");
+    expect(JSON.stringify(payloads[2])).toContain("Explain that distinction.");
 }, 30000);
 
 test.each([
@@ -514,7 +588,7 @@ test.each([
 }, 30000);
 
 test("an unavailable passage gives a recovery instruction and a searched passage can then be read", async () => {
-    const { t, sourceId, start } = await seedWorkbenchMaterials(
+    const { t, start } = await seedWorkbenchMaterials(
         1,
         1,
         nativePiFixtureRoute,
@@ -524,31 +598,32 @@ test("an unavailable passage gives a recovery instruction and a searched passage
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     let calls = 0;
     let recovery = "";
+    let passageReference = "";
     vi.stubGlobal(
         "fetch",
         vi.fn(async (_url, init) => {
             calls++;
             if (calls === 1)
-                return toolReply("read_in_context", {
-                    sourceId,
-                    passageOrder: 999,
-                });
-            if (calls === 2) {
-                const payload = JSON.parse(init.body);
-                const result = payload.messages
-                    .filter((m: { role: string }) => m.role === "tool")
-                    .at(-1);
-                recovery = JSON.stringify(result.content);
                 return toolReply("search_available_material", {
-                    sourceId,
+                    reference: issuedDocumentReference(String(init?.body)),
                     query: "workflow",
                 });
-            }
-            if (calls === 3)
+            if (calls === 2) {
+                const result = lastToolResult(String(init?.body));
+                expect(result.kind).toBe("success");
+                passageReference = result.value.passages[0].reference;
+                const tampered = JSON.parse(passageReference);
+                tampered.index = 999;
                 return toolReply("read_in_context", {
-                    sourceId,
-                    passageOrder: 0,
+                    reference: JSON.stringify(tampered),
                 });
+            }
+            if (calls === 3) {
+                recovery = JSON.stringify(lastToolResult(String(init?.body)));
+                return toolReply("read_in_context", {
+                    reference: passageReference,
+                });
+            }
             if (calls === 4)
                 return reply(
                     "The retained passage describes workflow software.",
@@ -565,7 +640,9 @@ test("an unavailable passage gives a recovery instruction and a searched passage
         ),
     );
     expect(calls).toBe(4);
-    expect(recovery).toContain("search_available_material");
+    expect(recovery).toContain(
+        "Use a reference from an adopted observation in this mission.",
+    );
     const requests = await t.run((ctx) =>
         ctx.db
             .query("agentOperationRequests")
@@ -575,16 +652,13 @@ test("an unavailable passage gives a recovery instruction and a searched passage
             .collect(),
     );
     expect(requests.map((request) => request.outcome?.kind)).toEqual([
-        "unavailable",
         "success",
+        "refused",
         "success",
     ]);
     const read = requests.at(-1)?.outcome;
     assert(read?.kind === "success");
-    expect(JSON.parse(read.valueJson).passage).toMatchObject({
-        passageOrder: 0,
-        exactQuote: expect.stringContaining("workflow"),
-    });
+    expect(JSON.parse(read.valueJson).text).toContain("workflow");
 }, 30000);
 
 test("native Workbench retains its active question and recorded document dates through a real saved read", async () => {
@@ -617,7 +691,7 @@ test("native Workbench retains its active question and recorded document dates t
             calls++;
             if (calls === 1)
                 return toolReply("search_available_material", {
-                    sourceId: f.sourceId,
+                    reference: issuedDocumentReference(String(init?.body)),
                     query: "workflow",
                 });
             if (calls === 2) {
@@ -715,7 +789,7 @@ test("native tools omit mechanical revisions, persist canonical arguments and re
     expect(
         tools.find((tool) => tool.name.includes("search_public_context"))
             ?.parameters.properties,
-    ).toEqual({ query: expect.any(Object) });
+    ).toEqual({ query: expect.any(Object), focus: expect.any(Object) });
     expect(
         tools.find((tool) => tool.name.includes("adjust_framing"))?.parameters
             .properties,
@@ -741,7 +815,9 @@ test("native tools omit mechanical revisions, persist canonical arguments and re
         page.page
             .filter((message) => message.role === "assistant")
             .map((message) => message.text),
-    ).toEqual(["The research program is saved."]);
+    ).toEqual([
+        "The research program is saved.\n\nFraming saved. No public citation was recorded.",
+    ]);
     const toolOutput = JSON.stringify(
         payloads[1].messages.filter((message) => message.role === "tool"),
     );
@@ -984,9 +1060,7 @@ test("a documentary token copied into the framing scope is refused before it is 
     });
 }, 30000);
 
-test.each([
-    4, 5,
-] as const)("dated framing context keeps initial and steering dates separate while queued text waits (v%s)", async (version) => {
+test("dated framing context keeps initial and steering dates separate while queued text waits", async () => {
     const payloads: unknown[] = [];
     let entered!: () => void;
     const dispatched = new Promise<void>((resolve) => {
@@ -1006,8 +1080,26 @@ test.each([
                 await gate;
                 return reply("Stale scope.");
             }
+            if (payloads.length === 2)
+                return toolReply("adjust_framing", {
+                    messageId: latestInstructionMessageId(
+                        JSON.stringify(payloads.at(-1)),
+                    ),
+                    content: {
+                        scope: "Pricing authority",
+                        questions: [
+                            {
+                                id: "pricing",
+                                shortLabel: "Pricing",
+                                text: "Who controls pricing authority?",
+                                rationale: "Locate pricing control.",
+                            },
+                        ],
+                    },
+                    eventBasis: { kind: "none" },
+                });
             return reply(
-                payloads.length === 2
+                payloads.length === 3
                     ? "The new direction is included."
                     : "The queued question is now active.",
             );
@@ -1019,7 +1111,7 @@ test.each([
         60000,
         undefined,
         undefined,
-        version,
+        currentVersions.workbench_v1,
     );
     await t.run(async (ctx) => {
         for (const message of await ctx.db
@@ -1068,7 +1160,8 @@ test.each([
         release();
     }
     await running;
-    expect(payloads).toHaveLength(3);
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    expect(payloads).toHaveLength(4);
     const wire = payloads[1] as {
         messages: Array<{ role: string; content: string }>;
     };
@@ -1087,11 +1180,7 @@ test.each([
         activeMessages.map(
             (message: { receivedAt?: string }) => message.receivedAt,
         ),
-    ).toEqual(
-        version === 5
-            ? ["2026-11-18T00:00:00.000Z", "2026-12-02T00:00:00.000Z"]
-            : [undefined, undefined],
-    );
+    ).toEqual(["2026-11-18T00:00:00.000Z", "2026-12-02T00:00:00.000Z"]);
 
     expect(JSON.stringify(payloads[1])).toContain("NEW DIRECTION");
     expect(JSON.stringify(payloads[1])).not.toContain("WAIT FOR NEXT RESPONSE");
@@ -1104,7 +1193,7 @@ test.each([
             .filter((message) => message.role === "assistant")
             .map((message) => message.text),
     ).toEqual([
-        "The new direction is included.",
+        "The new direction is included.\n\nFraming saved. No public citation was recorded.",
         "The queued question is now active.",
     ]);
 }, 30000);
@@ -1250,12 +1339,28 @@ test("successive steers retain their native submission identity across instructi
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
         "fetch",
-        vi.fn(async () => {
+        vi.fn(async (_url, init) => {
             const index = count++;
             if (index < 2) {
                 arrivals[index]?.();
                 await gates[index];
             }
+            if (index === 2)
+                return toolReply("adjust_framing", {
+                    messageId: latestInstructionMessageId(String(init?.body)),
+                    content: {
+                        scope: "Workflow refinements",
+                        questions: [
+                            {
+                                id: "control",
+                                shortLabel: "Control",
+                                text: "Who controls the workflow?",
+                                rationale: "Locate workflow authority.",
+                            },
+                        ],
+                    },
+                    eventBasis: { kind: "none" },
+                });
             return reply(
                 index < 2
                     ? "Outdated response."
@@ -1299,123 +1404,17 @@ test("successive steers retain their native submission identity across instructi
         page.page
             .filter((message) => message.role === "assistant")
             .map((message) => message.text),
-    ).toEqual(["Both refinements are included."]);
-    expect(count).toBe(3);
-}, 30000);
-
-test("rejected framing receipts survive native handover and a later preservation command fences a forced write", async () => {
-    const payloads: Array<{
-        tools: Array<{ function: { name: string } }>;
-        messages: unknown[];
-    }> = [];
-    vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
-    vi.stubGlobal(
-        "fetch",
-        vi.fn(async (_url, init) => {
-            payloads.push(JSON.parse(init.body));
-            if (payloads.length > 4)
-                throw new Error("Unexpected native recovery loop");
-            if (payloads.length === 1)
-                return toolReply("adjust_framing", {
-                    eventBasis: { kind: "none" },
-                    content: {
-                        scope: "Incomplete proposal",
-                        questions: [
-                            {
-                                id: "switching",
-                                text: "What constrains switching?",
-                            },
-                        ],
-                    },
-                });
-            if (payloads.length === 2)
-                return reply("I will correct the proposal and resubmit it.");
-            if (payloads.length === 3)
-                return toolReply("adjust_framing", {
-                    eventBasis: { kind: "none" },
-                    content: {
-                        scope: "Unauthorized replacement",
-                        questions: [
-                            {
-                                id: "switching",
-                                shortLabel: "Switching",
-                                text: "What constrains switching?",
-                                rationale: "Inspect dependencies.",
-                            },
-                        ],
-                    },
-                });
-            return reply(
-                "I remember the earlier request. No changes are needed.",
-            );
-        }),
-    );
-    const { t, client, runId } = await seedWorkbench(
-        false,
-        nativePiFixtureRoute,
-    );
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    const messages = () =>
-        readConversationPageWithBodies(client, {
-            runId,
-            paginationOpts: { numItems: 20, cursor: null },
-        });
-    expect(
-        (await messages()).page.find((message) => message.role === "assistant")
-            ?.text,
-    ).toContain(
-        "The proposed framing change was not saved. No framing change from this response is waiting to run.",
-    );
-    await client.mutation(api.execution.conversations.submit, {
-        runId,
-        requestKey: "recall-only",
-        text: "What did I ask you to change? Keep the saved program unchanged.",
-        delivery: "queue",
-    });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(payloads).toHaveLength(4);
-    expect(
-        payloads[2]?.tools.some((tool) =>
-            tool.function.name.includes("adjust_framing"),
-        ),
-    ).toBe(false);
-    expect(JSON.stringify(payloads[2]?.messages)).toContain(
-        "No framing change from this response is waiting to run.",
-    );
-    expect(await client.query(api.framing.get, { runId })).toMatchObject({
-        revision: 1,
-        content: { scope: "", questions: [] },
-    });
-    const requests = await t.run((ctx) =>
-        ctx.db.query("agentOperationRequests").collect(),
-    );
-    expect(requests).toHaveLength(2);
-    expect(
-        requests.every(
-            (request) =>
-                request.outcome?.kind === "refused" &&
-                request.effect === undefined,
-        ),
-    ).toBe(true);
-    expect(
-        (await messages()).page.filter(
-            (message) => message.role === "assistant",
-        ),
-    ).toHaveLength(2);
-    expect(
-        await t.run((ctx) => ctx.db.query("piSessions").collect()),
-    ).toHaveLength(1);
-    expect(
-        (await client.query(api.execution.conversations.get, { runId }))
-            .activeTurn,
-    ).toBeNull();
+    ).toEqual([
+        "Both refinements are included.\n\nFraming saved. No public citation was recorded.",
+    ]);
+    expect(count).toBe(4);
 }, 30000);
 
 test("a malformed conversation continuation returns a refusal and the same response completes after a corrected read", async () => {
     const payloads: string[] = [];
     const providerErrors: unknown[] = [];
-    let continuation: string | undefined;
     const initialReply = "I acknowledged the initial request.";
+    let continuation = "";
     const finalReply =
         "The original exchange is retained. The saved program is unchanged.";
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
@@ -1425,8 +1424,23 @@ test("a malformed conversation continuation returns a refusal and the same respo
             try {
                 const body = String(init?.body);
                 payloads.push(body);
-                if (payloads.length === 1) return reply(initialReply);
-                if (payloads.length === 2)
+                if (payloads.length === 1)
+                    return toolReply("adjust_framing", {
+                        content: {
+                            scope: "Original exchange",
+                            questions: [
+                                {
+                                    id: "exchange",
+                                    shortLabel: "Exchange",
+                                    text: "What did the original exchange establish?",
+                                    rationale: "Recall the retained exchange.",
+                                },
+                            ],
+                        },
+                        eventBasis: { kind: "none" },
+                    });
+                if (payloads.length === 2) return reply(initialReply);
+                if (payloads.length === 3)
                     return toolReply("consult_conversation", {});
                 const payload = JSON.parse(body);
                 const lastTool = payload.messages
@@ -1436,19 +1450,16 @@ test("a malformed conversation continuation returns a refusal and the same respo
                     .at(-1);
                 assert(lastTool && typeof lastTool.content === "string");
                 const result = JSON.parse(lastTool.content);
-                if (payloads.length === 3) {
+                if (payloads.length === 4) {
                     expect(result.kind).toBe("success");
                     continuation = result.value.continueCursor;
                     assert(typeof continuation === "string");
                     expect(continuation).toMatch(/^history:/);
                     return toolReply("consult_conversation", {
-                        cursor: JSON.stringify({
-                            cursor: "not-a-database-cursor",
-                            offset: 0,
-                        }),
+                        cursor: "not-a-history-cursor",
                     });
                 }
-                if (payloads.length === 4) {
+                if (payloads.length === 5) {
                     expect(result).toMatchObject({
                         kind: "refused",
                         code: "history_cursor_invalid",
@@ -1460,18 +1471,11 @@ test("a malformed conversation continuation returns a refusal and the same respo
                         cursor: continuation,
                     });
                 }
-                if (payloads.length === 5) {
-                    expect(result).toMatchObject({
-                        kind: "success",
-                        value: {
-                            entries: [
-                                expect.objectContaining({
-                                    role: "assistant",
-                                    content: initialReply,
-                                }),
-                            ],
-                        },
-                    });
+                if (payloads.length === 6) {
+                    expect(result.kind).toBe("success");
+                    expect(JSON.stringify(result.value.entries)).toContain(
+                        initialReply,
+                    );
                     return reply(finalReply);
                 }
                 throw new Error("Unexpected conversation recovery loop");
@@ -1510,13 +1514,17 @@ test("a malformed conversation continuation returns a refusal and the same respo
     ]);
     expect(requests.map((request) => request.outcome?.kind)).toEqual([
         "success",
+        "success",
         "refused",
         "success",
     ]);
     expect(
         messages.page.filter((m) => m.role === "assistant").map((m) => m.text),
-    ).toEqual([initialReply, finalReply]);
-    expect(payloads).toHaveLength(5);
+    ).toEqual([
+        `${initialReply}\n\nFraming saved. No public citation was recorded.`,
+        finalReply,
+    ]);
+    expect(payloads).toHaveLength(6);
     expect(requests.every((request) => request.status === "completed")).toBe(
         true,
     );
@@ -1542,14 +1550,29 @@ test("an invalid history cursor gives exact recovery guidance and permits readin
         vi.fn(async (_url, init) => {
             payloads.push(init.body);
             if (payloads.length === 1)
-                return reply("The requested boundary is retained.");
+                return toolReply("adjust_framing", {
+                    content: {
+                        scope: "Requested boundary",
+                        questions: [
+                            {
+                                id: "boundary",
+                                shortLabel: "Boundary",
+                                text: "What boundary was requested?",
+                                rationale: "Recall the requested boundary.",
+                            },
+                        ],
+                    },
+                    eventBasis: { kind: "none" },
+                });
             if (payloads.length === 2)
+                return reply("The requested boundary is retained.");
+            if (payloads.length === 3)
                 return toolReply("consult_mission_state", {
                     cursor: "invented-turn-id",
                 });
-            if (payloads.length === 3)
-                return toolReply("consult_conversation", {});
             if (payloads.length === 4)
+                return toolReply("consult_conversation", {});
+            if (payloads.length === 5)
                 return reply(
                     "I can read our earlier exchange without changing the program.",
                 );
@@ -1574,12 +1597,12 @@ test("an invalid history cursor gives exact recovery guidance and permits readin
         delivery: "queue",
     });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(payloads).toHaveLength(4);
-    expect(payloads[2]).toContain("Omit cursor to start at the first page");
-    expect(payloads[2]).toContain(
+    expect(payloads).toHaveLength(5);
+    expect(payloads[3]).toContain("Omit cursor to start at the first page");
+    expect(payloads[3]).toContain(
         "Use consult_conversation for prior analyst exchanges",
     );
-    const finalPayload = JSON.parse(payloads[3] ?? "{}");
+    const finalPayload = JSON.parse(payloads[4] ?? "{}");
     const toolResults = finalPayload.messages
         .filter((message: { role: string }) => message.role === "tool")
         .flatMap(
@@ -1616,6 +1639,7 @@ test("an invalid history cursor gives exact recovery guidance and permits readin
         ctx.db.query("agentOperationRequests").collect(),
     );
     expect(requests.map((request) => request.outcome?.kind)).toEqual([
+        "success",
         "refused",
         "success",
     ]);
@@ -1637,6 +1661,21 @@ test.each([
         if (network.mock.calls.length === 1)
             return toolReply("adjust_framing", original);
         if (network.mock.calls.length === 2)
+            return toolReply("adjust_framing", {
+                eventBasis: { kind: "none" },
+                content: {
+                    scope: "Corrected proposal",
+                    questions: [
+                        {
+                            id: "switching",
+                            shortLabel: "Switching",
+                            text: "What constrains switching?",
+                            rationale: "Inspect dependencies.",
+                        },
+                    ],
+                },
+            });
+        if (network.mock.calls.length === 3)
             return reply("I will correct the proposed change.");
         throw new Error("Unexpected native malformed-argument loop");
     });
@@ -1665,6 +1704,10 @@ test.each([
             status: "completed",
             outcome: expect.objectContaining({ kind: "refused" }),
         }),
+        expect.objectContaining({
+            input: expect.objectContaining({ kind: "adjust_framing" }),
+            outcome: expect.objectContaining({ kind: "success" }),
+        }),
     ]);
     assert(requests[0]);
     expect(await originalOperationArguments(t, requests[0])).toBe(original);
@@ -1675,15 +1718,18 @@ test.each([
     expect(
         messages.page.filter((m) => m.role === "assistant").map((m) => m.text),
     ).toEqual([
-        "I will correct the proposed change.\n\nThe proposed framing change was not saved. No framing change from this response is waiting to run.",
+        "I will correct the proposed change.\n\nFraming saved. No public citation was recorded.",
     ]);
     expect(
         (await client.query(api.execution.conversations.get, { runId }))
             .activeTurn,
     ).toBeNull();
     expect(await client.query(api.framing.get, { runId })).toMatchObject({
-        revision: 1,
-        content: { scope: "", questions: [] },
+        revision: 2,
+        content: {
+            scope: "Corrected proposal",
+            questions: [expect.objectContaining({ id: "switching" })],
+        },
     });
     const payloads = await t.run((ctx) =>
         ctx.db.query("agentInvocationPayloads").collect(),
@@ -1698,7 +1744,7 @@ test.each([
                     ) && p.json.includes('"argumentsError"'),
             ),
     ).toBe(true);
-    expect(network).toHaveBeenCalledTimes(2);
+    expect(network).toHaveBeenCalledTimes(3);
 }, 30000);
 
 test("missing native argument evidence blocks generation and a fresh analyst request can continue safely", async () => {
@@ -1806,7 +1852,9 @@ test("a corrected native framing operation succeeds after malformed original JSO
         ).page
             .filter((m) => m.role === "assistant")
             .map((m) => m.text),
-    ).toEqual(["The corrected question is saved."]);
+    ).toEqual([
+        "The corrected question is saved.\n\nFraming saved. No public citation was recorded.",
+    ]);
     expect(
         await t.run((ctx) => ctx.db.query("agentOperationRequests").collect()),
     ).toEqual([
@@ -1848,6 +1896,21 @@ test("a slash command's exact receipt enters the next native request once, witho
         "fetch",
         vi.fn(async (_url, init) => {
             payloads.push(JSON.parse(init.body));
+            if (payloads.length === 1)
+                return toolReply("adjust_framing", {
+                    content: {
+                        scope: "Research control state",
+                        questions: [
+                            {
+                                id: "control",
+                                shortLabel: "Control",
+                                text: "Who controls the research state?",
+                                rationale: "Locate research control authority.",
+                            },
+                        ],
+                    },
+                    eventBasis: { kind: "none" },
+                });
             return reply("The current research state is available.");
         }),
     );
@@ -1861,7 +1924,7 @@ test("a slash command's exact receipt enters the next native request once, witho
         command: "/pause",
         expectedGeneration: 1,
     });
-    expect(payloads).toHaveLength(1);
+    expect(payloads).toHaveLength(2);
     await client.mutation(api.execution.conversations.submit, {
         runId,
         requestKey: "after-command",
@@ -1869,14 +1932,14 @@ test("a slash command's exact receipt enters the next native request once, witho
         delivery: "queue",
     });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(payloads).toHaveLength(2);
+    expect(payloads).toHaveLength(3);
     expect(
-        payloads[1]?.messages.filter(
+        payloads[2]?.messages.filter(
             (m) => m.role === "user" && m.content === "/pause",
         ),
     ).toHaveLength(1);
     expect(
-        payloads[1]?.messages.filter(
+        payloads[2]?.messages.filter(
             (m) => m.role === "assistant" && m.content === command.text,
         ),
     ).toHaveLength(1);
@@ -1888,7 +1951,7 @@ test("a slash command's exact receipt enters the next native request once, witho
     });
     expect(
         await t.run((ctx) => ctx.db.query("agentInvocations").collect()),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
 });
 
 test("a command received during a tool reply does not deadlock the native response or trigger another generation", async () => {
@@ -1911,11 +1974,27 @@ test("a command received during a tool reply does not deadlock the native respon
                 });
                 return toolReply("consult_run_state", {});
             }
+            if (calls === 2)
+                return toolReply("adjust_framing", {
+                    content: {
+                        scope: "Research state",
+                        questions: [
+                            {
+                                id: "state",
+                                shortLabel: "State",
+                                text: "What is the current research state?",
+                                rationale:
+                                    "Establish whether research started.",
+                            },
+                        ],
+                    },
+                    eventBasis: { kind: "none" },
+                });
             return reply("Research has not started.");
         }),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
     const messages = await readConversationPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
@@ -1958,6 +2037,22 @@ test("terminal recovery preserves a code-owned receipt instead of rewriting it a
                         expectedGeneration: 1,
                     })
                 ).text;
+            if (payloads.length === 1)
+                return toolReply("adjust_framing", {
+                    content: {
+                        scope: "Command outcome",
+                        questions: [
+                            {
+                                id: "outcome",
+                                shortLabel: "Outcome",
+                                text: "What was the command outcome?",
+                                rationale:
+                                    "Recall the recorded control outcome.",
+                            },
+                        ],
+                    },
+                    eventBasis: { kind: "none" },
+                });
             return reply(
                 "A model explanation, separate from the control receipt.",
             );
@@ -1980,7 +2075,7 @@ test("terminal recovery preserves a code-owned receipt instead of rewriting it a
             nodeActionGenerationDeadline(Date.now()),
         ),
     );
-    expect(payloads).toHaveLength(1);
+    expect(payloads).toHaveLength(2);
     await client.mutation(api.execution.conversations.submit, {
         runId,
         requestKey: "after-control-recovery",
@@ -1988,17 +2083,15 @@ test("terminal recovery preserves a code-owned receipt instead of rewriting it a
         delivery: "queue",
     });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(payloads).toHaveLength(2);
+    expect(payloads).toHaveLength(3);
     expect(
-        payloads[1]?.messages.filter(
+        payloads[2]?.messages.filter(
             (m) => m.role === "assistant" && m.content === controlText,
         ),
     ).toHaveLength(1);
 }, 30000);
 
-test.each([
-    4, 5,
-] as const)("native restoration after compaction preserves dated analyst fragments and retained v4 shape (v%s)", async (version) => {
+test("native restoration after compaction preserves dated analyst fragments", async () => {
     const original =
         "Analyst boundary: switching cost remains a question, never a finding. ".repeat(
             180,
@@ -2006,6 +2099,7 @@ test.each([
     const restored: string[] = [];
     const errors: unknown[] = [];
     let stage = "initial";
+    let initialSaved = false;
     let cursor: string | undefined;
     vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
     vi.stubGlobal(
@@ -2018,8 +2112,26 @@ test.each([
                         "Earlier exchanges are retained in history. Consult the original analyst boundary before attributing it.",
                     );
                 }
-                if (stage === "initial")
+                if (stage === "initial") {
+                    if (!initialSaved) {
+                        initialSaved = true;
+                        return toolReply("adjust_framing", {
+                            content: {
+                                scope: "Switching cost boundary",
+                                questions: [
+                                    {
+                                        id: "switching",
+                                        shortLabel: "Switching",
+                                        text: "What constrains switching?",
+                                        rationale: "Identify switching costs.",
+                                    },
+                                ],
+                            },
+                            eventBasis: { kind: "none" },
+                        });
+                    }
                     return reply("Ready to discuss the question.");
+                }
                 if (stage === "retain")
                     return reply(
                         "Your original boundary is retained. ".repeat(260),
@@ -2040,9 +2152,7 @@ test.each([
                     );
                     expect(
                         state.conversationInstructions.messages[0].receivedAt,
-                    ).toBe(
-                        version === 5 ? "2026-12-02T12:00:00.000Z" : undefined,
-                    );
+                    ).toBe("2026-12-02T12:00:00.000Z");
 
                     stage = "repair";
                     return toolReply("consult_conversation", {
@@ -2069,9 +2179,7 @@ test.each([
                 for (const entry of result.value.entries) {
                     if (entry.role === "user")
                         expect(entry.receivedAt).toBe(
-                            version === 5
-                                ? "2026-11-18T00:00:00.000Z"
-                                : undefined,
+                            "2026-11-18T00:00:00.000Z",
                         );
                     restored.push(entry.content);
                 }
@@ -2097,7 +2205,7 @@ test.each([
         60000,
         undefined,
         undefined,
-        version,
+        currentVersions.workbench_v1,
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     stage = "retain";
@@ -2179,317 +2287,3 @@ test.each([
     );
     expect(final).not.toContain("history_cursor_invalid");
 }, 60000);
-
-const h20Program = {
-    scope: "Examine the resilience of NVIDIA's data-center business around the April 2025 H20 export-licensing episode.",
-    questions: [
-        {
-            id: "exposure",
-            shortLabel: "China value at stake",
-            text: "How large is the revenue and profit pool exposed to the China licensing regime?",
-            rationale:
-                "Measure how concentrated value capture is in the licensed China transaction.",
-        },
-    ],
-};
-
-test("an unresolved crisis saves a neutral program and a later analyst confirmation can scope it to H20", async () => {
-    vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
-    const { t, client, runId } = await seedWorkbench(
-        false,
-        nativePiFixtureRoute,
-        undefined,
-        "will it survive after the recent crisis ?",
-        nvidia,
-        4,
-    );
-    const before = await client.query(api.framing.get, { runId });
-    assert(before);
-    const confirmation = "Yes, I mean the April 2025 H20 licensing episode.";
-    const revisions: (typeof before._id | undefined)[] = [];
-    let call = 0;
-    vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => {
-            if (call++)
-                revisions.push(
-                    (await client.query(api.framing.get, { runId }))?._id,
-                );
-            if (call === 1)
-                return toolReply("adjust_framing", { content: h20Program });
-            if (call === 2)
-                return toolReply("adjust_framing", {
-                    content: h20Program,
-                    eventBasis: {
-                        kind: "analyst",
-                        excerpt: "a $5.5B charge",
-                    },
-                });
-            if (call === 3)
-                return toolReply("adjust_framing", {
-                    content: h20Program,
-                    eventBasis: { kind: "open" },
-                });
-            if (call === 4)
-                return reply("Did you mean the H20 licensing episode?");
-            if (call === 5)
-                return toolReply("adjust_framing", {
-                    content: h20Program,
-                    eventBasis: { kind: "analyst", excerpt: confirmation },
-                });
-            return reply(
-                "The proposed program now studies the H20 licensing episode.",
-            );
-        }),
-    );
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(revisions.slice(0, 2)).toEqual([before._id, before._id]);
-    const open = await client.query(api.framing.get, { runId });
-    expect(open).toMatchObject({
-        revision: before.revision + 1,
-        eventBasis: { kind: "open" },
-    });
-    expect
-        .soft(open?.content.scope)
-        .toMatch(/NVIDIA.*resilience|resilience.*NVIDIA/i);
-    expect.soft(open?.content.questions.length).toBeGreaterThan(0);
-    expect.soft(JSON.stringify(open?.content)).not.toMatch(/H20|China|licens/i);
-    const messageId = await client.mutation(
-        api.execution.conversations.submit,
-        {
-            runId,
-            requestKey: "confirm-h20",
-            text: confirmation,
-            delivery: "queue",
-        },
-    );
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(await client.query(api.framing.get, { runId })).toMatchObject({
-        revision: before.revision + 2,
-        content: h20Program,
-        eventBasis: { kind: "analyst", excerpt: confirmation, messageId },
-    });
-    const history = await readConversationPageWithBodies(client, {
-        runId,
-        paginationOpts: { numItems: 20, cursor: null },
-    });
-    expect(
-        history.page
-            .filter(({ role }) => role === "assistant")
-            .map(({ text }) => text),
-    ).toEqual(
-        expect.arrayContaining([
-            "Did you mean the H20 licensing episode?",
-            "The proposed program now studies the H20 licensing episode.",
-        ]),
-    );
-}, 30000);
-
-test.each([
-    "undated",
-    "wrong lookup",
-] as const)("the archived H20 proposal can recover from a %s refusal using its existing lookup", async (refusal) => {
-    vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
-    vi.stubEnv("EXA_API_KEY", "local-fixture-only");
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        '{"searches":1,"readings":1}',
-    );
-    const { t, client, runId } = await seedWorkbench(
-        false,
-        nativePiFixtureRoute,
-        undefined,
-        "How should I investigate the resilience of NVIDIA’s data-center business after the April 2025 H20 licensing episode?",
-        nvidia,
-        4,
-    );
-    // Relevant excerpts and order from the archived NVIDIA lot's request 6.
-    const documents = [
-        {
-            id: "filing",
-            url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000082/nvda-20250409.htm",
-            text: "## WASHINGTON, DC 20549\n\n______________ FORM 8-K CURRENT REPORT PURSUANT TO SECTION 13 OR 15(d) OF THE SECURITIES EXCHANGE ACT OF 1934 Date of Report (Date of earliest event reported): April 9, 2025 NVIDIA CORPORATION",
-        },
-        {
-            id: "news",
-            url: "https://www.reuters.com/technology/nvidia-expects-up-55-billion-charge-first-quarter-2025-04-15/?amp=",
-            publishedDate: "2025-04-15T22:53:36Z",
-            text: "Nvidia says it faces $5.5 billion charge as US restricts chip exports to China.",
-        },
-        {
-            id: "release",
-            url: "https://investor.nvidia.com/news/press-release-details/2025/NVIDIA-Announces-Financial-Results-for-First-Quarter-Fiscal-2026/default.aspx",
-            text: "### NVIDIA Announces Financial Results for First Quarter Fiscal 2026\n\n May 28, 2025 \n\nSANTA CLARA, Calif., May 28, 2025 (GLOBE NEWSWIRE) -- NVIDIA (NASDAQ: NVDA) today reported revenue for the first quarter ended April 27, 2025.\n\nOn April 9, 2025, NVIDIA was informed by the U.S. government that a license is required for exports of its H20 products into the China market.",
-        },
-        {
-            id: "letter",
-            url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000192/filename1.htm",
-            text: "Document\n\nJuly 31, 2025\n\n100 F Street, N.E.\n\nWashington, D.C. 20549",
-        },
-    ];
-    let searched = false;
-    let consulted = false;
-    let proposed = false;
-    let corrected = false;
-    const finalText =
-        "The program examines NVIDIA’s resilience after the April 9 H20 notification using the SEC report and NVIDIA’s May 28 release.";
-    vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input, init) => {
-            const url = String(input);
-            if (url === "https://api.exa.ai/search")
-                return Response.json({
-                    results: documents.map(({ id, url, publishedDate }) => ({
-                        id,
-                        url,
-                        title: id,
-                        publishedDate,
-                    })),
-                    costDollars: { total: 0.01 },
-                });
-            if (url === "https://api.exa.ai/contents")
-                return Response.json({
-                    results: documents.map(({ id, url, text }) => ({
-                        id,
-                        url,
-                        text,
-                    })),
-                    costDollars: { total: 0.01 },
-                });
-            expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
-            if (!searched) {
-                searched = true;
-                return toolReply("verify_public_context", {
-                    query: "NVIDIA H20 April 2025 licensing episode",
-                });
-            }
-            if (refusal === "wrong lookup" && !consulted) {
-                consulted = true;
-                return toolReply("consult_mission_state", {});
-            }
-            const operations = await t.run((ctx) =>
-                ctx.db.query("agentOperationRequests").collect(),
-            );
-            const lookup = operations.find(
-                ({ input }) => input.kind === "verify_public_context",
-            );
-            assert(lookup?.outcome?.kind === "success");
-            const basis = {
-                kind: "public",
-                label: "April 2025 H20 export-license requirement",
-                lookupRequestId: lookup._id,
-                referenceIndexes: [0, 2],
-            };
-            if (!proposed) {
-                proposed = true;
-                const { references } = JSON.parse(lookup.outcome.valueJson);
-                expect.soft(references[0]).toMatchObject({
-                    eventAt: Date.UTC(2025, 3, 9),
-                    dates: {
-                        event: {
-                            evidence: [
-                                {
-                                    origin: {
-                                        kind: "metadata",
-                                        label: expect.stringContaining("exa"),
-                                    },
-                                },
-                            ],
-                        },
-                    },
-                });
-                expect.soft(references[0]).not.toHaveProperty("publishedAt");
-                expect
-                    .soft(references[2])
-                    .toMatchObject({ publishedAt: Date.UTC(2025, 4, 28) });
-                expect.soft(references[2]).not.toHaveProperty("eventAt");
-                const other = operations.find(
-                    ({ input }) => input.kind === "consult_mission_state",
-                );
-                if (refusal === "wrong lookup") assert(other);
-                return toolReply("adjust_framing", {
-                    content: h20Program,
-                    eventBasis:
-                        refusal === "undated"
-                            ? { ...basis, referenceIndexes: [3] }
-                            : { ...basis, lookupRequestId: other?._id },
-                });
-            }
-            if (!corrected) {
-                corrected = true;
-                const messages = JSON.parse(init?.body as string).messages as {
-                    role: string;
-                    content?: string;
-                }[];
-                const diagnostic = JSON.parse(
-                    messages.filter(({ role }) => role === "tool").at(-1)
-                        ?.content ?? "{}",
-                );
-                expect.soft(diagnostic).toMatchObject({
-                    kind: "refused",
-                    code:
-                        refusal === "undated"
-                            ? "framing_public_reference_undated"
-                            : "framing_public_lookup_invalid",
-                    issues: [
-                        {
-                            path:
-                                refusal === "undated"
-                                    ? "eventBasis.referenceIndexes"
-                                    : "eventBasis.lookupRequestId",
-                        },
-                    ],
-                });
-                expect
-                    .soft(diagnostic.diagnostic)
-                    .toMatch(
-                        refusal === "undated"
-                            ? /keep.*lookupRequestId/i
-                            : /verify_public_context/i,
-                    );
-                if (refusal === "undated")
-                    expect
-                        .soft(diagnostic.issues?.[0]?.expected ?? "")
-                        .toContain(lookup._id);
-                expect(
-                    await client.query(api.framing.get, { runId }),
-                ).toMatchObject({
-                    revision: 1,
-                    content: { scope: "", questions: [] },
-                });
-                return toolReply("adjust_framing", {
-                    content: h20Program,
-                    eventBasis: basis,
-                });
-            }
-            return reply(finalText);
-        }),
-    );
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(await client.query(api.framing.get, { runId })).toMatchObject({
-        revision: 2,
-        content: h20Program,
-        eventBasis: { kind: "public", referenceIndexes: [0, 2] },
-    });
-    const history = await readConversationPageWithBodies(client, {
-        runId,
-        paginationOpts: { numItems: 20, cursor: null },
-    });
-    expect(history.page.find(({ role }) => role === "assistant")?.text).toBe(
-        finalText,
-    );
-    const receipts = await t.run((ctx) =>
-        ctx.db
-            .query("providerCalls")
-            .withIndex("by_run", (q) => q.eq("runId", runId))
-            .collect(),
-    );
-    expect(
-        receipts
-            .filter(({ service }) => service === "exa")
-            .map(({ operation, status }) => [operation, status]),
-    ).toEqual([
-        ["framing_context_search", "succeeded"],
-        ["framing_context_read", "succeeded"],
-    ]);
-}, 30000);

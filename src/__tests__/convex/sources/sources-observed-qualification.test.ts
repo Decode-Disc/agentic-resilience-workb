@@ -153,23 +153,21 @@ test("prepareNativeProfiles covers both observed_v1 and unmarked Sources qualifi
         reasoningEffort: recommendedReasoningEffort(fixtureModelDescriptor),
     };
 
-    for (const version of [10, 11] as const) {
-        const definition = getAgentDefinition("sources_v1", version);
-        for (const snapshot of [
-            { activeWork: { qualificationInputVersion: "observed_v1" } },
-            { activeWork: {} },
-        ]) {
-            const key = await piInputProfileKey({
-                instructions: definition.instructions,
-                operations: agentToolSchemas(definition, snapshot),
-                prompt: "",
-                definitionVersion: definition.version,
-                nativeConversation: definition.nativeConversation,
-                contextRendering: definition.contextRendering,
-                completionTransport: definition.completionTransport,
-                nativeRoute,
-            });
-            expect(keySet.has(key), `sources_v1 v${version}`).toBe(true);
-        }
+    const definition = getAgentDefinition("sources_v1");
+    for (const snapshot of [
+        { activeWork: { qualificationInputVersion: "observed_v1" } },
+        { activeWork: {} },
+    ]) {
+        const key = await piInputProfileKey({
+            instructions: definition.instructions,
+            operations: agentToolSchemas(definition, snapshot),
+            prompt: "",
+            definitionVersion: definition.version,
+            nativeConversation: definition.nativeConversation,
+            contextRendering: definition.contextRendering,
+            completionTransport: definition.completionTransport,
+            nativeRoute,
+        });
+        expect(keySet.has(key), "current sources_v1").toBe(true);
     }
 }, 120000);

@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { buildMissionContext } from "@convex/execution/context";
 import {
@@ -41,7 +42,7 @@ async function renderedContractFixture() {
         60000,
         undefined,
         undefined,
-        21,
+        currentVersions.workbench_v1,
     );
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
@@ -61,7 +62,10 @@ test("v21 renders phase-clean framing and post-Start contracts with frozen moder
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-06T12:00:00Z"));
     const { f, active } = await renderedContractFixture();
-    const definition = getAgentDefinition("workbench_v1", 21);
+    const definition = getAgentDefinition(
+        "workbench_v1",
+        currentVersions.workbench_v1,
+    );
     const read = () =>
         f.t.run((ctx) => buildMissionContext(ctx, active.missionId, 1));
     const framing = await read();
@@ -91,7 +95,6 @@ test("v21 renders phase-clean framing and post-Start contracts with frozen moder
             domain: input.domain,
         }),
     ).toMatchSnapshot("framing");
-    expect(getAgentDefinition("workbench_v1", 20).version).toBe(20);
 
     await f.client.mutation(api.framing.save, {
         runId: f.runId,
@@ -273,11 +276,10 @@ test.each([
             undefined,
             wording,
         );
-        const generated = await getAgentDefinition("workbench_v1", 21).context(
-            ctx,
-            mission,
-            run,
-        );
+        const generated = await getAgentDefinition(
+            "workbench_v1",
+            currentVersions.workbench_v1,
+        ).context(ctx, mission, run);
         assert(
             facts.kind === "ready" &&
                 review.kind === "ready" &&

@@ -248,7 +248,7 @@ test("a converted paused Sources session can resume with its history and fences 
             agentExecutionVersion: 3,
         });
         await ctx.db.patch(f.missionId, {
-            definitionVersion: 9,
+            definitionVersion: currentVersions.sources_v1,
         });
     });
     const pin = await f.t.action(async (ctx) => {
@@ -382,7 +382,7 @@ test("a converted paused Sources session can resume with its history and fences 
         sourcePreparationId: f.preparationId,
     });
     expect(resumed.mission).toMatchObject({
-        definitionVersion: 9,
+        definitionVersion: currentVersions.sources_v1,
         generation,
         objectiveKey: original.mission.objectiveKey,
         deadlineAt: original.mission.deadlineAt,
@@ -398,14 +398,14 @@ test("a converted paused Sources session can resume with its history and fences 
     expect(resumed.calls).toEqual([]);
 });
 
-test("an idle Workbench conversion admits the original queued instruction on v14", async () => {
+test("an idle Workbench conversion admits the original queued instruction on the current version", async () => {
     const { t, client, runId } = await seedWorkbench(
         true,
         undefined,
         undefined,
         undefined,
         undefined,
-        14,
+        currentVersions.workbench_v1,
     );
     await t.mutation(internal.execution.piControl.holdPublication, {
         held: true,
@@ -428,7 +428,7 @@ test("an idle Workbench conversion admits the original queued instruction on v14
     }));
     assert(original.conversation && original.message);
     expect(original.conversation).toMatchObject({
-        definitionVersion: 14,
+        definitionVersion: currentVersions.workbench_v1,
         queuedCount: 2,
     });
     await t.mutation(internal.execution.piControl.holdPublication, {
@@ -442,7 +442,7 @@ test("an idle Workbench conversion admits the original queued instruction on v14
     });
     assert(turn);
     expect(await t.run((ctx) => ctx.db.get(turn.missionId))).toMatchObject({
-        definitionVersion: 14,
+        definitionVersion: currentVersions.workbench_v1,
         conversationTurnId: turn.turnId,
     });
     expect(await t.run((ctx) => ctx.db.get(messageId))).toMatchObject({

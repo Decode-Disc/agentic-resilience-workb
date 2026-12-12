@@ -143,7 +143,7 @@ function isGeneratedApiImport(specifier: string): boolean {
 /** Resolve a value chain rooted at the generated `api` object to its segments after `api`. */
 function collectReferences(source: ts.SourceFile): Set<string> {
     const references = new Set<string>();
-    const rootNames = new Set<string>(["api"]);
+    const rootNames = new Set<string>();
     const namespaceNames = new Set<string>();
     const aliases = new Map<string, ts.Node>();
 
@@ -301,6 +301,13 @@ export function checkConvexDeadEndpoints(root: string): readonly Finding[] {
                     line: 1,
                     rule: "stale-allowlist",
                     message: `${key} (${group}) no longer exists in convex/; remove it from the allowlist`,
+                });
+            else if (referenced.has(key))
+                findings.push({
+                    file: SELF,
+                    line: 1,
+                    rule: "stale-allowlist",
+                    message: `${key} (${group}) now has a runtime reference; remove it from the allowlist`,
                 });
         }
 

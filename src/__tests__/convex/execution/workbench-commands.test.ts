@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { approvalOutcomeText } from "@convex/domain/approvalCopy";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { submitAuthorizedMessage } from "@convex/execution/conversations";
 import { createNativeInputDelivery } from "@convex/integrations/piNativeInput";
 import { openMissionPiStorage } from "@convex/integrations/piStorage";
@@ -735,10 +736,8 @@ test("an approval decision is recorded as a control exchange for the native hist
     });
 });
 
-test.each([
-    4, 5,
-] as const)("supported pinned v%s retains slash commands and exactly-once effects across default changes", async (version) => {
-    const { t, client, runId } = await startedWorkbench(true, version);
+test("active Workbench retains slash commands and exactly-once effects", async () => {
+    const { t, client, runId } = await startedWorkbench(true);
     expect(
         (await client.query(api.workbench.snapshot, { runId }))
             .availableCommands,
@@ -783,7 +782,7 @@ test.each([
         ),
     ).toMatchObject({
         definitionId: "workbench_v1",
-        definitionVersion: version,
+        definitionVersion: currentVersions.workbench_v1,
     });
     const messages = await readConversationPageWithBodies(client, {
         runId,

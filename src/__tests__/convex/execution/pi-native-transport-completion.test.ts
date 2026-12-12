@@ -164,109 +164,6 @@ test("native_tool completion exposes submit_completion, accepts sole call with s
     });
 }, 30000);
 
-test("retained v3 does not expose submit_completion and refuses calling it without activating native_tool", async () => {
-    vi.useFakeTimers();
-    vi.stubEnv("OPENROUTER_API_KEY", "test-only-key");
-    const f = await seedInspectedEvidence();
-    await installModel(f.t, nativePiFixtureRoute, "saved_material_inspection");
-    const missionId = await f.t.mutation(internal.execution.missions.start, {
-        runId: f.args.runId,
-        corpusRevisionId: f.args.corpusRevisionId,
-        definitionId: "saved_material_inspection_v1",
-        requestKey: "retained-v3-no-submit-completion",
-        expectedGeneration: 4,
-    });
-    await f.t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 3 }));
-    const initialContext = await f.t.query(internal.execution.context.build, {
-        missionId,
-        expectedGeneration: 4,
-    });
-    assert(initialContext.kind === "ready");
-    const parsedInitial = JSON.parse(initialContext.inputJson);
-    expect(parsedInitial.constraints.completion.format).toBe("json");
-    const captureId: string =
-        parsedInitial.domain.availableMaterials[0].captureId;
-    const readingReference: string =
-        parsedInitial.domain.availableMaterials[0].readingReferences[0]
-            .reference;
-    const requestId = await f.t.mutation(
-        internal.execution.operations.enqueue,
-        {
-            missionId,
-            expectedGeneration: 4,
-            cause: "pre-read-v3",
-            input: { kind: "read_in_context", reference: readingReference },
-        },
-    );
-    expect(
-        (
-            await dispatchFixtureOperation(f.t, {
-                requestId,
-                expectedGeneration: 4,
-            })
-        ).kind,
-    ).toBe("success");
-    const seenBodies: Record<string, unknown>[] = [];
-    let turn = 0;
-    const network = vi.fn(
-        async (_input: RequestInfo | URL, init?: RequestInit) => {
-            seenBodies.push(JSON.parse(String(init?.body ?? "{}")));
-            turn++;
-            if (turn === 1)
-                return sseToolCalls("retained-v3-call", [
-                    {
-                        callId: "unknown_submit",
-                        name: "submit_completion",
-                        rawArgs: JSON.stringify({
-                            kind: "complete",
-                            captureIds: [captureId],
-                        }),
-                    },
-                ]);
-            return reply({ kind: "complete", captureIds: [captureId] });
-        },
-    );
-    vi.stubGlobal("fetch", network);
-    await f.t.mutation(internal.execution.missions.resume, {
-        missionId,
-        expectedGeneration: 4,
-        simulation: false,
-    });
-    await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(10),
-        500,
-    );
-    expect(network).toHaveBeenCalledTimes(2);
-    const offeredTools = (
-        seenBodies[0]?.tools as { function?: { name?: string } }[] | undefined
-    )?.map((t) => t.function?.name);
-    expect(offeredTools).not.toContain("submit_completion");
-    const state = await f.t.run(async (ctx) => ({
-        mission: await ctx.db.get(missionId),
-        requests: await ctx.db
-            .query("agentOperationRequests")
-            .withIndex("by_mission", (q) => q.eq("missionId", missionId))
-            .collect(),
-        invocations: await ctx.db
-            .query("agentInvocations")
-            .withIndex("by_mission", (q) => q.eq("missionId", missionId))
-            .collect(),
-    }));
-    expect(state.mission?.status).toBe("completed");
-    expect(
-        state.requests.find(
-            (r) =>
-                r.input.kind === "invalid" &&
-                r.input.name === "submit_completion",
-        ),
-    ).toMatchObject({
-        outcome: { kind: "refused", code: "invalid_operation_input" },
-    });
-    expect(
-        JSON.parse(state.invocations[0]?.receivedOutputJson ?? "null").kind,
-    ).toBe("operations");
-}, 30000);
-
 test("definition binding refuses conflicting completion capabilities and reserved operation names", async () => {
     const { bindAgentDefinition, getAgentDefinition } = await import(
         "@convex/execution/agentCatalog"
@@ -386,7 +283,9 @@ test("native completion corrects a missing call, malformed wire JSON and schema 
         turn++;
         if (turn === 1)
             // Missing tool call (even though text looks like JSON, native_tool requires submit_completion).
-            return reply({ kind: "complete", captureIds: [captureId] });
+            return reply(
+                JSON.stringify({ kind: "complete", captureIds: [captureId] }),
+            );
         if (turn === 2)
             // Malformed original wire JSON (unescaped literal newline repaired by SDK, rejected by original JSON parse).
             return sseToolCalls("native-malformed", [

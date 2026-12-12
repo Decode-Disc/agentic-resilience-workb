@@ -242,7 +242,7 @@ export async function requirePublicContextRequest(
             const visitor = await requireBrowserTestRunOwner(ctx, run);
             if (
                 (await requireBrowserFixtureContext(ctx, visitor)) !==
-                    context._id
+                context._id
             )
                 throw executionError("instruction_not_authorized");
             replay = resolveFramingReplay(campaign.manifest, scenario);

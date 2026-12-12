@@ -207,7 +207,6 @@ test("an expired Pi child delivers its retained result to the waiting parent", a
 test("adopting an uncertain acquisition leaves a later result eligible for an immediate wake", async () => {
     vi.useFakeTimers();
     const { t, missionId, sourceId } = await seedCapturedSources();
-    await t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 7 }));
     const scope = { missionId, expectedGeneration: 4 };
     const mission = await t.run(async (ctx) => {
         await schedulePiMission(ctx, missionId, 4);

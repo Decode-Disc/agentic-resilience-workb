@@ -13,6 +13,9 @@ const DEFINITION_FILES = [
     "convex/execution/agentSkillContracts.ts",
     "convex/domain/workbenchAgent.ts",
     "convex/domain/sourcesAgent.ts",
+    "convex/domain/savedMaterialInspection.ts",
+    "convex/domain/conversationValidation.ts",
+    "convex/domain/executionValidationAgent.ts",
 ];
 const EXPECTED_DEFINITION_COUNT = 5;
 

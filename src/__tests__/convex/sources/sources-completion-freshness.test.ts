@@ -278,7 +278,7 @@ test.each([
     ).toBeUndefined();
 });
 
-test("Sources v8 native_tool completion refuses stale work accounting with mission_context_changed via tool result and completes on refreshed state", async () => {
+test("Sources native_tool completion refuses stale work accounting with mission_context_changed via tool result and completes on refreshed state", async () => {
     vi.useFakeTimers();
     vi.stubEnv("OPENROUTER_API_KEY", "test-only-key");
     const { installModel } = await import(
@@ -289,7 +289,6 @@ test("Sources v8 native_tool completion refuses stale work accounting with missi
     );
     const f = await seedObservedSources();
     await installModel(f.t, nativePiFixtureRoute, "sources");
-    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 9 }));
     let turn = 0;
     const seenToolResults: string[] = [];
     const network = vi.fn(
@@ -323,7 +322,7 @@ test("Sources v8 native_tool completion refuses stale work accounting with missi
             return new Response(
                 [
                     `data: ${JSON.stringify({
-                        id: `src-v8-fresh-${turn}`,
+                        id: `src-current-fresh-${turn}`,
                         choices: [
                             {
                                 index: 0,
@@ -356,7 +355,7 @@ test("Sources v8 native_tool completion refuses stale work accounting with missi
                         ],
                     })}`,
                     `data: ${JSON.stringify({
-                        id: `src-v8-fresh-${turn}`,
+                        id: `src-current-fresh-${turn}`,
                         choices: [
                             {
                                 index: 0,
@@ -380,7 +379,7 @@ test("Sources v8 native_tool completion refuses stale work accounting with missi
         simulation: false,
     });
     await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(100),
+        () => vi.advanceTimersByTime(10),
         1000,
     );
     expect(network).toHaveBeenCalledTimes(2);

@@ -1794,39 +1794,10 @@ export const materialStatus = internalQuery({
         if (!runId) throw executionError("not_authorized");
         const { run } = await requireDossierAuthority(ctx, runId);
         if (run.sourcesProtocol !== "sources_mission_v1") return null;
-        let acquisitionAvailable = !mission;
-        let retiredMission = false;
-        if (mission) {
-            try {
-                acquisitionAvailable = Boolean(
-                    getAgentDefinition(
-                        mission.definitionId,
-                        mission.definitionVersion,
-                    ).operations.make_source_consultable,
-                );
-            } catch (error) {
-                if (
-                    executionFailureCode(error) !==
-                    "definition_version_conflict"
-                )
-                    throw error;
-                retiredMission = true;
-                await requireMissionObservationAuthority(
-                    ctx,
-                    mission._id,
-                    args.expectedGeneration,
-                );
-            }
-        }
+        const acquisitionAvailable = !mission;
         const allowed = await ctx.runQuery(
             internal.sourceRetrieval.approvedCaptureForMission,
-            retiredMission
-                ? {
-                      runId,
-                      expectedGeneration: args.expectedGeneration,
-                      sourceId: args.sourceId,
-                  }
-                : args,
+            { ...args, observation: true },
         );
         if (allowed.status !== "available")
             throw executionError("capture_unavailable");

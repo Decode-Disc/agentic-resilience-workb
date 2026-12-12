@@ -56,9 +56,9 @@ test("canonical nested and nullable Convex IDs serialize for every agent without
     });
 });
 
-test("Workbench v20 describes framing scope, candidate membership and the active message ID in the native tool", () => {
+test("Workbench v21 describes framing scope, candidate membership and the active message ID in the native tool", () => {
     const tool = agentToolSchemas(
-        getAgentDefinition("workbench_v1", 20),
+        getAgentDefinition("workbench_v1"),
     ).adjust_framing;
     expect(tool).toBeDefined();
     if (!tool) throw new Error("adjust_framing unavailable");
@@ -87,14 +87,8 @@ test("Workbench v20 describes framing scope, candidate membership and the active
     });
 });
 
-test("initial and established v20 framing projections bind one active message and preserve the canonical stored input fields", () => {
-    const definition = getAgentDefinition("workbench_v1", 20);
-    const previousDescription = agentToolSchemas(
-        getAgentDefinition("workbench_v1", 19),
-    ).adjust_framing?.description;
-    expect(previousDescription).toContain(
-        "Keep company and event claims out of the rationale.",
-    );
+test("initial and established v21 framing projections bind one active message and preserve the canonical stored input fields", () => {
+    const definition = getAgentDefinition("workbench_v1");
     const q = {
         id: "control",
         text: "Who decides?",
@@ -116,7 +110,9 @@ test("initial and established v20 framing projections bind one active message an
                 conversationInstructions: { messages },
             }).adjust_framing;
             assert(tool?.inputZodSchema);
-            expect(tool.description).toBe(previousDescription);
+            expect(tool.description).toContain(
+                "Keep company and event claims out of the rationale.",
+            );
             const candidate = {
                 kind: "unresolved_event",
                 activityExcerpt: "Ordering",

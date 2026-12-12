@@ -1,6 +1,8 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { sha256Hex } from "@convex/domain/hashing";
 import type { readInContextResult } from "@convex/domain/savedMaterialOperationResults";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sourcesDefinition } from "@convex/domain/sourcesAgent";
 import {
     bindAgentDefinition,
@@ -28,13 +30,15 @@ import { z } from "zod";
 import {
     anotherPublicationDate,
     publicationDate,
-    seedFramingDateCapture,
     shownPublicationDate,
 } from "@/__tests__/setup/framing-date-capture";
 import {
     beginFixtureInvocation,
     claimFixturePiLease,
+    dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
+import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
@@ -72,8 +76,10 @@ test("malformed documentary success stays observed but cannot be adopted or repl
         cause: "bad-result",
         input: {
             kind: "read_in_context",
-            sourceId: f.sourceId,
-            passageOrder: 0,
+            reference: documentaryReference({
+                issuer: "capture",
+                captureId: f.captureId,
+            }),
         },
     });
     expect(
@@ -181,11 +187,21 @@ test.each([
     const common = {
         expectedGeneration: 4,
         cause: "wrong-source-observation",
-        input: {
-            kind: "search_available_material" as const,
-            sourceId: f.sourceId,
-            query: "workflow observation",
-        },
+        input:
+            mode === "mission"
+                ? {
+                      kind: "search_available_material" as const,
+                      reference: documentaryReference({
+                          issuer: "capture",
+                          captureId: f.captureId,
+                      }),
+                      query: "workflow observation",
+                  }
+                : {
+                      kind: "search_available_material" as const,
+                      sourceId: f.sourceId,
+                      query: "workflow observation",
+                  },
     };
     const requestId =
         mode === "native"
@@ -284,8 +300,10 @@ test("acquisition returns the source and immutable capture consumed by the share
             cause: "read-before-acquisition",
             input: {
                 kind: "read_in_context",
-                sourceId: f.sourceId,
-                passageOrder: 0,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
             },
         },
     );
@@ -293,6 +311,18 @@ test("acquisition returns the source and immutable capture consumed by the share
         preparationId: f.preparationId,
         sourceId: f.sourceId,
     });
+    const document = {
+        title: "Workflow products",
+        form: null,
+        dates: {
+            publication: { status: "unknown" as const, evidence: [] },
+            filing: { status: "unknown" as const, evidence: [] },
+            event: { status: "unknown" as const, evidence: [] },
+        },
+        publishedAt: null,
+        date: null,
+        dateKind: null,
+    };
     await f.t.run(async (ctx) => {
         const old = await ctx.db.get(f.captureId);
         assert(old);
@@ -301,6 +331,17 @@ test("acquisition returns the source and immutable capture consumed by the share
             ...value,
             requestInputHash: reserved.capture.requestInputHash,
             status: "committed",
+            protocol: "documentary_v1",
+            representationCompleteness: "complete",
+            document: { title: document.title, form: document.form },
+        });
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation?.sourcesMission);
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                captureIds: [reserved.capture._id],
+            },
         });
     });
     const id = await f.t.mutation(internal.execution.operations.enqueue, {
@@ -308,21 +349,72 @@ test("acquisition returns the source and immutable capture consumed by the share
         expectedGeneration: 4,
         cause: "acquire-ready",
         input: {
-            kind: "make_source_consultable",
-            sourceId: f.sourceId,
-            needId: "common-context",
+            kind: "acquire_document",
+            reference: documentaryReference({
+                issuer: "source",
+                sourceId: f.sourceId,
+            }),
         },
     });
-    const outcome = await dispatchSourcesOperation(f.t, {
+    const pending = await dispatchFixtureOperation(f.t, {
         requestId: id,
         expectedGeneration: 4,
     });
-    assert(outcome.kind === "success");
-    const value = JSON.parse(outcome.valueJson);
+    assert(pending.kind === "waiting", JSON.stringify(pending));
+    assert(
+        await f.t.mutation(
+            internal.execution.operations.beginScheduledExecution,
+            { requestId: id, expectedGeneration: 4, epoch: 1 },
+        ),
+    );
+    const acquired = await f.t.run(async (ctx) => {
+        const request = await ctx.db.get(id);
+        assert(request?.pin?.kind === "documentary_v1");
+        assert(request.pin.target.kind === "acquisition");
+        await ctx.db.patch(reserved.capture._id, {
+            requestInputHash: request.pin.target.requestInputHash,
+        });
+        const capture = await ctx.db.get(reserved.capture._id);
+        const source = await ctx.db.get(f.sourceId);
+        assert(capture && source && capture.contentHash);
+        return {
+            kind: "acquire_document" as const,
+            sourceId: f.sourceId,
+            captureId: reserved.capture._id,
+            contentHash: capture.contentHash,
+            canonicalUrl: source.canonicalUrl,
+            document,
+            representationCompleteness: "complete" as const,
+            retrievedAt: capture.retrievedAt,
+            indexStatus: "not_indexed" as const,
+            readingReference: documentaryReference({
+                issuer: "operation",
+                operationId: id,
+                item: "document",
+            }),
+        };
+    });
+    const settled = await f.t.mutation(
+        internal.execution.operations.recordResult,
+        {
+            requestId: id,
+            expectedGeneration: 4,
+            epoch: 1,
+            outcome: {
+                kind: "success",
+                captureId: reserved.capture._id,
+                valueJson: JSON.stringify(acquired),
+            },
+        },
+    );
+    expect(settled).toMatchObject({ kind: "success" });
+    const outcome = await f.t.run((ctx) => ctx.db.get(id));
+    assert(outcome?.outcome?.kind === "success");
+    const value = JSON.parse(outcome.outcome.valueJson);
     expect(value).toMatchObject({
         sourceId: f.sourceId,
         captureId: reserved.capture._id,
-        status: "complete",
+        representationCompleteness: "complete",
     });
     expect(value).not.toHaveProperty("sourceCaptureId");
     expect(value.contentHash).toBeTruthy();
@@ -331,15 +423,20 @@ test("acquisition returns the source and immutable capture consumed by the share
             requestId: previousRead,
             expectedGeneration: 4,
         }),
-    ).toMatchObject({ kind: "refused", code: "version_conflict" });
+    ).toMatchObject({
+        kind: "refused",
+        code: "capture_identity_conflict",
+    });
     const read = await f.t.mutation(internal.execution.operations.enqueue, {
         missionId: f.missionId,
         expectedGeneration: 4,
         cause: "read-acquired",
         input: {
             kind: "read_in_context",
-            sourceId: value.sourceId,
-            passageOrder: 0,
+            reference: documentaryReference({
+                issuer: "capture",
+                captureId: value.captureId,
+            }),
         },
     });
     const readOutcome = await dispatchSourcesOperation(f.t, {
@@ -406,18 +503,21 @@ test("wrong-table and invalid passage inputs deliver both repairs to Sources", a
         kind: "refused",
         code: "invalid_operation_input",
         issues: [
-            { path: "sourceId", expected: "Id<sources>" },
-            { path: "passageOrder", expected: "number" },
+            { path: "reference", expected: "string" },
+            { path: "sourceId", expected: "nothing" },
+            { path: "passageOrder", expected: "nothing" },
         ],
     });
     expect(
         JSON.parse(modelOperationOutcome(sourcesDefinition, result)),
     ).toMatchObject({
         issues: [
-            { path: "sourceId", expected: "Id<sources>" },
-            { path: "passageOrder", expected: "number" },
+            { path: "reference", expected: "string" },
+            { path: "sourceId", expected: "nothing" },
+            { path: "passageOrder", expected: "nothing" },
         ],
-        diagnostic: "Repair sourceId: Id<sources>\nRepair passageOrder: number",
+        diagnostic:
+            "Repair reference: string\nRepair sourceId: nothing\nRepair passageOrder: nothing",
     });
 });
 
@@ -612,7 +712,7 @@ test("nested invalid containers describe the declared type rather than the recei
 });
 
 test("pinned advice keeps untrusted titles in facts and shares the native render limit", () => {
-    const definition = getAgentDefinition("workbench_v1", 17);
+    const definition = getAgentDefinition("workbench_v1");
     const plain = { kind: "success", valueJson: '{"revision":2}' } as const;
     expect(modelOperationOutcome(definition, plain)).toBe(
         '{"kind":"success","value":{"revision":2}}',
@@ -688,8 +788,10 @@ test("a saved-material read exposes the SEC date and keeps fetch provenance on t
             cause: "read-sec-date",
             input: {
                 kind: "read_in_context",
-                sourceId: f.sourceId,
-                passageOrder: f.passage.order,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
             },
         },
     );
@@ -724,6 +826,93 @@ test("a saved-material read exposes the SEC date and keeps fetch provenance on t
     });
 });
 
+async function seedFramingAcquisition() {
+    const url = "https://example.com/filing-date";
+    const angle = `Investigate insurer estimate review using ${url}`;
+    vi.stubEnv(
+        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
+        JSON.stringify({ searches: 0, readings: 2 }),
+    );
+    const fixture = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        60_000,
+        angle,
+        undefined,
+        null,
+    );
+    const { t } = fixture;
+    const active = await startWorkbenchTurn(fixture);
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId: active.missionId,
+        expectedGeneration: 1,
+        cause: "framing-date",
+        input: { kind: "acquire_document", reference: url },
+    });
+    const scheduled = { requestId, expectedGeneration: 1 };
+    const pending = await dispatchFixtureOperation(t, scheduled);
+    assert(pending.kind === "waiting", JSON.stringify(pending));
+    assert(
+        await t.mutation(
+            internal.execution.operations.beginScheduledExecution,
+            { ...scheduled, epoch: 1 },
+        ),
+    );
+    const { capture, source } = await t.mutation(
+        internal.sourceCaptures.reserveFramingUpload,
+        scheduled,
+    );
+    const text =
+        "The insurer retains independent oversight of estimate review.";
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob([text])));
+    const owner = { captureId: capture._id, operationRequestId: requestId };
+    await t.mutation(internal.sourceCaptures.attachStorage, {
+        ...owner,
+        storageId,
+    });
+    const contentHash = sha256Hex(text);
+    const retrievedAt = Date.now();
+    const { title, form } = shownPublicationDate();
+    await t.mutation(internal.sourceCaptures.finalize, {
+        ...owner,
+        contentHash,
+        byteCount: text.length,
+        resolvedUrl: url,
+        retrievalVersion: "framing-date-fixture",
+        normalizerVersion: capture.normalizerVersion,
+        representationCompleteness: "complete",
+        document: { title, form },
+        dateEvidence: [publicationDate],
+        retrievedAt,
+    });
+    const acquisition = {
+        kind: "acquire_document" as const,
+        sourceId: source._id,
+        captureId: capture._id,
+        contentHash,
+        canonicalUrl: url,
+        representationCompleteness: "complete" as const,
+        retrievedAt,
+        indexStatus: "not_indexed" as const,
+        readingReference: documentaryReference({
+            issuer: "operation",
+            operationId: requestId,
+            item: "document",
+        }),
+    };
+    const settle = (shown: unknown) =>
+        t.mutation(internal.execution.operations.recordResult, {
+            ...scheduled,
+            epoch: 1,
+            outcome: {
+                kind: "success" as const,
+                captureId: capture._id,
+                valueJson: JSON.stringify({ ...acquisition, document: shown }),
+            },
+        });
+    return { ...fixture, active, requestId, capture, source, settle };
+}
+
 test.each([
     "prior projection",
     "unrecorded date",
@@ -753,7 +942,7 @@ test.each([
             : variant === "forged alias"
               ? { ...shown, publishedAt: Date.UTC(2026, 4, 6) }
               : shown;
-    const f = await seedFramingDateCapture();
+    const f = await seedFramingAcquisition();
     if (variant === "prior projection") {
         await f.t.run(async (ctx) => {
             const row = await ctx.db.get(f.source._id);

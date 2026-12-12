@@ -19,7 +19,7 @@ vi.mock("node:dns/promises", async (importOriginal) => {
 });
 
 import { api, internal } from "@convex/_generated/api";
-import { getAgentDefinition } from "@convex/execution/agentCatalog";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     retainedTextParts,
     stageRetainedText,
@@ -47,19 +47,18 @@ import {
 restoreTestGlobalsAfterEach();
 
 async function initialFraming(
-    pinnedVersion?: 4 | 5 | 6 | 7,
     angle = "Can insurers bypass CCC during estimate review after the latest announcement?",
     simulation = true,
     enableResponseControl = false,
 ) {
-    const version = pinnedVersion ?? getAgentDefinition("workbench_v1").version;
+    const version = currentVersions.workbench_v1;
     const f = await seedWorkbench(
         simulation,
         simulation ? undefined : nativePiFixtureRoute,
         undefined,
         angle,
         undefined,
-        pinnedVersion ?? null,
+        currentVersions.workbench_v1,
     );
     if (enableResponseControl) {
         await f.t.run((ctx) =>
@@ -152,13 +151,6 @@ const content = {
     ],
 };
 
-test.each([
-    4, 5,
-] as const)("retained v%s permits the original prose-only completion", async (version) => {
-    const f = await initialFraming(version);
-    expect(await complete(f)).toMatchObject({ kind: "completed" });
-});
-
 test("initial completion preserves an already saved analyst program", async () => {
     const f = await initialFraming();
     await f.client.mutation(api.framing.save, {
@@ -171,38 +163,6 @@ test("initial completion preserves an already saved analyst program", async () =
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),
     ).toMatchObject({ revision: 2, content });
-});
-
-test("explicit initial preservation does not force a write on an empty draft", async () => {
-    const f = await initialFraming(6, "Keep the research program unchanged.");
-    expect(await complete(f)).toMatchObject({ kind: "completed" });
-    expect(
-        await f.client.query(api.framing.get, { runId: f.runId }),
-    ).toMatchObject({ revision: 1, content: { scope: "", questions: [] } });
-});
-
-test("a later explanatory turn does not require an initial program", async () => {
-    const f = await initialFraming(6, "Keep the research program unchanged.");
-    expect(await complete(f)).toMatchObject({ kind: "completed" });
-    await f.client.mutation(api.execution.conversations.submit, {
-        runId: f.runId,
-        requestKey: "explanation",
-        text: "Explain how research questions work.",
-        delivery: "queue",
-    });
-    const next = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: true,
-        },
-    );
-    assert(next);
-    expect(await complete({ ...f, ...next }, "later")).toMatchObject({
-        kind: "completed",
-    });
 });
 
 test("repeated missing-program completion permits correction beyond three invocations", async () => {
@@ -344,7 +304,7 @@ test("preservation steering during initial correction leaves the empty draft unt
 
 async function saveAmbiguousProgram(simulation: boolean) {
     const angle = "Insurer estimate review after the latest announcement";
-    const f = await initialFraming(undefined, angle, simulation);
+    const f = await initialFraming(angle, simulation);
     const message = await f.t.run((ctx) =>
         ctx.db
             .query("agentMessageDeliveries")
@@ -794,7 +754,6 @@ test.each([
 
 async function setupChronologyDocuments(enableResponseControl = false) {
     const f = await initialFraming(
-        undefined,
         "Check review control after the workflow announcement.",
         false,
         enableResponseControl,

@@ -176,19 +176,24 @@ function checkArchive() {
         errors.push(`${directory}: archive must not exist in the working tree`);
         return;
     }
+    let found = 0;
     const visit = (path: string) => {
         for (const entry of readdirSync(resolve(root, path), {
             withFileTypes: true,
         }).sort((a, b) => a.name.localeCompare(b.name))) {
             const child = `${path}/${entry.name}`;
             if (entry.isDirectory()) visit(child);
-            else
+            else {
+                found++;
                 errors.push(
                     `${child}: retired files must not be kept under archive/`,
                 );
+            }
         }
     };
     visit(directory);
+    if (found === 0)
+        errors.push(`${directory}: archive/ directory must not exist`);
 }
 
 /** Preserve offsets for diagnostics while ignoring code examples and comments. */

@@ -1,6 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { assert, expect, test, vi } from "vitest";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
@@ -188,7 +189,7 @@ test("choosing an event versions the analyst decision and Change restores the ot
     }
 });
 
-test("analyst edits preserve only unchanged v20 question memberships and disregard supplied candidate IDs", async () => {
+test("analyst edits preserve only unchanged question memberships and disregard supplied candidate IDs", async () => {
     try {
         const { t, client, runId } = await seedWorkbench();
         const scope = "Ordering";
@@ -357,7 +358,7 @@ test("a steered choice supersedes an older message's event authority and links t
             requestId: read,
             expectedGeneration: 1,
         }),
-    ).toMatchObject({ kind: "refused" });
+    ).toMatchObject({ kind: "refused", code: "operation_not_allowed" });
     const clarify = async (
         message: typeof choiceMessage,
         restore = false,
@@ -457,7 +458,7 @@ test("a steered choice supersedes an older message's event authority and links t
     ).toHaveLength(0);
 });
 
-test("a queued v20 choice stops blocked work and switching restores only newly eligible questions", async () => {
+test("a queued choice stops blocked work and switching restores only newly eligible questions", async () => {
     try {
         const { t, client, runId } = await seedWorkbench(
             true,
@@ -465,7 +466,7 @@ test("a queued v20 choice stops blocked work and switching restores only newly e
             undefined,
             "Review claims",
             undefined,
-            20,
+            currentVersions.workbench_v1,
         );
         const startTurn = () =>
             t.mutation(internal.execution.conversations.startTurn, {

@@ -20,8 +20,6 @@ test("claims the default citation policy without exposing configuration to the a
         nativePiFixtureRoute,
         60000,
         "Investigate insurer estimate review.",
-        undefined,
-        10,
     );
     const turnId = await t.mutation(
         internal.execution.conversations.claimTurn,
@@ -46,8 +44,6 @@ test("restricts policy writes and applies a new revision to the next turn", asyn
         nativePiFixtureRoute,
         60000,
         "Investigate insurer estimate review.",
-        undefined,
-        10,
     );
     const adminUserId = await t.run(async (ctx) => {
         const adminInvitation = await ctx.db

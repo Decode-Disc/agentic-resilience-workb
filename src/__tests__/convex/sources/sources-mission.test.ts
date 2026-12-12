@@ -1,3 +1,4 @@
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import { assertSourcesCompletionCapacity } from "@convex/domain/sources";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
@@ -30,9 +31,9 @@ test("Sources is a research binding using canonical shared reading operations", 
         ]),
     );
     expect(inspection.operations.acquire_document).toBeUndefined();
-    expect(
-        getAgentDefinition("sources_v1", 5).operations.make_source_consultable,
-    ).toBeDefined();
+    expect(Object.keys(sources?.operations ?? {})).not.toContain(
+        "make_source_consultable",
+    );
 });
 
 import { internal } from "@convex/_generated/api";
@@ -107,7 +108,6 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
         scope: { kind: "sources_v1", preparationId },
         requestKey: "sources-read",
     });
-    await f.t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 5 }));
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -116,7 +116,10 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
             cause: "read",
             input: {
                 kind: "search_available_material",
-                sourceId: f.sourceId,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
                 query: "workflow",
             },
         },
@@ -463,6 +466,18 @@ test("Sources receives the confirmed company and fixed framing even without init
                 exchange: company.exchange,
             },
         });
+        const preparation = await ctx.db.get(f.preparationId);
+        if (preparation?.sourcesMission) {
+            await ctx.db.patch(preparation._id, {
+                sourcesMission: {
+                    ...preparation.sourcesMission,
+                    captureIds: preparation.sourcesMission.captureIds.filter(
+                        (captureId) => captureId !== f.captureId,
+                    ),
+                },
+            });
+        }
+        await ctx.db.delete(f.captureId);
         await ctx.db.delete(f.sourceId);
     });
     const assembled = await f.t.query(internal.execution.context.build, {

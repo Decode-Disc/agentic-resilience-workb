@@ -481,8 +481,9 @@ test("an unavailable action creates no request", async () => {
 
 test("Workbench offers request_approval and no longer offers control_research", () => {
     const sets =
-        workbenchV21Definition.nativeToolSets?.(workbenchV21Definition.operations) ??
-        [];
+        workbenchV21Definition.nativeToolSets?.(
+            workbenchV21Definition.operations,
+        ) ?? [];
     expect(sets.length).toBeGreaterThan(0);
     expect(sets.some((set) => "control_research" in set)).toBe(false);
     expect(sets.some((set) => "request_approval" in set)).toBe(true);

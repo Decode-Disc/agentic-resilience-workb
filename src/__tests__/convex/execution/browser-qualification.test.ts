@@ -855,6 +855,7 @@ test("Workbench qualification distinguishes refused inputs, applied effects and 
             messageId: message._id,
             expectedRevision: 1,
             content: { scope: "Qualification receipt", questions: [] },
+            eventBasis: { kind: "none" },
         },
     });
     const effect = { requestId: effectId, expectedGeneration: 1 };

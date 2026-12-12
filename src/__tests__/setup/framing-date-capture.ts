@@ -61,8 +61,6 @@ export async function seedFramingDateCapture() {
         nativePiFixtureRoute,
         60_000,
         angle,
-        undefined,
-        20,
     );
     const { t } = fixture;
     const active = await startWorkbenchTurn(fixture);

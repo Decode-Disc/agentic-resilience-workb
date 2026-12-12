@@ -555,7 +555,6 @@ test("an oversized Sources submission returns the capacity field and its correct
 
 test("Sources refresh reserves one new provider attempt and preserves the earlier captured bytes", async () => {
     const f = await seedCapturedSources();
-    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 7 }));
     vi.stubEnv("EXA_API_KEY", "offline-only");
     const source = await f.t.run((ctx) => ctx.db.get(f.sourceId));
     assert(source);
@@ -636,16 +635,15 @@ test("Sources refresh reserves one new provider attempt and preserves the earlie
     expect(provider).toHaveBeenCalledTimes(2);
 });
 
-test("Sources 7 controls the capture cited before a newer capture was registered", async () => {
+test("Sources controls the capture cited before a newer capture was registered", async () => {
     const f = await documentaryControlFixture("context");
 
-    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 7 }));
     const readRequestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
             missionId: f.missionId,
             expectedGeneration: 4,
-            cause: "review-v7-first-capture",
+            cause: "review-first-capture",
             input: {
                 kind: "search_available_material",
                 reference: JSON.stringify({
@@ -669,7 +667,7 @@ test("Sources 7 controls the capture cited before a newer capture was registered
         {
             missionId: f.missionId,
             expectedGeneration: 4,
-            cause: "review-v7-submit-first-capture",
+            cause: "review-submit-first-capture",
             input: {
                 ...f.input,
                 changes: f.input.changes.map(({ contribution }) => ({
