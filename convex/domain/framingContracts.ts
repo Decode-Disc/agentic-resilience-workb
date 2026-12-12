@@ -7,10 +7,6 @@ import {
     publicEvent,
     publicReadEvent,
 } from "./framingBasisContracts";
-import {
-    supportsUnresolvedEventContract,
-    WORKBENCH_UNRESOLVED_EVENT_VERSION,
-} from "./framingCondition";
 
 export const framingCitationPolicy = v.object({
     revision: v.number(),
@@ -243,30 +239,7 @@ export const framingWriteReceipt = v.object({
         v.literal("unresolved_event"),
     ),
 });
-export { WORKBENCH_UNRESOLVED_EVENT_VERSION };
 export const FRAMING_RECEIPT_OPERATION_VERSION = 3;
-export const WORKBENCH_FRAMING_RECEIPT_VERSION = 11;
-export const WORKBENCH_FRAMING_METHOD_VERSION = 12;
-export const WORKBENCH_SCOPED_DOCUMENTARY_VERSION = 13;
-export const WORKBENCH_FRAMING_ATTRIBUTION_VERSION = 14;
-/** v15 keeps v14 contracts; its framing method leaves launch readiness to the research status. */
-export const WORKBENCH_LAUNCH_STATUS_METHOD_VERSION = 15;
-export const WORKBENCH_FRAMING_UNCERTAINTY_VERSION = 16;
-export const WORKBENCH_CHRONOLOGY_ADVISORY_VERSION = 17;
-export const WORKBENCH_CLARIFICATION_METHOD_VERSION = 18;
-export const WORKBENCH_CONDITIONAL_CLARIFICATION_VERSION = 19;
-
-export function supportsFramingUncertainty(
-    version: number | undefined,
-): boolean {
-    return (
-        version === WORKBENCH_FRAMING_UNCERTAINTY_VERSION ||
-        version === WORKBENCH_CHRONOLOGY_ADVISORY_VERSION ||
-        version === WORKBENCH_CLARIFICATION_METHOD_VERSION ||
-        version === WORKBENCH_CONDITIONAL_CLARIFICATION_VERSION ||
-        supportsUnresolvedEventContract(version)
-    );
-}
 
 export const legacyFramingQuestionValidator = v.object({
     id: v.string(),

@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     internalMutation,
@@ -35,7 +36,6 @@ import { companySnapshotValidator } from "@convex/domain/validators";
 import {
     approvalRequestIdFromOperation,
     explicitResearchControl,
-    supportsFramingUncertainty,
     workbenchCommand,
     workbenchCommandOutcome,
 } from "@convex/domain/workbenchContracts";
@@ -841,9 +841,9 @@ export const snapshot = query({
                     : [],
             company: company ?? null,
             framing,
-            questionTitles: supportsFramingUncertainty(
-                conversation?.definitionVersion ?? 0,
-            ),
+            questionTitles:
+                conversation?.definitionVersion ===
+                currentVersions.workbench_v1,
             clarifiedQuestionId,
             framingClarification:
                 framing?.eventBasis?.kind === "analyst" &&

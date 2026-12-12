@@ -21,10 +21,7 @@ import {
     documentaryControlIssue,
 } from "@convex/domain/documentaryUsePolicy";
 import { requireDocumentaryMaterialRequest } from "@convex/domain/savedMaterial";
-import {
-    acquireDocumentRequest,
-    supportsScopedDocumentaryExamination,
-} from "@convex/domain/savedMaterialOperations";
+import { acquireDocumentRequest } from "@convex/domain/savedMaterialOperations";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
@@ -1759,15 +1756,7 @@ export const inspectCaptureExamination = internalQuery({
         import("convex/values").Infer<typeof captureExaminationValidator> | null
     > => {
         const admitted = await requireDocumentaryMaterialRequest(ctx, args);
-        if (
-            !admitted.mission ||
-            !supportsScopedDocumentaryExamination(
-                admitted.mission.definitionId,
-                admitted.mission.definitionVersion,
-            ) ||
-            !admitted.capture
-        )
-            return null;
+        if (!admitted.mission || !admitted.capture) return null;
         const { run } = await requireDossierAuthority(
             ctx,
             admitted.capture.runId,
@@ -1805,9 +1794,39 @@ export const materialStatus = internalQuery({
         if (!runId) throw executionError("not_authorized");
         const { run } = await requireDossierAuthority(ctx, runId);
         if (run.sourcesProtocol !== "sources_mission_v1") return null;
+        let acquisitionAvailable = !mission;
+        let retiredMission = false;
+        if (mission) {
+            try {
+                acquisitionAvailable = Boolean(
+                    getAgentDefinition(
+                        mission.definitionId,
+                        mission.definitionVersion,
+                    ).operations.make_source_consultable,
+                );
+            } catch (error) {
+                if (
+                    executionFailureCode(error) !==
+                    "definition_version_conflict"
+                )
+                    throw error;
+                retiredMission = true;
+                await requireMissionObservationAuthority(
+                    ctx,
+                    mission._id,
+                    args.expectedGeneration,
+                );
+            }
+        }
         const allowed = await ctx.runQuery(
             internal.sourceRetrieval.approvedCaptureForMission,
-            args,
+            retiredMission
+                ? {
+                      runId,
+                      expectedGeneration: args.expectedGeneration,
+                      sourceId: args.sourceId,
+                  }
+                : args,
         );
         if (allowed.status !== "available")
             throw executionError("capture_unavailable");
@@ -1823,12 +1842,6 @@ export const materialStatus = internalQuery({
             capture._id,
             preparation,
         );
-        const acquisitionAvailable =
-            !mission ||
-            !!getAgentDefinition(
-                mission.definitionId,
-                mission.definitionVersion,
-            ).operations.make_source_consultable;
         return {
             capture: {
                 _id: capture._id,

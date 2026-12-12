@@ -23,8 +23,6 @@ import {
     publicContextAllowanceValidator,
     publicReadResultValidator,
     retainedPublicReadPage,
-    supportsDirectedFraming,
-    supportsFramingContractCorrections,
 } from "@convex/domain/workbenchContracts";
 import { requireMissionAuthority } from "@convex/execution/authority";
 import {
@@ -133,12 +131,6 @@ export async function requirePublicContextRequest(
             expectedGeneration,
         ));
     await requireInstructionVersion(ctx, mission, request.instructionVersion);
-    if (
-        (request.input.kind === "search_public_context" ||
-            request.input.kind === "read_public_context") &&
-        !supportsDirectedFraming(mission.definitionVersion)
-    )
-        throw executionError("operation_not_allowed");
     const turn = mission.conversationTurnId
         ? await ctx.db.get(mission.conversationTurnId)
         : null;
@@ -202,16 +194,9 @@ export async function requirePublicContextRequest(
             },
         );
     }
-    if (
-        request.input.kind === "search_public_context" &&
-        !supportsFramingContractCorrections(mission.definitionVersion) &&
-        request.input.focus !== undefined
-    )
-        throw executionError("operation_not_allowed");
     const query = acquisition
         ? acquisition.reference.url
-        : request.input.kind === "search_public_context" &&
-            supportsFramingContractCorrections(mission.definitionVersion)
+        : request.input.kind === "search_public_context"
           ? authorizeDocumentaryDiscovery(run.coveragePreset, request.input)
                 .query
           : request.input.kind === "read_public_context"
@@ -257,8 +242,7 @@ export async function requirePublicContextRequest(
             const visitor = await requireBrowserTestRunOwner(ctx, run);
             if (
                 (await requireBrowserFixtureContext(ctx, visitor)) !==
-                    context._id ||
-                !supportsDirectedFraming(mission.definitionVersion)
+                    context._id
             )
                 throw executionError("instruction_not_authorized");
             replay = resolveFramingReplay(campaign.manifest, scenario);

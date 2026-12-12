@@ -12,7 +12,7 @@ import {
 import { agentInputByteLength } from "@convex/integrations/modelInput";
 import { SIMULATION_MODEL_ROUTE } from "@convex/integrations/modelRouting";
 import { MAX_CONTEXT_BYTES } from "@convex/resourcePolicy";
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
 import { agentToolSchemas, SUBMIT_COMPLETION_TOOL } from "./agentDefinition";
@@ -478,7 +478,6 @@ export async function buildMissionContext(
                             },
                         }
                       : assembled,
-                  definition.version,
               )
             : undefined;
     const operations = agentToolSchemas(
@@ -532,23 +531,22 @@ export async function buildMissionContext(
     };
 }
 
+const buildResult = v.union(
+    v.object({
+        kind: v.literal("ready"),
+        inputJson: v.string(),
+        workbenchOperationAdmission: v.optional(workbenchOperationAdmission),
+    }),
+    v.object({ kind: v.literal("blocked"), code: v.string() }),
+);
 export const build = internalQuery({
     args: {
         missionId: v.id("agentMissions"),
         expectedGeneration: v.number(),
         correctionAdmission: v.optional(v.literal(true)),
     },
-    returns: v.union(
-        v.object({
-            kind: v.literal("ready"),
-            inputJson: v.string(),
-            workbenchOperationAdmission: v.optional(
-                workbenchOperationAdmission,
-            ),
-        }),
-        v.object({ kind: v.literal("blocked"), code: v.string() }),
-    ),
-    handler: async (ctx, args) => {
+    returns: buildResult,
+    handler: async (ctx, args): Promise<Infer<typeof buildResult>> => {
         const context = await buildMissionContext(
             ctx,
             args.missionId,

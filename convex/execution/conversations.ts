@@ -61,7 +61,6 @@ import {
     resolveAgentModel,
 } from "@convex/modelConfiguration";
 import type { initialModelSelection } from "@convex/modelConfigurationSchema";
-import { taskMethodDefinitionVersion } from "@convex/qualificationAgentMethods";
 import {
     HISTORY_PAGE_SIZE,
     MAX_OPERATION_RESULT_BYTES,
@@ -157,11 +156,6 @@ export async function ensureDossierConversation(
                       definitionVersion: resolveAgentDefinition({
                           kind: "new",
                           definitionId: "workbench_v1",
-                          comparisonVersion: await taskMethodDefinitionVersion(
-                              ctx,
-                              run,
-                              "workbench_v1",
-                          ),
                       }).version,
                   }
                 : {}),
@@ -681,25 +675,15 @@ export const startTurn = internalMutation({
     returns: startTurnResult,
     handler: async (ctx, args): Promise<Infer<typeof startTurnResult>> => {
         const conversation = await conversationForRun(ctx, args.runId);
-        const { run } = await requireDossierAuthority(ctx, args.runId);
-        const comparisonVersion = await taskMethodDefinitionVersion(
-            ctx,
-            run,
-            args.definitionId,
-        );
+        await requireDossierAuthority(ctx, args.runId);
         const definition = resolveAgentDefinition(
             conversation
                 ? {
                       kind: "conversation",
                       conversation,
                       definitionId: args.definitionId,
-                      comparisonVersion,
                   }
-                : {
-                      kind: "new",
-                      definitionId: args.definitionId,
-                      comparisonVersion,
-                  },
+                : { kind: "new", definitionId: args.definitionId },
         );
         if (
             definition.executionScope !== "conversation" ||
@@ -982,11 +966,6 @@ export const pumpWorkbench = internalMutation({
                     kind: "conversation",
                     conversation,
                     definitionId: "workbench_v1",
-                    comparisonVersion: await taskMethodDefinitionVersion(
-                        ctx,
-                        run,
-                        "workbench_v1",
-                    ),
                 }).nativeConversation
             ) {
                 const session = await ctx.db

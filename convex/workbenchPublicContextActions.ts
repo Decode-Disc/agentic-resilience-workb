@@ -25,18 +25,13 @@ import {
     framingContextExcerptCharacters,
     framingReadingEntry,
 } from "@convex/domain/documentReadingPlan";
-import {
-    documentaryReference,
-    savedMaterialBinding,
-} from "@convex/domain/savedMaterialOperations";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import type {
     publicContextResultValidator,
     publicReadResultValidator,
 } from "@convex/domain/workbenchContracts";
-import { supportsFramingUncertainty } from "@convex/domain/workbenchContracts";
-import { exposesSearchDateEvidence } from "@convex/domain/workbenchOperationResults";
 import {
     buildOperationRefusal,
     executionFailureCode,
@@ -180,19 +175,13 @@ function publicSearchOutcome(
     candidates: (Infer<
         typeof import("@convex/domain/workbenchContracts").publicSearchResultValidator
     >["candidates"][number] & { publishedDate?: DateEvidence })[],
-    definitionVersion: number,
+    _definitionVersion: number,
     replayCorpusHash?: string,
 ) {
-    const exposeEvidence = exposesSearchDateEvidence(definitionVersion);
-    const searchDateEvidence = candidates.flatMap(({ url, publishedDate }) =>
-        publishedDate && !exposeEvidence ? [{ url, date: publishedDate }] : [],
-    );
     const leads = candidates.map(({ publishedDate, ...candidate }) => ({
         ...candidate,
-        ...(supportsFramingUncertainty(definitionVersion)
-            ? { publishedAt: candidate.publishedAt ?? null }
-            : {}),
-        ...(exposeEvidence && publishedDate
+        publishedAt: candidate.publishedAt ?? null,
+        ...(publishedDate
             ? { publishedDate: modelDateEvidence(publishedDate) }
             : {}),
     }));
@@ -200,22 +189,17 @@ function publicSearchOutcome(
         kind: "success" as const,
         valueJson: JSON.stringify({
             searchId,
-            candidates:
-                savedMaterialBinding("workbench_v1", definitionVersion) ===
-                "referenced"
-                    ? leads.map((candidate, index) => ({
-                          ...candidate,
-                          reference: documentaryReference({
-                              issuer: "operation",
-                              operationId: searchId,
-                              item: "candidate",
-                              index,
-                          }),
-                      }))
-                    : leads,
+            candidates: leads.map((lead, index) => ({
+                ...lead,
+                reference: documentaryReference({
+                    issuer: "operation",
+                    operationId: searchId,
+                    item: "candidate",
+                    index,
+                }),
+            })),
             ...(replayCorpusHash ? { replayCorpusHash } : {}),
         }),
-        ...(searchDateEvidence.length ? { searchDateEvidence } : {}),
         progressKeys: leads.map((lead) =>
             sha256Hex(stableStringify({ kind: "public_lead", ...lead })),
         ),

@@ -2,7 +2,10 @@ import { api, internal } from "@convex/_generated/api";
 import { assert, expect, test, vi } from "vitest";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { installModel } from "@/__tests__/setup/model-configuration";
-import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import {
+    nativePiFixtureRoute,
+    nativeToolReply,
+} from "@/__tests__/setup/pi-native";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 import { client } from "@/__tests__/setup/sources-time-limit";
 
@@ -42,17 +45,18 @@ test.each([
         })),
     };
     let resumed = false;
-    const network = vi.fn(
-        async () =>
-            new Response(
-                [
-                    `data: ${JSON.stringify({ id: "reply", choices: [{ index: 0, delta: { role: "assistant", content: resumed ? JSON.stringify(completion) : "Malformed completion" }, finish_reason: null }] })}`,
-                    `data: ${JSON.stringify({ id: "reply", choices: [{ index: 0, delta: {}, finish_reason: resumed ? "stop" : "content_filter" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}`,
-                    "data: [DONE]",
-                    "",
-                ].join("\n\n"),
-                { headers: { "content-type": "text/event-stream" } },
-            ),
+    const network = vi.fn(async () =>
+        resumed
+            ? nativeToolReply("submit_completion", completion)
+            : new Response(
+                  [
+                      `data: ${JSON.stringify({ id: "reply", choices: [{ index: 0, delta: { role: "assistant", content: "Malformed completion" }, finish_reason: null }] })}`,
+                      `data: ${JSON.stringify({ id: "reply", choices: [{ index: 0, delta: {}, finish_reason: "content_filter" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}`,
+                      "data: [DONE]",
+                      "",
+                  ].join("\n\n"),
+                  { headers: { "content-type": "text/event-stream" } },
+              ),
     );
     vi.stubGlobal("fetch", network);
     if (code === "repetition_stop") {

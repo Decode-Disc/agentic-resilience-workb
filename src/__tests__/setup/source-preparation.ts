@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { textDateEvidence } from "@convex/domain/documentDates";
 import {
     SOURCE_COMPARISON_VERSION,
@@ -457,6 +458,10 @@ export async function startRetainedInspection(
         ...args,
         definitionId: "saved_material_inspection_v1",
     });
-    await t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 2 }));
+    await t.run((ctx) =>
+        ctx.db.patch(missionId, {
+            definitionVersion: currentVersions.saved_material_inspection_v1,
+        }),
+    );
     return missionId;
 }

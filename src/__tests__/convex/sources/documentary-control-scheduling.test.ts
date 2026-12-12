@@ -20,6 +20,7 @@ import {
     documentaryReply,
     providerFixtureResponse,
 } from "@/__tests__/setup/model-stream";
+import { nativeToolReply } from "@/__tests__/setup/pi-native";
 import {
     beginFixtureInvocation,
     claimFixturePiLease,
@@ -1153,8 +1154,8 @@ test("the native Sources continuation actually receives the unfinished examinati
                 expect(JSON.stringify(wire.messages)).toContain(
                     "schema_invalid",
                 );
-                const content = JSON.stringify({
-                    kind: "complete",
+                const completion = {
+                    kind: "complete" as const,
                     needs: [
                         {
                             needId: "common-context",
@@ -1163,11 +1164,8 @@ test("the native Sources continuation actually receives the unfinished examinati
                             ],
                         },
                     ],
-                });
-                return new Response(
-                    `data: ${JSON.stringify({ id: "offline-native", choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20, cost: 0.00001 } })}\n\ndata: [DONE]\n\n`,
-                    { headers: { "content-type": "text/event-stream" } },
-                );
+                };
+                return nativeToolReply("submit_completion", completion);
             }
             return providerFixtureResponse({
                 id: "offline-invalid",

@@ -1,44 +1,9 @@
 import type { Doc } from "@convex/_generated/dataModel";
-import {
-    conversationValidationV2Definition,
-    conversationValidationV3Definition,
-} from "@convex/domain/conversationValidation";
-import {
-    executionValidationV2Definition,
-    executionValidationV3Definition,
-} from "@convex/domain/executionValidationAgent";
-import {
-    documentaryInspectionDefinition,
-    documentaryInspectionV5Definition,
-    savedMaterialInspectionDefinition,
-} from "@convex/domain/savedMaterialInspection";
-import {
-    sourcesDefinition,
-    sourcesMethodControlDefinition,
-    sourcesV4Definition,
-    sourcesV5Definition,
-    sourcesV7Definition,
-    sourcesV9Definition,
-    sourcesV10Definition,
-} from "@convex/domain/sourcesAgent";
-import {
-    directedWorkbenchDefinition,
-    workbenchDefinition,
-    workbenchMethodControlDefinition,
-    workbenchV6Definition,
-    workbenchV7Definition,
-    workbenchV9Definition,
-    workbenchV10Definition,
-    workbenchV11Definition,
-    workbenchV14Definition,
-    workbenchV15Definition,
-    workbenchV16Definition,
-    workbenchV17Definition,
-    workbenchV18Definition,
-    workbenchV19Definition,
-    workbenchV20Definition,
-    workbenchV21Definition,
-} from "@convex/domain/workbenchAgent";
+import { conversationValidationV3Definition } from "@convex/domain/conversationValidation";
+import { executionValidationV3Definition } from "@convex/domain/executionValidationAgent";
+import { documentaryInspectionV5Definition } from "@convex/domain/savedMaterialInspection";
+import { sourcesDefinition } from "@convex/domain/sourcesAgent";
+import { workbenchV21Definition } from "@convex/domain/workbenchAgent";
 import { getFunctionName } from "convex/server";
 import {
     currentVersions,
@@ -186,47 +151,15 @@ export function bindAgentDefinition(
 }
 
 function supportedDefinitions(): readonly AgentDefinition[] {
-    return [
-        ...Object.values(definitions()),
-        workbenchDefinition,
-        directedWorkbenchDefinition,
-        workbenchV6Definition,
-        workbenchV7Definition,
-        workbenchV9Definition,
-        workbenchV10Definition,
-        workbenchV11Definition,
-        workbenchV14Definition,
-        workbenchV16Definition,
-        workbenchV17Definition,
-        workbenchV18Definition,
-        workbenchV19Definition,
-        workbenchV20Definition,
-        workbenchV15Definition,
-        sourcesV4Definition,
-        sourcesV5Definition,
-        sourcesV7Definition,
-        sourcesV9Definition,
-        sourcesV10Definition,
-        savedMaterialInspectionDefinition,
-        documentaryInspectionDefinition,
-        conversationValidationV2Definition,
-        executionValidationV2Definition,
-        workbenchMethodControlDefinition,
-        sourcesMethodControlDefinition,
-    ];
+    return Object.values(definitions());
 }
 
 type AgentDefinitionSelection =
-    | {
-          kind: "new";
-          definitionId: AgentDefinition["id"];
-          comparisonVersion?: number;
-      }
+    | { kind: "new"; definitionId: AgentDefinition["id"] }
     | {
           kind: "conversation";
           definitionId: AgentDefinition["id"];
           conversation: Doc<"agentConversations">;
-          comparisonVersion?: number;
       }
     | { kind: "mission"; mission: Doc<"agentMissions"> };
 
@@ -238,17 +171,14 @@ export function resolveAgentDefinition(
         const { definitionId, definitionVersion } = selection.mission;
         return getAgentDefinition(definitionId, definitionVersion);
     }
-    const { definitionId, comparisonVersion } = selection;
+    const { definitionId } = selection;
     if (selection.kind === "conversation") {
         const conversation = selection.conversation;
         if (
             conversation.definitionId === undefined &&
             conversation.definitionVersion === undefined
         ) {
-            const definition = getAgentDefinition(
-                definitionId,
-                comparisonVersion,
-            );
+            const definition = getAgentDefinition(definitionId);
             if (!definition.nativeConversation) return definition;
         }
         if (
@@ -258,7 +188,7 @@ export function resolveAgentDefinition(
             throw executionError("definition_version_conflict");
         return getAgentDefinition(definitionId, conversation.definitionVersion);
     }
-    return getAgentDefinition(definitionId, comparisonVersion);
+    return getAgentDefinition(definitionId);
 }
 
 /** Enumerates the exact versioned bindings accepted by runtime resolution. */
@@ -312,6 +242,8 @@ export function getAgentDefinition(
     version?: number,
 ): AgentDefinition {
     const current = definitions();
+    if (version !== undefined && version !== current[id].version)
+        throw executionError("definition_version_conflict");
     const selectedVersion = version ?? current[id].version;
     const definition = supportedDefinitions().find(
         (definition) =>

@@ -252,15 +252,12 @@ test.each([
         .map(({ message }) => message.content)
         .join("");
     if (baseline) {
-        const { directedWorkbenchDefinition } = await import(
+        const { workbenchV21Definition } = await import(
             "@convex/domain/workbenchAgent"
         );
         assert(archivedReply);
-        expect(directedWorkbenchDefinition.version).toBe(
-            baseline.mission.definitionVersion,
-        );
         expect(sha256Hex(archivedReply)).toBe(baseline.delivery.contentHash);
-        vi.spyOn(directedWorkbenchDefinition, "simulate").mockReturnValue({
+        vi.spyOn(workbenchV21Definition, "simulate").mockReturnValue({
             kind: "complete",
             text: archivedReply,
         });

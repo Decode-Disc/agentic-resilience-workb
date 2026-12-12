@@ -433,27 +433,6 @@ const v2 = z
 export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
     const issue = (message: string) =>
         ctx.addIssue({ code: "custom", message });
-    if (m.configurations.some((profile) => profile.taskMethods)) {
-        const arms = new Set(
-            m.configurations.map((profile) => profile.taskMethods),
-        );
-        if (
-            m.configurations.length !== 2 ||
-            !arms.has("retained_control") ||
-            !arms.has("native_skills")
-        )
-            issue(
-                "Task-method comparison requires both control and native-skills arms",
-            );
-        const settings = m.configurations.map(
-            ({ id: _id, taskMethods: _methods, ...settings }) =>
-                JSON.stringify(settings),
-        );
-        if (new Set(settings).size !== 1)
-            issue(
-                "Task-method comparison requires identical models, reasoning and control settings",
-            );
-    }
     for (const scenario of m.scenarios) {
         if (
             scenario.sourcesReplay &&
@@ -1083,6 +1062,14 @@ export const campaignManifestSchema = z.union([
 /** Fresh Sources authority is explicit; historical manifests remain readable and replayable. */
 export const newCampaignManifestSchema = campaignManifestSchema.superRefine(
     (manifest, ctx) => {
+        if (
+            "configurations" in manifest &&
+            manifest.configurations.some((profile) => profile.taskMethods)
+        )
+            ctx.addIssue({
+                code: "custom",
+                message: "Task-method comparison is no longer admitted",
+            });
         if (
             manifest.capability === "sources" &&
             manifest.version !== 1 &&

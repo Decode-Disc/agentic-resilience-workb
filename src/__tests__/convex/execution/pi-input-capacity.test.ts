@@ -26,7 +26,6 @@ import {
 } from "@convex/integrations/modelInput";
 import {
     type ModelRoute,
-    mergeRetainedPiInputProfiles,
     nativeProfileCatalogueRevision,
     SIMULATION_MAX_OUTPUT_TOKENS,
     SIMULATION_MODEL_ROUTE,
@@ -62,7 +61,7 @@ afterEach(() => {
 });
 
 test("runtime and prepared tools fingerprint their selected result contract", () => {
-    const retained = getAgentDefinition("saved_material_inspection_v1", 2);
+    const retained = getAgentDefinition("saved_material_inspection_v1");
     const operation = retained.operations.read_in_context;
     assert(operation);
     const resultValidator = operationResultValidator(
@@ -91,9 +90,6 @@ test("runtime and prepared tools fingerprint their selected result contract", ()
     expect(
         agentToolSchemas(definition, undefined, { read_in_context: selected }),
     ).toEqual(expected);
-    expect(agentToolSchemas(retained).read_in_context?.resultContractKey).toBe(
-        "b10830e5df63d263bd2e33437e5499fec0c27247b6629329427c7f936e75fd1d",
-    );
     expect(expected.read_in_context.resultContractKey).not.toBe(
         operationResultKey(operation.resultValidator),
     );
@@ -393,10 +389,7 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
             agentToolSchemas(
                 canonical,
                 canonical.id === "workbench_v1" && canonical.version >= 21
-                    ? projectWorkbenchOperationAdmission(
-                          snapshot,
-                          canonical.version,
-                      )
+                    ? projectWorkbenchOperationAdmission(snapshot)
                     : snapshot,
             ),
         );
@@ -487,11 +480,6 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
             }
         }
     }
-    const mergedProfiles = mergeRetainedPiInputProfiles({
-        baseline: previousProfiles,
-        installedVersions: versions,
-        measured: profiles,
-    });
     const expected = {
         profileCatalog: nativeProfileCatalogueRevision(
             previousProfiles,
@@ -501,11 +489,6 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
             "UPDATE_PI_INPUT_PROFILES=1 pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1",
         versions,
         profiles,
-        retainedProfiles: Object.fromEntries(
-            Object.entries(mergedProfiles).filter(
-                ([key]) => profiles[key] === undefined,
-            ),
-        ),
     };
     if (process.env.UPDATE_PI_INPUT_PROFILES === "1") {
         writeFileSync(path, `${JSON.stringify(expected, null, 4)}\n`);
@@ -698,45 +681,11 @@ test.each([
     });
 });
 
-test("baseline profile carry-forward retains unchanged historical keys only under the exact SDK tuple and rejects mismatches", async () => {
+test("consuming lookup refuses an unmeasured changed schema", async () => {
     const { agentInputByteLength } = await import(
         "@convex/integrations/modelInput"
     );
-    const versions = {
-        "pi-ai": "1.4.0",
-        "pi-durable": "1.4.0",
-        chord: "1.4.0",
-    };
-    const baseline = {
-        versions,
-        profiles: { "historical-unchanged-key": 12345 },
-    };
-    const merged = mergeRetainedPiInputProfiles({
-        baseline,
-        installedVersions: versions,
-        measured: { "new-schema-key": 12400 },
-    });
-    expect(merged).toEqual({
-        "historical-unchanged-key": 12345,
-        "new-schema-key": 12400,
-    });
-    expect(() =>
-        mergeRetainedPiInputProfiles({
-            baseline,
-            installedVersions: { ...versions, "pi-durable": "1.4.1" },
-            measured: { "new-schema-key": 12400 },
-        }),
-    ).toThrow(/model_input_profile_sdk_mismatch/);
-    expect(() =>
-        mergeRetainedPiInputProfiles({
-            baseline,
-            installedVersions: versions,
-            measured: { "historical-unchanged-key": 12346 },
-        }),
-    ).toThrow(/model_input_profile_conflict/);
-
-    // Consuming lookup boundary refuses an unmeasured changed schema instead of reusing an old key
-    const definition = getAgentDefinition("sources_v1", 7);
+    const definition = getAgentDefinition("sources_v1");
     const operations = agentToolSchemas(definition);
     const consultRunState = operations.consult_run_state;
     assert(consultRunState);
@@ -784,7 +733,7 @@ test("V8 routing's resolved module graph excludes full calibration data", async 
     }
 });
 
-test("offline input sizing prefers active profiles and retains historical calibration fallback", async () => {
+test("offline input sizing uses the active calibrated profile only", async () => {
     const { agentInputByteLength } = await import(
         "@convex/integrations/modelInput"
     );
@@ -799,27 +748,18 @@ test("offline input sizing prefers active profiles and retains historical calibr
     };
     const key = await piInputProfileKey(input);
     const active: Record<string, number> = inputProfilesArtifact.profiles;
-    const retained: Record<string, number> =
-        inputProfilesArtifact.retainedProfiles;
-    const oldActive = active[key],
-        oldRetained = retained[key];
+    const oldActive = active[key];
     try {
         // Only the external calibration artifact is supplied; the consuming module stays real.
-        delete active[key];
-        retained[key] = 653;
-        expect(await agentInputByteLength(input)).toBe(655);
         active[key] = 321;
         expect(await agentInputByteLength(input)).toBe(323);
         delete active[key];
-        delete retained[key];
         await expect(agentInputByteLength(input)).rejects.toThrow(
             "model_input_profile_unavailable",
         );
     } finally {
         if (oldActive === undefined) delete active[key];
         else active[key] = oldActive;
-        if (oldRetained === undefined) delete retained[key];
-        else retained[key] = oldRetained;
     }
 });
 
@@ -845,34 +785,4 @@ test("native analyst-input sizing subtracts the selected completion transport en
     // quotes), quoted "évidence" 11 bytes, quoted native completion envelope 123.
     // The 1000-byte measured baseline therefore becomes 1000 + 72 + 11 - 123.
     expect(await agentInputByteLength(input, async () => 1000)).toBe(960);
-});
-
-test("profile regeneration retains previously active keys beside older retained keys and rejects conflicting history", () => {
-    const versions = { "pi-ai": "1", "pi-durable": "1", chord: "1" };
-    const baseline = {
-        versions,
-        profiles: { "previously-active": 120 },
-        retainedProfiles: { "older-retained": 110 },
-    };
-    expect(
-        mergeRetainedPiInputProfiles({
-            baseline,
-            installedVersions: versions,
-            measured: { "new-active": 130 },
-        }),
-    ).toEqual({
-        "previously-active": 120,
-        "older-retained": 110,
-        "new-active": 130,
-    });
-    expect(() =>
-        mergeRetainedPiInputProfiles({
-            baseline: {
-                ...baseline,
-                retainedProfiles: { "previously-active": 121 },
-            },
-            installedVersions: versions,
-            measured: {},
-        }),
-    ).toThrow(/model_input_profile_conflict/);
 });

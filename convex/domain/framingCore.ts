@@ -16,7 +16,6 @@ import {
     researchQuestionCapacity,
 } from "@convex/domain/framingEditAuthority";
 import {
-    companyProvisionalProgram,
     framingBasisAfterEdit,
     framingDocumentaryFieldIssues,
     prepareAttributedFraming,
@@ -28,12 +27,6 @@ import {
 } from "@convex/domain/framingProvenance";
 import { MAX_RESEARCH_PLAN_QUESTIONS } from "@convex/domain/researchPlan";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import {
-    supportsDirectedFraming,
-    supportsFramingAttribution,
-    supportsFramingContractCorrections,
-    supportsFramingUncertainty,
-} from "@convex/domain/workbenchContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { renderedOutcomeFits } from "@convex/execution/agentDefinition";
 import {
@@ -65,7 +58,6 @@ import {
     dropPredicateForChoice,
     isCandidateOpenEvent,
     isUnresolvedEvent,
-    supportsUnresolvedEventContract,
 } from "./framingCondition";
 
 export function validateFramingRequestKey(key: string) {
@@ -350,10 +342,10 @@ export async function prepareWorkbenchFraming(
     )
         throw executionError("framing_version_conflict");
     const { messageId: causingMessageId } = request.input;
-    const attributed = supportsFramingAttribution(mission.definitionVersion);
+    const attributed = false;
     let content: FramingSave["content"] = request.input.content;
-    const uncertainty = supportsFramingUncertainty(mission.definitionVersion);
-    const v20 = supportsUnresolvedEventContract(mission.definitionVersion);
+    const uncertainty = true;
+    const v20 = true;
     const inputBasis = request.input.eventBasis;
     const savedBasis = currentRevision.eventBasis;
     let confirmedChoice: Doc<"framingRevisions">["eventChoice"];
@@ -474,7 +466,6 @@ export async function prepareWorkbenchFraming(
         )
             proposedBasis = currentRevision.eventBasis;
         if (
-            supportsDirectedFraming(mission.definitionVersion) &&
             proposedBasis?.kind === "open" &&
             proposedBasis.activityExcerpt === undefined &&
             proposedBasis.conditions === undefined &&
@@ -490,19 +481,6 @@ export async function prepareWorkbenchFraming(
             proposedBasis = currentRevision.eventBasis;
         }
     }
-    if (
-        proposedBasis?.kind === "open" &&
-        !supportsDirectedFraming(mission.definitionVersion) &&
-        (proposedBasis.activityExcerpt !== undefined ||
-            proposedBasis.conditions !== undefined)
-    )
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "eventBasis",
-                expected:
-                    "This Workbench version accepts only the open event kind without activity or conditions.",
-            },
-        ]);
     if (
         !attributed &&
         proposedBasis?.kind === "open" &&
@@ -542,15 +520,7 @@ export async function prepareWorkbenchFraming(
         });
         content = prepared.content;
         proposedBasis = prepared.basis;
-    } else if (
-        !attributed &&
-        proposedBasis?.kind === "open" &&
-        supportsDirectedFraming(mission.definitionVersion) &&
-        (supportsFramingContractCorrections(mission.definitionVersion) ||
-            proposedBasis.activityExcerpt !== undefined ||
-            proposedBasis.conditions !== undefined ||
-            currentRevision.content.scope.trim())
-    ) {
+    } else if (proposedBasis?.kind === "open") {
         const prepared = await prepareProvisionalFraming(ctx, {
             basis: proposedBasis as Infer<typeof supportedProvisionalOpenEvent>,
             content,
@@ -562,17 +532,6 @@ export async function prepareWorkbenchFraming(
         });
         content = prepared.content;
         proposedBasis = prepared.basis;
-    } else if (!inheritedOpenBasis && proposedBasis?.kind === "open") {
-        if (
-            currentRevision.origin !== "initial" &&
-            (currentRevision.origin !== "workbench" ||
-                currentRevision.eventBasis?.kind !== "open")
-        )
-            throw executionError("framing_open_preserve_program");
-        // The proposed wording may already assume an answer to the clarification.
-        const company =
-            run.companySnapshot?.legalName ?? "the selected company";
-        content = companyProvisionalProgram(company);
     }
     if (request.operationVersion === 2 || reportsCitations)
         await requireFramingEditAuthority(ctx, mission, {
@@ -811,9 +770,7 @@ export async function persistWorkbenchFraming(
     const basis = prepared.draft.eventBasis;
     if (
         basis &&
-        (supportsUnresolvedEventContract(state.definitionVersion)
-            ? basis?.kind === "unresolved_event" || basis?.kind === "public"
-            : basis?.kind === "open") &&
+        (basis?.kind === "unresolved_event" || basis?.kind === "public") &&
         definition.advisoryMethods?.unread_competing_leads
     ) {
         try {

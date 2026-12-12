@@ -6,7 +6,7 @@ import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import { sourceCaptureScopeKey } from "@convex/domain/sourceRetrievalPolicy";
 import { initializeSources } from "@convex/domain/sources";
-import { sourcesV5Definition as retainedSourcesDefinition } from "@convex/domain/sourcesAgent";
+import { sourcesDefinition as retainedSourcesDefinition } from "@convex/domain/sourcesAgent";
 import type { sourcesCompletionProposalValidator } from "@convex/domain/sourcesContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
@@ -329,7 +329,10 @@ export async function seedCapturedSources(
             cause: "fixture-read",
             input: {
                 kind: "search_available_material",
-                sourceId: f.sourceId,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
                 query: "workflow",
             },
         },

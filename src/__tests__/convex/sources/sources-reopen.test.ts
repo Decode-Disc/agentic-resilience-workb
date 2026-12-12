@@ -4,7 +4,10 @@ import { assert, expect, test, vi } from "vitest";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { installModel } from "@/__tests__/setup/model-configuration";
-import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import {
+    nativePiFixtureRoute,
+    nativeToolReply,
+} from "@/__tests__/setup/pi-native";
 import {
     client,
     seedExpiredPreparation,
@@ -151,18 +154,7 @@ test.each([
     };
     vi.stubGlobal(
         "fetch",
-        vi.fn(
-            async () =>
-                new Response(
-                    [
-                        `data: ${JSON.stringify({ id: "reopened", choices: [{ index: 0, delta: { role: "assistant", content: JSON.stringify(completion) }, finish_reason: null }] })}`,
-                        `data: ${JSON.stringify({ id: "reopened", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}`,
-                        "data: [DONE]",
-                        "",
-                    ].join("\n\n"),
-                    { headers: { "content-type": "text/event-stream" } },
-                ),
-        ),
+        vi.fn(async () => nativeToolReply("submit_completion", completion)),
     );
     if (mode === "grant") {
         await f.t.run((ctx) =>

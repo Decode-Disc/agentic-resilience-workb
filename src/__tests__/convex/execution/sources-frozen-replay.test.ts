@@ -10,7 +10,7 @@ import {
     sourcesReplaySchema,
 } from "@convex/qualificationCampaignPolicy";
 import { assert, expect, test, vi } from "vitest";
-import { methodComparisonManifest } from "@/__tests__/setup/qualification-method-comparison";
+import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
@@ -57,7 +57,7 @@ async function fixture(
     );
     const run = await f.t.run((ctx) => ctx.db.get(f.runId));
     assert(run?.browserTestContextId && run.companySnapshot);
-    const base = methodComparisonManifest();
+    const base = configurableCampaign();
     const scenario = base.scenarios[0];
     assert(scenario);
     if (framingOverride) scenario.framing = framingOverride;

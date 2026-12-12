@@ -5,7 +5,6 @@ import {
     registeredAgentDefinitions,
 } from "@convex/execution/agentCatalog";
 import { pauseResearchAtBoundary } from "@convex/execution/researchControl";
-import { retainedMethodVersion } from "@convex/qualificationAgentMethods";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
@@ -14,7 +13,6 @@ import {
     claimFixtureOperation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
-import { admitMethodComparison } from "@/__tests__/setup/qualification-method-comparison";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import {
     activateSourcesMission,
@@ -483,33 +481,15 @@ test("an applied framing receipt is adopted after dispatch is interrupted withou
     });
 });
 
-async function framedTurn(
-    key: string,
-    launch = false,
-    retainedControl = false,
-) {
+async function framedTurn(_key: string, launch = false) {
     const { t, client, runId } = await seedWorkbench(
-        retainedControl,
+        false,
         undefined,
         undefined,
         undefined,
         undefined,
         null,
     );
-    if (retainedControl) {
-        const fixtureKey = key.replaceAll("_", "-");
-        const { scenarioId } = await admitMethodComparison(t, runId);
-        await t.run((ctx) =>
-            ctx.db.patch(runId, { reservationKey: `browser:${fixtureKey}` }),
-        );
-        await t.mutation(internal.execution.fixtures.bindCampaignScenarios, {
-            dossiers: [{ runId, fixtureKey, scenarioId }],
-        });
-        await t.mutation(internal.execution.fixtures.activateWorkbench, {
-            runId,
-            fixtureKey,
-        });
-    }
     if (launch) {
         await client.mutation(api.framing.save, {
             runId,
@@ -539,7 +519,7 @@ async function framedTurn(
             runId,
             definitionId: "workbench_v1",
             scope: { kind: "workbench_v1" },
-            simulation: retainedControl,
+            simulation: false,
         },
     );
     if (!active) throw Error("Expected turn");
@@ -994,26 +974,15 @@ test.each(
     name,
     operation,
 }) => {
-    const retainedControl =
-        definition.version === retainedMethodVersion("workbench_v1");
     const { t, client, runId, active } = await framedTurn(
         `receipt-${definition.version}-${name}`,
         name !== "adjust_framing",
-        retainedControl,
     );
-    if (retainedControl) {
-        expect(
-            await t.run((ctx) => ctx.db.get(active.missionId)),
-        ).toMatchObject({
+    await t.run((ctx) =>
+        ctx.db.patch(active.missionId, {
             definitionVersion: definition.version,
-        });
-    } else {
-        await t.run((ctx) =>
-            ctx.db.patch(active.missionId, {
-                definitionVersion: definition.version,
-            }),
-        );
-    }
+        }),
+    );
     const messageId = await client.mutation(
         api.execution.conversations.submit,
         {

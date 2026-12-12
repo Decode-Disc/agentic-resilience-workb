@@ -24,16 +24,9 @@ import {
     initialDocumentaryFramingEventBasisInput,
     initialUncertaintyBasisInput,
     legacyFramingContentValidator,
-    supportsFramingUncertainty,
     uncertaintyBasisInput,
     unresolvedBasisInput,
-    WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
-    WORKBENCH_FRAMING_METHOD_VERSION,
-    WORKBENCH_FRAMING_RECEIPT_VERSION,
-    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
-    WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
 } from "./framingContracts";
-import { savedMaterialBinding } from "./savedMaterialOperations";
 import { sourceCoverageRoleValidator as coverageRoleValidator } from "./sourceCoverageRole";
 import { discoveryFocus } from "./sourcesContracts";
 import {
@@ -46,15 +39,6 @@ import {
 } from "./workbenchScope";
 
 export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 21;
-
-export function supportsPhaseCleanWorkbenchResearch(
-    version: number | undefined,
-) {
-    return (
-        version !== undefined &&
-        version >= WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION
-    );
-}
 
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(
@@ -619,57 +603,3 @@ export const workbenchInstructionTransmissionStatus = v.union(
 );
 
 export const INITIAL_FRAMING_MESSAGE_KEY = "framing-intention";
-
-/** Versions with separate public search/read and provisional framing provenance. */
-export function supportsDirectedFraming(version: number): boolean {
-    return (
-        version === 5 ||
-        version === 6 ||
-        version === 7 ||
-        version === 8 ||
-        version === 9 ||
-        savedMaterialBinding("workbench_v1", version) === "referenced"
-    );
-}
-
-export { supportsFramingUncertainty };
-
-/** v14 and v15 classify every open-event question as common or public-conditioned on input. */
-export function supportsFramingAttribution(version: number): boolean {
-    return (
-        version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
-        version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION
-    );
-}
-
-/** Versions explicitly preserving the corrected framing completion and discovery contract. */
-export function supportsFramingContractCorrections(version: number): boolean {
-    return (
-        version === 6 ||
-        version === 7 ||
-        version === 8 ||
-        version === 9 ||
-        savedMaterialBinding("workbench_v1", version) === "referenced"
-    );
-}
-
-/** State-specific model schemas are introduced without changing pinned historical declarations. */
-export function supportsStatefulFramingSchema(version: number): boolean {
-    return (
-        version === 9 ||
-        savedMaterialBinding("workbench_v1", version) === "referenced"
-    );
-}
-
-export function supportsFramingWriteReceipt(
-    version: number | undefined,
-): boolean {
-    return (
-        version === WORKBENCH_FRAMING_RECEIPT_VERSION ||
-        version === WORKBENCH_FRAMING_METHOD_VERSION ||
-        version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
-        version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
-        supportsFramingUncertainty(version) ||
-        version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION
-    );
-}

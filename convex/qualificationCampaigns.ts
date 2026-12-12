@@ -33,7 +33,6 @@ import {
     modelConfigurationKey,
     resolveReasoningPreference,
 } from "./integrations/modelRouting";
-import { selectedTaskMethodVersion } from "./qualificationAgentMethods";
 import {
     analysisPricingAuthority,
     analysisProviderSchema,
@@ -155,10 +154,7 @@ export async function checkPrerequisiteReservations(
         if (!capacities.has(role)) {
             const definitionId =
                 role === "workbench" ? "workbench_v1" : "sources_v1";
-            const definition = getAgentDefinition(
-                definitionId,
-                selectedTaskMethodVersion(profile.taskMethods, definitionId),
-            );
+            const definition = getAgentDefinition(definitionId);
             const variants = definition.nativeToolSets?.(
                 definition.operations,
             ) ?? [undefined];

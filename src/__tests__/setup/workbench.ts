@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import type { Id } from "@convex/_generated/dataModel";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
@@ -25,22 +26,7 @@ export async function seedWorkbench(
     contextDurationMs = 60000,
     researchAngle?: string,
     company?: Parameters<typeof createAdmittedPreflight>[1],
-    definitionVersion:
-        | 4
-        | 5
-        | 6
-        | 7
-        | 10
-        | 11
-        | 14
-        | 15
-        | 16
-        | 17
-        | 18
-        | 19
-        | 20
-        | 21
-        | null = 5,
+    definitionVersion: number | null = currentVersions.workbench_v1,
     coveragePreset:
         | "balanced"
         | "first_party_depth"

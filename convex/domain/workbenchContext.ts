@@ -30,7 +30,6 @@ import {
     readSourcesCoverage,
     summarizeSourcesPreparation,
 } from "./sources";
-import { supportsFramingWriteReceipt } from "./workbenchContracts";
 import {
     projectWorkbenchInstructions,
     readWorkbenchInstructions,
@@ -176,19 +175,11 @@ export async function readWorkbenchFacts(
         coveragePreset: run.coveragePreset ?? null,
         coverageGuidance: coveragePresetGuidance(run.coveragePreset),
         ...(framingCitationPolicy ? { framingCitationPolicy } : {}),
-        ...(options?.phaseCleanModelResearch
-            ? {}
-            : { modernSources: run.sourcesProtocol === "sources_mission_v1" }),
         framing: framing
             ? {
                   revision: framing.revision,
                   ...framing.content,
-                  ...(supportsFramingWriteReceipt(mission?.definitionVersion)
-                      ? {
-                            publicCitations:
-                                savedFramingReceipt(framing).publicCitations,
-                        }
-                      : {}),
+                  publicCitations: savedFramingReceipt(framing).publicCitations,
                   ...(eventBasis ? { eventBasis } : {}),
                   ...(framing?.eventChoice
                       ? { identifiedEvent: framing.eventChoice.label }

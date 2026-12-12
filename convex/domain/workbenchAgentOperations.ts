@@ -54,7 +54,6 @@ import {
     requestApprovalInput,
     requestApprovalResultValidator,
     sourceRequestInput,
-    supportsFramingWriteReceipt,
     workbenchInstructionTransmissionStatus,
 } from "./workbenchContracts";
 import {
@@ -577,7 +576,7 @@ export async function framingTurnReceipt(
     ctx: QueryCtx,
     requests: readonly Doc<"agentOperationRequests">[],
     run: Doc<"researchRuns">,
-    definitionVersion: number,
+    _definitionVersion: number,
 ) {
     let latest:
         | { request: Doc<"agentOperationRequests">; sequence: number }
@@ -622,8 +621,6 @@ export async function framingTurnReceipt(
         throw executionError("framing_receipt_unavailable");
     const refusal =
         "The proposed framing change was not saved. No framing change from this response is waiting to run.";
-    if (!supportsFramingWriteReceipt(definitionVersion))
-        return failed ? { confirmation: refusal } : undefined;
     if (!committed) {
         if (!failed) throw executionError("framing_receipt_unavailable");
         return { confirmation: refusal, latestAttempt: "refused" as const };

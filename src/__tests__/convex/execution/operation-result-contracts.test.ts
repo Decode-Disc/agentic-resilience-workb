@@ -1,11 +1,7 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { readInContextResult } from "@convex/domain/savedMaterialOperationResults";
-import { SAVED_MATERIAL_DEFINITION_VERSION } from "@convex/domain/savedMaterialScope";
-import {
-    sourcesDefinition,
-    sourcesV5Definition,
-} from "@convex/domain/sourcesAgent";
+import { sourcesDefinition } from "@convex/domain/sourcesAgent";
 import {
     bindAgentDefinition,
     getAgentDefinition,
@@ -646,16 +642,6 @@ test("pinned advice keeps untrusted titles in facts and shares the native render
     );
 });
 
-test("the legacy saved-material read retains its result fingerprint", () => {
-    const definition = getAgentDefinition(
-        "saved_material_inspection_v1",
-        SAVED_MATERIAL_DEFINITION_VERSION,
-    );
-    expect(
-        agentToolSchemas(definition).read_in_context?.resultContractKey,
-    ).toBe("b10830e5df63d263bd2e33437e5499fec0c27247b6629329427c7f936e75fd1d");
-});
-
 test("a saved-material read exposes the SEC date and keeps fetch provenance on the source row", async () => {
     const f = await seedCapturedSources();
     const origin = {
@@ -727,7 +713,7 @@ test("a saved-material read exposes the SEC date and keeps fetch provenance on t
     assert(outcome?.kind === "success");
     expect(delivered).toEqual(outcome);
     const rendered = JSON.parse(
-        modelOperationOutcome(sourcesV5Definition, outcome),
+        modelOperationOutcome(sourcesDefinition, outcome),
     );
     expect(rendered.value.document.dates.filing.evidence).toEqual([evidence]);
     const value = JSON.parse(outcome.valueJson);

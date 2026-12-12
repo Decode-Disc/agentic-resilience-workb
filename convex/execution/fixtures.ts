@@ -5,7 +5,6 @@ import {
     internalAction,
     internalMutation,
     internalQuery,
-    type MutationCtx,
     type QueryCtx,
 } from "@convex/_generated/server";
 import { REQUEST_APPROVAL_FIXTURE_CAUSE } from "@convex/domain/conversationValidationContracts";
@@ -37,10 +36,6 @@ import {
 import { resolveReasoningPreference } from "@convex/integrations/modelRouting";
 import { qualificationReasoningSelection } from "@convex/modelConfigurationSchema";
 import { requireQualifiedBrowserMission } from "@convex/providerCalls";
-import {
-    retainedMethodVersion,
-    taskMethodDefinitionVersion,
-} from "@convex/qualificationAgentMethods";
 import { campaignConfiguration } from "@convex/qualificationCampaignPolicy";
 import {
     campaignConfigurationHash,
@@ -1212,17 +1207,7 @@ export const authorizeWorkbenchQualification = internalMutation({
                 !sourcesModel
             )
                 throw new Error("Invalid Sources qualification lot");
-            const definition = getAgentDefinition(
-                "sources_v1",
-                configurable &&
-                    scope &&
-                    campaignConfiguration(
-                        configurable,
-                        scope.lot.configurationId,
-                    ).taskMethods === "retained_control"
-                    ? retainedMethodVersion("sources_v1")
-                    : undefined,
-            );
+            const definition = getAgentDefinition("sources_v1");
             const variants = definition.nativeToolSets?.(definition.operations);
             for (const variant of variants ?? [undefined]) {
                 const operations = agentToolSchemas(
@@ -1491,26 +1476,6 @@ export async function initialCampaignWorkbenchModel(
     return initialModel;
 }
 
-async function pinCampaignWorkbench(
-    ctx: MutationCtx,
-    run: Doc<"researchRuns">,
-) {
-    const version = await taskMethodDefinitionVersion(ctx, run, "workbench_v1");
-    if (version === undefined) return;
-    const conversation = await ctx.db
-        .query("agentConversations")
-        .withIndex("by_run", (q) => q.eq("runId", run._id))
-        .unique();
-    if (!conversation || conversation.definitionVersion === version) return;
-    const started = await ctx.db
-        .query("agentMissions")
-        .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
-        .first();
-    if (started || conversation.activeTurnId)
-        throw new Error("Fresh comparison conversation required");
-    await ctx.db.patch(conversation._id, { definitionVersion: version });
-}
-
 export const activateWorkbench = internalMutation({
     args: {
         runId: v.id("researchRuns"),
@@ -1540,10 +1505,7 @@ export const activateWorkbench = internalMutation({
             args.researchAngle !== framingRequest.text
         )
             throw new Error("Campaign framing request mismatch");
-        if (run.startMode === "framed") {
-            await pinCampaignWorkbench(ctx, run);
-            return run._id;
-        }
+        if (run.startMode === "framed") return run._id;
         if (run.workflowId)
             await workflow.cancel(ctx, run.workflowId as WorkflowId);
         await ctx.db.patch(run._id, {
@@ -1560,7 +1522,6 @@ export const activateWorkbench = internalMutation({
         });
         const initialModel = await initialCampaignWorkbenchModel(ctx, run);
         await initializeFraming(ctx, run._id, initialModel);
-        await pinCampaignWorkbench(ctx, run);
         if (framingRequest) {
             const delivery = await ctx.db
                 .query("agentMessageDeliveries")

@@ -6,7 +6,6 @@ import type {
     QueryCtx,
 } from "@convex/_generated/server";
 import { readFramingChronology } from "@convex/domain/framingChronology";
-import { supportsUnresolvedEventContract } from "@convex/domain/framingCondition";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import {
     formatResearchSummary,
@@ -21,10 +20,6 @@ import {
 import { preparedNeedInspectionValidator } from "@convex/domain/sourcesContracts";
 import { framingTurnReceipt } from "@convex/domain/workbenchAgentOperations";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
-import {
-    supportsFramingWriteReceipt,
-    supportsPhaseCleanWorkbenchResearch,
-} from "@convex/domain/workbenchContracts";
 import {
     coherenceDecision,
     coherenceRequest,
@@ -251,11 +246,7 @@ export async function readResponseFacts(
         mission,
         instructionTexts,
         wording,
-        {
-            phaseCleanModelResearch: supportsPhaseCleanWorkbenchResearch(
-                mission.definitionVersion,
-            ),
-        },
+        { phaseCleanModelResearch: true },
     );
     if (facts.kind !== "ready")
         return { kind: "blocked" as const, code: "context_capacity" };
@@ -265,16 +256,14 @@ export async function readResponseFacts(
     const instructions =
         wording ??
         (await conversationInstructions(ctx, mission, instructionTexts));
-    const framingWrite = supportsFramingWriteReceipt(mission.definitionVersion)
-        ? completedTurn
-            ? completedTurn.framingReceipt
-            : await framingTurnReceipt(
-                  ctx,
-                  operations,
-                  run,
-                  mission.definitionVersion,
-              )
-        : undefined;
+    const framingWrite = completedTurn
+        ? completedTurn.framingReceipt
+        : await framingTurnReceipt(
+              ctx,
+              operations,
+              run,
+              mission.definitionVersion,
+          );
     const wordingOmitted =
         wording &&
         [...wording.messages, ...wording.transmitted].some(
@@ -292,8 +281,7 @@ export async function readResponseFacts(
     const chronology =
         completedTurn && "chronology" in completedTurn
             ? completedTurn.chronology
-            : supportsUnresolvedEventContract(mission.definitionVersion) &&
-                !run.fixedFramingRevisionId &&
+            : !run.fixedFramingRevisionId &&
                 framingWrite?.current &&
                 instructions
               ? (

@@ -1,44 +1,17 @@
 import {
-    FRAMING_PROJECTION_SOURCES_VERSION,
-    NATIVE_COMPLETION_INSPECTION_VERSION,
-    NATIVE_COMPLETION_SOURCES_VERSION,
-    REFERENCED_INSPECTION_VERSION,
-    REFERENCED_SOURCES_VERSION,
     SAVED_MATERIAL_DEFINITION_ID,
-    SCOPED_DOCUMENTARY_INSPECTION_VERSION,
-    SCOPED_DOCUMENTARY_SOURCES_VERSION,
-    SOURCES_TOOL_GUIDANCE_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
-    WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
 } from "./savedMaterialScope";
 
 export {
-    FRAMING_PROJECTION_SOURCES_VERSION,
-    NATIVE_COMPLETION_INSPECTION_VERSION,
-    NATIVE_COMPLETION_SOURCES_VERSION,
-    REFERENCED_INSPECTION_VERSION,
-    REFERENCED_SOURCES_VERSION,
     SAVED_MATERIAL_DEFINITION_ID,
-    SAVED_MATERIAL_DEFINITION_VERSION,
-    SCOPED_DOCUMENTARY_INSPECTION_VERSION,
-    SCOPED_DOCUMENTARY_SOURCES_VERSION,
-    SOURCES_TOOL_GUIDANCE_VERSION,
     savedMaterialScopeValidator,
     savedMaterialStateValidator,
-    WORKBENCH_DOCUMENTARY_DEFINITION_VERSION,
 } from "./savedMaterialScope";
 
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import {
-    supportsFramingUncertainty,
-    WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
-    WORKBENCH_FRAMING_METHOD_VERSION,
-    WORKBENCH_FRAMING_RECEIPT_VERSION,
-    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
-    WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
-} from "./framingContracts";
 import {
     modelSourceDocumentMetadataValidator,
     sourceMaterialReferenceValidator,
@@ -308,50 +281,13 @@ export const materialFields = {
 };
 export type SavedMaterialBinding = "legacy" | "referenced";
 
-/** Selects the documentary contract for a pinned agent definition. */
+/**
+ * Every admitted definition uses the referenced documentary contract. Kept as a
+ * named helper for the storage-boundary modules that still consume it.
+ */
 export function savedMaterialBinding(
-    definitionId: string,
-    version: number | undefined,
+    _definitionId?: string,
+    _version?: number,
 ): SavedMaterialBinding {
-    if (
-        (definitionId === "workbench_v1" &&
-            (version === WORKBENCH_DOCUMENTARY_DEFINITION_VERSION ||
-                version === WORKBENCH_FRAMING_RECEIPT_VERSION ||
-                version === WORKBENCH_FRAMING_METHOD_VERSION ||
-                version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
-                version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
-                version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION ||
-                supportsFramingUncertainty(version))) ||
-        (definitionId === "sources_v1" &&
-            (version === REFERENCED_SOURCES_VERSION ||
-                version === NATIVE_COMPLETION_SOURCES_VERSION ||
-                version === SCOPED_DOCUMENTARY_SOURCES_VERSION ||
-                version === FRAMING_PROJECTION_SOURCES_VERSION ||
-                version === SOURCES_TOOL_GUIDANCE_VERSION)) ||
-        (definitionId === SAVED_MATERIAL_DEFINITION_ID &&
-            (version === REFERENCED_INSPECTION_VERSION ||
-                version === NATIVE_COMPLETION_INSPECTION_VERSION ||
-                version === SCOPED_DOCUMENTARY_INSPECTION_VERSION))
-    )
-        return "referenced";
-    return "legacy";
-}
-
-export function supportsScopedDocumentaryExamination(
-    definitionId: string,
-    version: number,
-) {
-    return (
-        (definitionId === "workbench_v1" &&
-            (version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
-                version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
-                version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION ||
-                supportsFramingUncertainty(version))) ||
-        (definitionId === "sources_v1" &&
-            (version === SCOPED_DOCUMENTARY_SOURCES_VERSION ||
-                version === FRAMING_PROJECTION_SOURCES_VERSION ||
-                version === SOURCES_TOOL_GUIDANCE_VERSION)) ||
-        (definitionId === SAVED_MATERIAL_DEFINITION_ID &&
-            version === SCOPED_DOCUMENTARY_INSPECTION_VERSION)
-    );
+    return "referenced";
 }

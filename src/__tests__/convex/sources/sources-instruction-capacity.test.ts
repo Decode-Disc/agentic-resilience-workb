@@ -3,6 +3,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { completeSources } from "@convex/domain/sources";
 import type { SourcesOperation } from "@convex/domain/sourcesContracts";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { executionFailureCode } from "@convex/execution/errors";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
@@ -280,7 +281,9 @@ test.each([
     }
     if (needCount === 80) {
         await f.t.run((ctx) =>
-            ctx.db.patch(f.missionId, { definitionVersion: 9 }),
+            ctx.db.patch(f.missionId, {
+                definitionVersion: currentVersions.sources_v1,
+            }),
         );
         const requestId = await f.t.mutation(
             internal.execution.operations.enqueue,

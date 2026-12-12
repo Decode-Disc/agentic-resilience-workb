@@ -49,43 +49,6 @@ export function nativeProfileCatalogueRevision(
     );
 }
 
-/** Retains unchanged baseline keys only under the exact installed SDK tuple; changed schemas keep newly measured keys. */
-export function mergeRetainedPiInputProfiles(args: {
-    baseline: {
-        versions: Record<string, string>;
-        profiles: Record<string, number>;
-        retainedProfiles?: Record<string, number>;
-    };
-    installedVersions: Record<string, string>;
-    measured: Record<string, number>;
-}): Record<string, number> {
-    const baselineKeys = Object.keys(args.baseline.versions).sort();
-    const installedKeys = Object.keys(args.installedVersions).sort();
-    if (
-        baselineKeys.length !== installedKeys.length ||
-        baselineKeys.some(
-            (key, index) =>
-                key !== installedKeys[index] ||
-                args.baseline.versions[key] !== args.installedVersions[key],
-        )
-    )
-        throw executionError("model_input_profile_sdk_mismatch");
-    const merged: Record<string, number> = {};
-    for (const profiles of [
-        args.baseline.retainedProfiles ?? {},
-        args.baseline.profiles,
-        args.measured,
-    ]) {
-        for (const [key, bytes] of Object.entries(profiles)) {
-            if (!Number.isSafeInteger(bytes) || bytes < 1)
-                throw executionError("model_input_profile_invalid");
-            if (merged[key] !== undefined && merged[key] !== bytes)
-                throw executionError("model_input_profile_conflict");
-            merged[key] = bytes;
-        }
-    }
-    return merged;
-}
 export const NATIVE_PROFILE_CATALOG = profileCatalogMetadata.profileCatalog;
 export function modelConfigurationKey(descriptor: object) {
     return sha256Hex(

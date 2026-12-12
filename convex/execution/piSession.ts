@@ -1,7 +1,7 @@
 import type { Doc } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import { type Infer, v } from "convex/values";
-import { getAgentAuthority } from "./agentAuthorityCatalog";
+import { currentVersions, getAgentAuthority } from "./agentAuthorityCatalog";
 import {
     executionError,
     requireDossierAuthority,
@@ -35,6 +35,8 @@ export function tracksNativeSettlement(
 ) {
     if (!session || session.missionId !== mission._id) return false;
     if (session.conversationId) return true;
+    if (mission.definitionVersion !== currentVersions[mission.definitionId])
+        return false;
     return (
         getAgentAuthority(mission.definitionId, mission.definitionVersion)
             .completionTransport === "native_tool"

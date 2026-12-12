@@ -12,7 +12,7 @@ import {
 import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { validate } from "convex-helpers/validators";
-import { getAgentAuthority } from "./agentAuthorityCatalog";
+import { currentVersions, getAgentAuthority } from "./agentAuthorityCatalog";
 import { executionError } from "./errors";
 import { retainExecutionEventPayload } from "./journalPayloads";
 import { missionScope, missionState } from "./missionData";
@@ -190,6 +190,11 @@ async function requireMissionAccess(
         mission.generation !== expectedGeneration
     )
         throw executionError("stale_execution");
+    if (
+        permission === "progression" &&
+        mission.definitionVersion !== currentVersions[mission.definitionId]
+    )
+        throw executionError("definition_version_conflict");
     if (
         permission === "progression" &&
         mission.resourcePolicy !== RESOURCE_POLICY_VERSION

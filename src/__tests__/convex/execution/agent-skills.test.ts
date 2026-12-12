@@ -1066,40 +1066,6 @@ test("Workbench skill admission uses the active correction identity without read
     ).toMatchObject({ kind: "refused", code: "skill_resource_not_allowed" });
 });
 
-test("binding resolution refuses missing or modified packages instead of substituting resources", async () => {
-    const { bindAgentDefinition } = await import(
-        "@convex/execution/agentCatalog"
-    );
-    const packages = (
-        await import("@convex/integrations/agentSkillPackages.json")
-    ).default;
-    const { workbenchV6Definition: retained } = await import(
-        "@convex/domain/workbenchAgent"
-    );
-    expect(() =>
-        bindAgentDefinition({
-            ...retained,
-            skills: { packageId: "missing", skillName: "workbench-framing" },
-        }),
-    ).toThrow("skill_package_unavailable");
-    const pkg = packages.packages[0];
-    assert(pkg);
-    const resource = pkg.resources[0];
-    assert(resource);
-    const original = resource.content;
-    try {
-        resource.content = "Modified resource bytes";
-        expect(() => getAgentDefinition("workbench_v1", 7)).toThrow(
-            "skill_package_mismatch",
-        );
-    } finally {
-        resource.content = original;
-    }
-    expect(getAgentDefinition("workbench_v1", 7).skills?.packageId).toBe(
-        "research-methods-v1",
-    );
-});
-
 test.each([
     "first page",
     "EOF page",

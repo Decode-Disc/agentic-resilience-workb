@@ -241,7 +241,6 @@ import type * as modelRequestPolicy from "../modelRequestPolicy.js";
 import type * as policyEvaluations from "../policyEvaluations.js";
 import type * as providerCalls from "../providerCalls.js";
 import type * as qualificationAccess from "../qualificationAccess.js";
-import type * as qualificationAgentMethods from "../qualificationAgentMethods.js";
 import type * as qualificationCampaignAccess from "../qualificationCampaignAccess.js";
 import type * as qualificationCampaignPolicy from "../qualificationCampaignPolicy.js";
 import type * as qualificationCampaigns from "../qualificationCampaigns.js";
@@ -534,7 +533,6 @@ declare const fullApi: ApiFromModules<{
   policyEvaluations: typeof policyEvaluations;
   providerCalls: typeof providerCalls;
   qualificationAccess: typeof qualificationAccess;
-  qualificationAgentMethods: typeof qualificationAgentMethods;
   qualificationCampaignAccess: typeof qualificationCampaignAccess;
   qualificationCampaignPolicy: typeof qualificationCampaignPolicy;
   qualificationCampaigns: typeof qualificationCampaigns;
