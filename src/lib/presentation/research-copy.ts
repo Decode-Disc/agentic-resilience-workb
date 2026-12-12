@@ -392,15 +392,6 @@ export const evidenceStatusCopy = {
     EvidenceStatusCopy
 >;
 
-/** Makes source-plan categories readable without exposing storage tokens. */
-export function sourceCategoryLabel(category: string): string {
-    return category
-        .split("_")
-        .filter(Boolean)
-        .map((word) => `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`)
-        .join(" ");
-}
-
 const providerServiceLabels: Record<string, string> = {
     sec: "SEC public filings",
     exa: "Independent web discovery",

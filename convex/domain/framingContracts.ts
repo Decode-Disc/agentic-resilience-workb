@@ -26,7 +26,7 @@ const documentaryPublicEvent = adoptedDocumentaryBasis.extend({
     label: v.string(),
 });
 /** One condition shared by one or more questions of an open v14 program. */
-export const attributedOpenCondition = v.object({
+const attributedOpenCondition = v.object({
     questionIds: v.array(v.string()),
     hypothesis: v.string(),
     basis: adoptedDocumentaryBasis,
@@ -71,30 +71,6 @@ export const supportedProvisionalOpenEvent = v.union(
     provisionalOpenEvent,
     documentaryOpenEvent,
 );
-export const documentaryFramingEventBasisInput = v.union(
-    noEvent,
-    documentaryOpenEvent,
-    analystEvent,
-    documentaryPublicEvent,
-);
-export const initialDocumentaryFramingEventBasisInput = v.union(
-    noEvent,
-    documentaryOpenEvent.extend({ activityExcerpt: v.string() }),
-    analystEvent,
-    documentaryPublicEvent,
-);
-export const attributedFramingEventBasisInput = v.union(
-    noEvent,
-    attributedOpenEventInput,
-    analystEvent,
-    documentaryPublicEvent,
-);
-export const initialAttributedFramingEventBasisInput = v.union(
-    noEvent,
-    attributedOpenEventInput.extend({ activityExcerpt: v.string() }),
-    analystEvent,
-    documentaryPublicEvent,
-);
 
 export const uncertainOpenInput = openFramingActivity.extend({
     eventPhrase: v.string(),
@@ -108,19 +84,6 @@ export const uncertainOpenInput = openFramingActivity.extend({
         }),
     ),
 });
-export const uncertaintyBasisInput = v.union(
-    noEvent,
-    uncertainOpenInput,
-    openFramingActivity.pick("kind"),
-    analystEvent,
-    documentaryPublicEvent,
-);
-export const initialUncertaintyBasisInput = v.union(
-    noEvent,
-    uncertainOpenInput.extend({ activityExcerpt: v.string() }),
-    analystEvent,
-    documentaryPublicEvent,
-);
 /** Request union: every accepted historical input shape plus the v14 grouped contract. */
 export const framingEventBasisInput = v.union(
     uncertainOpenInput,
@@ -163,7 +126,7 @@ const unresolvedEvent = v.object({
         }),
     ),
 });
-export const uncertainOpenEvent = openFramingActivity.extend({
+const uncertainOpenEvent = openFramingActivity.extend({
     activityExcerpt: v.string(),
     eventPhrase: v.string(),
     candidates: v.array(
@@ -241,7 +204,7 @@ export const framingWriteReceipt = v.object({
 });
 export const FRAMING_RECEIPT_OPERATION_VERSION = 3;
 
-export const legacyFramingQuestionValidator = v.object({
+const legacyFramingQuestionValidator = v.object({
     id: v.string(),
     text: v.string(),
     rationale: v.string(),
@@ -252,7 +215,7 @@ export const legacyFramingContentValidator = v.object({
     questions: v.array(legacyFramingQuestionValidator),
 });
 
-export const framingQuestionValidator = legacyFramingQuestionValidator.extend({
+const framingQuestionValidator = legacyFramingQuestionValidator.extend({
     candidateIds: v.optional(v.array(v.string())),
 });
 export const framingContentValidator = v.object({

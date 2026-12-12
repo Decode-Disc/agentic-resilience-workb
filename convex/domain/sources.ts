@@ -291,7 +291,7 @@ export async function sourcesContinuationAvailable(
 }
 
 /** One need for common context and one per framed question; Start checks the same list against the envelope. */
-export function initialDocumentaryNeeds(
+function initialDocumentaryNeeds(
     scope: string | undefined,
     questions: readonly { id: string; text: string }[],
     eventBasis?: Doc<"framingRevisions">["eventBasis"],
@@ -1078,7 +1078,7 @@ export async function controlledSourcesContributions(
     );
 }
 
-export const SOURCES_READING_REFERENCE_LIMIT = 32;
+const SOURCES_READING_REFERENCE_LIMIT = 32;
 
 /** Reads the bounded admitted reading window once for both detailed handles and compact counts. */
 export async function sourcesReadingReferenceWindow(

@@ -32,7 +32,7 @@ import {
     retainedTextParts,
     stageRetainedText,
 } from "./retainedText";
-export async function advancePublication(
+async function advancePublication(
     ctx: MutationCtx,
     conversationId: Id<"agentConversations">,
 ) {

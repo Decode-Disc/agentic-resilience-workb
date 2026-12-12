@@ -567,7 +567,7 @@ type CompleteTurnInstructions = NonNullable<
 >;
 
 /** Binds a conversation reading to its current draft or to the fixed material view. */
-export async function workbenchDocumentaryContext<
+async function workbenchDocumentaryContext<
     Wording extends
         | CompleteTurnInstructions
         | AnalystTurnWording = CompleteTurnInstructions,

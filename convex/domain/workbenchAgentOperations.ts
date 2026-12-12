@@ -289,7 +289,7 @@ const transmitSourceRequest: AgentOperationDefinition = {
 };
 
 /** Host-owned assessment uses the shared durable operation lifecycle, never a model-visible tool. */
-export const responseCoherenceOperation: Extract<
+const responseCoherenceOperation: Extract<
     AgentOperationDefinition,
     { effectKind: "durable_effect" }
 > = {
@@ -346,7 +346,7 @@ export const responseCoherenceOperation: Extract<
     },
 };
 
-export const workbenchOperations: Record<string, AgentOperationDefinition> = {
+const workbenchOperations: Record<string, AgentOperationDefinition> = {
     consult_prepared_material: {
         effectKind: "read",
         nativeAuthority: "dossier",
@@ -507,10 +507,7 @@ const nativeAdjustFraming = {
     inputValidator: nativeAdjustFramingInput,
 } satisfies AgentOperationDefinition;
 
-export const nativeWorkbenchOperations: Record<
-    string,
-    AgentOperationDefinition
-> = {
+const nativeWorkbenchOperations: Record<string, AgentOperationDefinition> = {
     ...workbenchOperations,
     verify_public_context: publicContextOperation,
     adjust_framing: nativeAdjustFraming,

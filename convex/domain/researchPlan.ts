@@ -25,7 +25,7 @@ export const RESEARCH_PLAN_TEMPLATE_VERSION = 2;
 /** Bounds persisted question reads for both legacy and framed plans. */
 export const MAX_RESEARCH_PLAN_QUESTIONS = ASSESSMENT_DIMENSION_KEYS.length + 1;
 
-export const DIMENSION_LABELS: Record<AssessmentDimensionKey, string> = {
+const DIMENSION_LABELS: Record<AssessmentDimensionKey, string> = {
     context_ownership: "context ownership",
     workflow_control: "workflow control",
     system_of_action_capability: "system-of-action capability",

@@ -46,12 +46,12 @@ export function hasSourcesLibrary(
 }
 
 /** Preparation journal protocol identity, not a resource allowance. */
-export const SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION = "source_actions_v4";
+const SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION = "source_actions_v4";
 export const SOURCE_PREPARATION_EXECUTION_PLAN_VERSION =
     SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION;
 
 /** The preparation model operations that own a one-shot visible output stream. */
-export const ONE_SHOT_PREPARATION_OPERATIONS = [
+const ONE_SHOT_PREPARATION_OPERATIONS = [
     "source_qualification",
     "source_comparison",
     "source_documentary_control",
@@ -79,15 +79,7 @@ export const sourcePreparationExecutionPlanValidator = v.union(
     v.literal(SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION),
 );
 
-/** Both versions retain the same source-action workflow; v4 changes structured model contracts. */
-export function usesSourceActions(version: string | undefined): boolean {
-    return (
-        version === "source_actions_v3" ||
-        version === SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION
-    );
-}
-
-export const sourcePreparationPhaseValidator = v.union(
+const sourcePreparationPhaseValidator = v.union(
     v.literal("reading"),
     v.literal("comparison"),
     v.literal("proposal"),
@@ -721,38 +713,6 @@ export async function readPreparationSourceDecision(
     return decision?.decision ?? "pending";
 }
 
-/** Resolves the bounded preparation scope and current exclusions for both batching and completion. */
-export async function readEligiblePreparationSourceIds(
-    db: GenericDatabaseReader<DataModel>,
-    preparation: Doc<"sourceSelectionProposalRebuilds">,
-): Promise<Id<"sources">[]> {
-    const readingScope = preparation.manualSourceIds;
-    const candidates = readingScope
-        ? await Promise.all(readingScope.map((id) => db.get(id)))
-        : await db
-              .query("sources")
-              .withIndex("by_run_and_url", (q) =>
-                  q.eq("runId", preparation.runId),
-              )
-              .take(MAX_HISTORICAL_SOURCE_CANDIDATES + 1);
-    if (candidates.length > MAX_HISTORICAL_SOURCE_CANDIDATES)
-        throw sourcePreparationError("preparation_scope_invalid");
-    const eligible: Id<"sources">[] = [];
-    for (const source of candidates) {
-        if (!source || source.runId !== preparation.runId)
-            throw sourcePreparationError("source_not_owned");
-        if (
-            (await readPreparationSourceDecision(db, {
-                runId: preparation.runId,
-                corpusRevisionId: preparation.corpusRevisionId,
-                sourceId: source._id,
-            })) !== "rejected"
-        )
-            eligible.push(source._id);
-    }
-    return eligible;
-}
-
 /** An engaged operation may retain its observation during the analyst pause; this grants no I/O or progression. */
 export async function assertPreparationObservationFence(
     db: GenericDatabaseReader<DataModel>,
@@ -822,13 +782,6 @@ export async function assertPreparationComparisonFence(
     )
         throw sourcePreparationError("source_rejected");
     return state;
-}
-
-export async function assertPreparationCompletionFence(
-    db: GenericDatabaseReader<DataModel>,
-    args: { preparationId: Id<"sourceSelectionProposalRebuilds"> },
-) {
-    return readCurrentPreparation(db, args);
 }
 
 export const sourcePreparationOutcomeValidator = v.object({

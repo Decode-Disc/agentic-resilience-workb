@@ -107,7 +107,7 @@ export const acquireDocumentOperation: AgentOperationDefinition = {
     },
 };
 
-export const savedMaterialOperationBehavior: Pick<
+const savedMaterialOperationBehavior: Pick<
     Extract<
         AgentOperationDefinition,
         { effectKind: "durable_effect"; execute: unknown }

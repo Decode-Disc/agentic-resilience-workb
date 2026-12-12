@@ -1,7 +1,5 @@
 import { requireFixtureScope } from "./conversationFixtureAuthority";
 
-export { requireFixtureScope } from "./conversationFixtureAuthority";
-
 import { internal } from "@convex/_generated/api";
 import { executionError } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";

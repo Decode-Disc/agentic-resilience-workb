@@ -1,5 +1,5 @@
 import { z } from "zod";
-export const agentSkillBindingSchema = z
+const agentSkillBindingSchema = z
     .object({
         packageId: z.string(),
         skillName: z.enum(["workbench-framing", "source-preparation"]),

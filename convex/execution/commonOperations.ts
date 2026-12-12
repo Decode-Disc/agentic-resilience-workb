@@ -37,7 +37,7 @@ const executeHistoryRead: Extract<
 };
 
 /** Read policies and execution are the same for native callers and generated tools. */
-export const consultMissionStateOperation: Extract<
+const consultMissionStateOperation: Extract<
     AgentOperationDefinition,
     { effectKind: "read" }
 > = {
@@ -93,7 +93,7 @@ const executeRunStateRead: Extract<
     };
 };
 
-export const consultRunStateOperation: Extract<
+const consultRunStateOperation: Extract<
     AgentOperationDefinition,
     { effectKind: "read" }
 > = {

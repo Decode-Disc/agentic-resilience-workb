@@ -1,8 +1,6 @@
 import { dateEvidenceValidator } from "@convex/domain/documentDates";
 import { providerCallsTable } from "./execution/providerReceiptValidators";
 
-export { providerStreamTerminationValidator } from "./execution/providerReceiptValidators";
-
 import {
     framingCitationPolicy,
     framingContentValidator,

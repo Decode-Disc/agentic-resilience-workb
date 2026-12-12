@@ -1,3 +1,4 @@
+import { internal } from "@convex/_generated/api";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import {
@@ -11,7 +12,7 @@ import {
     checkValueInputValidator,
     validationOperationSuccessValidator,
 } from "./executionValidationContracts";
-export const validationOperationBehavior: Pick<
+const validationOperationBehavior: Pick<
     Extract<AgentOperationDefinition, { effectKind: "read" }>,
     "effectKind" | "pin" | "execute" | "validateOutcome" | "identity"
 > = {
@@ -40,7 +41,6 @@ export const validationOperationBehavior: Pick<
         if (!args.missionId)
             return { outcome: { kind: "refused", code: "mission_required" } };
         // Dispatch has already claimed the authorized request; read immutable scope again at the boundary.
-        const { internal } = await import("@convex/_generated/api");
         const context = await ctx.runQuery(internal.execution.context.build, {
             missionId: args.missionId,
             expectedGeneration: args.expectedGeneration,

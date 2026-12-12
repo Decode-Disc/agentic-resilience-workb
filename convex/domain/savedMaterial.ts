@@ -91,7 +91,7 @@ export const referencedReadExtent = v.union(
 
 type DocumentaryView = Awaited<ReturnType<typeof documentaryMaterialContext>>;
 
-export const retainedDocumentCaptureKey = (
+const retainedDocumentCaptureKey = (
     rootOperationId: Id<"agentOperationRequests">,
     contentHash: string,
 ) => `retained-document:${rootOperationId}:${contentHash}`;

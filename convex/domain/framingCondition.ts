@@ -1,8 +1,5 @@
 import type { Doc } from "@convex/_generated/dataModel";
 
-/** Marks the persisted unresolved-event framing contract used by historical revisions. */
-export const WORKBENCH_UNRESOLVED_EVENT_VERSION = 20;
-
 type FramingRevisionBasis = NonNullable<Doc<"framingRevisions">["eventBasis"]>;
 
 export function isUnresolvedEvent(

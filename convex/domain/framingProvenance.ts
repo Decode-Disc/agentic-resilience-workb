@@ -480,22 +480,6 @@ export async function validateFramingPublicBasis(
     return basis;
 }
 
-/** Safe company-level inquiry while no narrower analyst activity has been established. */
-export function companyProvisionalProgram(company: string) {
-    return {
-        scope: `Investigate the resilience of ${company} in its core operating workflows while the event is being clarified.`,
-        questions: [
-            {
-                id: "resilience-baseline",
-                shortLabel: "Operating resilience",
-                text: "Which dependencies and alternatives determine how the company can sustain operations and retain value through a disruption?",
-                rationale:
-                    "Identify where the company controls the workflow and where customer, supplier or operating constraints could make a disruption material.",
-            },
-        ],
-    };
-}
-
 /** The exact text of the analyst message that authorizes this framing proposal. */
 async function requireActiveAnalystMessage(
     ctx: QueryCtx,

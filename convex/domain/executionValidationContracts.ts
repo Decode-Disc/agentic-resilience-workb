@@ -18,12 +18,12 @@ export const validationCompletionValidator = v.object({
     workingNotes: v.optional(v.string()),
 });
 export const checkValueInputValidator = v.object({ index: v.number() });
-export const validationOperationValidator = v.object({
+const validationOperationValidator = v.object({
     kind: v.literal("check_fixture_value"),
     ...checkValueInputValidator.fields,
 });
 
-export const validationPinValidator = v.object({
+const validationPinValidator = v.object({
     kind: v.literal("execution_validation_v1"),
     value: v.number(),
 });

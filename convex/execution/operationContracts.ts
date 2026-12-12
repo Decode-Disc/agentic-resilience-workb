@@ -27,7 +27,7 @@ export const commonOperationSuccessValidator = v.object({
     valueJson: v.string(),
 });
 
-export const historyFrontierValidator = v.union(
+const historyFrontierValidator = v.union(
     v.object({ source: v.literal("mission"), sequence: v.number() }),
     v.object({
         source: v.literal("conversation"),
@@ -78,7 +78,7 @@ const fragmentFields = {
     totalCharacters: v.number(),
     content: v.string(),
 };
-export const missionHistoryEntryValidator = v.object({
+const missionHistoryEntryValidator = v.object({
     sequence: v.number(),
     ...fragmentFields,
 });

@@ -564,7 +564,7 @@ export const historyReadResultValidator = v.object({
     historyRead: v.optional(historyReadReceiptValidator),
 });
 
-export const operationExecutionResultValidator = v.object({
+const operationExecutionResultValidator = v.object({
     outcome: operationOutcomeValidator,
     historyRead: v.optional(historyReadReceiptValidator),
 });

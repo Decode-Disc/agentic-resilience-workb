@@ -11,20 +11,9 @@ import { commonOperationSuccessValidator } from "@convex/execution/operationCont
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import {
-    directedFramingEventBasisInput,
-    initialDirectedFramingEventBasisInput,
-    legacyFramingEventBasisInput,
-} from "./framingBasisContracts";
-import {
-    attributedFramingEventBasisInput,
-    documentaryFramingEventBasisInput,
     framingContentValidator,
     framingEventBasisInput,
-    initialAttributedFramingEventBasisInput,
-    initialDocumentaryFramingEventBasisInput,
-    initialUncertaintyBasisInput,
     legacyFramingContentValidator,
-    uncertaintyBasisInput,
     unresolvedBasisInput,
 } from "./framingContracts";
 import { sourceCoverageRoleValidator as coverageRoleValidator } from "./sourceCoverageRole";
@@ -159,41 +148,6 @@ export const unresolvedAdjustFramingInput = v.object({
 export const nativeAdjustFramingInput = adjustFramingInput.extend({
     messageId: v.id("agentMessageDeliveries"),
 });
-export const legacyNativeAdjustFramingInput = nativeAdjustFramingInput.extend({
-    eventBasis: v.optional(legacyFramingEventBasisInput),
-});
-export const directedNativeAdjustFramingInput = nativeAdjustFramingInput.extend(
-    { eventBasis: v.optional(directedFramingEventBasisInput) },
-);
-export const initialNativeAdjustFramingInput = nativeAdjustFramingInput.extend({
-    eventBasis: initialDirectedFramingEventBasisInput,
-});
-export const documentaryNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: v.optional(documentaryFramingEventBasisInput),
-    });
-export const initialDocumentaryNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: initialDocumentaryFramingEventBasisInput,
-    });
-export const attributedNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: v.optional(attributedFramingEventBasisInput),
-    });
-export const initialAttributedNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: initialAttributedFramingEventBasisInput,
-    });
-
-export const uncertainNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: v.optional(uncertaintyBasisInput),
-    });
-export const initialUncertainNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: initialUncertaintyBasisInput,
-    });
-
 export const controlResearchInput = v.object({
     action: v.union(v.literal("pause"), v.literal("resume")),
     messageId: v.id("agentMessageDeliveries"),
@@ -335,21 +289,20 @@ export const publicSearchResultValidator = v.object({
     searchId: v.id("agentOperationRequests"),
     candidates: v.array(publicSearchCandidate),
 });
-export const referencedPublicSearchResultValidator =
+const referencedPublicSearchResultValidator =
     publicSearchResultValidator.extend({
         candidates: v.array(
             publicSearchCandidate.extend({ reference: v.string() }),
         ),
     });
-export const datedPublicSearchResultValidator =
-    publicSearchResultValidator.extend({
-        candidates: v.array(
-            publicSearchCandidate.extend({
-                publishedAt: v.union(v.string(), v.null()),
-                reference: v.string(),
-            }),
-        ),
-    });
+const datedPublicSearchResultValidator = publicSearchResultValidator.extend({
+    candidates: v.array(
+        publicSearchCandidate.extend({
+            publishedAt: v.union(v.string(), v.null()),
+            reference: v.string(),
+        }),
+    ),
+});
 export const sourcedPublicSearchResultValidator =
     datedPublicSearchResultValidator.extend({
         candidates: v.array(

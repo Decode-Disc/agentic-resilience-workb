@@ -18,9 +18,7 @@ import {
 } from "./sourceRetrievalPolicy";
 import { documentaryStatusValidator } from "./sourcesContracts";
 
-export const savedMaterialDefinitionId = v.literal(
-    SAVED_MATERIAL_DEFINITION_ID,
-);
+const savedMaterialDefinitionId = v.literal(SAVED_MATERIAL_DEFINITION_ID);
 export const savedMaterialCompletionValidator = v.object({
     kind: v.literal("complete"),
     captureIds: v.array(sourceMaterialReferenceValidator.fields.captureId),
@@ -244,7 +242,7 @@ export const savedMaterialResultValidator = v.object({
     captureIds: v.array(sourceMaterialReferenceValidator.fields.captureId),
 });
 
-export const savedMaterialOperationSuccessValidator = v.object({
+const savedMaterialOperationSuccessValidator = v.object({
     kind: v.literal("success"),
     valueJson: v.string(),
     captureId: v.optional(sourceMaterialReferenceValidator.fields.captureId),
@@ -252,7 +250,7 @@ export const savedMaterialOperationSuccessValidator = v.object({
     progressKeys: v.optional(v.array(v.string())),
 });
 
-export const savedMaterialPinValidator = v.object({
+const savedMaterialPinValidator = v.object({
     kind: v.literal(SAVED_MATERIAL_DEFINITION_ID),
     expectedCaptureId: v.optional(
         sourceMaterialReferenceValidator.fields.captureId,

@@ -120,7 +120,7 @@ export function workspaceSearch(
 }
 
 /** The Sources location keys, in one place for the route and every Sources consumer. */
-export const sourcesLocationKeys = [
+const sourcesLocationKeys = [
     "sourcesView",
     "source",
     "need",

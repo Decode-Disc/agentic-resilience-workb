@@ -83,7 +83,6 @@ import type * as domain_showcaseManifest from "../domain/showcaseManifest.js";
 import type * as domain_sourceCandidateCapacity from "../domain/sourceCandidateCapacity.js";
 import type * as domain_sourceCaptureState from "../domain/sourceCaptureState.js";
 import type * as domain_sourceComparison from "../domain/sourceComparison.js";
-import type * as domain_sourceComparisonContext from "../domain/sourceComparisonContext.js";
 import type * as domain_sourceCoverageRole from "../domain/sourceCoverageRole.js";
 import type * as domain_sourcePassages from "../domain/sourcePassages.js";
 import type * as domain_sourcePreparationAuthority from "../domain/sourcePreparationAuthority.js";
@@ -370,7 +369,6 @@ declare const fullApi: ApiFromModules<{
   "domain/sourceCandidateCapacity": typeof domain_sourceCandidateCapacity;
   "domain/sourceCaptureState": typeof domain_sourceCaptureState;
   "domain/sourceComparison": typeof domain_sourceComparison;
-  "domain/sourceComparisonContext": typeof domain_sourceComparisonContext;
   "domain/sourceCoverageRole": typeof domain_sourceCoverageRole;
   "domain/sourcePassages": typeof domain_sourcePassages;
   "domain/sourcePreparationAuthority": typeof domain_sourcePreparationAuthority;

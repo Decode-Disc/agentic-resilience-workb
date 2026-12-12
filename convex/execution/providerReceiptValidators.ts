@@ -6,7 +6,7 @@ import { defineTable } from "convex/server";
 import { v } from "convex/values";
 import { protectedDiagnosticValidator } from "./operationContracts";
 import { piDispatchLeaseValidator } from "./piSession";
-export const providerStreamTerminationValidator = v.object({
+const providerStreamTerminationValidator = v.object({
     kind: v.literal("finished"),
     source: v.literal("stream"),
     rawFinishReason: v.string(),

@@ -262,7 +262,7 @@ export async function retainedMissionResult(
     return text;
 }
 
-export function missionTextualResultKey(missionId: Id<"agentMissions">) {
+function missionTextualResultKey(missionId: Id<"agentMissions">) {
     return `${missionId}:textual_outcome`;
 }
 

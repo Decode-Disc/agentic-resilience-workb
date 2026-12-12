@@ -50,23 +50,3 @@ export const provisionalOpenEvent = openFramingActivity.extend({
         ),
     ),
 });
-export const legacyFramingEventBasisInput = v.union(
-    noEvent,
-    openEvent,
-    analystEvent,
-    publicEvent,
-);
-export const directedFramingEventBasisInput = v.union(
-    noEvent,
-    provisionalOpenEvent,
-    analystEvent,
-    publicReadEvent,
-);
-
-/** Initial writes cannot inherit an activity anchor from an empty scope. */
-export const initialDirectedFramingEventBasisInput = v.union(
-    noEvent,
-    provisionalOpenEvent.extend({ activityExcerpt: v.string() }),
-    analystEvent,
-    publicReadEvent,
-);

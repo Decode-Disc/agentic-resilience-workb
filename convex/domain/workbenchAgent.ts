@@ -455,7 +455,7 @@ async function reviewWorkbenchReply(
 }
 
 /** Projects the exact reply inputs and binds the complete response-review facts. */
-export async function workbenchReplyPreparation(
+async function workbenchReplyPreparation(
     ctx: QueryCtx,
     mission: Doc<"agentMissions">,
     instructionTexts = new Map<Id<"agentMessageDeliveries">, string>(),
