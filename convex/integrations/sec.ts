@@ -166,6 +166,11 @@ function configuredSecUserAgent(): string | undefined {
     return process.env.SEC_USER_AGENT?.trim() || undefined;
 }
 
+/** Whether the deployment declares a SEC identity; best-effort callers check this instead of catching `sec_not_configured`. */
+export function secIdentityConfigured(): boolean {
+    return configuredSecUserAgent() !== undefined;
+}
+
 /** The SEC client identity the pinned transport sends; refuses with `sec_not_configured` when the deployment declares none. */
 export function secUserAgent(): string {
     const userAgent = configuredSecUserAgent();

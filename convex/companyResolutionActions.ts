@@ -6,6 +6,7 @@ import { pinnedSecFetch } from "@convex/integrations/pinnedSecRequest";
 import {
     classifyIrAsWebsite,
     createSecCompanyResolver,
+    secIdentityConfigured,
 } from "@convex/integrations/sec";
 import { resolveWebsiteUrl } from "@convex/integrations/websiteResolver";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
@@ -86,8 +87,11 @@ export const warmUp = action({
     handler: async (ctx): Promise<null> => {
         const authUserId = await getAuthUserId(ctx);
         if (!authUserId) throw new Error("Not authenticated");
+        // Best-effort prefetch: without provider authority or a SEC identity there is
+        // nothing to load, and the first real search reports that refusal itself.
         if (!(await ctx.runQuery(internal.runWorkspace.authorizeProvider, {})))
-            throw new Error("paid_work_disabled");
+            return null;
+        if (!secIdentityConfigured()) return null;
         await createPublicCompanyResolver(
             ctx,
             `warm-up:${authUserId}:${Date.now()}`,

@@ -89,8 +89,10 @@ function WorkbenchHeader({ activeRunId }: { activeRunId?: string }) {
         }
         setIsSigningOut(true);
         try {
-            await signOut();
+            // Leave the protected route before identity flips: still mounted after
+            // sign-out, it would open the access drawer over the Start landing page.
             await navigate({ to: "/workspace/start" });
+            await signOut();
         } catch {
             toast.error("Could not log out. Try again.");
             setIsSigningOut(false);

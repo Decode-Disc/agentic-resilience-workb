@@ -65,6 +65,11 @@ const searchCompanies = makeFunctionReference<
     { query: string },
     unknown
 >("companyResolutionActions:search");
+const warmUpCompanySearch = makeFunctionReference<
+    "action",
+    Record<string, never>,
+    null
+>("companyResolutionActions:warmUp");
 
 describe("preflightCompanyWithResolver", () => {
     test("revalidates the explicitly selected CIK without reserving an analysis", async () => {
@@ -518,6 +523,19 @@ test("a company search without SEC_USER_AGENT refuses after one undispatched att
             dispatchOutcome: "not_dispatched",
         },
     ]);
+});
+
+test("warmUp without SEC_USER_AGENT resolves without dispatching or recording an attempt", async () => {
+    const { t, session } = await offlinePreflight();
+    vi.stubEnv("SEC_USER_AGENT", "");
+    const publisher = vi.fn();
+    simulatePublisher(publisher);
+
+    await expect(session.action(warmUpCompanySearch, {})).resolves.toBeNull();
+    expect(publisher).not.toHaveBeenCalled();
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
 });
 
 async function offlinePreflight(admitted = true) {

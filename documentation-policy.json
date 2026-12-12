@@ -158,6 +158,12 @@
             "responsibility": "Local gitignored working scratch plans; never linked from tracked documentation."
         },
         {
+            "path": "CLAUDE.md",
+            "role": "excluded",
+            "wordWarning": null,
+            "responsibility": "One-line Claude Code shim importing AGENTS.md; not project documentation."
+        },
+        {
             "path": "docs/designs/**",
             "role": "retired",
             "wordWarning": null,

@@ -171,9 +171,9 @@ test("known websites need a session and a bounded list of valid CIKs", async () 
         }),
     );
 
-    await expect(
-        t.query(knownWebsites, { ciks: ["1818201"] }),
-    ).resolves.toEqual([]);
+    await expect(t.query(knownWebsites, { ciks: ["1818201"] })).rejects.toThrow(
+        "Not authenticated",
+    );
     const session = await createSession(t);
     await expect(
         session.query(knownWebsites, { ciks: ["not-a-cik"] }),

@@ -454,7 +454,7 @@ export const knownWebsites = query({
     args: { ciks: v.array(v.string()) },
     returns: v.array(v.object({ cik: v.string(), websiteUrl: v.string() })),
     handler: async (ctx, args) => {
-        if (!(await getAuthUserId(ctx))) return [];
+        if (!(await getAuthUserId(ctx))) throw new Error("Not authenticated");
         if (args.ciks.length > companySearchResultLimit())
             throw new Error("Too many companies requested");
         if (args.ciks.some((cik) => !/^\d{1,10}$/.test(cik)))

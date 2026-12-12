@@ -106,6 +106,14 @@ const EXCEPTIONS: Record<string, { reason: string; outcomes: Outcomes }> = {
         reason: "Preflight precedes admission.",
         outcomes: errorForSignedIn("Selected company must have a valid CIK"),
     },
+    "companyResolutionActions:warmUp": {
+        reason: "Best-effort SEC index prewarm; no-ops without SEC identity or provider authority.",
+        outcomes: { ...HIDDEN, anonymous: "not_authenticated" },
+    },
+    "companyResolution:knownWebsites": {
+        reason: "Search-result logos precede admission; returns only public website URLs for caller-supplied CIKs.",
+        outcomes: SIGNED_IN,
+    },
     "sourceActions:submitManualUrl": {
         reason: "References can be prepared before a dossier exists.",
         outcomes: errorForSignedIn("invalid_url"),
