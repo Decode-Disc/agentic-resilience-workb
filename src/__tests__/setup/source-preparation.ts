@@ -1,4 +1,5 @@
-import { api, internal } from "@convex/_generated/api";
+import { internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { textDateEvidence } from "@convex/domain/documentDates";
 import {
@@ -11,6 +12,7 @@ import {
     type SourceQualification,
 } from "@convex/domain/sourceQualification";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
+import { sourceFindingUsage } from "@convex/domain/sourceSelectionPolicy";
 import schema from "@convex/schema";
 import type { FunctionArgs } from "convex/server";
 import { convexTest, type TestConvex } from "convex-test";
@@ -137,7 +139,7 @@ export async function seedInspectedEvidence(
     existing?: TestConvex<typeof schema>,
 ) {
     const fixture = await seedSourcePreparation({}, existing);
-    const { t, runId, corpusRevisionId, sourceId, userId } = fixture;
+    const { t, runId, corpusRevisionId, sourceId } = fixture;
     await t.mutation(internal.researchPlanning.createForRun, {
         runId,
         expectedExecutionGeneration: 3,
@@ -219,8 +221,15 @@ export async function seedInspectedEvidence(
                 createdAt: Date.now(),
             });
         });
+    let comparisonResult:
+        | {
+              comparisonTaskId: Id<"aiTaskResults">;
+              primarySourceId: Id<"sources">;
+              primaryCaptureId: Id<"sourceCaptures">;
+          }
+        | undefined;
     if (options.comparison && qualification && qualificationTaskId) {
-        await t.run(async (ctx) => {
+        comparisonResult = await t.run(async (ctx) => {
             const primaryText =
                 "The annual report says the company competes with enterprise software providers that bundle workflow applications into broader subscriptions.";
             const primarySourceId = await ctx.db.insert("sources", {
@@ -364,7 +373,7 @@ export async function seedInspectedEvidence(
                 omittedPrimaryPassageCount: 0,
                 findings,
             };
-            return ctx.db.insert("aiTaskResults", {
+            const comparisonTaskId = await ctx.db.insert("aiTaskResults", {
                 runId,
                 corpusRevisionId,
                 sourceId,
@@ -377,26 +386,155 @@ export async function seedInspectedEvidence(
                 output,
                 createdAt: Date.now(),
             });
+            return { comparisonTaskId, primarySourceId, primaryCaptureId };
         });
     }
-    await t.mutation(internal.sourceSelectionProposals.generateForRun, {
-        runId,
-        expectedExecutionGeneration: 3,
-    });
-    await t.run((ctx) =>
-        ctx.db.patch(runId, {
+    await t.run(async (ctx) => {
+        await ctx.db.patch(runId, {
             lifecycleState: "awaiting_source_review",
             executionStatus: "paused",
             pauseReason: "source_review",
-        }),
-    );
-    await t.withIdentity({ subject: userId }).mutation(api.sources.decide, {
-        runId,
-        corpusRevisionId,
-        sourceId,
-        decision: "accepted",
-        decisionKey: "accept-inspected",
-        reason: "Analyst reviewed the captured document",
+            sourcePreparationId: preparationId,
+        });
+        const proposalId = await ctx.db.insert("sourceSelectionProposals", {
+            runId,
+            corpusRevisionId,
+            sourcePreparationId: preparationId,
+            version: 1,
+            policyVersion: "source-selection-v6",
+            coveragePreset: "balanced",
+            recommendedTarget: 12,
+            candidateFingerprint: "inspected-evidence-fixture",
+            status: "ready",
+            counts: { recommended: 1, needsAttention: 0, alternative: 0 },
+            gaps: [],
+            createdAt: Date.now(),
+        });
+        await ctx.db.patch(corpusRevisionId, {
+            sourceSelectionProposalId: proposalId,
+        });
+        const roleAvailability = qualification
+            ? [...new Set(qualification.findings.map((f) => f.role))].map(
+                  (role) => {
+                      const uses = qualification.findings
+                          .map((finding, index) => ({ finding, index }))
+                          .filter(({ finding }) => finding.role === role)
+                          .map(
+                              ({ finding }) =>
+                                  sourceFindingUsage(
+                                      finding,
+                                      "documentary",
+                                      comparisonResult &&
+                                          [
+                                              "attributed_argument",
+                                              "forecast",
+                                          ].includes(finding.kind)
+                                          ? "no_conflict_observed"
+                                          : undefined,
+                                      qualification.limitations,
+                                  ).usage,
+                          );
+                      const usage = uses.includes("documentary")
+                          ? ("documentary" as const)
+                          : uses.includes("historical_only")
+                            ? ("historical_only" as const)
+                            : uses.includes("attributed_argument_only")
+                              ? ("attributed_argument_only" as const)
+                              : uses.includes("verification_required")
+                                ? ("verification_required" as const)
+                                : ("blocked" as const);
+                      return {
+                          role,
+                          state:
+                              usage === "documentary"
+                                  ? ("available" as const)
+                                  : usage === "blocked"
+                                    ? ("not_established" as const)
+                                    : ("limited" as const),
+                          reasonCodes: [],
+                          usage,
+                      };
+                  },
+              )
+            : [];
+        await ctx.db.insert("sourceSelectionProposalItems", {
+            runId,
+            corpusRevisionId,
+            proposalId,
+            sourceId,
+            sourceCaptureId: captureId,
+            ...(roleAvailability.length ? { roleAvailability } : {}),
+            ...(qualificationTaskId
+                ? {
+                      qualificationTaskId:
+                          qualificationTaskId as Id<"aiTaskResults">,
+                  }
+                : {}),
+            ...(comparisonResult
+                ? { comparisonTaskIds: [comparisonResult.comparisonTaskId] }
+                : {}),
+            disposition: "recommended",
+            sourceFamily: "analyst_supplied",
+            authorityTier: "analyst_supplied",
+            documentKind: "regulatory_annual",
+            rank: 0,
+            reasonCodes: [],
+            createdAt: Date.now(),
+        });
+        if (comparisonResult) {
+            await ctx.db.insert("sourceSelectionProposalItems", {
+                runId,
+                corpusRevisionId,
+                proposalId,
+                sourceId: comparisonResult.primarySourceId,
+                sourceCaptureId: comparisonResult.primaryCaptureId,
+                disposition: "recommended",
+                sourceFamily: "analyst_supplied",
+                authorityTier: "analyst_supplied",
+                documentKind: "regulatory_annual",
+                rank: 1,
+                reasonCodes: [],
+                createdAt: Date.now(),
+            });
+            const primaryDecisionId = await ctx.db.insert("sourceDecisions", {
+                runId,
+                corpusRevisionId,
+                sourceId: comparisonResult.primarySourceId,
+                decisionKey: "accept-primary-inspected",
+                decision: "accepted",
+                reviewerVisitorId: fixture.visitorId,
+                reason: "Analyst reviewed the primary document",
+                occurredAt: Date.now(),
+            });
+            await upsertSourceReviewItem(ctx, {
+                runId,
+                corpusRevisionId,
+                sourceId: comparisonResult.primarySourceId,
+                decision: "accepted",
+                sourceCreatedAt: 2,
+                latestDecisionId: primaryDecisionId,
+                decisionOccurredAt: Date.now(),
+            });
+        }
+        const decisionId = await ctx.db.insert("sourceDecisions", {
+            runId,
+            corpusRevisionId,
+            sourceId,
+            decisionKey: "accept-inspected",
+            decision: "accepted",
+            reviewerVisitorId: fixture.visitorId,
+            reason: "Analyst reviewed the captured document",
+            occurredAt: Date.now(),
+        });
+        await upsertSourceReviewItem(ctx, {
+            runId,
+            corpusRevisionId,
+            sourceId,
+            decision: "accepted",
+            sourceCreatedAt: 1,
+            latestDecisionId: decisionId,
+            decisionOccurredAt: Date.now(),
+        });
     });
     const acceptedDecisionId = await t.run(async (ctx) => {
         const head = await ctx.db

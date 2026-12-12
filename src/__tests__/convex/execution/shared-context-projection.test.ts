@@ -1,4 +1,5 @@
-import { api, internal } from "@convex/_generated/api";
+import { internal } from "@convex/_generated/api";
+import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { assert, expect, test } from "vitest";
 import {
     authorizeFixtureDispatch,
@@ -92,12 +93,25 @@ test("required Workbench state preserves a rejected statement with its effective
             },
         });
     });
-    await f.t.withIdentity({ subject: f.userId }).mutation(api.sources.decide, {
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        sourceId: f.sourceId,
-        decision: "rejected",
-        decisionKey: "exclude-controlled-source",
+    await f.t.run(async (ctx) => {
+        const decisionId = await ctx.db.insert("sourceDecisions", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            decisionKey: "exclude-controlled-source",
+            occurredAt: Date.now(),
+        });
+        const row = await ctx.db.get(f.sourceId);
+        await upsertSourceReviewItem(ctx, {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            sourceCreatedAt: row?.createdAt ?? 1,
+            latestDecisionId: decisionId,
+            decisionOccurredAt: Date.now(),
+        });
     });
     const result = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
@@ -625,12 +639,25 @@ test("dispatch rechecks a documentary exclusion committed after native admission
         }),
     });
     await expect(authorizeFixtureDispatch(f.t, dispatch)).resolves.toBeNull();
-    await f.t.withIdentity({ subject: f.userId }).mutation(api.sources.decide, {
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        sourceId: f.sourceId,
-        decision: "rejected",
-        decisionKey: "exclude-after-admission",
+    await f.t.run(async (ctx) => {
+        const decisionId = await ctx.db.insert("sourceDecisions", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            decisionKey: "exclude-after-admission",
+            occurredAt: Date.now(),
+        });
+        const row = await ctx.db.get(f.sourceId);
+        await upsertSourceReviewItem(ctx, {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            sourceCreatedAt: row?.createdAt ?? 1,
+            latestDecisionId: decisionId,
+            decisionOccurredAt: Date.now(),
+        });
     });
     await expect(authorizeFixtureDispatch(f.t, dispatch)).rejects.toMatchObject(
         { data: { code: "native_input_changed" } },

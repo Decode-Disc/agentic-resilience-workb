@@ -30,10 +30,25 @@ async function framedDiscovery() {
             currentFramingRevisionId: framingId,
         });
     });
-    const proposal = await t.mutation(
-        internal.sourceSelectionProposals.generateForRun,
-        { runId, expectedExecutionGeneration: 3 },
-    );
+    const proposal = await t.run(async (ctx) => {
+        const proposalId = await ctx.db.insert("sourceSelectionProposals", {
+            runId,
+            corpusRevisionId: fixture.corpusRevisionId,
+            version: 1,
+            policyVersion: "source-selection-v6",
+            coveragePreset: "balanced",
+            recommendedTarget: 12,
+            candidateFingerprint: "review-boundaries-fixture",
+            status: "ready",
+            counts: { recommended: 1, needsAttention: 0, alternative: 0 },
+            gaps: [],
+            createdAt: Date.now(),
+        });
+        await ctx.db.patch(fixture.corpusRevisionId, {
+            sourceSelectionProposalId: proposalId,
+        });
+        return { proposalId };
+    });
     return {
         ...fixture,
         proposal,
@@ -58,9 +73,23 @@ test("Workbench cannot start documentary preparation while qualification is disa
             completedAt: Date.now(),
         }),
     );
-    await t.mutation(internal.sourceSelectionProposals.generateForRun, {
-        runId,
-        expectedExecutionGeneration: 3,
+    await t.run(async (ctx) => {
+        const proposalId = await ctx.db.insert("sourceSelectionProposals", {
+            runId,
+            corpusRevisionId,
+            version: 2,
+            policyVersion: "source-selection-v6",
+            coveragePreset: "balanced",
+            recommendedTarget: 12,
+            candidateFingerprint: "review-boundaries-fixture-v2",
+            status: "ready",
+            counts: { recommended: 1, needsAttention: 0, alternative: 0 },
+            gaps: [],
+            createdAt: Date.now(),
+        });
+        await ctx.db.patch(corpusRevisionId, {
+            sourceSelectionProposalId: proposalId,
+        });
     });
     await t.run((ctx) =>
         ctx.db.patch(runId, {

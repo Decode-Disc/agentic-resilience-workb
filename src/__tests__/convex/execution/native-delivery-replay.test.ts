@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import type { Doc } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
@@ -1420,12 +1421,25 @@ test("Sources receives the confirmed source decision in its actual native reques
         expectedGeneration: 4,
         writer: "source-state-baseline",
     });
-    await f.t.withIdentity({ subject: f.userId }).mutation(api.sources.decide, {
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        sourceId: f.sourceId,
-        decision: "rejected",
-        decisionKey: "source-exclusion-before-resume",
+    await f.t.run(async (ctx) => {
+        const decisionId = await ctx.db.insert("sourceDecisions", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            decisionKey: "source-exclusion-before-resume",
+            occurredAt: Date.now(),
+        });
+        const row = await ctx.db.get(f.sourceId);
+        await upsertSourceReviewItem(ctx, {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            sourceCreatedAt: row?.createdAt ?? 1,
+            latestDecisionId: decisionId,
+            decisionOccurredAt: Date.now(),
+        });
     });
     await f.t.mutation(internal.execution.missions.resume, {
         missionId: f.missionId,

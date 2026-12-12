@@ -140,58 +140,6 @@ test.each([
     ).toHaveLength(1);
 });
 
-test("a Sources qualification grant cannot activate the legacy structured qualification path", async () => {
-    vi.useFakeTimers();
-    vi.stubEnv("OPENROUTER_API_KEY", "source-window-test-only");
-    const f = await fixture();
-    const deadlineAt = Date.now() + 20_000;
-    await f.t.run(async (ctx) => {
-        await ctx.db.patch(f.runId, {
-            researchStartedAt:
-                deadlineAt - SOURCES_QUALIFICATION_RESEARCH_WINDOW_MS,
-        });
-        await ctx.db.patch(f.preparationId, {
-            executionPlanVersion: "source_actions_v4",
-            qualificationVersion: "source-qualification-v5",
-            modelRevisionId: f.modelRevisionId,
-        });
-    });
-    const beforeTasks = await f.t.run((ctx) =>
-        ctx.db.query("aiTaskResults").collect(),
-    );
-    const requests: string[] = [];
-    vi.stubGlobal(
-        "fetch",
-        async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-            requests.push(new Request(input, init).url);
-            throw new Error(
-                "Legacy qualification must not dispatch under a Sources grant",
-            );
-        },
-    );
-    expect(
-        await f.t.action(internal.sourcePreparationActions.qualifySource, {
-            preparationId: f.preparationId,
-            sourceCaptureId: f.captureId,
-        }),
-    ).toMatchObject({
-        status: "unavailable",
-        reasonCode: "paid_work_disabled",
-    });
-    expect(requests).toEqual([]);
-    expect(
-        await f.t.run((ctx) => ctx.db.query("aiTaskResults").collect()),
-    ).toEqual(beforeTasks);
-    expect(
-        await f.t.run((ctx) =>
-            ctx.db
-                .query("providerCalls")
-                .withIndex("by_run", (q) => q.eq("runId", f.runId))
-                .collect(),
-        ),
-    ).toEqual([]);
-});
-
 test("new structured preparation reserves its admitted model ceiling before dispatch", async () => {
     const f = await fixture();
     const preparation = await f.t.run(async (ctx) => {

@@ -52,27 +52,17 @@ test("ordinary workspace excludes evaluations while preserving real reservations
     });
 });
 
-test("technical dossier ownership does not authorize source reads or decisions", async () => {
+test("technical dossier ownership does not authorize source reads", async () => {
     const f = await seedSourcePreparation();
     await f.t.run((ctx) => ctx.db.patch(f.runId, { purpose: "evaluation" }));
     const analyst = f.t.withIdentity({
         subject: `${f.userId}|workspace-session`,
     });
     await expect(
-        analyst.query(api.sources.getReviewSummary, {
+        analyst.query(api.sourcesWorkspace.listSources, {
             runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
         }),
     ).rejects.toThrow("Unauthorized");
-    await expect(
-        analyst.mutation(api.sources.decide, {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            sourceId: f.sourceId,
-            decision: "accepted",
-            decisionKey: "not-a-real-research-decision",
-        }),
-    ).rejects.toThrow("not_authorized");
     expect(
         await f.t.run((ctx) => ctx.db.query("sourceDecisions").collect()),
     ).toHaveLength(1);
@@ -114,9 +104,10 @@ test("browser fixture creation requires a privately bound test context after rea
     });
     try {
         await expect(
-            f.t.mutation(internal.e2eFixtures.seedSourceReviewScenario, {
+            f.t.mutation(internal.e2eFixtures.seedFramingScenario, {
                 slotKey: "analyst-4",
                 fixtureKey: "missing-context",
+                company: { name: "Example Corp", cik: "1234567" },
             }),
         ).rejects.toThrow("Active browser test context required");
     } finally {
@@ -189,8 +180,12 @@ test("a browser context isolates fixtures, requires explicit rebinding and fence
         contextArgs,
     );
     const seeded = await f.t.mutation(
-        internal.e2eFixtures.seedSourceReviewScenario,
-        { slotKey: "analyst-4", fixtureKey: "scope-one-fixture" },
+        internal.e2eFixtures.seedFramingScenario,
+        {
+            slotKey: "analyst-4",
+            fixtureKey: "scope-one-fixture",
+            company: { name: "Example Corp", cik: "1234567" },
+        },
     );
     const actor = f.t.withIdentity({ subject: `${f.userId}|browser-session` });
     expect(
@@ -224,6 +219,9 @@ test("a browser context isolates fixtures, requires explicit rebinding and fence
     expect(
         await rebound.query(api.researchRuns.getMine, { runId: seeded.runId }),
     ).toMatchObject({ runId: seeded.runId });
+    await f.t.run((ctx) =>
+        ctx.db.patch(seeded.runId, { executionStatus: "running" }),
+    );
     await f.t.mutation(internal.runWorkspace.closeBrowserTestContext, {
         slotKey: "analyst-4",
         contextKey: "scope-one",
@@ -243,10 +241,11 @@ test("a browser context isolates fixtures, requires explicit rebinding and fence
         ...contextArgs,
         contextKey: "scope-two",
     });
-    const fresh = await f.t.mutation(
-        internal.e2eFixtures.seedSourceReviewScenario,
-        { slotKey: "analyst-4", fixtureKey: "scope-one-fixture" },
-    );
+    const fresh = await f.t.mutation(internal.e2eFixtures.seedFramingScenario, {
+        slotKey: "analyst-4",
+        fixtureKey: "scope-one-fixture",
+        company: { name: "Example Corp", cik: "1234567" },
+    });
     expect(fresh.runId).not.toBe(seeded.runId);
     await f.t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(1000));
 });

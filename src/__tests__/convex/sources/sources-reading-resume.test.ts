@@ -2,6 +2,7 @@ import "@/__tests__/setup/public-dns";
 import "@/__tests__/setup/mock-framing-publisher";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
+import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import type { ActionCtx } from "@convex/_generated/server";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { run as runWorker } from "@convex/execution/piWorker";
@@ -781,12 +782,25 @@ test("a source the analyst rejected during the pause is not read again", async (
 
     expect(
         await f.pauseAndResume(undefined, () =>
-            f.analyst.mutation(api.sources.decide, {
-                runId: f.runId,
-                corpusRevisionId: f.corpusRevisionId,
-                sourceId: f.sourceId,
-                decision: "rejected",
-                decisionKey: "reject-while-paused",
+            f.t.run(async (ctx) => {
+                const decisionId = await ctx.db.insert("sourceDecisions", {
+                    runId: f.runId,
+                    corpusRevisionId: f.corpusRevisionId,
+                    sourceId: f.sourceId,
+                    decision: "rejected",
+                    decisionKey: "reject-while-paused",
+                    occurredAt: Date.now(),
+                });
+                const row = await ctx.db.get(f.sourceId);
+                await upsertSourceReviewItem(ctx, {
+                    runId: f.runId,
+                    corpusRevisionId: f.corpusRevisionId,
+                    sourceId: f.sourceId,
+                    decision: "rejected",
+                    sourceCreatedAt: row?.createdAt ?? 1,
+                    latestDecisionId: decisionId,
+                    decisionOccurredAt: Date.now(),
+                });
             }),
         ),
     ).toEqual([]);

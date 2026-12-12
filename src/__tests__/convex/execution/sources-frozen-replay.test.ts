@@ -355,57 +355,6 @@ test.each([
     ).toEqual([]);
 });
 
-test("legacy preparation records the report date of a replayed SEC filing", async () => {
-    const url =
-        "https://www.sec.gov/Archives/edgar/data/1818201/000181820125000001/filing.htm";
-    const report =
-        "Date of Report (Date of earliest event reported): April 9, 2025";
-    const f = await fixture("retained_control", [
-        {
-            url,
-            title: "Current report",
-            acquisition: { status: "complete", text: report },
-        },
-    ]);
-    const sourceId = await f.t.run((ctx) =>
-        ctx.db.insert("sources", {
-            runId: f.runId,
-            canonicalUrl: url,
-            title: "Current report",
-            origin: "sec",
-            category: "regulatory_current",
-            dateEvidence: [],
-            createdAt: Date.now(),
-        }),
-    );
-    const result = await f.t.action(
-        internal.sourcePreparationActions.inspectSource,
-        { preparationId: f.preparationId, sourceId },
-    );
-    expect(result).toMatchObject({
-        status: "complete",
-        sourceCaptureId: expect.any(String),
-    });
-    expect(
-        (await f.t.run((ctx) => ctx.db.get(sourceId)))?.dateEvidence,
-    ).toEqual([
-        {
-            kind: "event",
-            value: "2025-04-09",
-            precision: "day",
-            origin: {
-                kind: "metadata",
-                label: "replay document: Date of Report (Date of earliest event reported)",
-                raw: report,
-            },
-            captureId: result.sourceCaptureId,
-        },
-    ]);
-    expect(
-        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
-    ).toEqual([]);
-});
-
 test("revoked replay cannot finalize an uploaded capture", async () => {
     const { dispatchSourcesOperation } = await import(
         "@/__tests__/setup/sources-mission"

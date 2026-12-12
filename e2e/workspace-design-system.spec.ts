@@ -7,9 +7,8 @@ import {
 } from "./support/evidence-matrix-fixture";
 import {
     admitAnalyst,
-    seedSourceReview,
-    inspectSourceReview,
-} from "./support/source-review-fixture";
+    seedFraming,
+} from "./support/analyst-admission";
 
 test("workspace navigation and inventory preserve context on desktop and mobile", async ({
     page,
@@ -24,7 +23,7 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
             timeout: 90_000,
         })
         .toBe("evidence_ready");
-    const source = await seedSourceReview(`${key}-sources`);
+    const source = await seedFraming(`${key}-sources`);
     for (const width of [1440, 390]) {
         await page.setViewportSize({
             width,
@@ -133,8 +132,5 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
         }
     }
     expect((await inspectEvidenceMatrix(seeded.runId, key)).providerCallCount).toBe(0);
-    expect(
-        (await inspectSourceReview(source.runId, `${key}-sources`)).providerCallCount,
-    ).toBe(0);
     expect(errors).toEqual([]);
 });

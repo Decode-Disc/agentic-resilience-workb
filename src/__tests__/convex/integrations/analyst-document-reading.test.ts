@@ -29,7 +29,6 @@ import {
     recordFixtureAttempt,
 } from "@/__tests__/setup/pi-mission";
 import { pinnedLookup } from "@/__tests__/setup/public-dns";
-import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 import {
     seedSecFilingAcquisition,
     seedSourcesAcquisition,
@@ -731,35 +730,6 @@ test("a framing document whose reading process dies is reported unavailable with
     expect(
         requests.filter(({ input }) => input.kind === "acquire_document"),
     ).toMatchObject([{ status: "completed" }]);
-});
-
-test("legacy Sources preparation can retain a directly read analyst page", async () => {
-    const { t, runId, corpusRevisionId, sourceId } =
-        await seedSourcePreparation();
-    await t.run(({ db }) =>
-        db.patch(sourceId, { canonicalUrl: url, origin: "analyst_url" }),
-    );
-    const preparationId = await t.mutation(
-        internal.sourcePreparation.claimForDiscovery,
-        {
-            runId,
-            corpusRevisionId,
-            expectedExecutionGeneration: 3,
-        },
-    );
-    simulatePublisher(
-        () => new Response(html, { headers: { "content-type": "text/html" } }),
-    );
-    const result = await t.action(
-        internal.sourcePreparationActions.inspectSource,
-        { preparationId, sourceId },
-    );
-    expect(result).toMatchObject({ status: "complete", contentHash });
-    expect(await t.run(({ db }) => db.get(sourceId))).toMatchObject({
-        dateEvidence: [
-            { value: "2026-11-17", captureId: result.sourceCaptureId },
-        ],
-    });
 });
 
 test("a stale Sources generation cannot fall back after a publisher refusal", async () => {

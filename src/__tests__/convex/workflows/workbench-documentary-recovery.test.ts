@@ -13,10 +13,6 @@ test("historical instructions settle without starting retired preparation", asyn
     const { t, runId, userId } = f;
 
     workflowTest.register(t);
-    await t.mutation(internal.sourceSelectionProposals.generateForRun, {
-        runId,
-        expectedExecutionGeneration: 3,
-    });
     const client = t.withIdentity({ subject: userId });
     const messageId = await client.mutation(
         api.execution.conversations.submit,

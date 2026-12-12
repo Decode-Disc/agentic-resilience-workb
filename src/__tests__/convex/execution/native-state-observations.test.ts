@@ -1,9 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
+import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { recordContextObservation } from "@convex/execution/journal";
 import { suspendInterruptedResearch } from "@convex/execution/researchControl";
 import { workflow } from "@convex/workflow";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
-import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import {
     observations,
     program,
@@ -11,7 +11,6 @@ import {
 } from "@/__tests__/setup/native-state-observations";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 import {
     activateSourcesMission,
     seedCapturedSources,
@@ -70,12 +69,25 @@ test.each([
 test("a source exclusion retains the decision as an internal documentary observation", async () => {
     vi.useFakeTimers();
     const f = await seedCapturedSources();
-    await f.t.withIdentity({ subject: f.userId }).mutation(api.sources.decide, {
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        sourceId: f.sourceId,
-        decision: "rejected",
-        decisionKey: "exclude-from-analysis",
+    await f.t.run(async (ctx) => {
+        const decisionId = await ctx.db.insert("sourceDecisions", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            decisionKey: "exclude-from-analysis",
+            occurredAt: Date.now(),
+        });
+        const row = await ctx.db.get(f.sourceId);
+        await upsertSourceReviewItem(ctx, {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            sourceCreatedAt: row?.createdAt ?? 1,
+            latestDecisionId: decisionId,
+            decisionOccurredAt: Date.now(),
+        });
     });
     expect(
         (await observations(f.t, f.runId)).find(
@@ -316,55 +328,6 @@ test("an analyst sufficiency decision retains its actual decision and reason", a
         value: {
             reason: "The available documents do not establish this claim.",
         },
-    });
-});
-
-test("corpus approval retains a decision observation and its frozen revision", async () => {
-    vi.useFakeTimers();
-    const f = await seedInspectedEvidence();
-    workflowTest.register(f.t);
-    await f.t.run(async (ctx) => {
-        await ctx.db.patch(f.corpusRevisionId, {
-            status: "draft",
-            approvedAt: undefined,
-            approvedByVisitorId: undefined,
-        });
-        const run = await ctx.db.get(f.runId);
-        assert(run?.sourcePreparationId);
-        await ctx.db.patch(run.sourcePreparationId, {
-            status: "complete",
-            completedAt: Date.now(),
-            leaseExpiresAt: 0,
-        });
-        await ctx.db.patch(f.runId, {
-            lifecycleState: "awaiting_source_review",
-            executionStatus: "paused",
-            pauseReason: "source_review",
-        });
-    });
-    const proposal = await f.t.run(async (ctx) => {
-        const rev = await ctx.db.get(f.corpusRevisionId);
-        assert(rev?.sourceSelectionProposalId);
-        return ctx.db.get(rev.sourceSelectionProposalId);
-    });
-    assert(proposal);
-    await f.t
-        .withIdentity({ subject: f.userId })
-        .mutation(api.sourceSelectionProposals.approveProposedCorpus, {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            proposalId: proposal._id,
-            proposalVersion: proposal.version,
-            decisionKey: "approve-documented-corpus",
-        });
-    expect(
-        (await observations(f.t, f.runId)).find(
-            (row) => row.value?.event === "corpus_approved",
-        ),
-    ).toMatchObject({
-        actor: { type: "visitor" },
-        contextObservation: { topic: "analyst_decision" },
-        value: { corpusRevisionId: f.corpusRevisionId, decision: "approved" },
     });
 });
 

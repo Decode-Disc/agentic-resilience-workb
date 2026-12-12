@@ -7,6 +7,7 @@ import {
     bindBrowserTestContext,
     workerSlotAccessCode,
 } from "./browser-workspace";
+import { runConvexJson } from "./convex-admin";
 
 const externalImageFixtureRequests = new WeakSet<Request>();
 
@@ -44,4 +45,25 @@ export async function admitAnalyst(page: Page): Promise<void> {
     });
     await expect(page).toHaveURL(/\/workspace\/dossiers$/);
     await bindBrowserTestContext(page);
+}
+
+export type SeededFraming = {
+    runId: string;
+    corpusRevisionId: string;
+};
+
+/** Seeds a minimal framed browser-test dossier for one bounded fixture key. */
+export function seedFraming(
+    fixtureKey: string,
+    slotKey: string = workerSlotAccessCode("analyst").slotKey,
+): Promise<SeededFraming> {
+    return runConvexJson<SeededFraming>("e2eFixtures:seedFramingScenario", {
+        slotKey,
+        fixtureKey,
+        company: {
+            name: "Reactive Systems Test Company",
+            cik: `e2e-${fixtureKey}`,
+            ticker: "RXT",
+        },
+    });
 }

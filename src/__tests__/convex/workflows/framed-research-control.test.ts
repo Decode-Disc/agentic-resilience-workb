@@ -108,16 +108,19 @@ test("pause and Resume retain documentary outcomes, allowance and the original p
         internal.sourcePreparation.claimForDiscovery,
         { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
     );
-    await t.mutation(internal.sourcePreparation.recordResult, {
-        preparationId,
-        outcome: {
-            sourceId,
-            result: {
-                status: "unavailable",
-                reasonCode: "content_not_available",
-            },
-        },
-    });
+    await t.run((ctx) =>
+        ctx.db.patch(preparationId, {
+            sourceOutcomes: [
+                {
+                    sourceId,
+                    result: {
+                        status: "unavailable" as const,
+                        reasonCode: "content_not_available",
+                    },
+                },
+            ],
+        }),
+    );
     const before = await t.run((ctx) => ctx.db.get(preparationId));
     if (!before) throw new Error("Expected retained preparation");
     const client = t.withIdentity({ subject: userId });
@@ -144,11 +147,4 @@ test("pause and Resume retain documentary outcomes, allowance and the original p
         deadlineAt: before.deadlineAt,
         modelLimits: before.modelLimits,
     });
-    expect(
-        (
-            await t.mutation(internal.sourcePreparation.nextBatch, {
-                preparationId,
-            })
-        ).sourceIds,
-    ).not.toContain(sourceId);
 });

@@ -18,7 +18,7 @@ import {
     test,
 } from "../../../e2e/support/browser-workspace";
 import { runConvexJson } from "../../../e2e/support/convex-admin";
-import { admitAnalyst } from "../../../e2e/support/source-review-fixture";
+import { admitAnalyst } from "../../../e2e/support/analyst-admission";
 
 for (const width of [1440, 390]) {
     test(`administrator reads a complete fragmented native snapshot after reconnection at ${width}px`, async ({

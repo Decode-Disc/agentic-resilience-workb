@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
+import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import { readResearchState } from "@convex/domain/researchState";
@@ -930,12 +931,25 @@ test("an analyst exclusion keeps an unqualified capture visible only to the work
     const f = await scenario();
     const sourceId = f.sourceIds[4];
     assert(sourceId);
-    await f.t.withIdentity({ subject: f.userId }).mutation(api.sources.decide, {
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        sourceId,
-        decision: "rejected",
-        decisionKey: "exclude-unqualified",
+    await f.t.run(async (ctx) => {
+        const decisionId = await ctx.db.insert("sourceDecisions", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId,
+            decision: "rejected",
+            decisionKey: "exclude-unqualified",
+            occurredAt: Date.now(),
+        });
+        const row = await ctx.db.get(sourceId);
+        await upsertSourceReviewItem(ctx, {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId,
+            decision: "rejected",
+            sourceCreatedAt: row?.createdAt ?? 1,
+            latestDecisionId: decisionId,
+            decisionOccurredAt: Date.now(),
+        });
     });
     const rows = await f.t
         .withIdentity({ subject: f.userId })

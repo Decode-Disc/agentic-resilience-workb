@@ -1,8 +1,7 @@
-import { type Infer, v } from "convex/values";
+import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { sha256Hex } from "./domain/sourcePassages";
-import { sourceQualificationValidator } from "./domain/sourceQualification";
 
 /** Context-scoped identity prevents another browser session from adopting a prior fixture. */
 export function fixtureReservationKey(
@@ -11,29 +10,6 @@ export function fixtureReservationKey(
 ) {
     return `e2e:${contextId ? `${contextId}:` : ""}${fixtureKey}`;
 }
-
-export const sourceReviewFixtureResultValidator = v.object({
-    runId: v.id("researchRuns"),
-    corpusRevisionId: v.id("corpusRevisions"),
-    proposalId: v.id("sourceSelectionProposals"),
-    proposalVersion: v.number(),
-    sourceIds: v.array(v.id("sources")),
-});
-export type SourceReviewFixtureResult = Infer<
-    typeof sourceReviewFixtureResultValidator
->;
-
-export const recordedSourceMetadata = {
-    canonicalUrl: v.string(),
-    title: v.string(),
-    origin: v.union(
-        v.literal("sec"),
-        v.literal("exa"),
-        v.literal("analyst_url"),
-    ),
-    category: v.string(),
-    secForm: v.optional(v.string()),
-};
 
 // The single committed normalized artifact for the evidence-matrix fixture.
 export const FIXTURE_PASSAGES = [
@@ -45,31 +21,6 @@ export const FIXTURE_PASSAGES = [
 export const FIXTURE_ARTIFACT_TEXT = FIXTURE_PASSAGES.join("\n\n");
 export const SOURCE_READING_FIXTURE_TEXT =
     "# Illustrative source\n\nThe author argues that agents could change the economics of workflow software at Reactive Systems Test Company. This is illustrative material for interface verification.";
-export const SOURCE_COMPARISON_FIXTURE_TEXT = [
-    "# Illustrative source comparison",
-    "The author argues that Reactive Systems Test Company has no outstanding borrowing and can therefore fund its strategy without borrowing costs. This is illustrative material for interface verification.",
-    "The author argues that agents could change the economics of workflow software at Reactive Systems Test Company. This is a separate illustrative argument for interface verification.",
-].join("\n\n");
-
-export function assertSourceReadingFixtureReplay(
-    actual: string | undefined,
-    requested: string | undefined,
-) {
-    if (actual !== requested)
-        throw new Error("E2E reading scenario replay mismatch");
-}
-
-export function sourceComparisonFixturePrimaryText(
-    outcome: "no_conflict_observed" | "possible_conflict",
-) {
-    return [
-        outcome === "possible_conflict"
-            ? "Reactive Systems Test Company reports outstanding borrowing. This is illustrative evidence for interface verification."
-            : "Reactive Systems Test Company reports no outstanding borrowing. This is illustrative evidence for interface verification.",
-        "Reactive Systems Test Company describes agents as an opportunity to change the economics of workflow software. This is illustrative evidence for interface verification.",
-    ].join("\n\n");
-}
-
 export async function findSeededRun(
     ctx: MutationCtx,
     visitorId: Id<"visitors">,
@@ -266,28 +217,6 @@ export const evidenceMatrixScenarioValidator = v.object({
     sourceIds: v.array(v.id("sources")),
     scenarioKind: v.union(v.literal("showcase"), v.literal("unavailable")),
     executionGeneration: v.number(),
-});
-
-export const recordedReadingValidator = v.object({
-    qualificationVersion: v.optional(v.string()),
-    ...recordedSourceMetadata,
-    storageId: v.id("_storage"),
-    contentHash: v.string(),
-    byteCount: v.number(),
-    inputHash: v.string(),
-    responseHash: v.string(),
-    normalizerVersion: v.string(),
-    readingCompleteness: v.union(v.literal("complete"), v.literal("partial")),
-    omittedPassageCount: v.number(),
-    selectedPassages: v.array(
-        v.object({
-            passageKey: v.string(),
-            startOffset: v.number(),
-            endOffset: v.number(),
-        }),
-    ),
-    qualification: v.optional(sourceQualificationValidator),
-    failureReason: v.optional(v.string()),
 });
 
 export const DOCUMENTARY_PASSAGE =
