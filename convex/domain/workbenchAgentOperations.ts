@@ -120,7 +120,7 @@ const adjustFraming: Extract<
     resultValidator: operationResultValidator(framingRevisionResult),
     identity: operationReuseIdentity,
     async pin(ctx, mission, input, _runId, effectPin) {
-        if (!mission || input.kind !== "adjust_framing")
+        if (input.kind !== "adjust_framing")
             return { kind: "unavailable", code: "mission_required" };
         const run = await ctx.db.get(mission.runId);
         if (effectPin?.kind === "framing_revision")
@@ -190,10 +190,9 @@ const instructionBehavior: Pick<
     identity: operationReuseIdentity,
     async pin(ctx, mission, input, _runId, effectPin) {
         if (
-            !mission ||
-            (input.kind !== "control_research" &&
-                input.kind !== "request_approval" &&
-                input.kind !== "transmit_source_request")
+            input.kind !== "control_research" &&
+            input.kind !== "request_approval" &&
+            input.kind !== "transmit_source_request"
         )
             return { kind: "unavailable", code: "operation_not_allowed" };
         const run = await ctx.db.get(mission.runId);
@@ -299,7 +298,6 @@ const responseCoherenceOperation: Extract<
     identity: operationReuseIdentity,
     async pin(ctx, mission, input) {
         if (
-            !mission ||
             input.kind !== "check_response_coherence" ||
             !mission.conversationTurnId
         )
@@ -446,10 +444,9 @@ const publicContextOperation: Extract<
     identity: operationReuseIdentity,
     async pin(ctx, mission, input, _runId, effectPin) {
         if (
-            !mission ||
-            (input.kind !== "verify_public_context" &&
-                input.kind !== "search_public_context" &&
-                input.kind !== "read_public_context")
+            input.kind !== "verify_public_context" &&
+            input.kind !== "search_public_context" &&
+            input.kind !== "read_public_context"
         )
             return { kind: "unavailable", code: "mission_required" };
         const run = await ctx.db.get(mission.runId);
@@ -547,9 +544,7 @@ export const directedWorkbenchOperations: Record<
         resultValidator: operationResultValidator(publicSearchOutcomeValidator),
         async validateOutcome(request, outcome, ctx) {
             if (outcome.kind !== "success") return outcome;
-            const mission = request.missionId
-                ? await ctx.db.get(request.missionId)
-                : null;
+            const mission = await ctx.db.get(request.missionId);
             if (!mission)
                 return { kind: "refused", code: "operation_contract_invalid" };
             validateOperationValue(

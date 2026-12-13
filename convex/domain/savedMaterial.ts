@@ -793,7 +793,7 @@ export async function executeReferencedMaterialOperation(
     args: {
         requestId: Id<"agentOperationRequests">;
         expectedGeneration: number;
-        missionId?: Id<"agentMissions">;
+        missionId: Id<"agentMissions">;
         input: ReferencedSavedMaterialOperation;
     },
 ): Promise<OperationObservationOutcome> {
@@ -863,12 +863,10 @@ export async function executeReferencedMaterialOperation(
         if (reading.status !== "ready")
             return { kind: "unavailable", code: reading.reason };
         if (reading.kind === "context") {
-            const examination = args.missionId
-                ? await ctx.runQuery(
-                      internal.sourcesMission.inspectCaptureExamination,
-                      authority,
-                  )
-                : null;
+            const examination = await ctx.runQuery(
+                internal.sourcesMission.inspectCaptureExamination,
+                authority,
+            );
             const value = {
                 ...(examination ? { examination } : {}),
                 ...base,

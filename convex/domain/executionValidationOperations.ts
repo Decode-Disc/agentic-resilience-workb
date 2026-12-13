@@ -19,7 +19,6 @@ const validationOperationBehavior: Pick<
     effectKind: "read",
     identity: operationReuseIdentity,
     async pin(_ctx, mission, input) {
-        if (!mission) return { kind: "unavailable", code: "mission_required" };
         const scope = missionScope(mission);
         if (
             scope.kind !== "execution_validation_v1" ||
@@ -38,8 +37,6 @@ const validationOperationBehavior: Pick<
         };
     },
     async execute(ctx, args) {
-        if (!args.missionId)
-            return { outcome: { kind: "refused", code: "mission_required" } };
         // Dispatch has already claimed the authorized request; read immutable scope again at the boundary.
         const context = await ctx.runQuery(internal.execution.context.build, {
             missionId: args.missionId,

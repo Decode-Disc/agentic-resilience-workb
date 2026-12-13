@@ -199,11 +199,7 @@ export async function registerOperationWaitEvent(
 ): Promise<EventId | null> {
     const request = await ctx.db.get(args.requestId);
     if (!request) throw executionError("operation_unavailable");
-    const runId =
-        request.runId ??
-        (request.missionId
-            ? (await ctx.db.get(request.missionId))?.runId
-            : undefined);
+    const runId = request.runId ?? (await ctx.db.get(request.missionId))?.runId;
     if (!runId) throw executionError("operation_scope_invalid");
     const { run } = await requireRunAuthority(
         ctx,
@@ -2285,15 +2281,13 @@ export const seedFixtureReceipt = internalMutation({
                 mission = await ctx.db
                     .query("agentMissions")
                     .withIndex("by_run_and_objective_key", (q) =>
-                        q
-                            .eq("runId", args.runId)
-                            .eq(
-                                "objectiveKey",
-                                missionObjectiveKey({
-                                    kind: "sources_v1",
-                                    preparationId,
-                                }),
-                            ),
+                        q.eq("runId", args.runId).eq(
+                            "objectiveKey",
+                            missionObjectiveKey({
+                                kind: "sources_v1",
+                                preparationId,
+                            }),
+                        ),
                     )
                     .order("desc")
                     .first();

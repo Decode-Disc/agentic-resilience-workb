@@ -109,8 +109,7 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
     retained,
 ) => {
     const source = historySourceFor(input.kind);
-    if (!mission || !source)
-        return { kind: "unavailable", code: "mission_required" };
+    if (!source) return { kind: "unavailable", code: "mission_required" };
     if (retained?.kind === "history_read") {
         if (retained.source !== source)
             throw executionError("history_receipt_invalid");

@@ -808,7 +808,7 @@ const executionGrant = v.object({
     invocation: invocationDocument,
     mission: missionDocument,
     authority: v.object({
-        resourcePolicy: v.optional(v.string()),
+        resourcePolicy: v.string(),
         deadlineAt: v.number(),
     }),
 });

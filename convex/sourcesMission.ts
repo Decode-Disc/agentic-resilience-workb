@@ -1860,19 +1860,12 @@ export const inspectPreparedNeed = internalQuery({
             request.pin?.kind !== "prepared_material"
         )
             throw executionError("operation_not_dispatched");
-        const { run } = request.missionId
-            ? await requireMissionObservationAuthority(
-                  ctx,
-                  request.missionId,
-                  args.expectedGeneration,
-              )
-            : await requireDossierAuthority(ctx, request.runId);
-        if (
-            run._id !== request.runId ||
-            (!request.missionId &&
-                run.executionGeneration !== args.expectedGeneration)
-        )
-            throw executionError("stale_execution");
+        const { run } = await requireMissionObservationAuthority(
+            ctx,
+            request.missionId,
+            args.expectedGeneration,
+        );
+        if (run._id !== request.runId) throw executionError("stale_execution");
         const result = await readPreparedNeed(ctx, run, request.input.needId);
         if (result.kind === "unavailable") return result;
         if (

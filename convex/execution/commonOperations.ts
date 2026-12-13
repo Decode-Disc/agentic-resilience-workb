@@ -78,7 +78,7 @@ const executeRunStateRead: Extract<
     AgentOperationDefinition,
     { effectKind: "read" }
 >["execute"] = async (ctx, args) => {
-    if (!args.runId || !args.missionId)
+    if (!args.runId)
         return { outcome: { kind: "refused", code: "not_authorized" } };
     const value = await ctx.runQuery(
         internal.execution.operations.readRunState,

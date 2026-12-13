@@ -779,12 +779,9 @@ export const inspectJournalEvent = query({
         )
             throw new Error("Journal correlation mismatch");
         if (request) {
-            const mission = request.missionId
-                ? await ctx.db.get(request.missionId)
-                : null;
+            const mission = await ctx.db.get(request.missionId);
             if (
-                (request.missionId ? mission?.runId : request.runId) !==
-                    args.runId ||
+                mission?.runId !== args.runId ||
                 request.missionId !== event.missionId
             )
                 throw new Error("Journal correlation mismatch");
