@@ -649,7 +649,7 @@ export const analysisPricingSchema = z
                     .optional(),
             })
             .strict(),
-        serviceTier: z.literal("default"),
+        serviceTier: z.literal("default").optional(),
         sourceUrl: z.url(),
         verifiedAt: z.number().int().positive().safe(),
     })
@@ -676,6 +676,20 @@ export const analysisPricingSchema = z
                     pricing.provider === "openai"
                         ? "Official OpenAI pricing source required"
                         : "Official provider pricing source required",
+            });
+        const openaiResponses =
+            pricing.provider === "openai" && pricing.api === "openai-responses";
+        if (
+            openaiResponses
+                ? pricing.serviceTier !== "default"
+                : pricing.serviceTier !== undefined
+        )
+            ctx.addIssue({
+                code: "custom",
+                path: ["serviceTier"],
+                message: openaiResponses
+                    ? "OpenAI Responses pricing requires the default service tier"
+                    : "Service tier pinning applies only to OpenAI Responses pricing",
             });
     });
 
@@ -758,7 +772,13 @@ export const analysisReceiptSchema = z
         cacheRead: z.number().int().nonnegative().safe().optional(),
         cacheWrite: z.number().int().nonnegative().safe().optional(),
         costUsd: z.number().finite().nonnegative().optional(),
-        costBasis: z.enum(["provider_reported", "sdk_estimate"]).optional(),
+        costBasis: z
+            .enum([
+                "provider_reported",
+                "sdk_estimate",
+                "unverified_reservation",
+            ])
+            .optional(),
         pricingHash: z
             .string()
             .regex(/^[a-f0-9]{64}$/)
@@ -784,7 +804,9 @@ export const analysisReceiptSchema = z
                 receipt.costBasis === undefined ||
                 receipt.pricingHash === undefined ||
                 receipt.observationHash === undefined ||
-                receipt.costMicros !== Math.ceil(receipt.costUsd * 1_000_000))
+                (receipt.costBasis !== "unverified_reservation" &&
+                    receipt.costMicros !==
+                        Math.ceil(receipt.costUsd * 1_000_000)))
         )
             ctx.addIssue({
                 code: "custom",
@@ -830,7 +852,11 @@ export function analysisUsageChargeMicros(
     const totalInput = input + cacheRead + cacheWrite;
     if (totalInput > pricing.contextWindow || output > pricing.maxTokens)
         throw new Error("Analysis usage exceeds the authorized capacity");
-    if (receipt.costBasis === "provider_reported") return costMicros;
+    if (
+        receipt.costBasis === "provider_reported" ||
+        receipt.costBasis === "unverified_reservation"
+    )
+        return costMicros;
 
     const { tiers, ...base } = pricing.cost;
     let rates = base;

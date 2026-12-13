@@ -91,7 +91,56 @@ export function qualificationReviewOpenCodeGoAnalysis() {
                     },
                 ],
             },
-            serviceTier: "default" as const,
+            sourceUrl: "https://opencode.ai/docs/console/go/",
+            verifiedAt: Date.now(),
+        },
+    };
+}
+
+/**
+ * Pi 1.6.1 catalogue snapshots for opencode-go models on non-Responses wire shapes,
+ * not live tariff recommendations.
+ */
+export function qualificationReviewShapeAnalysis(shape: {
+    model: string;
+    api: string;
+    contextWindow: number;
+    maxTokens: number;
+    cost: {
+        input: number;
+        output: number;
+        cacheRead: number;
+        cacheWrite: number;
+        tiers?: {
+            inputTokensAbove: number;
+            input?: number;
+            output?: number;
+            cacheRead?: number;
+            cacheWrite?: number;
+        }[];
+    };
+    requests?: number;
+    costMicros?: number;
+    maxRequestCostMicros?: number;
+}) {
+    const requests = shape.requests ?? 4;
+    const costMicros = shape.costMicros ?? 8000000;
+    return {
+        scope: "evidence_review" as const,
+        accounting: "api_cost" as const,
+        settlementPolicy: "verified_usage_v1" as const,
+        routes: [{ provider: "opencode-go", model: shape.model }],
+        perLot: { requests, costMicros },
+        total: { requests, costMicros },
+        maxRequestCostMicros: shape.maxRequestCostMicros ?? 4000000,
+        timeoutMs: 10000,
+        pricing: {
+            provider: "opencode-go",
+            model: shape.model,
+            api: shape.api,
+            contextWindow: shape.contextWindow,
+            maxTokens: shape.maxTokens,
+            cost: shape.cost,
             sourceUrl: "https://opencode.ai/docs/console/go/",
             verifiedAt: Date.now(),
         },
@@ -143,6 +192,25 @@ export async function qualificationReviewPayload(init?: RequestInit) {
             ? zstdDecompressSync(bytes).toString("utf8")
             : bytes.toString("utf8");
     return JSON.parse(text) as Record<string, unknown>;
+}
+
+/** Passing synthetic assessment for a campaign review template. */
+export function qualificationReviewFromTemplate(template: {
+    cases: readonly { checks: Record<string, string> }[];
+    [key: string]: unknown;
+}) {
+    return {
+        ...template,
+        cases: template.cases.map((item) => ({
+            ...item,
+            checks: Object.fromEntries(
+                Object.keys(item.checks).map((key) => [key, "passed"]),
+            ),
+            finding:
+                "The synthetic fixture records the expected saved framing.",
+            evidence: ["published.json"],
+        })),
+    };
 }
 
 /** Canonical synthetic investigator envelope; raw malformed-response fixtures stay explicit. */
