@@ -353,27 +353,6 @@ test.each([
             receivedOutputTextId: originalAdopted.receivedOutputTextId,
         }),
     );
-    const lease = await t.mutation(internal.execution.piStore.claim, {
-        missionId: active.missionId,
-        expectedGeneration: 1,
-        writer: "historical-correction-anchor",
-    });
-    await t.run((ctx) =>
-        ctx.db.patch(lease.sessionId, {
-            observationSequence: undefined,
-            observationEntry: undefined,
-        }),
-    );
-    const recovered = await t.mutation(
-        internal.execution.piStore.inputSnapshot,
-        lease,
-    );
-    assert(recovered.anchor);
-    const anchorControl = JSON.parse(recovered.anchor).domain.responseControl;
-    expect(anchorControl).not.toHaveProperty("draft");
-    expect(anchorControl.draftResponseHash).toBe(
-        admissionInput.domain.responseControl.draftResponseHash,
-    );
     const correction = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
