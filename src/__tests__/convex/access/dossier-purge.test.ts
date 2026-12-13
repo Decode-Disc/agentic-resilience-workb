@@ -1,6 +1,4 @@
 import { internal } from "@convex/_generated/api";
-import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { recordContextObservation } from "@convex/execution/journal";
 import {
     appendRetainedText,
@@ -10,11 +8,9 @@ import {
     stageRetainedText,
 } from "@convex/execution/retainedText";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
-import {
-    DOSSIER_PURGE_BATCH,
-    RESOURCE_POLICY_VERSION,
-} from "@convex/resourcePolicy";
+import { DOSSIER_PURGE_BATCH } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { insertAgentMission } from "@/__tests__/setup/agent-mission";
 import {
     recordDocumentaryRead,
     seedCapturedSources,
@@ -741,16 +737,10 @@ test("purge finishes a maximum-size retained observation within transaction limi
         const run = await ctx.db.get(runId);
         assert(run?.ownerVisitorId && run.activeCorpusRevisionId);
         const corpusRevisionId = run.activeCorpusRevisionId;
-        const missionId = await ctx.db.insert("agentMissions", {
+        const missionId = await insertAgentMission(ctx, {
             runId,
             ownerVisitorId: run.ownerVisitorId,
             definitionId: "saved_material_inspection_v1",
-            definitionVersion: currentVersions.saved_material_inspection_v1,
-            protocolVersion: 3,
-            executionScope: "research",
-            executionRuntime: "pi-durable",
-            generationBackend: { id: "pi-durable", version: 1 },
-            resourcePolicy: RESOURCE_POLICY_VERSION,
             scope: {
                 kind: "saved_material_inspection_v1",
                 corpusRevisionId,
@@ -762,16 +752,6 @@ test("purge finishes a maximum-size retained observation within transaction limi
             requestKey: "fixture-observation-mission",
             objectiveKey: `saved-material:${corpusRevisionId}`,
             generation: run.executionGeneration,
-            status: "completed",
-            deadlineAt: Date.now() - 1,
-            modelLimits: readPreparationLimits(undefined),
-            noProgressTurns: 0,
-            progressKeys: [],
-            workingNotes: "",
-            obligations: [],
-            nextEventSequence: 1,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
         });
         return ctx.db.insert("agentOperationRequests", {
             missionId,
