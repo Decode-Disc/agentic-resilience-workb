@@ -336,10 +336,11 @@ test("registered consultation agrees with automatic research facts", async () =>
 });
 test("completed version-one read replays its original receipt", async () => {
     const f = await scenario();
-    const { requestId, value } = await dispatchState(f);
+    const { requestId } = await dispatchState(f);
     const original = {
         kind: "success" as const,
-        valueJson: JSON.stringify(value),
+        valueJson:
+            '{"lifecycleState":"sources_prepared","executionStatus":"idle","executionGeneration":999999,"research":{"phase":"sources_prepared","status":"idle","executionGeneration":999999,"started":true,"controlAvailable":false,"pauseReason":null,"pauseRequested":false,"approvals":{"pending":[],"grants":[]},"actions":{"start":{"actor":"analyst_only","applicable":false,"reason":null},"pause":{"actor":"analyst_only","applicable":false,"reason":null},"resume":{"actor":"analyst_only","applicable":false,"reason":null},"continuePreparation":{"actor":"analyst_only","applicable":false,"reason":null},"usePrepared":{"actor":"analyst_only","applicable":false,"reason":null}},"sources":null,"nextCapability":null}}',
     };
     await f.t.run((ctx) =>
         ctx.db.patch(requestId, { operationVersion: 1, outcome: original }),
