@@ -2,7 +2,6 @@ import { textDateEvidence } from "@convex/domain/documentDates";
 import {
     documentaryReference,
     referencedSavedMaterialOperation,
-    savedMaterialOperationValidator,
 } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
@@ -55,10 +54,7 @@ const fixtureState = v.object({
     generation: v.number(),
     normalizerVersion: v.string(),
     sourceId: v.id("sources"),
-    readingInput: v.union(
-        referencedSavedMaterialOperation,
-        savedMaterialOperationValidator,
-    ),
+    readingInput: referencedSavedMaterialOperation,
 });
 type FixtureState = Infer<typeof fixtureState>;
 

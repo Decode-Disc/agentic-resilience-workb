@@ -1,5 +1,4 @@
 import { api, internal } from "@convex/_generated/api";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     internalMutation,
@@ -43,6 +42,7 @@ import {
     processWorkbenchInstructions,
     readWorkbenchInstructions,
 } from "@convex/domain/workbenchInstructions";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { approvalCatalog } from "@convex/execution/approvalCatalog";
 import {
@@ -408,8 +408,6 @@ const operationView = v.object({
     status: schema.tables.agentOperationRequests.validator.fields.status,
     succeeded: v.boolean(),
     summary: v.string(),
-    sourceId: v.optional(v.id("sources")),
-    subject: v.optional(v.string()),
     approvalRequestId: v.optional(v.id("approvalRequests")),
     createdAt: v.number(),
 });
@@ -481,9 +479,6 @@ async function readMissionOperations(
             .slice(0, WORKBENCH_OPERATION_PREVIEW_SIZE)
             .reverse()
             .map(async (r) => {
-                const sourceId =
-                    "sourceId" in r.input ? r.input.sourceId : undefined;
-                const source = sourceId ? await ctx.db.get(sourceId) : null;
                 const approvalRequestId = approvalRequestIdFromOperation(r);
                 const succeeded =
                     r.outcome?.kind === "success" && !r.adoptionRefusalCode;
@@ -510,7 +505,6 @@ async function readMissionOperations(
                     succeeded,
                     summary,
                     createdAt: r.createdAt,
-                    ...(sourceId ? { sourceId, subject: source?.title } : {}),
                     ...(approvalRequestId ? { approvalRequestId } : {}),
                 };
             }),

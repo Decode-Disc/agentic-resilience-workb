@@ -20,8 +20,8 @@ import {
 } from "@convex/runWorkspace";
 import { workflow } from "@convex/workflow";
 import type { WorkflowId } from "@convex-dev/workflow";
-import { validate } from "convex-helpers/validators";
 import { type Infer, v } from "convex/values";
+import { validate } from "convex-helpers/validators";
 import { agentResultValidator } from "./agentSchemas";
 import { agentBackendValidator } from "./executionProtocol";
 import { requireLocalFixtureRun } from "./fixtureRunScope";
@@ -185,8 +185,7 @@ export async function simulationInspectionSnapshotHandler(
             const parsed = readInContextResult.parse(
                 JSON.parse(quoted.outcome.valueJson),
             );
-            quotation =
-                "passage" in parsed ? parsed.passage.exactQuote : parsed.text;
+            quotation = parsed.text;
         } catch {
             throw new Error("Invalid retained simulation result");
         }

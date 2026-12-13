@@ -1647,14 +1647,11 @@ export async function prepareSourcesMaterial(
             if (!work.some((w) => w.requestId === requestId)) {
                 const pin = request?.pin;
                 const readingBelongsToPreparation =
-                    pin?.kind === "saved_material_inspection_v1"
-                        ? !!pin.expectedCaptureId &&
-                          data.captureIds.includes(pin.expectedCaptureId)
-                        : pin?.kind === "documentary_v1" &&
-                          pin.scope.kind === "sources" &&
-                          pin.scope.preparationId === preparationId &&
-                          !!request?.missionId &&
-                          !!admittedDocumentaryReading(request, request, data);
+                    pin?.kind === "documentary_v1" &&
+                    pin.scope.kind === "sources" &&
+                    pin.scope.preparationId === preparationId &&
+                    !!request?.missionId &&
+                    !!admittedDocumentaryReading(request, request, data);
                 if (
                     !request ||
                     !["search_available_material", "read_in_context"].includes(

@@ -27,9 +27,7 @@ export function conversationOperation(
                   : operation.status === "waiting"
                     ? "waiting"
                     : "running",
-        summary: [operation.subject, operation.summary]
-            .filter(Boolean)
-            .join(" · "),
+        summary: operation.summary,
     };
 }
 /** Translates persisted execution state into public work snapshots without exposing diagnostic keys. */

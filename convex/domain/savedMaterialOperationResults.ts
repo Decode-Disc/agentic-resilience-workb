@@ -3,7 +3,6 @@ import { v } from "convex/values";
 import {
     captureRepresentationCompleteness,
     documentaryRange,
-    materialFields,
     referencedReadInput,
     referencedSearchInput,
 } from "./savedMaterialOperations";
@@ -27,46 +26,6 @@ export const acquireDocumentResult = operationResultValidator(
         readingReference: v.string(),
     }),
 );
-
-const legacySearchResult = v.object({
-    ...materialFields,
-    kind: v.literal("search_available_material"),
-    canonicalUrl: v.string(),
-    retrievedAt: v.union(v.number(), v.null()),
-    passages: v.array(
-        v.object({
-            passageOrder: v.number(),
-            exactQuote: v.string(),
-            headingPath: v.array(v.string()),
-        }),
-    ),
-    omittedPassageCount: v.number(),
-    limitReached: v.boolean(),
-    continuation: v.optional(v.union(v.string(), v.null())),
-    responseOmittedPassageCount: v.optional(v.number()),
-    captureOmittedPassageCount: v.optional(v.union(v.number(), v.null())),
-});
-const legacyContextResult = v.object({
-    ...materialFields,
-    kind: v.literal("read_in_context"),
-    continuation: v.optional(v.union(v.string(), v.null())),
-    captureOmittedPassageCount: v.optional(v.union(v.number(), v.null())),
-    passage: v.object({
-        passageOrder: v.number(),
-        startOffset: v.number(),
-        endOffset: v.number(),
-        exactQuote: v.string(),
-        quotationHash: v.string(),
-        headingPath: v.array(v.string()),
-        surroundingText: v.string(),
-        contextStartOffset: v.optional(v.number()),
-        contextEndOffset: v.optional(v.number()),
-        contextRange: v.optional(
-            v.object({ startOffset: v.number(), endOffset: v.number() }),
-        ),
-        captureCharacters: v.optional(v.number()),
-    }),
-});
 
 const displayedMaterial = {
     ...sourceMaterialReferenceValidator.fields,
@@ -128,15 +87,12 @@ const scopedContextWire = {
     resultValidator: operationResultValidator(referencedContextResult),
 };
 export const searchAvailableMaterialResult = operationResultValidator(
-    v.union(referencedSearchResult, legacySearchResult),
+    referencedSearchResult,
 );
 export const readInContextResult = operationResultValidator(
-    v.union(
-        referencedContextResult.extend({
-            examination: v.optional(retainedCaptureExaminationValidator),
-        }),
-        legacyContextResult,
-    ),
+    referencedContextResult.extend({
+        examination: v.optional(retainedCaptureExaminationValidator),
+    }),
 );
 
 const searchWire = {

@@ -12,11 +12,7 @@ export {
 
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import {
-    modelSourceDocumentMetadataValidator,
-    sourceMaterialReferenceValidator,
-} from "./sourceRetrievalPolicy";
-import { documentaryStatusValidator } from "./sourcesContracts";
+import { sourceMaterialReferenceValidator } from "./sourceRetrievalPolicy";
 
 const savedMaterialDefinitionId = v.literal(SAVED_MATERIAL_DEFINITION_ID);
 export const savedMaterialCompletionValidator = v.object({
@@ -24,21 +20,6 @@ export const savedMaterialCompletionValidator = v.object({
     captureIds: v.array(sourceMaterialReferenceValidator.fields.captureId),
     workingNotes: v.optional(v.string()),
 });
-export const searchAvailableMaterialInputValidator = v.object({
-    sourceId: sourceMaterialReferenceValidator.fields.sourceId,
-    query: v.string(),
-    continuation: v.optional(v.string()),
-});
-
-export const readInContextInputValidator = v.object({
-    sourceId: sourceMaterialReferenceValidator.fields.sourceId,
-    passageOrder: v.number(),
-    continuation: v.optional(v.string()),
-    range: v.optional(
-        v.object({ startOffset: v.number(), endOffset: v.number() }),
-    ),
-});
-
 export const acquireDocumentInput = v.object({ reference: v.string() });
 export const referencedSearchInput = v.object({
     reference: v.string(),
@@ -201,25 +182,10 @@ export const captureRepresentationCompleteness = v.union(
     v.literal("unknown"),
 );
 
-export const savedMaterialOperationValidator = v.union(
-    v.object({
-        kind: v.literal("search_available_material"),
-        ...searchAvailableMaterialInputValidator.fields,
-    }),
-    v.object({
-        kind: v.literal("read_in_context"),
-        ...readInContextInputValidator.fields,
-    }),
-);
-
 export const acquireDocumentRequest = v.object({
     kind: v.literal("acquire_document"),
     ...acquireDocumentInput.fields,
 });
-
-export type SavedMaterialOperation = Infer<
-    typeof savedMaterialOperationValidator
->;
 
 export const referencedSavedMaterialOperation = v.union(
     referencedSearchInput.extend({
@@ -244,13 +210,6 @@ const savedMaterialOperationSuccessValidator = v.object({
     progressKeys: v.optional(v.array(v.string())),
 });
 
-const savedMaterialPinValidator = v.object({
-    kind: v.literal(SAVED_MATERIAL_DEFINITION_ID),
-    expectedCaptureId: v.optional(
-        sourceMaterialReferenceValidator.fields.captureId,
-    ),
-    expectedContentHash: v.optional(v.string()),
-});
 export const savedMaterialSchemas = {
     id: savedMaterialDefinitionId,
     scope: savedMaterialScopeValidator,
@@ -258,16 +217,9 @@ export const savedMaterialSchemas = {
     result: savedMaterialResultValidator,
     completion: savedMaterialCompletionValidator,
     operation: v.union(
-        savedMaterialOperationValidator,
         referencedSavedMaterialOperation,
         acquireDocumentRequest,
     ),
-    pin: v.union(savedMaterialPinValidator, documentaryPin),
+    pin: documentaryPin,
     success: savedMaterialOperationSuccessValidator,
-};
-
-export const materialFields = {
-    ...sourceMaterialReferenceValidator.fields,
-    document: v.optional(modelSourceDocumentMetadataValidator),
-    documentaryStatus: v.optional(documentaryStatusValidator),
 };

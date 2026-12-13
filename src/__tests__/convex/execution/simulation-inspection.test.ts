@@ -2,8 +2,8 @@ import { internal } from "@convex/_generated/api";
 import { readInContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedPiMission } from "@/__tests__/setup/pi-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -58,9 +58,7 @@ test.each([
     const value = readInContextResult.parse(
         JSON.parse(reading.outcome.valueJson),
     );
-    if ("passage" in value)
-        value.passage.exactQuote = "A quotation never delivered to this model.";
-    else value.text = "Document text never delivered to this model.";
+    value.text = "Document text never delivered to this model.";
     await t.run((ctx) =>
         ctx.db.patch(reading._id, {
             outcome: {
