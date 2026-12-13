@@ -61,7 +61,6 @@ type AgentOperationContract = {
         input: Infer<typeof requestInputValidator>;
         pin?: import("./agentDefinition").OperationPin;
     }): unknown;
-    nativeAuthority?: "dossier" | "research";
     pin(
         ctx: QueryCtx,
         mission: Doc<"agentMissions">,

@@ -344,7 +344,6 @@ const responseCoherenceOperation: Extract<
 const workbenchOperations: Record<string, AgentOperationDefinition> = {
     consult_prepared_material: {
         effectKind: "read",
-        nativeAuthority: "dossier",
         version: 1,
         description:
             "Read the complete outcome of an observed documentary need, including its gap, unfinished reasons, contribution references and restrictions. Choose needId from documentaryPreparation.needReferences. Context previews are incomplete; this operation does not retrieve source passages or start research.",

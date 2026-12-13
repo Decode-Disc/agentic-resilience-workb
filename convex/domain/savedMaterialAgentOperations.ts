@@ -33,7 +33,6 @@ import {
 
 export const acquireDocumentOperation: AgentOperationDefinition = {
     effectKind: "durable_effect",
-    nativeAuthority: "dossier",
     version: 1,
     description:
         "Acquire one observed public document. Use an issued acquisition reference or an exact URL from the active analyst's message. Use an issued refresh reference when a new representation is needed. Returns document metadata and a reading reference.",
@@ -106,7 +105,6 @@ const savedMaterialOperationBehavior: Pick<
         AgentOperationDefinition,
         { effectKind: "durable_effect"; execute: unknown }
     >,
-    | "nativeAuthority"
     | "effectKind"
     | "pin"
     | "execute"
@@ -114,7 +112,6 @@ const savedMaterialOperationBehavior: Pick<
     | "identity"
 > = {
     effectKind: "durable_effect",
-    nativeAuthority: "dossier",
     identity: operationReuseIdentity,
     async execute(ctx, args) {
         if (!validate(referencedSavedMaterialOperation, args.input))

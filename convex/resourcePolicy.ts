@@ -488,7 +488,6 @@ export const QUALIFICATION_TOOLING_POLICY = {
     relayGatePollMs: 25,
     relayRefusalCooldownMs: 15_000,
     observationIntervalsMs: [500, 1_000],
-    legacyObservationIntervalsMs: [1_000, 2_000],
     gateObservationIntervalsMs: [100, 500],
 } as const;
 

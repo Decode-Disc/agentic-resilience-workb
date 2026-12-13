@@ -128,7 +128,6 @@ const operation = (
 ): AgentOperationDefinition => ({
     version: 1,
     effectKind: "durable_effect",
-    nativeAuthority: "research",
     description,
     inputValidator,
     resultValidator,

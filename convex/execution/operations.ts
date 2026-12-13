@@ -77,11 +77,7 @@ import {
     operationEventObservation,
     retainExecutionEventPayload,
 } from "./journal";
-import {
-    domainDataPatch,
-    missionObjectiveKey,
-    operationIdentityScope,
-} from "./missionData";
+import { missionObjectiveKey, operationIdentityScope } from "./missionData";
 import {
     dispatchFailureValidator,
     historyReadReceiptValidator,
@@ -1708,10 +1704,7 @@ async function recordResultInTx(
     advancedDomainProgress =
         !isCommonConsultation(request.input.kind) && accounting.added > 0;
     await ctx.db.patch(mission._id, {
-        ...domainDataPatch(
-            mission,
-            progress.state ? { state: progress.state } : {},
-        ),
+        ...(progress.state ? { state: progress.state } : {}),
         progressKeys: accounting.keys,
         ...(progress.obligations ? { obligations: progress.obligations } : {}),
     });

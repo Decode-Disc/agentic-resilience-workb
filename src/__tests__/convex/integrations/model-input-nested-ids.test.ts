@@ -180,7 +180,6 @@ test("default agentToolSchemas preserves authored inputZodSchema descriptions in
             inspect_target: {
                 version: 1,
                 effectKind: "read",
-                nativeAuthority: "research",
                 description: "Inspect target.",
                 inputValidator: v.object({ target: v.string() }),
                 inputZodSchema,

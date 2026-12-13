@@ -98,7 +98,6 @@ const consultRunStateOperation: Extract<
     { effectKind: "read" }
 > = {
     effectKind: "read",
-    nativeAuthority: "dossier",
     version: 3,
     description:
         "Consult the authorized dossier's persisted research progress, stops and available actions without starting work.",

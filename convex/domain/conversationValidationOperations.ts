@@ -75,7 +75,6 @@ export const conversationValidationOperations: Record<
     },
     wait_fixture_result: {
         effectKind: "durable_effect",
-        nativeAuthority: "dossier",
         identity: operationReuseIdentity,
         version: 1,
         description: "Local deterministic deferred fixture.",

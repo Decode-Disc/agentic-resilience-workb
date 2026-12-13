@@ -82,14 +82,7 @@ export function missionState(mission: AgentProgressMission): AgentState {
     return mission.state;
 }
 
-export function domainDataPatch(
-    _mission: Doc<"agentMissions">,
-    update: { state?: AgentState; result?: AgentResult },
-) {
-    return update;
-}
-
-/** Provider receipts keep their historical corpus correlation when that scope exists. */
+/** Invocation receipts carry the corpus revision only when the mission scope names one. */
 export function invocationScopeFields(mission: Doc<"agentMissions">) {
     const scope = missionScope(mission);
     return "corpusRevisionId" in scope
@@ -104,7 +97,7 @@ export function operationIdentityScope(
     return { scope: mission.scope, pin: pin ?? {} };
 }
 
-/** Preserves historical operation identity; each operation selects its reuse dependencies. */
+/** Stable reuse identity: mission objective, scope and pin, operation version and input. */
 export function operationReuseIdentity(
     context: Parameters<
         import("./executionProtocol").AgentOperationDefinition["identity"]
@@ -163,7 +156,7 @@ export async function missionResultPatch(
     }
     const json = JSON.stringify(result);
     if (new TextEncoder().encode(json).length <= RETAINED_TEXT_INLINE_BYTES)
-        return domainDataPatch(mission, { result });
+        return { result };
     throw executionError("invocation_result_not_prepared");
 }
 
@@ -179,7 +172,7 @@ export async function retainedMissionResult(
     return text;
 }
 
-/** A completed result either shares a published delivery or owns its own exact text. */
+/** Retained text key of a conversation mission's textual outcome; missions without a conversation turn have none. */
 export function textualOutcomeKey(mission: Doc<"agentMissions">) {
     if (mission.conversationTurnId)
         return retainedReplyKey(mission.conversationTurnId);
