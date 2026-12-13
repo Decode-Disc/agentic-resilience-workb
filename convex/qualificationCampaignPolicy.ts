@@ -296,7 +296,6 @@ export const qualificationScenarioSchema = z
 export const qualificationConfigurationSchema = z
     .object({
         id: identity,
-        taskMethods: z.enum(["retained_control", "native_skills"]).optional(),
         purpose: z.enum(["quality", "harness_stress"]),
         models: z
             .object({ workbench: role, sources: role.optional() })
@@ -1039,14 +1038,6 @@ export const campaignManifestSchema = z.union([
 /** Fresh Sources authority is explicit; a new Sources mandate must state its research duration. */
 export const newCampaignManifestSchema = campaignManifestSchema.superRefine(
     (manifest, ctx) => {
-        if (
-            "configurations" in manifest &&
-            manifest.configurations.some((profile) => profile.taskMethods)
-        )
-            ctx.addIssue({
-                code: "custom",
-                message: "Task-method comparison is no longer admitted",
-            });
         if (
             manifest.capability === "sources" &&
             manifest.researchDurationMs === undefined
