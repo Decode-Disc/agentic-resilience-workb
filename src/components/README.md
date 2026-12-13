@@ -142,7 +142,7 @@ The connected dossier consumer keeps persisted history and its current draft whi
 | Loading, empty and failure feedback | [Skeleton](ui/skeleton.tsx), [Empty](ui/empty.tsx), [LoadErrorAlert](ui/load-error-alert.tsx), [LoadErrorBoundary](load-error-boundary.tsx) | Supplied state, geometry-preserving placeholders and recoverable query subtrees. |
 | Icons and theme switching | [Icon](icon.tsx), [Workbench glyphs](workbench-ui/glyphs.tsx), [ThemeToggle](theme-toggle.tsx) | Icon is the rendering boundary. ThemeToggle reports the requested theme; its consumer owns persistence and document scope. |
 | Workspace host | [WorkbenchShell](workbench-shell/workbench-shell.tsx), [WorkbenchShellSurface](workbench-shell/workbench-shell-surface.tsx) | Installed navigation/backdrop composition; distinct from WorkbenchUiRoot's library styling scope. |
-| Executed styling values | [Active theme](../assets/styles/themes/evidence-workbench.css), [global stylesheet](../styles.css), [responsive hooks](../hooks/use-responsive.tsx) | Tokens and shared composition stay with their runtime owners; component modules own local geometry. |
+| Executed styling values | [Theme contract](../assets/styles/theme-contract.css), [themes](../assets/styles/themes/), [global stylesheet](../styles.css), [responsive hooks](../hooks/use-responsive.tsx) | Tokens and shared composition stay with their runtime owners; component modules own local geometry. |
 
 AnimatedListFilter (`ui/animated-list-filters.tsx`) and BrowserView (`ui/browser-view.tsx`) remain dormant library components, without dedicated behavioral test suites. Retention does not qualify either for production adoption; verify the relevant interaction and accessibility contracts before connecting a consumer.
 

@@ -1,0 +1,241 @@
+/*
+ * Evidence Paper theme: the Evidence palette on flat white paper. Manrope reading text with
+ * generous prose leading, hairline edges, light depth and restrained corners; no grid, texture
+ * or glass. Values only; names come from theme-contract.css.
+ */
+@import "@fontsource-variable/manrope/wght.css";
+@import "../fonts/geist-mono.css";
+@import "../palettes/evidence.css";
+
+@theme static {
+    --font-sans:
+        "Manrope Variable", "Manrope", "Segoe UI", ui-sans-serif, sans-serif;
+    --font-heading:
+        "Manrope Variable", "Manrope", "Segoe UI", ui-sans-serif, sans-serif;
+    --font-mono:
+        "Geist Mono", "SFMono-Regular", "Cascadia Code", "Roboto Mono",
+        ui-monospace, monospace;
+
+    --radius-xs: 0.125rem;
+    --radius-sm: 0.375rem;
+    --radius-md: 0.5rem;
+    --radius-lg: 0.625rem;
+    --radius-xl: 0.75rem;
+    --radius-2xl: 0.875rem;
+    --radius-3xl: 1rem;
+    --radius-4xl: 1.25rem;
+    --radius-badge: 0.25rem;
+    --radius-chip: 0.3125rem;
+    --radius-tile: 0.5rem;
+    --radius-item: 0.625rem;
+    --radius-control: 0.5rem;
+    --radius-option: 0.375rem;
+    --radius-popup: 0.625rem;
+    --radius-tooltip: 0.375rem;
+
+    --blur-glass: 0px;
+    --blur-bar: 0px;
+    --blur-veil: 0px;
+    --blur-overlay: 0px;
+    --blur: 0px;
+    --blur-xs: 0px;
+    --blur-sm: 0px;
+    --blur-md: 0px;
+    --blur-lg: 0px;
+    --blur-xl: 0px;
+    --blur-2xl: 0px;
+    --blur-3xl: 0px;
+
+    /* Tailwind shadow scales: flat at rest; floating steps keep only a short soft drop. */
+    --shadow: 0 0 #0000;
+    --shadow-2xs: 0 0 #0000;
+    --shadow-xs: 0 0 #0000;
+    --shadow-sm: 0 0 #0000;
+    --shadow-md: 0 2px 6px -2px oklch(0.1811 0.0092 308 / 0.1);
+    --shadow-lg: 0 8px 20px -12px oklch(0.1811 0.0092 308 / 0.16);
+    --shadow-xl: 0 12px 32px -16px oklch(0.1811 0.0092 308 / 0.18);
+    --shadow-2xl: 0 12px 32px -16px oklch(0.1811 0.0092 308 / 0.18);
+    --shadow-inner: inset 0 0 #0000;
+    --inset-shadow-2xs: inset 0 0 #0000;
+    --inset-shadow-xs: inset 0 0 #0000;
+    --inset-shadow-sm: inset 0 0 #0000;
+    --drop-shadow: 0 0 #0000;
+    --drop-shadow-xs: 0 0 #0000;
+    --drop-shadow-sm: 0 0 #0000;
+    --drop-shadow-md: 0 0 #0000;
+    --drop-shadow-lg: 0 0 #0000;
+    --drop-shadow-xl: 0 0 #0000;
+    --drop-shadow-2xl: 0 0 #0000;
+    --text-shadow-2xs: 0 0 #0000;
+    --text-shadow-xs: 0 0 #0000;
+    --text-shadow-sm: 0 0 #0000;
+    --text-shadow-md: 0 0 #0000;
+    --text-shadow-lg: 0 0 #0000;
+
+    --text-headline: 2.5rem;
+    --text-headline--line-height: 2.875rem;
+    --text-headline--font-weight: 500;
+    --text-headline--letter-spacing: -0.03em;
+    --text-display: 1.875rem;
+    --text-display--line-height: 2.375rem;
+    --text-display--font-weight: 600;
+    --text-display--letter-spacing: -0.02em;
+    --text-display-sm: 2.25rem;
+    --text-display-sm--line-height: 2.75rem;
+    --text-display-sm--font-weight: 600;
+    --text-display-sm--letter-spacing: -0.02em;
+    --text-display-md: 3rem;
+    --text-display-md--line-height: 1.1;
+    --text-display-md--font-weight: 600;
+    --text-display-md--letter-spacing: -0.025em;
+    --text-title: 1.125rem;
+    --text-title--line-height: 1.75rem;
+    --text-title--font-weight: 600;
+    --text-title--letter-spacing: -0.015em;
+    --text-heading: 1.25rem;
+    --text-heading--line-height: 1.75rem;
+    --text-heading--font-weight: 600;
+    --text-heading--letter-spacing: -0.015em;
+    --text-reading: 1.25rem;
+    --text-reading--line-height: 1.875rem;
+    --text-reading--font-weight: 500;
+    --text-reading--letter-spacing: -0.015em;
+    --text-body: 1rem;
+    --text-body--line-height: 1.75;
+    --text-body--font-weight: 400;
+    --text-body-sm: 0.875rem;
+    --text-body-sm--line-height: 1.375rem;
+    --text-body-sm--font-weight: 400;
+    --text-brief: 0.96875rem;
+    --text-brief--line-height: 1.75rem;
+    --text-brief--font-weight: 400;
+    --text-conversation: 0.875rem;
+    --text-conversation--line-height: 1.5625rem;
+    --text-conversation-sm: 0.8125rem;
+    --text-conversation-sm--line-height: 1.375rem;
+    --text-figure: 2.25rem;
+    --text-figure--line-height: 2.25rem;
+    --text-figure--font-weight: 500;
+    --text-figure--letter-spacing: -0.035em;
+    --text-figure-lg: 2.75rem;
+    --text-figure-lg--line-height: 2.75rem;
+    --text-figure-lg--font-weight: 500;
+    --text-figure-lg--letter-spacing: -0.04em;
+    --text-label: 0.6875rem;
+    --text-label--line-height: 1.5;
+    --text-label--font-weight: 500;
+    --text-label--letter-spacing: 0.12em;
+    --text-chip: 0.6875rem;
+    --text-chip--line-height: 1.5;
+    --text-chip--font-weight: 500;
+    --text-chip--letter-spacing: 0.16em;
+    --text-meta: 0.71875rem;
+    --text-meta--line-height: 1.5;
+    --text-meta--font-weight: 400;
+}
+
+.wb-ui[data-theme="light"],
+:root {
+    --background: oklch(1 0 0);
+    --card: oklch(0.9911 0.0011 308);
+    --popover: oklch(1 0 0);
+    --border: oklch(0.91 0.004 308);
+    --input: oklch(0.91 0.004 308);
+    --input-surface: oklch(1 0 0);
+
+    --radius: 0.625rem;
+    --radius-scale: 0.6;
+
+    --surface-glass: oklch(0.9911 0.0011 308);
+    --surface-float: oklch(1 0 0);
+    --surface-bar: oklch(1 0 0);
+    --grid-line: oklch(0.1811 0.0092 308 / 0);
+
+    --surface-shadow-soft:
+        0 0 0 1px oklch(0.1811 0.0092 308 / 0.07),
+        0 1px 2px oklch(0.1811 0.0092 308 / 0.04);
+    --surface-shadow-floating:
+        0 0 0 1px oklch(0.1811 0.0092 308 / 0.08),
+        0 12px 32px -16px oklch(0.1811 0.0092 308 / 0.18);
+    --surface-shadow-input: inset 0 0 0 1px oklch(0.1811 0.0092 308 / 0.04);
+    --surface-shadow-glass:
+        0 0 0 1px oklch(0.1811 0.0092 308 / 0.08),
+        0 1px 2px oklch(0.1811 0.0092 308 / 0.04);
+    --surface-shadow-focal:
+        0 0 0 1px oklch(0.415 0.2019 300.7 / 0.32),
+        0 8px 24px -16px oklch(0.415 0.2019 300.7 / 0.35);
+    --surface-shadow-review:
+        0 0 0 1px oklch(0.828 0.189 84.429 / 0.6),
+        0 8px 20px -14px oklch(0.828 0.189 84.429 / 0.5);
+    --surface-shadow-float:
+        0 0 0 1px oklch(0.1811 0.0092 308 / 0.09),
+        0 12px 28px -14px oklch(0.1811 0.0092 308 / 0.2);
+    --surface-shadow-raised:
+        0 0 0 1px oklch(0.1811 0.0092 308 / 0.08),
+        0 1px 3px oklch(0.1811 0.0092 308 / 0.06);
+    --surface-shadow-node:
+        0 0 0 1px oklch(0.1811 0.0092 308 / 0.1),
+        0 2px 6px -2px oklch(0.1811 0.0092 308 / 0.1);
+    --surface-shadow-tab:
+        0 0 0 1px oklch(0.1811 0.0092 308 / 0.08),
+        0 1px 2px oklch(0.1811 0.0092 308 / 0.06);
+    --surface-shadow-launch: 0 1px 2px oklch(0.29 0.04 307.99 / 0.3);
+    --surface-shadow-menu:
+        0 0 0 1px oklch(0.1811 0.0092 308 / 0.08),
+        0 12px 32px -16px oklch(0.1811 0.0092 308 / 0.18);
+    --surface-shadow-sheet: 0 -1px 0 oklch(0.1811 0.0092 308 / 0.08);
+    --surface-shadow-stacked: 0 -1px 0 oklch(0.1811 0.0092 308 / 0.08);
+    --shadow-ink: oklch(0 0 0 / 0);
+    --surface-shadow-highlight: inset 0 1px 0 oklch(1 0 0 / 0);
+
+    --landing-grid-line: #94a3b800;
+    --landing-gradient: none;
+    --workspace-gradient: none;
+    --workspace-grid: none;
+    --workspace-texture: none;
+    --workspace-texture-opacity: 0;
+}
+
+.wb-ui[data-theme="dark"],
+.dark {
+    --background: oklch(0.1911 0.0071 308);
+    --card: oklch(0.2241 0.0084 308);
+    --popover: oklch(0.2381 0.0092 308);
+    --border: oklch(1 0 0 / 0.1);
+    --input: oklch(1 0 0 / 0.15);
+    --input-surface: color-mix(in oklab, var(--card) 90%, black);
+
+    --surface-glass: oklch(0.2241 0.0084 308);
+    --surface-float: oklch(0.2381 0.0092 308);
+    --surface-bar: oklch(0.1911 0.0071 308);
+    --grid-line: oklch(0.1811 0.0092 308 / 0);
+
+    --surface-shadow-soft:
+        0 0 0 1px oklch(0.9622 0.0042 308 / 0.08), 0 1px 2px oklch(0 0 0 / 0.3);
+    --surface-shadow-floating:
+        0 0 0 1px oklch(0.9622 0.0042 308 / 0.1),
+        0 12px 32px -16px oklch(0 0 0 / 0.6);
+    --surface-shadow-input: inset 0 1px 2px oklch(0 0 0 / 0.24);
+    --surface-shadow-glass:
+        0 0 0 1px oklch(0.9622 0.0042 308 / 0.09), 0 1px 2px oklch(0 0 0 / 0.3);
+    --surface-shadow-focal:
+        0 0 0 1px oklch(0.7024 0.146 308.49 / 0.42),
+        0 8px 24px -16px oklch(0 0 0 / 0.6);
+    --surface-shadow-review:
+        0 0 0 1px oklch(0.76 0.12 70.64 / 0.5),
+        0 8px 20px -14px oklch(0 0 0 / 0.6);
+    --surface-shadow-float:
+        0 0 0 1px oklch(0.9622 0.0042 308 / 0.12),
+        0 12px 28px -14px oklch(0 0 0 / 0.65);
+    --surface-shadow-raised:
+        0 0 0 1px oklch(0.9622 0.0042 308 / 0.1), 0 1px 3px oklch(0 0 0 / 0.4);
+    --surface-shadow-node:
+        0 0 0 1px oklch(0.9622 0.0042 308 / 0.12),
+        0 2px 6px -2px oklch(0 0 0 / 0.5);
+    --surface-shadow-tab:
+        0 0 0 1px oklch(0.9622 0.0042 308 / 0.12), 0 1px 2px oklch(0 0 0 / 0.4);
+    --surface-shadow-launch: 0 1px 2px oklch(0 0 0 / 0.5);
+
+    --landing-gradient: none;
+    --workspace-gradient: none;
+}

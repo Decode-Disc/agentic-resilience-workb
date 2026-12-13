@@ -76,7 +76,7 @@
 .legend i {
     width: 22px;
     height: 16px;
-    border-radius: 5px;
+    border-radius: calc(5px * var(--radius-scale));
 }
 .supports {
     background: var(--foreground);

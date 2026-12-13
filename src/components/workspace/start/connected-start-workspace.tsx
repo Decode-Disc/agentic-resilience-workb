@@ -207,9 +207,9 @@ export function StartWorkspaceSkeleton({
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 py-6 md:pl-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-                        <Skeleton className="h-3.5 w-28 rounded" />
+                        <Skeleton className="h-3.5 w-28 radius-4" />
                         <Skeleton className="h-9 w-80 max-w-full rounded-lg" />
-                        <Skeleton className="h-4 w-96 max-w-full rounded" />
+                        <Skeleton className="h-4 w-96 max-w-full radius-4" />
                     </div>
                     <Skeleton className="h-10 w-36 shrink-0 rounded-full" />
                 </div>
@@ -217,23 +217,23 @@ export function StartWorkspaceSkeleton({
                     <div className="flex gap-8">
                         <div className="space-y-1.5">
                             <Skeleton className="h-10 w-12 rounded-md" />
-                            <Skeleton className="h-3 w-12 rounded" />
+                            <Skeleton className="h-3 w-12 radius-4" />
                         </div>
                         <div className="space-y-1.5">
                             <Skeleton className="h-10 w-12 rounded-md" />
-                            <Skeleton className="h-3 w-16 rounded" />
+                            <Skeleton className="h-3 w-16 radius-4" />
                         </div>
                         <div className="space-y-1.5">
                             <Skeleton className="h-10 w-12 rounded-md" />
-                            <Skeleton className="h-3 w-16 rounded" />
+                            <Skeleton className="h-3 w-16 radius-4" />
                         </div>
                     </div>
                     <div className="min-w-[12rem] flex-1 space-y-2.5">
                         <Skeleton className="h-2 w-full rounded-full" />
                         <div className="flex justify-between gap-2">
-                            <Skeleton className="h-3 w-14 rounded" />
-                            <Skeleton className="h-3 w-24 rounded" />
-                            <Skeleton className="h-3 w-16 rounded" />
+                            <Skeleton className="h-3 w-14 radius-4" />
+                            <Skeleton className="h-3 w-24 radius-4" />
+                            <Skeleton className="h-3 w-16 radius-4" />
                         </div>
                     </div>
                 </div>

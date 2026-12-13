@@ -68,9 +68,9 @@ export function RunProgress({
                         aria-hidden="true"
                         className="my-5 flex h-20 items-center justify-center">
                         <div className="h-16 w-24 -rotate-6 rounded-lg bg-card p-3 shadow-raised">
-                            <div className="mb-2 h-1.5 w-12 rounded bg-foreground/15" />
-                            <div className="mb-2 h-1 w-full rounded bg-foreground/10" />
-                            <div className="h-1 w-14 rounded bg-brand-purple/30" />
+                            <div className="mb-2 h-1.5 w-12 radius-4 bg-foreground/15" />
+                            <div className="mb-2 h-1 w-full radius-4 bg-foreground/10" />
+                            <div className="h-1 w-14 radius-4 bg-brand-purple/30" />
                         </div>
                     </div>
                     <p className="text-sm leading-6 text-muted-foreground">

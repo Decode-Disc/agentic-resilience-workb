@@ -75,7 +75,7 @@ export function RunHistoryDisclosure({
                 render={
                     <Button
                         variant="ghost"
-                        className="h-auto w-full justify-start gap-2 rounded-[10px] px-1 py-3 text-sm font-medium [&[data-panel-open]_[data-chevron]]:rotate-90"
+                        className="h-auto w-full justify-start gap-2 radius-10 px-1 py-3 text-sm font-medium [&[data-panel-open]_[data-chevron]]:rotate-90"
                     />
                 }>
                 <span

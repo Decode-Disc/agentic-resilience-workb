@@ -89,7 +89,7 @@ export function ResearchDossierCard({ dossier }: { dossier: ResearchDossier }) {
                         onError={coverImage.onError}
                     />
                     <CutoutCardOverlay />
-                    <CutoutCardInsetLabel className="bottom-0 left-0 rounded-tr-[20px] bg-card px-5 py-3">
+                    <CutoutCardInsetLabel className="bottom-0 left-0 rounded-tr-[calc(20px*var(--radius-scale))] bg-card px-5 py-3">
                         <span className="font-semibold text-[11px] text-muted-foreground uppercase tracking-widest">
                             {dossier.lifecycleState === "sources_prepared"
                                 ? "Investigation is not available yet"
@@ -101,7 +101,7 @@ export function ResearchDossierCard({ dossier }: { dossier: ResearchDossier }) {
 
                     <CutoutCardPin
                         id={statusId}
-                        className="top-0 right-0 max-w-[calc(100%-24px)] rounded-bl-[16px] bg-card px-3 py-2 shadow-md shadow-foreground/10">
+                        className="top-0 right-0 max-w-[calc(100%-24px)] rounded-bl-[calc(16px*var(--radius-scale))] bg-card px-3 py-2 shadow-md shadow-foreground/10">
                         <DossierStatusBadge
                             run={dossier}
                             className="max-w-full whitespace-normal text-left"

@@ -1,0 +1,155 @@
+/*
+ * Design-system contract. Components read only the names exposed here; a theme
+ * (src/assets/styles/themes/*.css, selected at build time by DESIGN_THEME) supplies every value.
+ * `pnpm lint` (scripts/check-design-tokens.ts) verifies that each theme defines the whole contract
+ * and that components carry no material values of their own.
+ */
+
+/* Layout geometry is product structure, identical in every theme. */
+@theme static {
+    --animate-workbench-live: workbench-live 1.8s ease-out infinite;
+    --condition-font-size: 12.5px;
+    --condition-line-height: 1.45;
+    --radius-full: 9999px;
+    --container-max: 100rem;
+    --gutter: 1rem;
+    --gutter-sm: 1.5rem;
+    --gutter-md: 3rem;
+    --control-height: 2.25rem;
+    --grid-pitch: 2.5rem;
+    --bar-height: 3.75rem;
+    --side-column: 18.75rem;
+    --dock-width: 21.25rem;
+    --composer-width: 38.75rem;
+    --chat-lane-width: 48rem;
+    --start-width: 40rem;
+}
+
+@keyframes workbench-live {
+    0% {
+        box-shadow: 0 0 0 0
+            color-mix(in oklab, var(--brand-purple) 45%, transparent);
+    }
+    75%,
+    100% {
+        box-shadow: 0 0 0 9px transparent;
+    }
+}
+
+/* Tailwind aliases for the semantic values each theme defines on :root and .dark. */
+@theme inline {
+    --color-info: var(--brand-purple);
+    --color-info-foreground: var(--accent-foreground);
+    --color-success: var(--foreground);
+    --color-success-foreground: var(--foreground);
+    --color-danger: var(--destructive);
+    --color-danger-foreground: var(--destructive-text);
+    --color-warning: var(--review);
+    --color-warning-foreground: var(--review-foreground);
+
+    --color-evidence-fact: var(--evidence-fact);
+    --color-evidence-inference: var(--evidence-inference);
+    --color-evidence-hypothesis: var(--evidence-hypothesis);
+    --color-evidence-unknown: var(--evidence-unknown);
+    --color-counter-evidence: var(--counter-evidence);
+    --color-review: var(--review);
+    --color-approved: var(--approved);
+    --color-approved-foreground: var(--approved-foreground);
+    --color-brand-green: var(--brand-green);
+    --color-brand-purple: var(--brand-purple);
+
+    --shadow-soft: var(--surface-shadow-soft);
+    --shadow-floating: var(--surface-shadow-floating);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+    --color-popover: var(--popover);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-input-surface: var(--input-surface);
+    --color-input-border: var(--input-border);
+    --color-ring: var(--ring);
+    --color-review-foreground: var(--review-foreground);
+    --color-primary-sheen: var(--primary-sheen);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-destructive: var(--destructive);
+    --color-tint-fact: var(--tint-fact);
+    --color-tint-inference: var(--tint-inference);
+    --color-tint-hypothesis: var(--tint-hypothesis);
+    --color-tint-unknown: var(--tint-unknown);
+    --color-tint-counter: var(--tint-counter);
+    --color-tint-review: var(--tint-review);
+    --color-tint-approved: var(--tint-approved);
+    --color-tint-ink: var(--tint-ink);
+    --color-tint-violet: var(--tint-violet);
+    --color-surface-glass: var(--surface-glass);
+    --color-surface-float: var(--surface-float);
+    --color-surface-bar: var(--surface-bar);
+    --color-fill-quiet: var(--fill-quiet);
+    --color-divider: var(--divider);
+    --color-edge-dashed: var(--edge-dashed);
+    --color-grid-line: var(--grid-line);
+    --color-glow: var(--glow);
+    --color-chip-edge: var(--chip-edge);
+    --color-nav-current: var(--nav-current);
+    --color-destructive-text: var(--destructive-text);
+    --shadow-glass: var(--surface-shadow-glass);
+    --shadow-focal: var(--surface-shadow-focal);
+    --shadow-review: var(--surface-shadow-review);
+    --shadow-float: var(--surface-shadow-float);
+    --shadow-raised: var(--surface-shadow-raised);
+    --shadow-node: var(--surface-shadow-node);
+    --shadow-tab: var(--surface-shadow-tab);
+    --shadow-launch: var(--surface-shadow-launch);
+    --shadow-menu: var(--surface-shadow-menu);
+    --shadow-sheet: var(--surface-shadow-sheet);
+    --shadow-stacked: var(--surface-shadow-stacked);
+    --shadow-highlight: var(--surface-shadow-highlight);
+}
+
+/*
+ * Container corners drawn at a component-owned size scale with the theme's roundness:
+ * `radius-22` is 22px in a theme whose --radius-scale is 1. Plain CSS writes the same
+ * expression as calc(22px * var(--radius-scale)).
+ */
+@utility radius-* {
+    border-radius: calc(--value(integer) * 1px * var(--radius-scale));
+}
+
+/* The isolated question-led library resolves shadows and the mark against its own scope. */
+.wb-ui,
+.wb-ui[data-theme="light"] {
+    --shadow-glass: var(--surface-shadow-glass);
+    --shadow-focal: var(--surface-shadow-focal);
+    --shadow-review: var(--surface-shadow-review);
+    --shadow-float: var(--surface-shadow-float);
+    --shadow-raised: var(--surface-shadow-raised);
+    --shadow-node: var(--surface-shadow-node);
+    --shadow-tab: var(--surface-shadow-tab);
+    --shadow-launch: var(--surface-shadow-launch);
+    --wb-mark-light-display: block;
+    --wb-mark-dark-display: none;
+}
+.dark .wb-ui:not([data-theme="light"]),
+.wb-ui[data-theme="dark"] {
+    --wb-mark-light-display: none;
+    --wb-mark-dark-display: block;
+}
+
+/* Default scrollbars on every surface: thin and divider-toned. A component overrides it only for a specific effect, such as a strip whose scrollbar is hidden. */
+@layer base {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--divider) transparent;
+    }
+}

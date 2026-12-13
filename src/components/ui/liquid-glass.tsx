@@ -24,10 +24,10 @@ type LiquidGlassCardProps = Omit<
 };
 
 const blurClasses = {
-    sm: "backdrop-blur-xs",
-    md: "backdrop-blur-md",
-    lg: "backdrop-blur-lg",
-    xl: "backdrop-blur-xl",
+    sm: "backdrop-blur-[calc(var(--blur-overlay)/2)]",
+    md: "backdrop-blur-veil",
+    lg: "backdrop-blur-[calc(var(--blur-overlay)*2)]",
+    xl: "backdrop-blur-glass",
 };
 
 const glowStyles = {

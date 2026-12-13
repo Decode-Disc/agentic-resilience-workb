@@ -137,10 +137,9 @@ const rootVariants = cva(
     {
         variants: {
             variant: {
-                card: "max-w-[420px] rounded-[14px] border border-border bg-card",
+                card: "max-w-[420px] radius-14 border border-border bg-card",
                 inline: "max-w-[420px]",
-                compact:
-                    "max-w-[300px] rounded-[12px] border border-border bg-card",
+                compact: "max-w-[300px] radius-12 border border-border bg-card",
             },
         },
     },
@@ -826,7 +825,7 @@ export function AgentQuestionOptions({
 }
 
 const optionVariants = cva(
-    "group/option grid min-w-0 rounded-[10px] bg-background [transition:background-color_120ms_ease-out,box-shadow_120ms_ease-out] hover:shadow-[inset_0_0_0_1px_var(--input-border)] has-data-[state=checked]:bg-muted has-data-checked:bg-muted has-data-[state=checked]:shadow-[inset_0_0_0_1px_var(--foreground)] has-data-checked:shadow-[inset_0_0_0_1px_var(--foreground)] has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-ring has-focus-visible:outline-solid has-disabled:opacity-55 motion-reduce:transition-none",
+    "group/option grid min-w-0 radius-10 bg-background [transition:background-color_120ms_ease-out,box-shadow_120ms_ease-out] hover:shadow-[inset_0_0_0_1px_var(--input-border)] has-data-[state=checked]:bg-muted has-data-checked:bg-muted has-data-[state=checked]:shadow-[inset_0_0_0_1px_var(--foreground)] has-data-checked:shadow-[inset_0_0_0_1px_var(--foreground)] has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-ring has-focus-visible:outline-solid has-disabled:opacity-55 motion-reduce:transition-none",
     {
         variants: {
             variant: {
@@ -951,7 +950,7 @@ function OptionRow({
                 data-index={index}
                 className={cn(
                     controlClass,
-                    "rounded-[5px] text-primary-foreground [&_svg]:size-3 [&_svg]:stroke-[3] [&_svg]:animate-in [&_svg]:zoom-in-50 [&_svg]:duration-150 [&_svg]:ease-out motion-reduce:[&_svg]:animate-none",
+                    "radius-5 text-primary-foreground [&_svg]:size-3 [&_svg]:stroke-[3] [&_svg]:animate-in [&_svg]:zoom-in-50 [&_svg]:duration-150 [&_svg]:ease-out motion-reduce:[&_svg]:animate-none",
                 )}
             />
         );
@@ -1197,7 +1196,7 @@ export function AgentQuestionFooter({
 
 function Kbd({ children }: { children: ReactNode }) {
     return (
-        <kbd className="min-w-[18px] rounded-[5px] bg-muted px-1 text-center font-mono text-[10.5px]/4 font-medium text-muted-foreground">
+        <kbd className="min-w-[18px] radius-5 bg-muted px-1 text-center font-mono text-[10.5px]/4 font-medium text-muted-foreground">
             {children}
         </kbd>
     );
@@ -1236,10 +1235,10 @@ export function AgentQuestionSummary({
     const total = context.items.length;
     const chrome =
         context.variant === "inline"
-            ? "rounded-[14px] border border-border bg-card"
+            ? "radius-14 border border-border bg-card"
             : context.variant === "compact"
-              ? "rounded-[12px] border border-border bg-card"
-              : "rounded-[14px] border border-border bg-card";
+              ? "radius-12 border border-border bg-card"
+              : "radius-14 border border-border bg-card";
     const heading = dismissed
         ? "Question dismissed"
         : `Answered ${total} ${total === 1 ? "question" : "questions"}`;

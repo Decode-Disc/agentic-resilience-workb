@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_DESIGN_THEME, readDesignTheme } from "./design-theme.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const check = process.argv.includes("--check");
@@ -29,18 +30,23 @@ function match(text: string, pattern: RegExp, label: string): string {
     return value;
 }
 
+/** Merges every block opened by `selector`; a theme repeats :root and .dark across its palette. */
 function declarations(css: string, selector: string): Record<string, string> {
-    const start = css.indexOf(`${selector} {`);
+    const merged: Record<string, string> = {};
+    let start = css.indexOf(`${selector} {`);
     if (start === -1) throw new Error(`Cannot locate CSS block ${selector}`);
-    const end = css.indexOf("\n}", start);
-    if (end === -1) throw new Error(`Unclosed CSS block ${selector}`);
-    const block = css.slice(start, end);
-    return Object.fromEntries(
-        [...block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((entry) => [
-            entry[1],
-            entry[2]?.replace(/\s+/g, " ").trim(),
-        ]),
-    ) as Record<string, string>;
+    while (start !== -1) {
+        const end = css.indexOf("\n}", start);
+        if (end === -1) throw new Error(`Unclosed CSS block ${selector}`);
+        for (const entry of css
+            .slice(start, end)
+            .matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+            merged[entry[1] ?? ""] =
+                entry[2]?.replace(/\s+/g, " ").trim() ?? "";
+        }
+        start = css.indexOf(`${selector} {`, end);
+    }
+    return merged;
 }
 
 const design = read("DESIGN.md");
@@ -50,7 +56,9 @@ if (!design.startsWith("---\n") || end === -1) {
 }
 const tokens = object(JSON.parse(design.slice(4, end)), "design frontmatter");
 const body = design.slice(end + 5);
-const theme = read("src/assets/styles/themes/evidence-workbench.css");
+// DESIGN.md records the default theme, independent of a build's DESIGN_THEME.
+const theme = readDesignTheme(root, DEFAULT_DESIGN_THEME);
+const contract = read("src/assets/styles/theme-contract.css");
 const preset = read("src/assets/styles/base-preset.css");
 const stylesheet = read("src/styles.css");
 const modes = {
@@ -60,7 +68,10 @@ const modes = {
     },
     dark: { ...declarations(preset, ".dark"), ...declarations(theme, ".dark") },
 };
-const themeAliases = declarations(theme, "@theme static");
+const themeAliases = {
+    ...declarations(contract, "@theme static"),
+    ...declarations(theme, "@theme static"),
+};
 const localAliases = declarations(stylesheet, "@theme inline");
 
 const colors = Object.fromEntries(

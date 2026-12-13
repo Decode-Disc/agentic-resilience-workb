@@ -1,25 +1,12 @@
+/*
+ * Evidence Workbench theme: Geist reading text on a faint fading grid with fabric texture,
+ * selective glass and generous corners. Values only; names come from theme-contract.css.
+ */
 @import "@fontsource-variable/geist/wght.css";
-
-@font-face {
-    font-family: "Geist Mono";
-    font-style: normal;
-    font-weight: 400;
-    font-display: swap;
-    src: url("../../fonts/geist-mono-400.ttf") format("truetype");
-}
-
-@font-face {
-    font-family: "Geist Mono";
-    font-style: normal;
-    font-weight: 500;
-    font-display: swap;
-    src: url("../../fonts/geist-mono-500.ttf") format("truetype");
-}
-
-/* Evidence Workbench: semantic values, Tailwind aliases, then shared primitives. */
+@import "../fonts/geist-mono.css";
+@import "../palettes/evidence.css";
 
 @theme static {
-    --animate-workbench-live: workbench-live 1.8s ease-out infinite;
     --font-sans:
         "Geist Variable", "Geist", "Segoe UI", ui-sans-serif, sans-serif;
     --font-heading:
@@ -28,6 +15,7 @@
         "Geist Mono", "SFMono-Regular", "Cascadia Code", "Roboto Mono",
         ui-monospace, monospace;
 
+    --radius-xs: 0.125rem;
     --radius-sm: 0.4rem;
     --radius-md: 0.6rem;
     --radius-lg: 1rem;
@@ -36,32 +24,62 @@
     --radius-3xl: 1.8rem;
     --radius-4xl: 2.2rem;
     --radius-badge: 0.25rem;
-    --condition-font-size: 12.5px;
-    --condition-line-height: 1.45;
     --radius-chip: 0.3125rem;
     --radius-tile: 0.6875rem;
     --radius-item: 0.875rem;
-    --radius-full: 9999px;
-    --radius-input: 0.65rem;
-    --radius-source-card: 0.75rem;
     --radius-control: 0.6rem;
     --radius-option: 0.5rem;
     --radius-popup: 0.875rem;
     --radius-tooltip: 0.5rem;
-    --container-max: 100rem;
-    --gutter: 1rem;
-    --gutter-sm: 1.5rem;
-    --gutter-md: 3rem;
-    --control-height: 2.25rem;
-    --grid-pitch: 2.5rem;
-    --bar-height: 3.75rem;
-    --side-column: 18.75rem;
-    --dock-width: 21.25rem;
-    --composer-width: 38.75rem;
-    --chat-lane-width: 48rem;
-    --start-width: 40rem;
+
     --blur-glass: 24px;
     --blur-bar: 16px;
+    --blur-veil: 12px;
+    --blur-overlay: 8px;
+    --blur: 8px;
+    --blur-xs: 4px;
+    --blur-sm: 8px;
+    --blur-md: 12px;
+    --blur-lg: 16px;
+    --blur-xl: 24px;
+    --blur-2xl: 40px;
+    --blur-3xl: 64px;
+
+    /* Tailwind shadow scales, kept at Tailwind's defaults. */
+    --shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+    --shadow-2xs: 0 1px rgb(0 0 0 / 0.05);
+    --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+    --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+    --shadow-md:
+        0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    --shadow-lg:
+        0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+    --shadow-xl:
+        0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+    --shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+    --shadow-inner: inset 0 2px 4px 0 rgb(0 0 0 / 0.05);
+    --inset-shadow-2xs: inset 0 1px rgb(0 0 0 / 0.05);
+    --inset-shadow-xs: inset 0 1px 1px rgb(0 0 0 / 0.05);
+    --inset-shadow-sm: inset 0 2px 4px rgb(0 0 0 / 0.05);
+    --drop-shadow: 0 1px 2px rgb(0 0 0 / 0.1), 0 1px 1px rgb(0 0 0 / 0.06);
+    --drop-shadow-xs: 0 1px 1px rgb(0 0 0 / 0.05);
+    --drop-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.15);
+    --drop-shadow-md: 0 3px 3px rgb(0 0 0 / 0.12);
+    --drop-shadow-lg: 0 4px 4px rgb(0 0 0 / 0.15);
+    --drop-shadow-xl: 0 9px 7px rgb(0 0 0 / 0.1);
+    --drop-shadow-2xl: 0 25px 25px rgb(0 0 0 / 0.15);
+    --text-shadow-2xs: 0px 1px 0px rgb(0 0 0 / 0.15);
+    --text-shadow-xs: 0px 1px 1px rgb(0 0 0 / 0.2);
+    --text-shadow-sm:
+        0px 1px 0px rgb(0 0 0 / 0.075), 0px 1px 1px rgb(0 0 0 / 0.075),
+        0px 2px 2px rgb(0 0 0 / 0.075);
+    --text-shadow-md:
+        0px 1px 1px rgb(0 0 0 / 0.1), 0px 1px 2px rgb(0 0 0 / 0.1),
+        0px 2px 4px rgb(0 0 0 / 0.1);
+    --text-shadow-lg:
+        0px 1px 2px rgb(0 0 0 / 0.1), 0px 3px 2px rgb(0 0 0 / 0.1),
+        0px 4px 8px rgb(0 0 0 / 0.1);
+
     --text-headline: 2.5rem;
     --text-headline--line-height: 2.75rem;
     --text-headline--font-weight: 500;
@@ -99,6 +117,10 @@
     --text-brief: 0.96875rem;
     --text-brief--line-height: 1.625rem;
     --text-brief--font-weight: 400;
+    --text-conversation: 0.875rem;
+    --text-conversation--line-height: 1.4375rem;
+    --text-conversation-sm: 0.8125rem;
+    --text-conversation-sm--line-height: 1.25rem;
     --text-figure: 2.25rem;
     --text-figure--line-height: 2.25rem;
     --text-figure--font-weight: 500;
@@ -120,65 +142,22 @@
     --text-meta--font-weight: 400;
 }
 
-@keyframes workbench-live {
-    0% {
-        box-shadow: 0 0 0 0
-            color-mix(in oklab, var(--brand-purple) 45%, transparent);
-    }
-    75%,
-    100% {
-        box-shadow: 0 0 0 9px transparent;
-    }
-}
-
 .wb-ui[data-theme="light"],
 :root {
-    --brand-green: oklch(0.61 0.05 157.84);
-    --brand-purple: oklch(0.415 0.2019 300.7);
-
     --background: oklch(0.9522 0.0022 308);
-    --foreground: oklch(0.1811 0.0092 308);
     --card: oklch(0.9911 0.0011 308);
-    --card-foreground: oklch(0.1811 0.0092 308);
     --popover: oklch(0.9931 0.0009 308);
-    --popover-foreground: oklch(0.1811 0.0092 308);
-    --primary: oklch(0.29 0.04 307.99);
-    --primary-foreground: oklch(0.985 0.002 308);
-    --secondary: oklch(0.91 0 0);
-    --secondary-foreground: oklch(0.2568 0.0092 308);
-    --muted: oklch(0.9231 0.0033 308);
-    --muted-foreground: oklch(0.4842 0.0126 308);
-    --accent: color-mix(in oklab, var(--brand-purple) 12%, white);
-    --accent-foreground: oklch(0.415 0.2019 300.7);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: oklch(0.415 0.2019 300.7);
-
-    --evidence-fact: oklch(0.4856 0.1016 258.76);
-    --evidence-inference: oklch(0.415 0.2019 300.7);
-    --evidence-hypothesis: oklch(0.5086 0.1022 70.64);
-    --evidence-unknown: oklch(0.4842 0.0126 308);
-    --counter-evidence: oklch(0.54 0.2009 356.87);
-    --review: oklch(0.828 0.189 84.429);
-    --approved: oklch(0.5 0.09 186.7);
-    --approved-foreground: oklch(0.985 0.002 308);
-
-    --chart-1: var(--brand-purple);
-    --chart-2: var(--counter-evidence);
-    --chart-3: var(--evidence-fact);
-    --chart-4: var(--evidence-hypothesis);
-    --chart-5: var(--evidence-unknown);
-
-    --sidebar: oklch(0.9371 0.0031 308);
-    --sidebar-foreground: oklch(0.1811 0.0092 308);
-    --sidebar-primary: oklch(0.29 0.04 307.99);
-    --sidebar-primary-foreground: oklch(0.985 0.002 308);
-    --sidebar-accent: color-mix(in oklab, var(--brand-green) 22%, white);
-    --sidebar-accent-foreground: oklch(0.31 0.055 190);
-    --sidebar-border: oklch(0.8753 0.0048 308);
-    --sidebar-ring: oklch(0.415 0.2019 300.7);
+    --input-surface: color-mix(in oklab, var(--card) 97%, black);
 
     --radius: 1rem;
+    --radius-scale: 1;
+
+    --surface-glass: oklch(0.9911 0.0011 308 / 0.68);
+    --surface-float: oklch(0.9911 0.0011 308 / 0.82);
+    --surface-bar: oklch(0.9911 0.0011 308 / 0.55);
+    --grid-line: oklch(0.1811 0.0092 308 / 0.045);
 
     --surface-shadow-soft:
         inset 0 1px 0 oklch(1 0 0 / 82%), 0 1px 2px oklch(0.18 0.009 308 / 5%),
@@ -189,49 +168,7 @@
             0.2 0.015 308 /
             30%
         );
-
-    --landing-gradient:
-        radial-gradient(
-            ellipse 96% 60% at 50% 116%,
-            color-mix(in oklab, var(--brand-purple) 20%, transparent) 0%,
-            color-mix(in oklab, var(--brand-purple) 8%, transparent) 38%,
-            color-mix(in oklab, var(--background) 12%, transparent) 62%,
-            color-mix(in oklab, var(--background) 5%, transparent) 78%,
-            transparent 92%
-        ),
-        linear-gradient(
-            to bottom,
-            white 0%,
-            var(--background) 54%,
-            oklch(0.9271 0.003 308) 100%
-        );
-
-    --input-surface: color-mix(in oklab, var(--card) 97%, black);
-    --input-border: oklch(0.1811 0.0092 308 / 0.22);
     --surface-shadow-input: inset 0 1px 3px oklch(0 0 0 / 0.09);
-    --review-foreground: oklch(0.53 0.108 84.429);
-    --primary-sheen: oklch(0.3965 0.034 307.99);
-    --destructive: oklch(0.577 0.245 27.325);
-    --tint-fact: oklch(0.9405 0.0108 262.73);
-    --tint-inference: oklch(0.9393 0.0192 301.08);
-    --tint-hypothesis: oklch(0.938 0.0107 66.24);
-    --tint-unknown: oklch(0.9506 0.0015 308);
-    --tint-counter: oklch(0.9505 0.0188 354.57);
-    --tint-review: oklch(0.965 0.0296 83.2);
-    --tint-approved: oklch(0.9273 0.0112 190.87);
-    --tint-ink: oklch(0.9344 0.0017 308);
-    --tint-violet: oklch(0.9393 0.0192 301.08);
-    --surface-glass: oklch(0.9911 0.0011 308 / 0.68);
-    --surface-float: oklch(0.9911 0.0011 308 / 0.82);
-    --surface-bar: oklch(0.9911 0.0011 308 / 0.55);
-    --fill-quiet: oklch(0.1811 0.0092 308 / 0.06);
-    --divider: oklch(0.1811 0.0092 308 / 0.07);
-    --edge-dashed: oklch(0.1811 0.0092 308 / 0.28);
-    --grid-line: oklch(0.1811 0.0092 308 / 0.045);
-    --glow: oklch(0.415 0.2019 300.7 / 0.15);
-    --chip-edge: oklch(0.415 0.2019 300.7 / 0.28);
-    --nav-current: oklch(0.415 0.2019 300.7 / 0.12);
-    --destructive-text: oklch(0.48 0.19 27.325);
     --surface-shadow-glass:
         inset 0 1px 0 oklch(0.9931 0.0009 308 / 0.9),
         0 0 0 1px oklch(0.1811 0.0092 308 / 0.07),
@@ -261,7 +198,34 @@
     --surface-shadow-launch:
         inset 0 1px 0 oklch(1 0 0 / 0.3),
         0 12px 26px -12px oklch(0.29 0.04 307.99 / 0.8);
+    --surface-shadow-menu: 0 8px 24px rgb(0 0 0 / 0.12);
+    --surface-shadow-sheet: 0 -10px 28px -14px rgb(0 0 0 / 0.22);
+    --surface-shadow-stacked:
+        0 -20px 25px -5px rgb(0 0 0 / 0.1), 0 -8px 10px -6px rgb(0 0 0 / 0.1);
+    --shadow-ink: oklch(0 0 0);
+    --surface-shadow-highlight: inset 0 1px 0 oklch(1 0 0 / 0.2);
 
+    --landing-grid-line: #94a3b81f;
+    --landing-gradient:
+        radial-gradient(
+            circle 620px at 50% 200px,
+            rgba(103, 37, 235, 0.35),
+            transparent 70%
+        ),
+        radial-gradient(
+            ellipse 96% 60% at 50% 116%,
+            color-mix(in oklab, var(--brand-purple) 20%, transparent) 0%,
+            color-mix(in oklab, var(--brand-purple) 8%, transparent) 38%,
+            color-mix(in oklab, var(--background) 12%, transparent) 62%,
+            color-mix(in oklab, var(--background) 5%, transparent) 78%,
+            transparent 92%
+        ),
+        linear-gradient(
+            to bottom,
+            white 0%,
+            var(--background) 54%,
+            oklch(0.9271 0.003 308) 100%
+        );
     --workspace-gradient:
         radial-gradient(
             ellipse 120% 44% at 50% -12%,
@@ -276,7 +240,6 @@
             oklch(0.9407 0.0026 308) 58%,
             oklch(0.9271 0.003 308) 100%
         );
-
     --workspace-grid:
         linear-gradient(
             to right,
@@ -288,54 +251,23 @@
             color-mix(in oklab, var(--muted-foreground) 7%, transparent) 1px,
             transparent 1px
         );
+    --workspace-texture: url("/images/textures/fabric-of-squares.png");
+    --workspace-texture-opacity: 0.25;
 }
 
 .wb-ui[data-theme="dark"],
 .dark {
-    --brand-purple: oklch(0.7024 0.146 308.49);
-    --brand-green: oklch(0.8801 0.051 137.14);
-
     --background: oklch(0.1911 0.0071 308);
-    --foreground: oklch(0.9622 0.0042 308);
     --card: oklch(0.2381 0.0092 308);
-    --card-foreground: oklch(0.9622 0.0042 308);
     --popover: oklch(0.2511 0.0098 308);
-    --popover-foreground: oklch(0.9622 0.0042 308);
-    --primary: oklch(0.9302 0.0084 308);
-    --primary-foreground: oklch(0.1911 0.0071 308);
-    --secondary: oklch(0.2851 0.0122 308);
-    --secondary-foreground: oklch(0.9302 0.0084 308);
-    --muted: oklch(0.2691 0.0102 308);
-    --muted-foreground: oklch(0.7282 0.0124 308);
-    --accent: color-mix(in oklab, var(--brand-purple) 20%, black);
-    --accent-foreground: oklch(0.92 0.035 186.7);
     --border: oklch(1 0 0 / 0.1);
     --input: oklch(1 0 0 / 0.15);
-    --ring: oklch(0.7024 0.146 308.49);
+    --input-surface: color-mix(in oklab, var(--card) 90%, black);
 
-    --evidence-fact: oklch(0.72 0.105 258.76);
-    --evidence-inference: oklch(0.7024 0.146 308.49);
-    --evidence-hypothesis: oklch(0.76 0.12 70.64);
-    --evidence-unknown: oklch(0.7282 0.0124 308);
-    --counter-evidence: oklch(0.73 0.16 356.87);
-    --review: oklch(0.76 0.12 70.64);
-    --approved: oklch(0.7285 0.0968 186.7);
-    --approved-foreground: oklch(0.1911 0.0071 308);
-
-    --chart-1: var(--brand-purple);
-    --chart-2: var(--counter-evidence);
-    --chart-3: var(--evidence-fact);
-    --chart-4: var(--evidence-hypothesis);
-    --chart-5: var(--evidence-unknown);
-
-    --sidebar: oklch(0.1671 0.0064 308);
-    --sidebar-foreground: oklch(0.9622 0.0042 308);
-    --sidebar-primary: oklch(0.9302 0.0084 308);
-    --sidebar-primary-foreground: oklch(0.1911 0.0071 308);
-    --sidebar-accent: color-mix(in oklab, var(--brand-green) 24%, black);
-    --sidebar-accent-foreground: oklch(0.92 0.035 186.7);
-    --sidebar-border: oklch(0.3181 0.0122 308);
-    --sidebar-ring: oklch(0.7024 0.146 308.49);
+    --surface-glass: oklch(0.2381 0.0092 308 / 0.68);
+    --surface-float: oklch(0.2381 0.0092 308 / 0.82);
+    --surface-bar: oklch(0.2381 0.0092 308 / 0.55);
+    --grid-line: oklch(0.9622 0.0042 308 / 0.045);
 
     --surface-shadow-soft:
         inset 0 1px 0 oklch(1 0 0 / 9%), 0 1px 2px oklch(0 0 0 / 24%),
@@ -346,49 +278,7 @@
             0 0 0 /
             62%
         );
-
-    --landing-gradient:
-        radial-gradient(
-            ellipse 96% 60% at 50% 116%,
-            color-mix(in oklab, var(--brand-purple) 22%, transparent) 0%,
-            color-mix(in oklab, var(--brand-purple) 9%, transparent) 38%,
-            color-mix(in oklab, var(--background) 14%, transparent) 62%,
-            color-mix(in oklab, var(--background) 5%, transparent) 78%,
-            transparent 92%
-        ),
-        linear-gradient(
-            to bottom,
-            oklch(0.2161 0.0082 308) 0%,
-            var(--background) 56%,
-            oklch(0.1671 0.0064 308) 100%
-        );
-
-    --input-surface: color-mix(in oklab, var(--card) 90%, black);
-    --input-border: oklch(0.9622 0.0042 308 / 0.18);
     --surface-shadow-input: inset 0 1px 3px oklch(0 0 0 / 0.28);
-    --review-foreground: var(--review);
-    --primary-sheen: oklch(0.9407 0.0071 308);
-    --destructive: oklch(0.704 0.191 22.216);
-    --tint-fact: oklch(0.2863 0.0171 280.28);
-    --tint-inference: oklch(0.2799 0.0215 308.3);
-    --tint-hypothesis: oklch(0.2955 0.0112 32.51);
-    --tint-unknown: oklch(0.2743 0.0089 308);
-    --tint-counter: oklch(0.2824 0.0209 339.29);
-    --tint-review: oklch(0.3216 0.0164 47.23);
-    --tint-approved: oklch(0.3019 0.0109 225.77);
-    --tint-ink: oklch(0.2888 0.0088 308);
-    --tint-violet: oklch(0.2799 0.0215 308.3);
-    --surface-glass: oklch(0.2381 0.0092 308 / 0.68);
-    --surface-float: oklch(0.2381 0.0092 308 / 0.82);
-    --surface-bar: oklch(0.2381 0.0092 308 / 0.55);
-    --fill-quiet: oklch(0.9622 0.0042 308 / 0.06);
-    --divider: oklch(0.9622 0.0042 308 / 0.07);
-    --edge-dashed: oklch(0.9622 0.0042 308 / 0.28);
-    --grid-line: oklch(0.9622 0.0042 308 / 0.045);
-    --glow: oklch(0.7024 0.146 308.49 / 0.15);
-    --chip-edge: oklch(0.7024 0.146 308.49 / 0.28);
-    --nav-current: oklch(0.7024 0.146 308.49 / 0.12);
-    --destructive-text: oklch(0.82 0.12 22.216);
     --surface-shadow-glass:
         inset 0 1px 0 oklch(0.9622 0.0042 308 / 0.06),
         0 0 0 1px oklch(0.9622 0.0042 308 / 0.1),
@@ -418,6 +308,26 @@
     --surface-shadow-launch:
         inset 0 1px 0 oklch(1 0 0 / 0.3), 0 12px 26px -12px oklch(0 0 0 / 0.7);
 
+    --landing-gradient:
+        radial-gradient(
+            circle 620px at 50% 200px,
+            rgba(103, 37, 235, 0.35),
+            transparent 70%
+        ),
+        radial-gradient(
+            ellipse 96% 60% at 50% 116%,
+            color-mix(in oklab, var(--brand-purple) 22%, transparent) 0%,
+            color-mix(in oklab, var(--brand-purple) 9%, transparent) 38%,
+            color-mix(in oklab, var(--background) 14%, transparent) 62%,
+            color-mix(in oklab, var(--background) 5%, transparent) 78%,
+            transparent 92%
+        ),
+        linear-gradient(
+            to bottom,
+            oklch(0.2161 0.0082 308) 0%,
+            var(--background) 56%,
+            oklch(0.1671 0.0064 308) 100%
+        );
     --workspace-gradient:
         radial-gradient(
             ellipse 120% 44% at 50% -12%,
@@ -434,124 +344,11 @@
         );
 }
 
-@theme inline {
-    --color-info: var(--brand-purple);
-    --color-info-foreground: var(--accent-foreground);
-    --color-success: var(--foreground);
-    --color-success-foreground: var(--foreground);
-    --color-danger: var(--destructive);
-    --color-danger-foreground: var(--destructive-text);
-    --color-warning: var(--review);
-    --color-warning-foreground: var(--review-foreground);
-
-    --color-evidence-fact: var(--evidence-fact);
-    --color-evidence-inference: var(--evidence-inference);
-    --color-evidence-hypothesis: var(--evidence-hypothesis);
-    --color-evidence-unknown: var(--evidence-unknown);
-    --color-counter-evidence: var(--counter-evidence);
-    --color-review: var(--review);
-    --color-approved: var(--approved);
-    --color-approved-foreground: var(--approved-foreground);
-    --color-brand-green: var(--brand-green);
-    --color-brand-purple: var(--brand-purple);
-
-    --shadow-soft: var(--surface-shadow-soft);
-    --shadow-floating: var(--surface-shadow-floating);
-    --color-primary: var(--primary);
-    --color-primary-foreground: var(--primary-foreground);
-    --color-background: var(--background);
-    --color-foreground: var(--foreground);
-    --color-card: var(--card);
-    --color-card-foreground: var(--card-foreground);
-    --color-popover: var(--popover);
-    --color-muted: var(--muted);
-    --color-muted-foreground: var(--muted-foreground);
-    --color-secondary: var(--secondary);
-    --color-secondary-foreground: var(--secondary-foreground);
-    --color-accent: var(--accent);
-    --color-accent-foreground: var(--accent-foreground);
-    --color-border: var(--border);
-    --color-input: var(--input);
-    --color-input-surface: var(--input-surface);
-    --color-input-border: var(--input-border);
-    --color-ring: var(--ring);
-    --color-review-foreground: var(--review-foreground);
-    --color-primary-sheen: var(--primary-sheen);
-    --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-destructive: var(--destructive);
-    --color-tint-fact: var(--tint-fact);
-    --color-tint-inference: var(--tint-inference);
-    --color-tint-hypothesis: var(--tint-hypothesis);
-    --color-tint-unknown: var(--tint-unknown);
-    --color-tint-counter: var(--tint-counter);
-    --color-tint-review: var(--tint-review);
-    --color-tint-approved: var(--tint-approved);
-    --color-tint-ink: var(--tint-ink);
-    --color-tint-violet: var(--tint-violet);
-    --color-surface-glass: var(--surface-glass);
-    --color-surface-float: var(--surface-float);
-    --color-surface-bar: var(--surface-bar);
-    --color-fill-quiet: var(--fill-quiet);
-    --color-divider: var(--divider);
-    --color-edge-dashed: var(--edge-dashed);
-    --color-grid-line: var(--grid-line);
-    --color-glow: var(--glow);
-    --color-chip-edge: var(--chip-edge);
-    --color-nav-current: var(--nav-current);
-    --color-destructive-text: var(--destructive-text);
-    --shadow-glass: var(--surface-shadow-glass);
-    --shadow-focal: var(--surface-shadow-focal);
-    --shadow-review: var(--surface-shadow-review);
-    --shadow-float: var(--surface-shadow-float);
-    --shadow-raised: var(--surface-shadow-raised);
-    --shadow-node: var(--surface-shadow-node);
-    --shadow-tab: var(--surface-shadow-tab);
-    --shadow-launch: var(--surface-shadow-launch);
-}
-
-/* Reference materials and approved refinements for the isolated question-led library. */
-.wb-ui,
-.wb-ui[data-theme="light"] {
-    --outcome-limited: oklch(0.48 0.085 240);
-    --outcome-insufficiency: oklch(0.5 0.055 65);
-    --outcome-non-establishment: oklch(0.48 0.035 265);
-    --outcome-no-retained: oklch(0.51 0.07 80);
-    --outcome-unfinished: oklch(0.48 0.025 250);
-    --outcome-interruption: oklch(0.5 0.12 25);
-    --accent: oklch(0.9298 0.0242 300.7);
-    --shadow-glass: var(--surface-shadow-glass);
-    --shadow-focal: var(--surface-shadow-focal);
-    --shadow-review: var(--surface-shadow-review);
-    --shadow-float: var(--surface-shadow-float);
-    --shadow-raised: var(--surface-shadow-raised);
-    --shadow-node: var(--surface-shadow-node);
-    --shadow-tab: var(--surface-shadow-tab);
-    --shadow-launch: var(--surface-shadow-launch);
-    --wb-mark-light-display: block;
-    --wb-mark-dark-display: none;
-}
+/* Installed dark screens keep a black focal drop; the library keeps its violet reference drop. */
 .dark .wb-ui:not([data-theme="light"]),
 .wb-ui[data-theme="dark"] {
-    --outcome-limited: oklch(0.76 0.09 240);
-    --outcome-insufficiency: oklch(0.76 0.055 65);
-    --outcome-non-establishment: oklch(0.75 0.04 265);
-    --outcome-no-retained: oklch(0.76 0.07 80);
-    --outcome-unfinished: oklch(0.75 0.03 250);
-    --outcome-interruption: oklch(0.76 0.12 25);
-    --accent: oklch(0.1405 0.0292 308.49);
     --surface-shadow-focal:
         inset 0 1px 0 oklch(0.9622 0.0042 308 / 0.06),
         0 0 0 1px oklch(0.7024 0.146 308.49 / 0.4),
         0 30px 70px -36px oklch(0.7024 0.146 308.49 / 0.35);
-    --wb-mark-light-display: none;
-    --wb-mark-dark-display: block;
-}
-
-/* Default scrollbars on every surface: thin and divider-toned. A component overrides it only for a specific effect, such as a strip whose scrollbar is hidden. */
-@layer base {
-    * {
-        scrollbar-width: thin;
-        scrollbar-color: var(--divider) transparent;
-    }
 }

@@ -19,7 +19,7 @@ function GridCard({
             data-slot="grid-card"
             data-tone={tone}
             className={cn(
-                "relative isolate overflow-hidden rounded-xl border border-border bg-card/82 p-5 text-card-foreground shadow-sm backdrop-blur-md",
+                "relative isolate overflow-hidden rounded-xl border border-border bg-card/82 p-5 text-card-foreground shadow-sm backdrop-blur-veil",
                 className,
             )}
             {...props}>
