@@ -197,7 +197,6 @@ async function fixture(
         slotKey: "analyst-4",
         contextKey: "native-workbench",
     });
-    assert(manifest.version !== 1);
     const root = mkdtempSync(join(tmpdir(), "workbench-campaign-fixture-"));
     const client = new ConvexHttpClient("http://127.0.0.1:3210", {
         fetch: async (_url, options) => {
@@ -1177,7 +1176,7 @@ test.each([
     );
     if (sharedCase) {
         const stored = await f.t.run((ctx) => ctx.db.get(f.campaignId));
-        assert(stored?.manifest.version !== 1 && stored);
+        assert(stored);
         expect(
             Object.keys(stored.manifest.sharedFramingDocuments ?? {}),
         ).toHaveLength(1);

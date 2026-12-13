@@ -50,7 +50,6 @@ const manifest = () =>
 test("four dossiers authorize one complete shared filing and reject changed or missing material", async () => {
     const f = await seedWorkbench(true);
     const raw = manifest();
-    assert(raw.version !== 1);
     const text = readFileSync(
         "scripts/evaluations/workbench-browser/fixtures/documentary-operations-20261121/nvidia-annual-report.txt",
         "utf8",
@@ -95,7 +94,7 @@ test("four dossiers authorize one complete shared filing and reject changed or m
             })),
         }),
     );
-    assert(compact.version !== 1 && compact.sharedFramingDocuments);
+    assert(compact.sharedFramingDocuments);
     const sharedKey = Object.keys(compact.sharedFramingDocuments)[0];
     assert(sharedKey);
     const changed = structuredClone(compact);
@@ -121,7 +120,7 @@ test("four dossiers authorize one complete shared filing and reject changed or m
         manifest: compact,
     });
     const saved = await f.t.run((ctx) => ctx.db.get(id));
-    assert(saved?.manifest.version !== 1 && saved);
+    assert(saved);
     expect(
         Object.keys(saved.manifest.sharedFramingDocuments ?? {}),
     ).toHaveLength(1);
@@ -358,6 +357,7 @@ test.each([
     const invocationId = await f.t.run((ctx) =>
         ctx.db.insert("agentInvocations", {
             missionId,
+                journalVersion: 1,
             runId: f.runId,
             generation: run.executionGeneration,
             definitionVersion: sourceMission.definitionVersion,
@@ -417,7 +417,7 @@ test("new server authorization requires research duration but an existing legacy
         25 * 60_000,
     );
     const campaign = await f.t.run((ctx) => ctx.db.get(f.campaignId));
-    assert(campaign?.manifest.version !== 1 && campaign);
+    assert(campaign);
     const historical = { ...campaign.manifest };
     delete historical.researchDurationMs;
     await expect(
@@ -994,6 +994,7 @@ test("a proven local refusal is not a Sources input observation despite its HTTP
         });
         const invocationId = await ctx.db.insert("agentInvocations", {
             runId: run._id,
+                journalVersion: 1,
             missionId: sourceMission._id,
             generation: run.executionGeneration,
             definitionVersion: 1,
@@ -1421,6 +1422,7 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
         const m = state.mission;
         const id = await ctx.db.insert("agentInvocations", {
             missionId: m._id,
+                journalVersion: 1,
             runId: m.runId,
             status: "returned",
             definitionVersion: m.definitionVersion,
@@ -1905,7 +1907,6 @@ test("cost-bounded configurable qualifications allow omitting the numeric model 
                 ...(modelCap !== undefined ? { model: modelCap * 2 } : {}),
             },
         });
-        assert(prepared.version !== 1);
         const campaignId = await f.t.mutation(
             internal.qualificationCampaigns.authorize,
             { manifest: prepared },

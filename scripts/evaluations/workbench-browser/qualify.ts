@@ -1113,12 +1113,7 @@ export async function runQualificationCommand(args: string[]) {
                     values.output,
                     "Campaign requires an external evidence directory",
                 );
-                await runCampaign(
-                    values.campaign,
-                    values.output,
-                    values,
-                    runWorkbenchQualification,
-                );
+                await runCampaign(values.campaign, values.output, values);
             } else if (values["sources-phase"]) {
                 assert(
                     values.output,

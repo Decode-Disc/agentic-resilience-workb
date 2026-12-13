@@ -453,7 +453,7 @@ test("tampered Sources corpus is rejected before discovery and never falls throu
     assert(need);
     await f.t.run(async (ctx) => {
         const campaign = await ctx.db.get(f.campaignId);
-        assert(campaign && campaign.manifest.version !== 1);
+        assert(campaign);
         const scenario = campaign.manifest.scenarios[0];
         assert(scenario?.sourcesReplay);
         const doc = scenario.sourcesReplay.documents[0];

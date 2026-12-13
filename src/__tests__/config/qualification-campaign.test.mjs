@@ -708,14 +708,7 @@ for (const fault of [
             }
             if (["unqualified", "auth-oauth", "auth-missing"].includes(fault))
                 boundaries.reviewTransport = undefined;
-            const run = () =>
-                runCampaign(
-                    "run",
-                    root,
-                    {},
-                    async () => assert.fail("no scenario replay"),
-                    boundaries,
-                );
+            const run = () => runCampaign("run", root, {}, boundaries);
             if (
                 [
                     "retained-close-assessment-retry",

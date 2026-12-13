@@ -120,7 +120,6 @@ export async function liveQualificationFixture(
         ),
         batteryHash: "a".repeat(64),
     });
-    assert(m.version !== 1);
     const campaignId = await f.t.mutation(
         internal.qualificationCampaigns.authorize,
         { manifest: m },
@@ -275,6 +274,7 @@ export async function liveQualificationFixture(
         const invocationId = await f.t.run((ctx) =>
             ctx.db.insert("agentInvocations", {
                 missionId: mission._id,
+                    journalVersion: 1,
                 runId,
                 generation: mission.generation,
                 definitionVersion: mission.definitionVersion,

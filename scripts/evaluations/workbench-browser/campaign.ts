@@ -31,7 +31,7 @@ import {
     makeFunctionReference,
 } from "convex/server";
 import { z } from "zod";
-import { api, internal } from "../../../convex/_generated/api.js";
+import { internal } from "../../../convex/_generated/api.js";
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
     type CampaignManifest,
@@ -56,7 +56,6 @@ import {
     prepareCampaignModels,
     restoreCampaignConfiguration,
 } from "./campaign-configuration.ts";
-import { openQualificationJournal } from "./journal.ts";
 import {
     openQualificationSession,
     qualificationClient,
@@ -215,14 +214,6 @@ async function retainedCampaignArchive(
     }
 }
 
-type WorkbenchRunner = (options: {
-    mode?: string;
-    output?: string;
-    locked?: boolean;
-    "maximum-requests"?: string;
-    campaignLotId?: Id<"qualificationLots">;
-    maximumCostUsd?: number;
-}) => Promise<void>;
 type CampaignBoundaries = {
     lock?: typeof acquireCampaignLock;
     modelRuntime?: import("@earendil-works/pi-coding-agent").ModelRuntime;
@@ -243,7 +234,6 @@ async function executeCampaign(
         correction?: string;
         configuration?: string;
     },
-    runWorkbench?: WorkbenchRunner,
     boundaries: CampaignBoundaries = {},
 ) {
     assert(
@@ -1674,28 +1664,15 @@ export async function runCampaign(
         correction?: string;
         configuration?: string;
     },
-    runWorkbench?: WorkbenchRunner,
     boundaries: CampaignBoundaries = {},
 ) {
     if (["prepare", "status"].includes(action))
-        return executeCampaign(
-            action,
-            output,
-            options,
-            runWorkbench,
-            boundaries,
-        );
+        return executeCampaign(action, output, options, boundaries);
     const release = await (boundaries.lock ?? acquireCampaignLock)(
         join(process.cwd(), ".local-runtime", "workbench-qualification.lock"),
     );
     try {
-        await executeCampaign(
-            action,
-            output,
-            options,
-            runWorkbench,
-            boundaries,
-        );
+        await executeCampaign(action, output, options, boundaries);
     } finally {
         await release();
     }
