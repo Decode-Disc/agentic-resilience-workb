@@ -255,12 +255,12 @@ test.each([
         .map(({ message }) => message.content)
         .join("");
     if (baseline) {
-        const { workbenchV21Definition } = await import(
+        const { workbenchDefinition } = await import(
             "@convex/domain/workbenchAgent"
         );
         assert(archivedReply);
         expect(sha256Hex(archivedReply)).toBe(baseline.delivery.contentHash);
-        vi.spyOn(workbenchV21Definition, "simulate").mockReturnValue({
+        vi.spyOn(workbenchDefinition, "simulate").mockReturnValue({
             kind: "complete",
             text: archivedReply,
         });

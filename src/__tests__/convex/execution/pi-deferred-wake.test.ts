@@ -1,6 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import type { ActionCtx } from "@convex/_generated/server";
-import { conversationValidationV3Definition } from "@convex/domain/conversationValidation";
+import { conversationValidationDefinition } from "@convex/domain/conversationValidation";
 import {
     contextObservationSequence,
     recordContextObservation,
@@ -496,7 +496,7 @@ test("a result ready as the durable wait starts is adopted once", async () => {
     const { t, scope, missionId, writer } = await preparePiWorker();
     let dispatches = 0;
     let adoptedWakeCount: number | undefined;
-    vi.spyOn(conversationValidationV3Definition, "simulate").mockImplementation(
+    vi.spyOn(conversationValidationDefinition, "simulate").mockImplementation(
         () => ({
             kind: "operations",
             requests:

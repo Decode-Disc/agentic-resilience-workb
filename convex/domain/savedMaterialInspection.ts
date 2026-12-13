@@ -200,7 +200,3 @@ export const savedMaterialInspectionDefinition: AgentDefinition & {
         };
     },
 };
-
-/** The single active saved-material inspection binding. */
-export const documentaryInspectionV5Definition =
-    savedMaterialInspectionDefinition;

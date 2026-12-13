@@ -1,7 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { sha256Hex } from "@convex/domain/sourcePassages";
-import { workbenchV21Definition } from "@convex/domain/workbenchAgent";
+import { workbenchDefinition } from "@convex/domain/workbenchAgent";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { approvalRequestIdFromOperation } from "@convex/domain/workbenchContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
@@ -481,14 +481,13 @@ test("an unavailable action creates no request", async () => {
 
 test("Workbench offers request_approval and no longer offers control_research", () => {
     const sets =
-        workbenchV21Definition.nativeToolSets?.(
-            workbenchV21Definition.operations,
-        ) ?? [];
+        workbenchDefinition.nativeToolSets?.(workbenchDefinition.operations) ??
+        [];
     expect(sets.length).toBeGreaterThan(0);
     expect(sets.some((set) => "control_research" in set)).toBe(false);
     expect(sets.some((set) => "request_approval" in set)).toBe(true);
 
-    const offered = agentToolSchemas(workbenchV21Definition, {
+    const offered = agentToolSchemas(workbenchDefinition, {
         framing: { fixed: true },
         research: { controlAvailable: true },
         conversationInstructions: {
@@ -501,7 +500,7 @@ test("Workbench offers request_approval and no longer offers control_research", 
         "messageId",
     );
 
-    const hidden = agentToolSchemas(workbenchV21Definition, {
+    const hidden = agentToolSchemas(workbenchDefinition, {
         framing: { fixed: true },
         research: { controlAvailable: false },
         conversationInstructions: {

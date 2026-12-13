@@ -34,8 +34,6 @@ const KEY_SEPARATOR = "\0";
 const TEST_ONLY_ALLOWLIST = new Set<string>([
     "convex/domain/documentaryUsePolicy.ts:controlledDocumentaryUse",
     "convex/domain/evidencePolicy.ts:POLICY_RULE_IDS",
-    "convex/domain/executionValidationAgent.ts:executionValidationDefinition",
-    "convex/domain/savedMaterialInspection.ts:savedMaterialInspectionDefinition",
     "convex/domain/showcaseManifest.ts:clearShowcaseManifests",
     "convex/domain/sources.ts:sourcesReadingReferenceWindow",
     "convex/domain/workbenchContracts.ts:unresolvedAdjustFramingInput",

@@ -652,7 +652,7 @@ function workbenchMethod(run: Doc<"researchRuns">): string {
 }
 
 /** The single active Workbench definition; method and instruction layers are compiled in. */
-export const workbenchV21Definition: AgentDefinition & {
+export const workbenchDefinition: AgentDefinition & {
     id: "workbench_v1";
 } = {
     id: "workbench_v1",

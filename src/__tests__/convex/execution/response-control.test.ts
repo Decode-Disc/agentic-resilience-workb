@@ -1149,11 +1149,11 @@ test("a combined facts and draft request above 32 KiB within Convex storage capa
 });
 
 test("the actual Pi worker delivers the reminder and publishes only the revised explanation", async () => {
-    const { workbenchV21Definition } = await import(
+    const { workbenchDefinition } = await import(
         "@convex/domain/workbenchAgent"
     );
     const generated = vi
-        .spyOn(workbenchV21Definition, "simulate")
+        .spyOn(workbenchDefinition, "simulate")
         .mockImplementation((input) => {
             const snapshot = domainSnapshot(input) as {
                 responseControl?: { reminder?: string };
@@ -1838,11 +1838,11 @@ test("a model cannot request the host review operation", async () => {
 });
 
 test("a corrective model attempting tools cannot obtain another generation", async () => {
-    const { workbenchV21Definition } = await import(
+    const { workbenchDefinition } = await import(
         "@convex/domain/workbenchAgent"
     );
     const generated = vi
-        .spyOn(workbenchV21Definition, "simulate")
+        .spyOn(workbenchDefinition, "simulate")
         .mockImplementation((input) => {
             const reminder = (
                 domainSnapshot(input) as {

@@ -15,7 +15,7 @@ import {
 } from "./conversationValidationOperations";
 
 /** The single active conversation-validation binding. */
-export const conversationValidationV3Definition: AgentDefinition & {
+export const conversationValidationDefinition: AgentDefinition & {
     id: "conversation_validation_v1";
 } = {
     id: "conversation_validation_v1",
@@ -87,9 +87,6 @@ export const conversationValidationV3Definition: AgentDefinition & {
         };
     },
 };
-
-export const conversationValidationDefinition =
-    conversationValidationV3Definition;
 
 export const completeDeferred = internalMutation({
     args: {

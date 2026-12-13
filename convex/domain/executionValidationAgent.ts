@@ -15,7 +15,7 @@ import {
 import { validationOperations } from "./executionValidationOperations";
 
 /** The single active execution-validation binding. */
-export const executionValidationV3Definition: AgentDefinition & {
+export const executionValidationDefinition: AgentDefinition & {
     id: "execution_validation_v1";
 } = {
     id: "execution_validation_v1",
@@ -147,5 +147,3 @@ export const executionValidationV3Definition: AgentDefinition & {
         };
     },
 };
-
-export const executionValidationDefinition = executionValidationV3Definition;

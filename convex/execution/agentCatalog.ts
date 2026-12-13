@@ -1,9 +1,9 @@
 import type { Doc } from "@convex/_generated/dataModel";
-import { conversationValidationV3Definition } from "@convex/domain/conversationValidation";
-import { executionValidationV3Definition } from "@convex/domain/executionValidationAgent";
-import { documentaryInspectionV5Definition } from "@convex/domain/savedMaterialInspection";
+import { conversationValidationDefinition } from "@convex/domain/conversationValidation";
+import { executionValidationDefinition } from "@convex/domain/executionValidationAgent";
+import { savedMaterialInspectionDefinition } from "@convex/domain/savedMaterialInspection";
 import { sourcesDefinition } from "@convex/domain/sourcesAgent";
-import { workbenchV21Definition } from "@convex/domain/workbenchAgent";
+import { workbenchDefinition } from "@convex/domain/workbenchAgent";
 import { getFunctionName } from "convex/server";
 import {
     currentVersions,
@@ -26,12 +26,11 @@ import { operationResultSchema } from "./operationResults";
 function definitions() {
     return {
         [sourcesDefinition.id]: sourcesDefinition,
-        [workbenchV21Definition.id]: workbenchV21Definition,
-        [conversationValidationV3Definition.id]:
-            conversationValidationV3Definition,
-        [executionValidationV3Definition.id]: executionValidationV3Definition,
-        [documentaryInspectionV5Definition.id]:
-            documentaryInspectionV5Definition,
+        [workbenchDefinition.id]: workbenchDefinition,
+        [conversationValidationDefinition.id]: conversationValidationDefinition,
+        [executionValidationDefinition.id]: executionValidationDefinition,
+        [savedMaterialInspectionDefinition.id]:
+            savedMaterialInspectionDefinition,
     } satisfies Record<Doc<"agentMissions">["definitionId"], AgentDefinition>;
 }
 

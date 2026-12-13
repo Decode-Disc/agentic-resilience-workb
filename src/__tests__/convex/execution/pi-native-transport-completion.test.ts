@@ -1,4 +1,3 @@
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { api, internal } from "@convex/_generated/api";
 import { runPiMission } from "@convex/integrations/piMission";
 import { type FunctionArgs, getFunctionName } from "convex/server";
@@ -6,9 +5,10 @@ import { assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import { reply, sseToolCalls } from "@/__tests__/setup/pi-native-transport";
 import { readMessageBodies } from "@/__tests__/setup/retained-messages";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
-import { reply, sseToolCalls } from "@/__tests__/setup/pi-native-transport";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -756,7 +756,7 @@ test.each([
     );
     const { nodeActionGenerationDeadline, PI_SLICE_YIELD_SAFETY_MS } =
         await import("@convex/resourcePolicy");
-    const { conversationValidationV3Definition } = await import(
+    const { conversationValidationDefinition } = await import(
         "@convex/domain/conversationValidation"
     );
     vi.useFakeTimers();
@@ -794,10 +794,10 @@ test.each([
     let waitingId:
         | import("@convex/_generated/dataModel").Id<"agentOperationRequests">
         | undefined;
-    const originalSimulation = conversationValidationV3Definition.simulate;
+    const originalSimulation = conversationValidationDefinition.simulate;
     // This scripted model replaces only generation; domain completion and all effects remain real.
     const observedInputs = new Map<string, number>();
-    conversationValidationV3Definition.simulate = (input) => {
+    conversationValidationDefinition.simulate = (input) => {
         const key = JSON.stringify(input);
         let turn = observedInputs.get(key);
         if (turn === undefined) {
@@ -1030,6 +1030,6 @@ test.each([
                 state.commits.map((commit) => commit.payload).join("\n"),
             ).toContain("invalid_arguments");
     } finally {
-        conversationValidationV3Definition.simulate = originalSimulation;
+        conversationValidationDefinition.simulate = originalSimulation;
     }
 });
