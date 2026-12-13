@@ -2,9 +2,7 @@
 
 import { internal } from "@convex/_generated/api";
 import { type ActionCtx, internalAction } from "@convex/_generated/server";
-import { sha256Hex } from "@convex/domain/sourcePassages";
 import { isSourcesDomainRefusalCode } from "@convex/domain/sources";
-import { consultableSourceResult } from "@convex/domain/sourcesOperationResults";
 import {
     buildOperationRefusal,
     executionFailureCode,
@@ -14,11 +12,9 @@ import {
     operationOutcomeValidator,
     scheduledOperationArgs,
 } from "@convex/execution/executionProtocol";
-import { operationSuccess } from "@convex/execution/operationResults";
 import { executeScheduledOperation } from "@convex/execution/operations";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
-import { ensureSourceCaptureIndex } from "./sourceRetrievalActions";
 import { discoverForNeed } from "./sources/discoverForNeed";
 import { examineContributions } from "./sources/examineContributions";
 
@@ -51,58 +47,11 @@ async function executeSourcesOperation(
             internal.sourcesMission.reserve,
             args,
         );
-        const { preparation, input, sourceId } = reservation;
+        const { preparation, input } = reservation;
         const simulation = await ctx.runQuery(
             internal.sourcesSimulation.enabled,
             { runId: preparation.runId },
         );
-        if (input.kind === "make_source_consultable") {
-            if (!sourceId)
-                return {
-                    kind: "refused",
-                    code: "acquisition_target_invalid",
-                };
-            const result = await ctx.runAction(
-                internal.sourceCaptureActions.inspectSource,
-                { preparationId: preparation._id, sourceId },
-            );
-            if (!result.sourceCaptureId || result.status === "unavailable")
-                return {
-                    kind: "unavailable",
-                    code: result.reasonCode ?? "capture_unavailable",
-                };
-            if (!result.contentHash)
-                return {
-                    kind: "unavailable",
-                    code: "capture_artifact_missing",
-                };
-            await ctx.runQuery(internal.sourcesMission.assertActive, args);
-            await ctx.runMutation(internal.sourcesMission.retainCapture, {
-                ...args,
-                captureId: result.sourceCaptureId,
-            });
-            await ensureSourceCaptureIndex(ctx, {
-                preparationId: preparation._id,
-                captureId: result.sourceCaptureId,
-                mode: "lexical",
-            });
-            return {
-                ...operationSuccess(
-                    consultableSourceResult,
-                    {
-                        sourceId,
-                        captureId: result.sourceCaptureId,
-                        status: result.status,
-                        contentHash: result.contentHash,
-                    },
-                    {
-                        progressKeys: [
-                            sha256Hex(`capture:${result.sourceCaptureId}`),
-                        ],
-                    },
-                ),
-            };
-        }
         if (input.kind === "discover_sources_for_need")
             return await discoverForNeed(
                 ctx,

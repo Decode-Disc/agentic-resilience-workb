@@ -49,7 +49,6 @@ import { preparationFailureCode } from "./sourcePreparationAuthority";
 import {
     documentMetadata,
     modelSourceDocumentMetadata,
-    sourceMaterialReferenceValidator,
 } from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";
 import {
@@ -134,22 +133,7 @@ const operation = (
     inputValidator,
     resultValidator,
     identity: operationReuseIdentity,
-    validateOutcome(request, outcome, ctx) {
-        if (
-            outcome.kind === "success" &&
-            request.input.kind === "make_source_consultable"
-        ) {
-            const value: unknown = JSON.parse(outcome.valueJson);
-            if (
-                !validate(sourceMaterialReferenceValidator, value, {
-                    db: ctx.db,
-                    allowUnknownFields: true,
-                }) ||
-                (request.input.sourceId &&
-                    value.sourceId !== request.input.sourceId)
-            )
-                return { kind: "refused", code: "capture_identity_conflict" };
-        }
+    validateOutcome(_request, outcome) {
         return outcome;
     },
     async pin(ctx, mission, _input, runId) {

@@ -21,7 +21,6 @@ import {
     preparationFailureCode,
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
-import { prepareQualificationInput } from "@convex/domain/sourceQualification";
 import {
     captureDateEvidenceFits,
     type documentMetadataValidator,
@@ -68,42 +67,31 @@ function captureDateEvidence(observed: DateEvidence[], text: DateEvidence[]) {
     return evidence;
 }
 
-const inspectionResultValidator = v.object({
-    status: v.union(
-        v.literal("complete"),
-        v.literal("partial"),
-        v.literal("unavailable"),
-    ),
-    sourceCaptureId: v.optional(v.id("sourceCaptures")),
-    contentHash: v.optional(v.string()),
-    reasonCode: v.optional(v.string()),
-});
-type InspectionResult = Infer<typeof inspectionResultValidator>;
 type AcquiredDocument = Infer<typeof documentMetadataValidator>;
+type CaptureResult = {
+    status: "complete" | "partial" | "unavailable";
+    sourceCaptureId?: Id<"sourceCaptures">;
+    contentHash?: string;
+    reasonCode?: string;
+    document?: AcquiredDocument;
+};
 
+// Stays exported: the generated fullApi type infers registered functions from this module's exports, and unexporting it breaks typecheck across its consumers.
 export const sourcePreparationArgsValidator = v.object({
     preparationId: v.id("sourceSelectionProposalRebuilds"),
     sourceId: v.id("sources"),
 });
 
-export const inspectSource = internalAction({
-    args: sourcePreparationArgsValidator,
-    returns: inspectionResultValidator,
-    handler: capturePreparedSource,
-});
-
 export async function capturePreparedSource(
     ctx: ActionCtx,
     args: Infer<typeof sourcePreparationArgsValidator> & {
-        operationRequestId?: Id<"agentOperationRequests">;
+        operationRequestId: Id<"agentOperationRequests">;
     },
-): Promise<InspectionResult & { document?: AcquiredDocument }> {
+): Promise<CaptureResult> {
     let captureId: Id<"sourceCaptures"> | undefined;
     let unattached: Id<"_storage"> | undefined;
-    const { operationRequestId, ...preparationArgs } = args;
-    const captureWriter = operationRequestId
-        ? { operationRequestId }
-        : { preparationId: args.preparationId };
+    const { operationRequestId } = args;
+    const captureWriter = { operationRequestId };
     try {
         const reservation = await ctx.runMutation(
             internal.sourceCaptures.reserveUpload,
@@ -156,7 +144,11 @@ export async function capturePreparedSource(
             throw sourcePreparationError("acquisition_target_invalid");
         const preparation = await ctx.runQuery(
             internal.sourcePreparation.getForExecution,
-            { ...preparationArgs, now: Date.now() },
+            {
+                preparationId: args.preparationId,
+                sourceId: args.sourceId,
+                now: Date.now(),
+            },
         );
         const readerAuthority = sourcesReadingAuthority(
             ctx,
@@ -233,113 +225,53 @@ export async function capturePreparedSource(
                 runId: capture.runId,
             });
         await readerAuthority.check();
-        if (operationRequestId) {
-            const normalized = normalizeQualificationText(normalizedText);
-            if (!normalized.normalizedText)
-                throw sourcePreparationError("retrieval_unavailable");
-            const dateEvidence = captureDateEvidence(
-                read.evidence,
-                textDateEvidence(
-                    normalized.normalizedText,
-                    secReportSourceForReading(read.channel, target.entry),
-                ),
-            );
-            const storageId = await ctx.storage.store(
-                new Blob([normalized.normalizedText], {
-                    type: "text/plain; charset=utf-8",
-                }),
-            );
-            unattached = storageId;
-            const owner = { captureId: capture._id, operationRequestId };
-            await ctx.runMutation(internal.sourceCaptures.attachStorage, {
-                ...owner,
-                storageId,
-            });
-            unattached = undefined;
-            const status = partial ? "partial" : "complete";
-            const document = await ctx.runMutation(
-                internal.sourceCaptures.finalize,
-                {
-                    ...owner,
-                    contentHash: normalized.contentHash,
-                    byteCount: normalized.byteCount,
-                    resolvedUrl: read.url,
-                    retrievalVersion: read.retrievalVersion,
-                    normalizerVersion: capture.normalizerVersion,
-                    retrievedAt: Date.now(),
-                    representationCompleteness: read.representationCompleteness,
-                    dateEvidence,
-                    document: {
-                        title: source.title,
-                        form: source.secForm ?? null,
-                    },
-                    observedDestinations,
-                },
-            );
-            return {
-                status,
-                document,
-                sourceCaptureId: capture._id,
-                contentHash: normalized.contentHash,
-            };
-        }
-        const prepared = prepareQualificationInput({
-            company,
-            canonicalUrl: read.url,
-            title: source.title,
-            asOfTime: preparation.asOfTime ?? preparation.createdAt,
-            text: normalizedText,
-            retrievalCompleteness: partial ? "partial" : "complete",
-        });
-        const readingCompleteness = partial
-            ? "partial"
-            : prepared.readingCompleteness;
+        const normalized = normalizeQualificationText(normalizedText);
+        if (!normalized.normalizedText)
+            throw sourcePreparationError("retrieval_unavailable");
         const dateEvidence = captureDateEvidence(
             read.evidence,
             textDateEvidence(
-                prepared.normalizedText,
+                normalized.normalizedText,
                 secReportSourceForReading(read.channel, target.entry),
             ),
         );
         const storageId = await ctx.storage.store(
-            new Blob([prepared.normalizedText], {
+            new Blob([normalized.normalizedText], {
                 type: "text/plain; charset=utf-8",
             }),
         );
+        unattached = storageId;
+        const owner = { captureId: capture._id, operationRequestId };
         await ctx.runMutation(internal.sourceCaptures.attachStorage, {
-            preparationId: args.preparationId,
-            captureId,
+            ...owner,
             storageId,
         });
-        await ctx.runMutation(internal.sourceCaptures.finalize, {
-            ...(preparation.sourcesMission
-                ? {
-                      representationCompleteness: partial
-                          ? ("partial" as const)
-                          : ("complete" as const),
-                      observedDestinations,
-                  }
-                : {}),
-            preparationId: args.preparationId,
-            captureId,
-            dateEvidence,
-            contentHash: prepared.request.document.contentHash,
-            byteCount: new TextEncoder().encode(prepared.normalizedText)
-                .byteLength,
-            resolvedUrl: read.url,
-            retrievalVersion: read.retrievalVersion,
-            normalizerVersion: capture.normalizerVersion,
-            retrievedAt: Date.now(),
-            readingCompleteness,
-            omittedPassageCount: Math.max(
-                readingCompleteness === "partial" ? 1 : 0,
-                prepared.omittedPassageCount,
-            ),
-        });
+        unattached = undefined;
+        const status = partial ? "partial" : "complete";
+        const document = await ctx.runMutation(
+            internal.sourceCaptures.finalize,
+            {
+                ...owner,
+                contentHash: normalized.contentHash,
+                byteCount: normalized.byteCount,
+                resolvedUrl: read.url,
+                retrievalVersion: read.retrievalVersion,
+                normalizerVersion: capture.normalizerVersion,
+                retrievedAt: Date.now(),
+                representationCompleteness: read.representationCompleteness,
+                dateEvidence,
+                document: {
+                    title: source.title,
+                    form: source.secForm ?? null,
+                },
+                observedDestinations,
+            },
+        );
         return {
-            status: readingCompleteness,
-            sourceCaptureId: captureId,
-            contentHash: prepared.request.document.contentHash,
+            status,
+            document,
+            sourceCaptureId: capture._id,
+            contentHash: normalized.contentHash,
         };
     } catch (error) {
         const reasonCode = preparationFailureCode(error);

@@ -136,6 +136,28 @@ test("the registered Sources simulator requests actual discovery instead of manu
     });
 });
 
+test("simulation context is invalid when the candidate has no acquisition reference", () => {
+    expect(sourcesDefinition.simulate).toBeTypeOf("function");
+    const result = sourcesDefinition.simulate?.({
+        activeWork: {
+            needs: [{ id: "need", version: 1 }],
+            candidates: [{ sourceId: "source-1" }],
+            work: [],
+        },
+        triggeringRequestsAndResults: [
+            {
+                requestId: "request-1",
+                input: { kind: "discover_sources_for_need" },
+                outcome: { kind: "success" },
+            },
+        ],
+    });
+    expect(result).toEqual({
+        kind: "blocked",
+        code: "simulation_context_invalid",
+    });
+});
+
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 test("simulated discovery, acquisition, reads and control use real operations without paid receipts", async () => {

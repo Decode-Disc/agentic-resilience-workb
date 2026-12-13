@@ -12,10 +12,7 @@ import {
     type QueryCtx,
     query,
 } from "@convex/_generated/server";
-import {
-    requireSourcesAcquisitionRequest,
-    sourcesObservedDestination,
-} from "@convex/domain/documentaryAccess";
+import { requireSourcesAcquisitionRequest } from "@convex/domain/documentaryAccess";
 import {
     controlledDocumentaryUses,
     documentaryControlIssue,
@@ -282,15 +279,8 @@ export const reserve = internalMutation({
         ctx,
         args,
     ): Promise<import("convex/values").Infer<typeof proposalReturn>> => {
-        const {
-            preparation,
-            run,
-            revision,
-            data,
-            input,
-            request,
-            acquisition,
-        } = await workContext(ctx, args);
+        const { preparation, run, data, input, request, acquisition } =
+            await workContext(ctx, args);
         if (data.result) throw executionError("preparation_completed");
         const reads = new SourceReviewReads(
             ctx.db,
@@ -336,13 +326,10 @@ export const reserve = internalMutation({
             )
                 throw executionError("documentary_control_in_progress");
         }
-        const acquires =
-            input.kind === "make_source_consultable" ||
-            input.kind === "acquire_document";
         const field =
             input.kind === "discover_sources_for_need"
                 ? "searches"
-                : acquires
+                : input.kind === "acquire_document"
                   ? "acquisitions"
                   : "controls";
         const resources = sourcesResourceStatus(data);
@@ -370,22 +357,7 @@ export const reserve = internalMutation({
         let sourceId =
             acquisition?.source?._id ??
             ("sourceId" in input ? input.sourceId : undefined);
-        let observed = acquisition?.observed;
-        if (input.kind === "make_source_consultable") {
-            if (
-                input.sourceId &&
-                (input.observedCaptureId !== undefined ||
-                    input.observedLinkIndex !== undefined)
-            )
-                throw executionError("acquisition_target_invalid");
-            if (!input.sourceId)
-                observed = await sourcesObservedDestination(
-                    ctx,
-                    { run, revision, preparation, data },
-                    input.observedCaptureId,
-                    input.observedLinkIndex,
-                );
-        }
+        const observed = acquisition?.observed;
         if (!sourceId && observed) {
             const { url, providerReference } = observed;
             await ctx.runMutation(internal.sourceDiscovery.persistCandidates, {
@@ -596,10 +568,7 @@ export const reserve = internalMutation({
                     protocol: data.protocol,
                     preparationId: preparation._id,
                     purpose: input.kind,
-                    ...([
-                        "discover_sources_for_need",
-                        "make_source_consultable",
-                    ].includes(input.kind)
+                    ...(input.kind === "discover_sources_for_need"
                         ? { input }
                         : {}),
                     ...(discovery?.focus ? { discovery } : {}),
@@ -1290,8 +1259,7 @@ export const retainCapture = internalMutation({
         const capture = await ctx.db.get(args.captureId);
         if (
             !capture ||
-            (input.kind !== "make_source_consultable" &&
-                input.kind !== "acquire_document") ||
+            input.kind !== "acquire_document" ||
             capture.sourceId !==
                 data.work.find((w) => w.requestId === args.requestId)
                     ?.sourceId ||

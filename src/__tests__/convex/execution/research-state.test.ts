@@ -1,10 +1,11 @@
 import { writeFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
-import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import { readResearchState } from "@convex/domain/researchState";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { commonOperations } from "@convex/execution/commonOperations";
 import { operationReuseIdentity } from "@convex/execution/missionData";
@@ -13,11 +14,11 @@ import type { FunctionReturnType } from "convex/server";
 import { getDocumentSize, type Value } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedResearchStateScenario } from "@/__tests__/setup/research-state";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 const scenario = (blockCode: string | undefined = "invalid_output") =>
     seedResearchStateScenario({
@@ -1482,9 +1483,11 @@ test("running preparation exposes compact progress across Sources, Workbench and
                 cause: "acquire",
                 expectedGeneration: 1,
                 input: {
-                    kind: "make_source_consultable",
-                    needId: "common-context",
-                    sourceId,
+                    kind: "acquire_document",
+                    reference: documentaryReference({
+                        issuer: "source",
+                        sourceId,
+                    }),
                 },
                 status: "running",
                 createdAt: 1,
@@ -1553,19 +1556,19 @@ test("running preparation exposes compact progress across Sources, Workbench and
                     {
                         requestId: capturingWorkId,
                         sourceId: capturingSourceId,
-                        kind: "make_source_consultable",
+                        kind: "acquire_document",
                         needIds: ["common-context"],
                     },
                     {
                         requestId: unavailableWorkId,
                         sourceId: unavailableSourceId,
-                        kind: "make_source_consultable",
+                        kind: "acquire_document",
                         needIds: ["common-context"],
                     },
                     {
                         requestId: notCapturedWorkId,
                         sourceId: notCapturedSourceId,
-                        kind: "make_source_consultable",
+                        kind: "acquire_document",
                         needIds: ["common-context"],
                     },
                 ],

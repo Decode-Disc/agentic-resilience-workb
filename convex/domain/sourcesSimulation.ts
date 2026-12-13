@@ -10,7 +10,7 @@ const snapshot = z.object({
         candidates: z.array(
             z.object({
                 sourceId: z.string(),
-                acquisitionReference: z.string().optional(),
+                acquisitionReference: z.string(),
             }),
         ),
         captures: z
@@ -78,18 +78,8 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
     if (!source)
         return { kind: "blocked", code: "simulation_material_unavailable" };
     if (latest.input.kind === "discover_sources_for_need")
-        return source.acquisitionReference
-            ? request("acquire_document", {
-                  reference: source.acquisitionReference,
-              })
-            : request("make_source_consultable", {
-                  needId,
-                  sourceId: source.sourceId,
-              });
-    if (latest.input.kind === "make_source_consultable")
-        return request("search_available_material", {
-            sourceId: source.sourceId,
-            query: "workflow",
+        return request("acquire_document", {
+            reference: source.acquisitionReference,
         });
     if (latest.input.kind === "acquire_document") {
         const capture = activeWork.captures?.find(
@@ -105,23 +95,11 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
     }
     if (
         latest.input.kind === "search_available_material" &&
-        !source.acquisitionReference
-    )
-        return request("read_in_context", {
-            sourceId: source.sourceId,
-            passageOrder: 0,
-        });
-    if (
-        (latest.input.kind === "read_in_context" ||
-            (source.acquisitionReference &&
-                latest.input.kind === "search_available_material")) &&
         latest.outcome?.captureId
     ) {
-        const passageOrder = source.acquisitionReference
-            ? activeWork.readingReferences?.find(
-                  (read) => read.readRequestId === latest.requestId,
-              )?.passageOrders[0]
-            : 0;
+        const passageOrder = activeWork.readingReferences?.find(
+            (read) => read.readRequestId === latest.requestId,
+        )?.passageOrders[0];
         if (passageOrder === undefined)
             return { kind: "blocked", code: "simulation_material_unavailable" };
         return request("submit_documentary_qualification", {

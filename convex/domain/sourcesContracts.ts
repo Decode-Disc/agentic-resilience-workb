@@ -551,6 +551,7 @@ export const discoverSourcesInput = v.object({
     ...needInput,
     ...authorizedDiscovery.fields,
 });
+// Retained only so stored requests remain readable until the local database reset.
 const consultableSourceInput = v.object({
     ...needInput,
     sourceId: v.optional(sourceMaterialReferenceValidator.fields.sourceId),
@@ -617,6 +618,7 @@ export const sourcesOperationValidator = v.union(
         kind: v.literal("discover_sources_for_need"),
         ...discoverSourcesInput.fields,
     }),
+    // Retained only so stored requests remain readable until the local database reset.
     v.object({
         kind: v.literal("make_source_consultable"),
         ...consultableSourceInput.fields,

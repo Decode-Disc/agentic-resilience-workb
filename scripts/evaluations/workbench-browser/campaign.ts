@@ -1918,7 +1918,7 @@ async function runSourcesBrowser(
                 save(root, `${item.id}-deterministic-assertions`, state);
                 for (const kind of [
                     "discover_sources_for_need",
-                    "make_source_consultable",
+                    "acquire_document",
                     "search_available_material",
                     "read_in_context",
                     "submit_documentary_qualification",

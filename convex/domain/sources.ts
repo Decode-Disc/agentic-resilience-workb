@@ -140,7 +140,7 @@ export function sourcesResourceStatus(data: SourcesPreparation) {
                 data.acquisitions,
                 data.envelope.acquisitions,
             ),
-            operation: "make_source_consultable" as const,
+            operation: "acquire_document" as const,
         },
         controls: {
             ...capacity("controls", data.controls, data.envelope.controls),

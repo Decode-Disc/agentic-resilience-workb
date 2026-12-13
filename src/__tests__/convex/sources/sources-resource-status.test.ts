@@ -6,6 +6,7 @@ import type { ActionCtx } from "@convex/_generated/server";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { SOURCES_PROTOCOL } from "@convex/domain/sourcesContracts";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { acquireDocument } from "@convex/sourceCaptureActions";
 import { execute as executeSourcesOperationAction } from "@convex/sourcesMissionActions";
 import { getFunctionName } from "convex/server";
@@ -226,6 +227,11 @@ test("Sources and Workbench expose the same phase-bound discovery allowance", as
         blockCode: null,
         operation: "discover_sources_for_need",
     });
+    const operationNames = Object.keys(
+        getAgentDefinition("sources_v1")?.operations ?? {},
+    );
+    expect(operationNames).toContain(allowance.searches.operation);
+    expect(operationNames).toContain(allowance.acquisitions.operation);
     expect(workbench.context).toMatchObject({
         documentaryPreparation: { allowance },
     });

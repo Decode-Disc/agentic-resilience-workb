@@ -161,8 +161,7 @@ const captureIndexArgs = v.object({
     maxReadBytes: v.optional(v.number()),
 });
 
-/** Shares Node preparation work without another action invocation. */
-export async function ensureSourceCaptureIndex(
+async function ensureSourceCaptureIndex(
     ctx: ActionCtx,
     args: Infer<typeof captureIndexArgs>,
 ): Promise<{
