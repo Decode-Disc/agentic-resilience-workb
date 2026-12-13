@@ -598,7 +598,6 @@ export const reserve = internalMutation({
             originalExaminationJson = original.inputJson;
         } else
             await ctx.db.patch(preparation._id, { sourcesMission: nextData });
-        if (!request.missionId) throw executionError("mission_unavailable");
         const mission = await ctx.db.get(request.missionId);
         if (!mission) throw executionError("mission_unavailable");
         const definition = getAgentDefinition(

@@ -264,7 +264,6 @@ async function recordEvent(
                 ? { type: "agent" as const, missionId: request.missionId }
                 : { type: "system" as const },
     };
-    if (!request.missionId) throw executionError("mission_unavailable");
     const mission = await ctx.db.get(request.missionId);
     if (!mission) throw executionError("mission_unavailable");
     const historySource =
@@ -315,7 +314,6 @@ async function authority(
     options?: { skipPin?: boolean },
 ) {
     const admittedRequest = await requestAtAdmission(ctx, request);
-    if (!request.missionId) throw executionError("mission_unavailable");
     const { mission } = await requireMissionAuthority(
         ctx,
         request.missionId,
@@ -409,7 +407,6 @@ export async function prepareOperationEffect(
     value: unknown,
     advisories?: import("./operationContracts").OperationAdvisory[],
 ) {
-    if (!request.missionId) throw executionError("mission_unavailable");
     const mission = await ctx.db.get(request.missionId);
     if (!mission) throw executionError("mission_unavailable");
     const operation = operationFor(request.input, mission);
@@ -798,7 +795,6 @@ async function claimOperationInTx(
 ) {
     const request = await ctx.db.get(args.requestId);
     if (!request) throw executionError("request_unavailable");
-    if (!request.missionId) throw executionError("mission_unavailable");
     const retainedMission = await ctx.db.get(request.missionId);
     if (!retainedMission) throw executionError("mission_unavailable");
     if (
@@ -1118,7 +1114,6 @@ export const wakeStructuredExecution = internalMutation({
             !ownsScheduledEpoch(request, args.expectedGeneration, args.epoch)
         )
             return null;
-        if (!request.missionId) throw executionError("mission_unavailable");
         const mission = await ctx.db.get(request.missionId);
         if (!mission) throw executionError("mission_unavailable");
         const operation = operationFor(request.input, mission);
@@ -1394,7 +1389,6 @@ async function recordResultInTx(
             request.adoptionGeneration !== args.expectedGeneration)
     )
         throw executionError("request_unavailable");
-    if (!request.missionId) throw executionError("mission_unavailable");
     const mission = await ctx.db.get(request.missionId);
     if (!mission) throw executionError("mission_unavailable");
     if (
@@ -1766,7 +1760,6 @@ export const dispatch = internalAction({
         let historyRead:
             | import("./operationContracts").HistoryReadReceipt
             | undefined;
-        if (!claimed.missionId) throw executionError("mission_unavailable");
         try {
             const mission = await ctx.runQuery(
                 internal.execution.operations.missionForDispatch,
@@ -1847,7 +1840,6 @@ async function markOperationUnknown(
     ctx: MutationCtx,
     request: Doc<"agentOperationRequests">,
 ) {
-    if (!request.missionId) throw executionError("mission_unavailable");
     const mission = await ctx.db.get(request.missionId);
     if (!mission) throw executionError("mission_unavailable");
     const unavailable = unknownObservationOutcome(
@@ -1996,7 +1988,6 @@ async function settleDispatchFailureInTx(
     if (!["running", "waiting"].includes(request.status))
         throw executionError("operation_not_dispatched");
     if (args.failure.category === "uncertain_effect") {
-        if (!request.missionId) throw executionError("mission_unavailable");
         const mission = await ctx.db.get(request.missionId);
         if (!mission) throw executionError("mission_unavailable");
         const operation = operationFor(request.input, mission);
@@ -2083,7 +2074,6 @@ export const executeLocal = internalMutation({
                 ...scope,
                 outcome: claimed.outcome,
             });
-        if (!claimed.missionId) throw executionError("mission_unavailable");
         const mission = await ctx.db.get(claimed.missionId);
         if (!mission) throw executionError("mission_unavailable");
         const operation = operationFor(claimed.input, mission);
@@ -2183,7 +2173,6 @@ export const expire = internalMutation({
             !["running", "waiting", "unknown"].includes(request.status)
         )
             return null;
-        if (!request.missionId) throw executionError("mission_unavailable");
         const mission = await ctx.db.get(request.missionId);
         if (!mission) throw executionError("mission_unavailable");
         if (mission.deadlineAt > Date.now()) return null;

@@ -56,7 +56,7 @@ type AgentOperationContract = {
     /** A newly admitted successful context page can inform the next action without claiming domain progress. Replayed pages do not defer repetition settlement. */
     contextRead?: true;
     identity(context: {
-        mission?: Doc<"agentMissions">;
+        mission: Doc<"agentMissions">;
         runId: Id<"researchRuns">;
         version: number;
         input: Infer<typeof requestInputValidator>;
@@ -65,7 +65,7 @@ type AgentOperationContract = {
     nativeAuthority?: "dossier" | "research";
     pin(
         ctx: QueryCtx,
-        mission: Doc<"agentMissions"> | undefined,
+        mission: Doc<"agentMissions">,
         input: Infer<typeof requestInputValidator>,
         runId?: Id<"researchRuns">,
         effectPin?: import("./agentDefinition").OperationPin,

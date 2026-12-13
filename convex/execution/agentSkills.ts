@@ -53,12 +53,10 @@ export const readSkillOperation: AgentOperationDefinition = {
             context.pin?.kind !== "agent_skill"
         )
             return operationReuseIdentity(context);
-        const binding =
-            context.mission &&
-            getAgentDefinition(
-                context.mission.definitionId,
-                context.mission.definitionVersion,
-            ).skills;
+        const binding = getAgentDefinition(
+            context.mission.definitionId,
+            context.mission.definitionVersion,
+        ).skills;
         const count = binding
             ? skillResource(binding, context.pin.path).resource.content.split(
                   "\n",

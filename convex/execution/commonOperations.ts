@@ -64,7 +64,7 @@ const consultMissionStateOperation: Extract<
     identity(context) {
         return {
             ...operationReuseIdentity(context),
-            stateVersion: context.mission?.nextEventSequence,
+            stateVersion: context.mission.nextEventSequence,
         };
     },
     pin: pinHistoryRead,
@@ -105,9 +105,8 @@ const consultRunStateOperation: Extract<
     inputValidator: consultRunStateInputValidator,
     resultValidator: operationResultValidator(runStateResultValidator),
     identity: operationReuseIdentity,
-    async pin(ctx, mission, _input, runId) {
-        const id = mission?.runId ?? runId;
-        const run = id ? await ctx.db.get(id) : null;
+    async pin(ctx, mission, _input) {
+        const run = await ctx.db.get(mission.runId);
         return run
             ? {
                   kind: "available",

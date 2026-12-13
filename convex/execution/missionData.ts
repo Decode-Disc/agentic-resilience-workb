@@ -111,7 +111,6 @@ export function operationReuseIdentity(
     >[0],
 ) {
     const { mission, version, input, pin } = context;
-    if (!mission) throw executionError("mission_unavailable");
     return {
         objective: mission.objectiveKey,
         version,

@@ -7,7 +7,6 @@ import {
     savedMaterialWireContract,
     searchAvailableMaterialResult,
 } from "@convex/domain/savedMaterialOperationResults";
-import { executionError } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import { operationReuseIdentity } from "@convex/execution/missionData";
 import { v } from "convex/values";
@@ -45,7 +44,7 @@ export const acquireDocumentOperation: AgentOperationDefinition = {
     retryUnavailable: sourcesAcquisitionRetry,
     scheduledAction: internal.sourceCaptureActions.acquireDocument,
     async pin(ctx, mission, input) {
-        if (!mission || input.kind !== "acquire_document")
+        if (input.kind !== "acquire_document")
             return { kind: "unavailable", code: "operation_not_allowed" };
         const { pin } =
             mission.definitionId === "sources_v1"
@@ -160,8 +159,7 @@ const savedMaterialOperationBehavior: Pick<
             return { kind: "refused", code: "capture_identity_conflict" };
         return outcome;
     },
-    async pin(ctx: QueryCtx, mission: Doc<"agentMissions"> | undefined, input) {
-        if (!mission) throw executionError("mission_required");
+    async pin(ctx: QueryCtx, mission: Doc<"agentMissions">, input) {
         if (!validate(referencedSavedMaterialOperation, input))
             return { kind: "unavailable", code: "operation_not_allowed" };
         const { pin } = await resolveDocumentaryMaterialReference(
