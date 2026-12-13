@@ -792,19 +792,49 @@ const campaignReviewShape = z.object({
     ),
 });
 
-/** Validates review judgments against the selected evidence revision. */
+/** Returns the completed frozen snapshot for a claimed revision, when one exists under the lot root. */
+function frozenReviewSnapshotRoot(root: string, evidenceHash: unknown) {
+    if (
+        typeof evidenceHash !== "string" ||
+        !/^[a-f0-9]{64}$/.test(evidenceHash)
+    )
+        return undefined;
+    const snapshotRoot = join(
+        root,
+        `automated-review-evidence-${evidenceHash}`,
+    );
+    const completePath = join(snapshotRoot, ".complete");
+    if (!existsSync(completePath)) return undefined;
+    assert.equal(
+        readFileSync(completePath, "utf8"),
+        evidenceHash,
+        "Invalid review evidence snapshot",
+    );
+    return snapshotRoot;
+}
+
+/**
+ * Validates review judgments against the selected evidence revision.
+ * A complete frozen snapshot for the claimed revision is authoritative over
+ * mutable live lot files, so post-freeze journal appends cannot invalidate
+ * a review of that revision; snapshot contents remain hash-verified.
+ */
 export function validateCampaignReview(
     root: string,
     review: unknown,
-    options: { reviewer?: "automated" } = {},
+    _options: { reviewer?: "automated" } = {},
 ) {
-    const expected = campaignReviewTemplate(root);
-    const evidenceIndex =
-        options.reviewer === "automated"
-            ? (read(
-                  join(root, `evidence-index-${expected.evidenceHash}.json`),
-              ) as Record<string, string>)
+    const claimedEvidenceHash =
+        review !== null && typeof review === "object"
+            ? (review as { evidenceHash?: unknown }).evidenceHash
             : undefined;
+    const evidenceRoot =
+        frozenReviewSnapshotRoot(root, claimedEvidenceHash) ?? root;
+    const expected = campaignReviewTemplate(evidenceRoot);
+    const evidenceIndex = reviewEvidenceIndex(
+        evidenceRoot,
+        expected.evidenceHash,
+    );
     const parsed = campaignReviewShape.safeParse(review);
     if (!parsed.success)
         throw new CampaignReviewFormatError(
@@ -840,24 +870,16 @@ export function validateCampaignReview(
         if (item.evidence.length === 0)
             throw new CampaignReviewFormatError("Evidence references required");
         for (const path of item.evidence) {
-            if (evidenceIndex) {
-                if (!Object.hasOwn(evidenceIndex, path))
-                    throw new CampaignReviewFormatError(
-                        "Invalid review evidence reference: use an exact indexed relative filename; put passage or record locators in the finding, not the filename",
-                    );
-                readIndexedEvidence(
-                    root,
-                    evidenceIndex,
-                    path,
-                    Number.MAX_SAFE_INTEGER,
+            if (!Object.hasOwn(evidenceIndex, path))
+                throw new CampaignReviewFormatError(
+                    "Invalid review evidence reference: use an exact indexed relative filename; put passage or record locators in the finding, not the filename",
                 );
-            } else {
-                assert(
-                    !relative(root, resolve(root, path)).startsWith("..") &&
-                        existsSync(resolve(root, path)),
-                    "Invalid review evidence reference",
-                );
-            }
+            readIndexedEvidence(
+                evidenceRoot,
+                evidenceIndex,
+                path,
+                Number.MAX_SAFE_INTEGER,
+            );
         }
         if (
             !Object.values(item.checks).every((value) =>
