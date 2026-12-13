@@ -9,6 +9,7 @@ import {
     mkdirSync,
     mkdtempSync,
     qualificationReviewApiAnalysis,
+    qualificationReviewDefaultModelRuntime,
     qualificationReviewReport,
     qualificationReviewResponse,
     qualificationReviewRuntime,
@@ -1118,4 +1119,96 @@ test("a transient reviewer dispatch is charged separately before retrying the sa
     assert.deepEqual(fixture.reservations, [1, 2, 3]);
     assert.deepEqual(fixture.settlements, [2, 3]);
     assert.equal(failures[0].diagnostic.disposition, "transient");
+});
+
+async function prepareDefaultReviewerCampaign(t, sharedModel) {
+    const previousModel = process.env.WORKBENCH_REVIEW_MODEL;
+    const previousKey = process.env.OPENCODE_API_KEY;
+    delete process.env.WORKBENCH_REVIEW_MODEL;
+    delete process.env.OPENCODE_API_KEY;
+    t.after(() => {
+        if (previousModel === undefined)
+            delete process.env.WORKBENCH_REVIEW_MODEL;
+        else process.env.WORKBENCH_REVIEW_MODEL = previousModel;
+        if (previousKey === undefined) delete process.env.OPENCODE_API_KEY;
+        else process.env.OPENCODE_API_KEY = previousKey;
+    });
+    const { configurableCampaign } = await import(
+        "../setup/qualification-v2.ts"
+    );
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    let saved;
+    await withReviewerReasoningProject(
+        async (project) => {
+            writeFileSync(
+                join(project, ".env.local"),
+                `${sharedModel ? `WORKBENCH_REVIEW_MODEL=${sharedModel}\n` : ""}OPENCODE_API_KEY=sk-synthetic-opencode-go-env-key\n`,
+            );
+            const root = mkdtempSync(
+                join(tmpdir(), "default-reviewer-preparation-"),
+            );
+            const input = join(root, "input.json");
+            writeFileSync(
+                input,
+                JSON.stringify({
+                    ...configurableCampaign(),
+                    version: 3,
+                    analysis: {
+                        scope: "evidence_review",
+                        accounting: "api_cost",
+                        perLot: { requests: 4, costMicros: 4000000 },
+                        total: { requests: 4, costMicros: 4000000 },
+                        timeoutMs: 10000,
+                    },
+                }),
+            );
+            await runCampaign("prepare", root, { manifest: input }, undefined, {
+                modelRuntime: runtime,
+            });
+            saved = JSON.parse(
+                readFileSync(join(root, "campaign.json"), "utf8"),
+            ).manifest;
+        },
+        { linked: true },
+    );
+    return saved;
+}
+
+test("fresh preparation records the default reviewer route with Pi-derived pricing when routes are omitted", async (t) => {
+    const saved = await prepareDefaultReviewerCampaign(t);
+    assert.deepEqual(saved.analysis.routes, [
+        { provider: "opencode-go", model: "hy4-flash" },
+    ]);
+    assert.equal(saved.analysis.pricing.provider, "opencode-go");
+    assert.equal(saved.analysis.pricing.model, "hy4-flash");
+    assert.equal(saved.analysis.pricing.pricingSource, "pi_runtime");
+    assert.equal(saved.analysis.pricing.sourceUrl, undefined);
+    assert.deepEqual(saved.analysis.pricing.cost, {
+        input: 0.2,
+        output: 1.2,
+        cacheRead: 0.02,
+        cacheWrite: 0.25,
+        tiers: [
+            {
+                inputTokensAbove: 272000,
+                input: 0.4,
+                output: 1.8,
+                cacheRead: 0.04,
+                cacheWrite: 0.5,
+            },
+        ],
+    });
+    assert.equal(saved.analysis.settlementPolicy, "verified_usage_v1");
+});
+
+test("fresh preparation resolves the default reviewer route from the shared .env.local", async (t) => {
+    const saved = await prepareDefaultReviewerCampaign(
+        t,
+        "opencode-go/gpt-5.6-luna",
+    );
+    assert.deepEqual(saved.analysis.routes, [
+        { provider: "opencode-go", model: "gpt-5.6-luna" },
+    ]);
+    assert.equal(saved.analysis.pricing.pricingSource, "pi_runtime");
+    assert.equal(saved.analysis.pricing.model, "gpt-5.6-luna");
 });

@@ -183,6 +183,61 @@ export async function qualificationReviewRuntime(
     return runtime;
 }
 
+/**
+ * Synthetic Pi 1.6.1-era `models.json` entry for opencode-go/hy4-flash, absent from the installed
+ * catalogue. Not a live tariff recommendation.
+ */
+export const qualificationReviewDefaultModel = {
+    id: "hy4-flash",
+    name: "HY4 Flash (fixture)",
+    api: "openai-completions",
+    reasoning: true,
+    input: ["text"],
+    cost: {
+        input: 0.2,
+        output: 1.2,
+        cacheRead: 0.02,
+        cacheWrite: 0.25,
+        tiers: [
+            {
+                inputTokensAbove: 272000,
+                input: 0.4,
+                output: 1.8,
+                cacheRead: 0.04,
+                cacheWrite: 0.5,
+            },
+        ],
+    },
+    contextWindow: 1000000,
+    maxTokens: 128000,
+};
+
+/** Runtime with hy4-flash registered through a Pi models.json file beside the real catalogue. */
+export async function qualificationReviewDefaultModelRuntime() {
+    const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+    const root = mkdtempSync(join(tmpdir(), "pi-default-review-fixture-"));
+    const modelsPath = join(root, "models.json");
+    writeFileSync(
+        modelsPath,
+        JSON.stringify({
+            providers: {
+                "opencode-go": { models: [qualificationReviewDefaultModel] },
+            },
+        }),
+    );
+    const runtime = await ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath,
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+    await runtime.setRuntimeApiKey(
+        "opencode-go",
+        "sk-synthetic-opencode-go-qualification-key",
+    );
+    return runtime;
+}
+
 /** Decode the SDK wire request, including native Codex compression, at the mocked HTTP boundary. */
 export async function qualificationReviewPayload(init?: RequestInit) {
     const bytes = Buffer.from(await new Response(init?.body).arrayBuffer());

@@ -650,33 +650,47 @@ export const analysisPricingSchema = z
             })
             .strict(),
         serviceTier: z.literal("default").optional(),
-        sourceUrl: z.url(),
+        sourceUrl: z.url().optional(),
+        pricingSource: z.literal("pi_runtime").optional(),
         verifiedAt: z.number().int().positive().safe(),
     })
     .strict()
     .superRefine((pricing, ctx) => {
-        let url: URL;
-        try {
-            url = new URL(pricing.sourceUrl);
-        } catch {
-            return;
-        }
-        const official =
-            url.protocol === "https:" &&
-            url.username === "" &&
-            url.password === "" &&
-            (pricing.provider !== "openai" ||
-                url.hostname === "openai.com" ||
-                url.hostname.endsWith(".openai.com"));
-        if (!official)
+        if (
+            (pricing.sourceUrl === undefined) ===
+            (pricing.pricingSource === undefined)
+        )
             ctx.addIssue({
                 code: "custom",
-                path: ["sourceUrl"],
+                path: ["pricingSource"],
                 message:
-                    pricing.provider === "openai"
-                        ? "Official OpenAI pricing source required"
-                        : "HTTPS pricing source URL required",
+                    "Pricing requires exactly one provenance: an official sourceUrl or pi_runtime",
             });
+        if (pricing.sourceUrl !== undefined) {
+            let url: URL | undefined;
+            try {
+                url = new URL(pricing.sourceUrl);
+            } catch {
+                url = undefined;
+            }
+            const official =
+                url !== undefined &&
+                url.protocol === "https:" &&
+                url.username === "" &&
+                url.password === "" &&
+                (pricing.provider !== "openai" ||
+                    url.hostname === "openai.com" ||
+                    url.hostname.endsWith(".openai.com"));
+            if (!official)
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["sourceUrl"],
+                    message:
+                        pricing.provider === "openai"
+                            ? "Official OpenAI pricing source required"
+                            : "HTTPS pricing source URL required",
+                });
+        }
         const openaiResponses =
             pricing.provider === "openai" && pricing.api === "openai-responses";
         if (

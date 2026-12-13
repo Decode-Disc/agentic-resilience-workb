@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { Id } from "@convex/_generated/dataModel";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
+    analysisMandateSchema,
     type CampaignManifest,
     campaignManifestSchema,
     campaignPreparationSchema,
@@ -16,7 +17,10 @@ import {
     type Value,
 } from "convex/values";
 import { afterEach, expect, test, vi } from "vitest";
-import { qualificationReviewApiAnalysis } from "@/__tests__/setup/qualification-review";
+import {
+    qualificationReviewApiAnalysis,
+    qualificationReviewOpenCodeGoAnalysis,
+} from "@/__tests__/setup/qualification-review";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
@@ -872,6 +876,21 @@ test("analysis reservation admits a priced opencode-go route and refuses non-Cod
         model: "fallback",
         reservationMicros: 200,
     });
+});
+
+test("analysis pricing requires exactly one of sourceUrl or Pi runtime provenance", () => {
+    const analysis = qualificationReviewOpenCodeGoAnalysis();
+    const { sourceUrl: _dropped, ...withoutSource } = analysis.pricing;
+    const cases = [
+        [analysis.pricing, true],
+        [{ ...withoutSource, pricingSource: "pi_runtime" }, true],
+        [{ ...analysis.pricing, pricingSource: "pi_runtime" }, false],
+        [withoutSource, false],
+    ] as const;
+    for (const [pricing, valid] of cases)
+        expect(
+            analysisMandateSchema.safeParse({ ...analysis, pricing }).success,
+        ).toBe(valid);
 });
 
 test("analysis reservation refuses a non-Codex provider under subscription accounting", async () => {

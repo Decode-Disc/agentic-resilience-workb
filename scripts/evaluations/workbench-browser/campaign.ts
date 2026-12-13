@@ -367,6 +367,19 @@ async function executeCampaign(
                             : {}),
                     }),
                 );
+            if (
+                values.analysis &&
+                typeof values.analysis === "object" &&
+                !Array.isArray(values.analysis)
+            ) {
+                const { completeDefaultReviewerAnalysis } = await import(
+                    "./campaign-review.ts"
+                );
+                values.analysis = await completeDefaultReviewerAnalysis(
+                    values.analysis as Record<string, unknown>,
+                    boundaries.modelRuntime,
+                );
+            }
             resolvedInput = {
                 ...values,
                 batteryHash: sha256(JSON.stringify(values.scenarios)),

@@ -10,6 +10,7 @@ import {
 import {
     qualificationReviewApiAnalysis,
     qualificationReviewCodexCredential,
+    qualificationReviewDefaultModelRuntime,
     qualificationReviewPayload,
     qualificationReviewReport,
     qualificationReviewResponse,
@@ -234,6 +235,7 @@ export {
     mkdtempSync,
     qualificationReviewApiAnalysis,
     qualificationReviewCodexCredential,
+    qualificationReviewDefaultModelRuntime,
     qualificationReviewPayload,
     qualificationReviewReport,
     qualificationReviewResponse,

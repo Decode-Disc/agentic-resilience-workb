@@ -35,6 +35,7 @@ import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import {
     qualificationReviewApiAnalysis,
+    qualificationReviewDefaultModelRuntime,
     qualificationReviewFromTemplate,
     qualificationReviewOpenCodeGoAnalysis,
     qualificationReviewPayload,
@@ -2233,6 +2234,134 @@ test("pricing serviceTier is required only for OpenAI Responses snapshots", () =
             pricing: withoutTier,
         }).success,
     ).toBe(false);
+});
+
+type CompletedDefaultAnalysis = {
+    routes?: unknown;
+    pricing?: Record<string, unknown> & { verifiedAt?: number };
+    [key: string]: unknown;
+};
+
+async function completeWithoutRoutes(
+    analysis: Record<string, unknown>,
+    runtime: Awaited<ReturnType<typeof qualificationReviewDefaultModelRuntime>>,
+) {
+    const { completeDefaultReviewerAnalysis } = await import(
+        "@evaluations/workbench-browser/campaign-review"
+    );
+    return (await completeDefaultReviewerAnalysis(
+        analysis,
+        runtime,
+    )) as CompletedDefaultAnalysis;
+}
+
+const routelessApiAnalysis = () => ({
+    scope: "evidence_review",
+    accounting: "api_cost",
+    perLot: { requests: 4, costMicros: 4000000 },
+    total: { requests: 4, costMicros: 4000000 },
+    timeoutMs: 10000,
+});
+
+async function withDefaultModelUnset(run: () => Promise<void>) {
+    const previous = process.env.WORKBENCH_REVIEW_MODEL;
+    delete process.env.WORKBENCH_REVIEW_MODEL;
+    try {
+        await run();
+    } finally {
+        if (previous === undefined) delete process.env.WORKBENCH_REVIEW_MODEL;
+        else process.env.WORKBENCH_REVIEW_MODEL = previous;
+    }
+}
+
+test("preparation defaults the reviewer route and derives pricing from Pi when routes are omitted", async () => {
+    await withDefaultModelUnset(async () => {
+        const runtime = await qualificationReviewDefaultModelRuntime();
+        const before = Date.now();
+        const completed = await completeWithoutRoutes(
+            routelessApiAnalysis(),
+            runtime,
+        );
+        expect(completed.routes).toEqual([
+            { provider: "opencode-go", model: "hy4-flash" },
+        ]);
+        expect(completed.pricing).toMatchObject({
+            provider: "opencode-go",
+            model: "hy4-flash",
+            api: "openai-completions",
+            contextWindow: 1000000,
+            maxTokens: 128000,
+            pricingSource: "pi_runtime",
+        });
+        expect(completed.pricing?.cost).toMatchObject({
+            input: 0.2,
+            output: 1.2,
+        });
+        expect((completed.pricing?.cost as { tiers?: unknown })?.tiers).toEqual(
+            [expect.objectContaining({ inputTokensAbove: 272000 })],
+        );
+        expect(completed.pricing?.sourceUrl).toBeUndefined();
+        expect(completed.pricing?.verifiedAt).toBeGreaterThanOrEqual(before);
+        expect(analysisMandateSchema.safeParse(completed).success).toBe(true);
+    });
+});
+
+test("preparation resolves the default reviewer route from WORKBENCH_REVIEW_MODEL in the process environment", async () => {
+    vi.stubEnv("WORKBENCH_REVIEW_MODEL", "opencode-go/gpt-5.6-luna");
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    const completed = await completeWithoutRoutes(
+        routelessApiAnalysis(),
+        runtime,
+    );
+    expect(completed.routes).toEqual([
+        { provider: "opencode-go", model: "gpt-5.6-luna" },
+    ]);
+    expect(completed.pricing).toMatchObject({
+        provider: "opencode-go",
+        model: "gpt-5.6-luna",
+        pricingSource: "pi_runtime",
+    });
+    expect(completed.pricing?.sourceUrl).toBeUndefined();
+    expect(analysisMandateSchema.safeParse(completed).success).toBe(true);
+});
+
+test("preparation refuses a malformed WORKBENCH_REVIEW_MODEL instead of falling back", async () => {
+    vi.stubEnv("WORKBENCH_REVIEW_MODEL", "hy4-flash");
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    await expect(
+        completeWithoutRoutes(routelessApiAnalysis(), runtime),
+    ).rejects.toThrow(/WORKBENCH_REVIEW_MODEL.*provider\/model/);
+});
+
+test("preparation leaves an explicit reviewer route and pricing unchanged", async () => {
+    const analysis = qualificationReviewOpenCodeGoAnalysis();
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    const completed = await completeWithoutRoutes(analysis, runtime);
+    expect(completed.routes).toEqual(analysis.routes);
+    expect(completed.pricing).toEqual(analysis.pricing);
+});
+
+test("preparation refuses a default route incompatible with native_subscription accounting", async () => {
+    await withDefaultModelUnset(async () => {
+        const runtime = await qualificationReviewDefaultModelRuntime();
+        const analysis = {
+            ...routelessApiAnalysis(),
+            accounting: "native_subscription",
+            perLot: { requests: 2 },
+            total: { requests: 2 },
+        };
+        await expect(completeWithoutRoutes(analysis, runtime)).rejects.toThrow(
+            /incompatible.*native_subscription/,
+        );
+    });
+});
+
+test("preparation refuses a default reviewer model unknown to Pi", async () => {
+    vi.stubEnv("WORKBENCH_REVIEW_MODEL", "opencode-go/no-such-model");
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    await expect(
+        completeWithoutRoutes(routelessApiAnalysis(), runtime),
+    ).rejects.toThrow(/Reviewer model is unavailable/);
 });
 
 test("provider-reported cost is floored at the pinned-rate bound", () => {

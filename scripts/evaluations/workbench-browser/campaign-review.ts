@@ -249,6 +249,21 @@ function reviewerSetting(name: string): string | undefined {
     return value;
 }
 
+const DEFAULT_REVIEWER_MODEL = "opencode-go/hy4-flash";
+
+/** Resolve the default reviewer route like WORKBENCH_REVIEW_REASONING: process env, shared `.env.local`, built-in default. */
+function defaultReviewerRoute() {
+    const raw = (
+        reviewerSetting("WORKBENCH_REVIEW_MODEL") ?? DEFAULT_REVIEWER_MODEL
+    ).trim();
+    const match = /^([^/\s]+)\/(\S+)$/.exec(raw);
+    if (!match?.[1] || !match[2])
+        throw new Error(
+            "WORKBENCH_REVIEW_MODEL must be in provider/model form",
+        );
+    return { provider: match[1], model: match[2] };
+}
+
 /**
  * Resolve the selected provider's API key from the process environment, then the
  * Git-reported main worktree `.env.local`, using Pi's env-var mapping. Values are
@@ -309,6 +324,49 @@ async function reviewerRuntime(
         }
     }
     return selected;
+}
+
+/**
+ * Complete a fresh analysis that omits `routes` with the default reviewer route. Explicit
+ * routes keep the operator-declared pricing contract unchanged. For `api_cost` without
+ * pricing, the snapshot is copied from the model as Pi's runtime resolves it and frozen
+ * into the mandate with `pi_runtime` provenance; recovery and run never re-resolve it.
+ */
+export async function completeDefaultReviewerAnalysis(
+    analysis: Record<string, unknown>,
+    runtime?: ModelRuntime,
+) {
+    if (analysis.routes !== undefined) return analysis;
+    const { provider, model: modelId } = defaultReviewerRoute();
+    if (
+        analysis.accounting === "native_subscription" &&
+        provider !== "openai-codex"
+    )
+        throw new Error(
+            `Default reviewer route ${provider}/${modelId} is incompatible with native_subscription accounting, which requires the openai-codex provider`,
+        );
+    const completed = { ...analysis, routes: [{ provider, model: modelId }] };
+    if (analysis.accounting !== "api_cost" || analysis.pricing !== undefined)
+        return completed;
+    const selected = await reviewerRuntime(runtime, provider);
+    const model = selected.getModel(provider, modelId);
+    assert(model, "Reviewer model is unavailable in the selected Pi provider");
+    return {
+        ...completed,
+        pricing: {
+            provider: model.provider,
+            model: model.id,
+            api: model.api,
+            contextWindow: model.contextWindow,
+            maxTokens: model.maxTokens,
+            cost: structuredClone(model.cost),
+            ...(model.provider === "openai" && model.api === "openai-responses"
+                ? { serviceTier: "default" as const }
+                : {}),
+            pricingSource: "pi_runtime" as const,
+            verifiedAt: Date.now(),
+        },
+    };
 }
 
 /** Validate the declared route against Pi before immutable authorization; existing mandates never pass here. */
