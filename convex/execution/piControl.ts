@@ -1145,7 +1145,6 @@ export const publicationState = internalQuery({
         if (
             completed &&
             !delivery &&
-            "protocolVersion" in mission &&
             mission.textualOutcome?.ownership === "mission"
         ) {
             const outcome = await retainedTextualOutcome(ctx, mission);
@@ -1195,7 +1194,6 @@ export const publicationFragment = internalQuery({
                 : completed &&
                     !delivery &&
                     args.messageId === undefined &&
-                    "protocolVersion" in mission &&
                     mission.textualOutcome?.ownership === "mission"
                   ? await retainedTextualOutcome(ctx, mission)
                   : undefined;

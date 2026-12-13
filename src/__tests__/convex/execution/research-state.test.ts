@@ -336,14 +336,13 @@ test("registered consultation agrees with automatic research facts", async () =>
 });
 test("completed version-one read replays its original receipt", async () => {
     const f = await scenario();
-    const { requestId } = await dispatchState(f);
-    const legacy = {
+    const { requestId, value } = await dispatchState(f);
+    const original = {
         kind: "success" as const,
-        valueJson:
-            '{"lifecycleState":"sources_prepared","executionStatus":"idle","executionGeneration":4}',
+        valueJson: JSON.stringify(value),
     };
     await f.t.run((ctx) =>
-        ctx.db.patch(requestId, { operationVersion: 1, outcome: legacy }),
+        ctx.db.patch(requestId, { operationVersion: 1, outcome: original }),
     );
     const before = await f.t.run((ctx) => ctx.db.get(requestId));
     const business = await businessSnapshot(f);
@@ -352,7 +351,7 @@ test("completed version-one read replays its original receipt", async () => {
             requestId,
             expectedGeneration: 1,
         }),
-    ).toEqual(legacy);
+    ).toEqual(original);
     expect(await f.t.run((ctx) => ctx.db.get(requestId))).toEqual(before);
     expect(await businessSnapshot(f)).toEqual(business);
 });

@@ -59,11 +59,9 @@ export function canAdoptRetainedResponse(
         invocation.missionId === mission._id &&
         invocation.runId === mission.runId &&
         invocation.definitionVersion === mission.definitionVersion &&
-        (invocation.scopeKey === undefined
-            ? !("protocolVersion" in mission) &&
-              invocation.corpusRevisionId === mission.corpusRevisionId
-            : invocation.scopeKey ===
-              sha256Hex(stableStringify(missionScope(mission))))
+        invocation.scopeKey !== undefined &&
+        invocation.scopeKey ===
+            sha256Hex(stableStringify(missionScope(mission)))
     );
 }
 

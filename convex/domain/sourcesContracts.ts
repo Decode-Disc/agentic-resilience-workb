@@ -551,15 +551,6 @@ export const discoverSourcesInput = v.object({
     ...needInput,
     ...authorizedDiscovery.fields,
 });
-// Retained only so stored requests remain readable until the local database reset.
-const consultableSourceInput = v.object({
-    ...needInput,
-    sourceId: v.optional(sourceMaterialReferenceValidator.fields.sourceId),
-    observedCaptureId: v.optional(
-        sourceMaterialReferenceValidator.fields.captureId,
-    ),
-    observedLinkIndex: v.optional(v.number()),
-});
 export const materializedQualificationInput = v.object({
     sourceId: sourceMaterialReferenceValidator.fields.sourceId,
     captureId: sourceMaterialReferenceValidator.fields.captureId,
@@ -617,11 +608,6 @@ export const sourcesOperationValidator = v.union(
     v.object({
         kind: v.literal("discover_sources_for_need"),
         ...discoverSourcesInput.fields,
-    }),
-    // Retained only so stored requests remain readable until the local database reset.
-    v.object({
-        kind: v.literal("make_source_consultable"),
-        ...consultableSourceInput.fields,
     }),
     v.object({
         kind: v.literal("submit_documentary_qualification"),

@@ -74,45 +74,19 @@ export function isRecoverableInterruption(
     );
 }
 
-/** Normalizes persisted v1 inspection fields without rewriting historical records. */
 export function missionScope(mission: AgentProgressMission): AgentScope {
-    return "protocolVersion" in mission
-        ? mission.scope
-        : {
-              kind: "saved_material_inspection_v1",
-              corpusRevisionId: mission.corpusRevisionId,
-          };
+    return mission.scope;
 }
 
 export function missionState(mission: AgentProgressMission): AgentState {
-    return "protocolVersion" in mission
-        ? mission.state
-        : {
-              kind: "saved_material_inspection_v1",
-              inspectedCaptureIds: mission.inspectedCaptureIds,
-          };
+    return mission.state;
 }
 
-/** Old missions keep their original representation; each value has one persisted owner. */
 export function domainDataPatch(
-    mission: Doc<"agentMissions">,
+    _mission: Doc<"agentMissions">,
     update: { state?: AgentState; result?: AgentResult },
 ) {
-    if ("protocolVersion" in mission) return update;
-    if (
-        (update.state &&
-            update.state.kind !== "saved_material_inspection_v1") ||
-        (update.result && update.result.kind !== "saved_material_inspection_v1")
-    )
-        throw executionError("definition_version_conflict");
-    return {
-        ...(update.state?.kind === "saved_material_inspection_v1"
-            ? { inspectedCaptureIds: update.state.inspectedCaptureIds }
-            : {}),
-        ...(update.result?.kind === "saved_material_inspection_v1"
-            ? { completionRefs: update.result.captureIds }
-            : {}),
-    };
+    return update;
 }
 
 /** Provider receipts keep their historical corpus correlation when that scope exists. */
@@ -140,27 +114,11 @@ export function retainedOperationPin(
           };
 }
 
-/** Preserve v1 hash inputs so pending work and confirmed results remain reusable. */
 export function operationIdentityScope(
     mission: Doc<"agentMissions">,
     pin: OperationPin | undefined,
 ) {
-    if ("protocolVersion" in mission)
-        return { scope: mission.scope, pin: pin ?? {} };
-    return {
-        corpusRevisionId: mission.corpusRevisionId,
-        pin:
-            pin?.kind === "saved_material_inspection_v1"
-                ? {
-                      ...(pin.expectedCaptureId
-                          ? { expectedCaptureId: pin.expectedCaptureId }
-                          : {}),
-                      ...(pin.expectedContentHash
-                          ? { expectedContentHash: pin.expectedContentHash }
-                          : {}),
-                  }
-                : {},
-    };
+    return { scope: mission.scope, pin: pin ?? {} };
 }
 
 /** Preserves historical operation identity; each operation selects its reuse dependencies. */
@@ -197,8 +155,7 @@ export async function retainedTextualOutcome(
     ctx: QueryCtx,
     mission: Doc<"agentMissions">,
 ) {
-    if (!("protocolVersion" in mission) || !mission.textualOutcome)
-        return undefined;
+    if (!mission.textualOutcome) return undefined;
     const outcome = mission.textualOutcome;
     const text = await completeRetainedText(ctx, outcome.textId);
     if (
@@ -221,7 +178,6 @@ export async function missionResultPatch(
     preparedResult?: Doc<"retainedTexts">,
 ) {
     if (
-        "protocolVersion" in mission &&
         publication?.bodyTextId &&
         (result.kind === "workbench_v1" ||
             result.kind === "conversation_validation_v1")
@@ -242,10 +198,7 @@ export async function missionResultPatch(
         return { result: undefined, resultTextId: preparedResult._id };
     }
     const json = JSON.stringify(result);
-    if (
-        !("protocolVersion" in mission) ||
-        new TextEncoder().encode(json).length <= RETAINED_TEXT_INLINE_BYTES
-    )
+    if (new TextEncoder().encode(json).length <= RETAINED_TEXT_INLINE_BYTES)
         return domainDataPatch(mission, { result });
     throw executionError("invocation_result_not_prepared");
 }
@@ -268,10 +221,7 @@ function missionTextualResultKey(missionId: Id<"agentMissions">) {
 
 /** A completed result either shares a published delivery or owns its own exact text. */
 export function textualOutcomeKey(mission: Doc<"agentMissions">) {
-    if (
-        "protocolVersion" in mission &&
-        mission.textualOutcome?.ownership === "mission"
-    )
+    if (mission.textualOutcome?.ownership === "mission")
         return missionTextualResultKey(mission._id);
     if (mission.conversationTurnId)
         return retainedReplyKey(mission.conversationTurnId);

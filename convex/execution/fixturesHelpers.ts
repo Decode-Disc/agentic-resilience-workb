@@ -196,8 +196,7 @@ export async function simulationInspectionSnapshotHandler(
         : null;
     const conversation = turn ? await ctx.db.get(turn.conversationId) : null;
     const inspection =
-        mission.definitionId === "saved_material_inspection_v1" &&
-        "protocolVersion" in mission
+        mission.definitionId === "saved_material_inspection_v1"
             ? mission
             : undefined;
     const retainedResult = inspection?.resultTextId
@@ -230,12 +229,9 @@ export async function simulationInspectionSnapshotHandler(
             contextIncludesReturnedQuotation: false,
             providerCallCount: calls.length,
             completionCount:
-                "protocolVersion" in mission
-                    ? inspection?.result?.kind ===
-                      "saved_material_inspection_v1"
-                        ? inspection.result.captureIds.length
-                        : 0
-                    : mission.completionRefs.length,
+                inspection?.result?.kind === "saved_material_inspection_v1"
+                    ? inspection.result.captureIds.length
+                    : 0,
         },
     };
 }
@@ -346,7 +342,6 @@ export async function simulationInspectionResultFragmentHandler(
     const { mission } = await requireSimulationInspection(ctx, args.missionId);
     if (
         mission.definitionId !== "saved_material_inspection_v1" ||
-        !("protocolVersion" in mission) ||
         !mission.resultTextId
     )
         throw new Error("Invalid retained simulation result");

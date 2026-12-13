@@ -477,7 +477,6 @@ export async function adoptInvocationResponse(
     if (!response) {
         if (
             !compact ||
-            !("protocolVersion" in mission) ||
             (!preparedResult &&
                 (!prepared ||
                     !mission.conversationTurnId ||

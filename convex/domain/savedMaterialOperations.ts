@@ -24,12 +24,6 @@ export const savedMaterialCompletionValidator = v.object({
     captureIds: v.array(sourceMaterialReferenceValidator.fields.captureId),
     workingNotes: v.optional(v.string()),
 });
-export const savedMaterialMissionFields = {
-    inspectedCaptureIds: v.array(
-        sourceMaterialReferenceValidator.fields.captureId,
-    ),
-};
-
 export const searchAvailableMaterialInputValidator = v.object({
     sourceId: sourceMaterialReferenceValidator.fields.sourceId,
     query: v.string(),

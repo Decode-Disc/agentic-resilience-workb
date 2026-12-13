@@ -435,8 +435,6 @@ const operationTitles: Partial<
     request_approval: "Request research approval",
     transmit_source_request: "Transmit an analyst instruction",
     discover_sources_for_need: "Find material for a research need",
-    // Retained only so stored requests remain readable until the local database reset.
-    make_source_consultable: "Save a source for reading",
     submit_documentary_qualification: "Prepare documentary contributions",
     request_documentary_check: "Check a documentary statement",
 };
@@ -460,9 +458,6 @@ const operationResults: Partial<
         "Instruction transmitted. Treatment is tracked separately.",
     discover_sources_for_need:
         "Discovery returned its recorded outcome; candidates are not yet supporting evidence.",
-    // Retained only so stored requests remain readable until the local database reset.
-    make_source_consultable:
-        "Source acquisition returned its recorded outcome. Reading availability remains separate from support.",
     submit_documentary_qualification:
         "Documentary contributions recorded with their permitted uses and restrictions.",
     request_documentary_check:

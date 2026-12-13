@@ -1038,9 +1038,7 @@ async function claimOperationInTx(
     const waitEventId =
         request.waitEventId ??
         (!atomicLocal &&
-        state.mission?.workflowId &&
-        "protocolVersion" in state.mission &&
-        state.mission.protocolVersion === 3
+        state.mission?.workflowId
             ? await workflow.createEvent(ctx, {
                   name: `operation:${request._id}`,
                   workflowId: state.mission.workflowId as WorkflowId,

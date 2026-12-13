@@ -206,17 +206,14 @@ export function visibleCompletionFeedback({
     return { code, issues };
 }
 
-const legacyRunStateResultValidator = v.object({
+const runStateBaseValidator = v.object({
     lifecycleState: researchRunLifecycleValidator,
     executionStatus: executionStatusValidator,
     executionGeneration: v.number(),
 });
 export const currentRunStateResultValidator =
-    legacyRunStateResultValidator.extend({ research: researchStateValidator });
-export const runStateResultValidator = v.union(
-    currentRunStateResultValidator,
-    legacyRunStateResultValidator,
-);
+    runStateBaseValidator.extend({ research: researchStateValidator });
+export const runStateResultValidator = currentRunStateResultValidator;
 type FeedbackSchema = Validator<unknown, "required" | "optional", string>;
 type FeedbackFailure = { path: string; expected: string; depth: number };
 
