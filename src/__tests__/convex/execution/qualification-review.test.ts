@@ -911,29 +911,6 @@ for (const { subscription, compaction, fault } of [
             mission: expect.stringContaining("source-supported"),
             missionHash: expect.stringMatching(/^[a-f0-9]{64}$/),
         });
-        const missionPath = join(lotRoot, "automated-review-mission.json");
-        const pinnedMission = readFileSync(missionPath);
-        unlinkSync(missionPath);
-        const legacy = await runAccountableCampaignReview({
-            root: lotRoot,
-            evidenceRoot: join(
-                lotRoot,
-                `automated-review-evidence-${template.evidenceHash}`,
-            ),
-            template,
-            manifest,
-            campaignId,
-            lotId,
-            client,
-            modelRuntime,
-            transport,
-        });
-        expect(legacy).toMatchObject({
-            status: "pending",
-            reason: "legacy_review_protocol_unavailable",
-        });
-        expect(requests).toBe(completedRequests);
-        writeFileSync(missionPath, pinnedMission, { flag: "wx" });
         expect((await t.run((ctx) => ctx.db.get(lotId)))?.status).toBe(
             "closing",
         );

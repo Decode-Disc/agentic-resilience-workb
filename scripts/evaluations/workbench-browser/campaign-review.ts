@@ -847,14 +847,6 @@ export async function runAccountableCampaignReview(options: {
     }
     for (const entry of completed)
         await settleReceipt(entry.bound, entry.receipt);
-    if (
-        journal.analysisAttempts().length > 0 &&
-        !existsSync(join(root, "automated-review-mission.json"))
-    )
-        return {
-            status: "pending" as const,
-            reason: "legacy_review_protocol_unavailable",
-        };
     const runtime =
         options.modelRuntime ??
         (apiCost
@@ -1535,18 +1527,12 @@ export async function runPiCampaignReview(options: {
         pinPath && existsSync(pinPath)
             ? readReviewJson(pinPath, missionSchema)
             : undefined;
-    const legacyMission =
-        retained &&
-        !Object.hasOwn(retained.context, "observationPrefixes") &&
-        !Object.hasOwn(retained.context, "scenarioStatuses");
-    const navigation = legacyMission
-        ? undefined
-        : campaignReviewNavigation(
-              root,
-              template.evidenceHash,
-              captured.manifest.scenarios.map(({ id }) => id),
-              !retained || Object.hasOwn(retained.context, "scenarioDigests"),
-          );
+    const navigation = campaignReviewNavigation(
+        root,
+        template.evidenceHash,
+        captured.manifest.scenarios.map(({ id }) => id),
+        !retained || Object.hasOwn(retained.context, "scenarioDigests"),
+    );
     // Pins retained before model-exchange navigation keep their original context and replay unchanged.
     const exchangeNavigation =
         navigation &&
@@ -1864,12 +1850,9 @@ export async function runPiCampaignReview(options: {
         tools: ["read", "ls", "grep", ...reportTools.map((tool) => tool.name)],
         customTools: [read, list, grep, ...reportTools],
         resourceLoader: loader,
-        sessionManager: SessionManager.inMemory(
-            root,
-            legacyMission
-                ? undefined
-                : { id: `review-${template.evidenceHash.slice(0, 48)}` },
-        ),
+        sessionManager: SessionManager.inMemory(root, {
+            id: `review-${template.evidenceHash.slice(0, 48)}`,
+        }),
         settingsManager: SettingsManager.inMemory({
             compaction: { enabled: true },
             retry: { enabled: false, provider: { maxRetries: 0 } },
@@ -1988,13 +1971,12 @@ export async function runPiCampaignReview(options: {
                               ...context.messages,
                               {
                                   role:
-                                      legacyMission ||
-                                      (selected.compat &&
-                                          "supportsMidConvoSystemMessages" in
-                                              selected.compat &&
-                                          selected.compat
-                                              .supportsMidConvoSystemMessages ===
-                                              true)
+                                      selected.compat &&
+                                      "supportsMidConvoSystemMessages" in
+                                          selected.compat &&
+                                      selected.compat
+                                          .supportsMidConvoSystemMessages ===
+                                          true
                                           ? ("system" as const)
                                           : ("user" as const),
                                   content: `Review request ${attempt}. ${
@@ -2066,9 +2048,7 @@ export async function runPiCampaignReview(options: {
                           // Pi gives one-off compactions a fresh routing ID. Putting it in the
                           // body would change the request hash when replaying a retained response.
                           cacheRetention:
-                              legacyMission || purpose === "compaction"
-                                  ? "none"
-                                  : "short",
+                              purpose === "compaction" ? "none" : "short",
                           transport: "sse",
                       }),
             });
