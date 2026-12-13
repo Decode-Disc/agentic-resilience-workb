@@ -357,11 +357,7 @@ export async function reserveModelAttempt(
     mission: Doc<"agentMissions"> | null,
     preparation: Doc<"sourceSelectionProposalRebuilds"> | null,
 ) {
-    const budget = await readPreparationBudget(
-        ctx.db,
-        run,
-        preparation ?? undefined,
-    );
+    const budget = readPreparationBudget(run);
     const blocked = preparationBudgetBlock(
         budget,
         mission?.modelLimits ?? readPreparationLimits(preparation ?? undefined),

@@ -447,7 +447,7 @@ export async function readResearchControlReadiness(
             mission?.status === "blocked" &&
             !isRecoverableInterruption(mission, run) &&
             mission.blockCode !== "execution_deadline" &&
-            (await sourcesContinuationAvailable(ctx, run, preparation))
+            sourcesContinuationAvailable(run, preparation)
         )
             return { block: "human_prerequisite_required", transition: null };
     }

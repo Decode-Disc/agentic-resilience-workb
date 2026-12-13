@@ -318,11 +318,7 @@ export async function patchQualificationReceipt(
                 : null;
             if (!preparation && !call.missionId)
                 throw sourcePreparationError("stale_execution");
-            const budget = await readPreparationBudget(
-                ctx.db,
-                run,
-                preparation ?? undefined,
-            );
+            const budget = readPreparationBudget(run);
             if (before !== "released") budget[before]--;
             if (after !== "released") budget[after]++;
             else {

@@ -449,7 +449,7 @@ export const nextPreparationAttemptForInput = internalQuery({
         const run = await ctx.db.get(preparation.runId);
         if (!run) throw sourcePreparationError("stale_execution");
         const blocked = preparationBudgetBlock(
-            await readPreparationBudget(ctx.db, run, preparation),
+            readPreparationBudget(run),
             readPreparationLimits(preparation),
         );
         if (blocked) return { errorCode: blocked };

@@ -274,8 +274,7 @@ export function sourcesPreparationPhase(
 }
 
 /** A time-limited preparation is worth another window only while its envelope, registered work and model budget still admit work and no settlement was requested. */
-export async function sourcesContinuationAvailable(
-    ctx: Pick<QueryCtx, "db">,
+export function sourcesContinuationAvailable(
     run: Doc<"researchRuns">,
     preparation: Doc<"sourceSelectionProposalRebuilds">,
 ) {
@@ -297,7 +296,7 @@ export async function sourcesContinuationAvailable(
     )
         return false;
     return !preparationBudgetBlock(
-        await readPreparationBudget(ctx.db, run, preparation),
+        readPreparationBudget(run),
         readPreparationLimits(preparation),
     );
 }
@@ -1486,7 +1485,7 @@ export async function prepareSourcesMaterial(
     else {
         await requireRunAuthority(ctx, run._id, run.executionGeneration);
         const blocked = preparationBudgetBlock(
-            await readPreparationBudget(ctx.db, run, preparation),
+            readPreparationBudget(run),
             readPreparationLimits(preparation),
         );
         if (blocked) throw executionError(blocked);

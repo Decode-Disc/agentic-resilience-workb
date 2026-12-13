@@ -48,10 +48,7 @@ async function continueSourcesPreparationAvailability(
     const preparation = run.sourcePreparationId
         ? await ctx.db.get(run.sourcePreparationId)
         : null;
-    if (
-        !preparation ||
-        !(await sourcesContinuationAvailable(ctx, run, preparation))
-    )
+    if (!preparation || !sourcesContinuationAvailable(run, preparation))
         return "sources_capacity_exhausted";
     return null;
 }

@@ -497,7 +497,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
         return (
             !!run &&
             !!preparation &&
-            sourcesContinuationAvailable(ctx, run, preparation)
+            sourcesContinuationAvailable(run, preparation)
         );
     },
     requireAuthority: getAgentAuthority("sources_v1").requireAuthority,

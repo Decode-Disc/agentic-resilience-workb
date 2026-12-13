@@ -111,8 +111,7 @@ export async function reopenAtTimeLimit(
     const now = Date.now();
 
     const executionGeneration = run.executionGeneration + 1;
-    const continuationAvailable = await sourcesContinuationAvailable(
-        ctx,
+    const continuationAvailable = sourcesContinuationAvailable(
         run,
         preparation,
     );

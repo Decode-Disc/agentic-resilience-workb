@@ -1480,7 +1480,7 @@ export const finish = internalMutation({
                 preparation.deadlineAt <= Date.now()
             ) &&
             preparation.settlementRequestedAt === undefined &&
-            (await sourcesContinuationAvailable(ctx, run, preparation))
+            sourcesContinuationAvailable(run, preparation)
         ) {
             if (await suspendInterruptedResearch(ctx, mission))
                 return { kind: "waiting" };
@@ -1490,7 +1490,7 @@ export const finish = internalMutation({
         // Settlement cannot wait for instructions when no authorized continuation remains.
         if (
             preparation.settlementRequestedAt === undefined &&
-            (await sourcesContinuationAvailable(ctx, run, preparation)) &&
+            sourcesContinuationAvailable(run, preparation) &&
             (await hasWaitingWorkbenchInstructions(ctx, run._id))
         )
             return { kind: "waiting" };
@@ -1504,11 +1504,7 @@ export const finish = internalMutation({
             ? null
             : current.preparation.settlementRequestedAt !== undefined
               ? "decision"
-              : !(await sourcesContinuationAvailable(
-                      ctx,
-                      current.run,
-                      current.preparation,
-                  ))
+              : !sourcesContinuationAvailable(current.run, current.preparation)
                 ? "allowance_exhausted"
                 : mission.blockCode === "operation_outcome_unknown"
                   ? "outcome_unknown"

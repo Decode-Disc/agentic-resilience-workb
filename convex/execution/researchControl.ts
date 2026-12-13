@@ -182,11 +182,7 @@ export const checkpoint = internalMutation({
             if (
                 currentPreparation &&
                 (currentPreparation.settlementRequestedAt !== undefined ||
-                    !(await sourcesContinuationAvailable(
-                        ctx,
-                        run,
-                        currentPreparation,
-                    )))
+                    !sourcesContinuationAvailable(run, currentPreparation))
             )
                 return { waiting: false, generation: run.executionGeneration };
         }

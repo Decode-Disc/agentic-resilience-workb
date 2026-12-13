@@ -152,11 +152,9 @@ export function preparationBudgetOutcome(
 }
 
 /** The stored budget is patched together with every attempt; a run without one has consumed none. */
-export async function readPreparationBudget(
-    _db: GenericDatabaseReader<DataModel>,
+export function readPreparationBudget(
     run: Doc<"researchRuns">,
-    _preparation?: Doc<"sourceSelectionProposalRebuilds">,
-): Promise<PreparationBudget> {
+): PreparationBudget {
     return (
         run.sourcePreparationBudget ?? {
             version: PREPARATION_BUDGET_VERSION,

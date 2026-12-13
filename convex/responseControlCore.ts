@@ -408,7 +408,7 @@ export async function completeResponseControl(
         };
         await ctx.db.patch(turn._id, { responseControl: state });
         let admissionFailure: string | undefined = preparationBudgetBlock(
-            await readPreparationBudget(ctx.db, run),
+            readPreparationBudget(run),
             mission.modelLimits ?? readPreparationLimits(),
         );
         try {

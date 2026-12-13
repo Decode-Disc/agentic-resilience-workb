@@ -144,11 +144,7 @@ export const claimForDiscovery = internalMutation({
         );
         await ctx.db.patch(run._id, {
             sourcePreparationId: preparationId,
-            sourcePreparationBudget: await readPreparationBudget(
-                ctx.db,
-                run,
-                previous?.kind === "preparation" ? previous : undefined,
-            ),
+            sourcePreparationBudget: readPreparationBudget(run),
         });
         return preparationId;
     },
