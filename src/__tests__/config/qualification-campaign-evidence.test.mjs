@@ -630,33 +630,20 @@ test("automated review rejects references absent from its frozen evidence revisi
     );
     review.cases[0].finding = "The response is supported by this evidence.";
     review.cases[0].evidence = ["later.json"];
-    assert.throws(
-        () => validateCampaignReview(root, review, { reviewer: "automated" }),
-        /evidence/i,
-    );
+    assert.throws(() => validateCampaignReview(root, review), /evidence/i);
     review.cases[0].evidence = ["published.json"];
     assert.equal(
-        validateCampaignReview(root, review, { reviewer: "automated" })
-            .evidenceHash,
+        validateCampaignReview(root, review).evidenceHash,
         review.evidenceHash,
     );
     review.cases[0].evidence = ["./published.json"];
-    assert.throws(
-        () => validateCampaignReview(root, review, { reviewer: "automated" }),
-        /evidence/i,
-    );
+    assert.throws(() => validateCampaignReview(root, review), /evidence/i);
     symlinkSync("published.json", join(root, "link.json"));
     review.cases[0].evidence = ["link.json"];
-    assert.throws(
-        () => validateCampaignReview(root, review, { reviewer: "automated" }),
-        /evidence/i,
-    );
+    assert.throws(() => validateCampaignReview(root, review), /evidence/i);
     review.cases[0].evidence = ["published.json"];
     writeFileSync(join(root, "published.json"), "changed");
-    assert.throws(
-        () => validateCampaignReview(root, review, { reviewer: "automated" }),
-        /Stale/,
-    );
+    assert.throws(() => validateCampaignReview(root, review), /Stale/);
 });
 
 test("reviewer discovers indexed evidence and reads bounded windows of large verified files", async () => {
@@ -2265,10 +2252,7 @@ test("automated review rejects a symlink even when it was indexed", () => {
     const review = campaignReviewTemplate(root);
     review.cases[0].finding = "The requested observation is available.";
     review.cases[0].evidence = ["link.json"];
-    assert.throws(
-        () => validateCampaignReview(root, review, { reviewer: "automated" }),
-        /symlink/,
-    );
+    assert.throws(() => validateCampaignReview(root, review), /symlink/);
 });
 
 test("recovery excludes automated review artifacts from the next evidence revision", () => {

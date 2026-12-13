@@ -819,11 +819,7 @@ function frozenReviewSnapshotRoot(root: string, evidenceHash: unknown) {
  * mutable live lot files, so post-freeze journal appends cannot invalidate
  * a review of that revision; snapshot contents remain hash-verified.
  */
-export function validateCampaignReview(
-    root: string,
-    review: unknown,
-    _options: { reviewer?: "automated" } = {},
-) {
+export function validateCampaignReview(root: string, review: unknown) {
     const claimedEvidenceHash =
         review !== null && typeof review === "object"
             ? (review as { evidenceHash?: unknown }).evidenceHash
@@ -1036,11 +1032,7 @@ export function assessCampaignLot(
     review: unknown,
     options: { reviewer?: "automated"; evidenceRoot?: string } = {},
 ) {
-    const input = validateCampaignReview(
-        options.evidenceRoot ?? root,
-        review,
-        options,
-    );
+    const input = validateCampaignReview(options.evidenceRoot ?? root, review);
     const mechanical = read(join(root, "campaign-result.json")) as {
         completed: boolean;
         cleanupCompleted: boolean;
@@ -1181,9 +1173,6 @@ export async function runCampaignReviewStage(options: {
         const validatedReview = validateCampaignReview(
             evidenceRoot,
             result.review,
-            {
-                reviewer: "automated",
-            },
         );
         assert.equal(
             validatedReview.evidenceHash,
@@ -1197,9 +1186,7 @@ export async function runCampaignReviewStage(options: {
             { flag: "wx", mode: 0o600, flush: true },
         );
     }
-    const validated = validateCampaignReview(evidenceRoot, review, {
-        reviewer: "automated",
-    });
+    const validated = validateCampaignReview(evidenceRoot, review);
     assert.equal(
         validated.evidenceHash,
         evidenceHash,

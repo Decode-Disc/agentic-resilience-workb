@@ -2305,9 +2305,7 @@ export async function runPiCampaignReview(options: {
                         "evidenceHash",
                     ] as const)
                         (input as Record<string, unknown>)[key] = template[key];
-                const review = validateCampaignReview(root, input, {
-                    reviewer: "automated",
-                });
+                const review = validateCampaignReview(root, input);
                 const unresolved = review.cases.some((reviewed) =>
                     Object.values(reviewed.checks).some(
                         (verdict) => verdict !== "passed",
