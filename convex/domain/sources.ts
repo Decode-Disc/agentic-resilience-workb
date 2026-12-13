@@ -92,12 +92,24 @@ export function activatedSourcesEnvelope() {
     }
 }
 
-export const SOURCES_RESOURCE_LIMIT_CODES = {
+const SOURCES_RESOURCE_LIMIT_CODES = {
     searches: "sources_discovery_limit",
     acquisitions: "sources_acquisition_limit",
     controls: "sources_control_limit",
     work: "sources_work_limit",
 } as const;
+
+/** These codes are deterministic domain refusals — an exhausted allowance or capacity, an analyst-rejected source, or a handed-over preparation — so a reserve caller reports them as a typed refusal. In acquireDocument they come from a rolled-back reserve; on executeSourcesOperation, source_rejected may follow already-consumed work, which only changes the outcome label. */
+export function isSourcesDomainRefusalCode(code: string): boolean {
+    return (
+        code === "source_candidate_limit" ||
+        code === "source_rejected" ||
+        code === "preparation_completed" ||
+        Object.values(SOURCES_RESOURCE_LIMIT_CODES).some(
+            (limitCode) => limitCode === code,
+        )
+    );
+}
 
 /** The same preparation counters govern reservation and explain current capacity. */
 export function sourcesResourceStatus(data: SourcesPreparation) {

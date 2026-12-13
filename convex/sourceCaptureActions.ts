@@ -27,6 +27,7 @@ import {
     type documentMetadataValidator,
     modelSourceDocumentMetadata,
 } from "@convex/domain/sourceRetrievalPolicy";
+import { isSourcesDomainRefusalCode } from "@convex/domain/sources";
 import {
     executionError as executionFailure,
     executionFailureCode,
@@ -517,10 +518,20 @@ export const acquireDocument = internalAction({
                 scheduled.pin.kind === "documentary_v1" &&
                 scheduled.pin.scope.kind === "sources"
             ) {
-                const reserved = await ctx.runMutation(
-                    internal.sourcesMission.reserve,
-                    scheduledArgs,
-                );
+                // Only an allowlisted domain code proves reserve refused cleanly, so only reserve sits in this try; any other reserve failure is left to the dispatch failure classifier, and capture or retention failures must never be relabelled refused.
+                let reserved: FunctionReturnType<
+                    typeof internal.sourcesMission.reserve
+                >;
+                try {
+                    reserved = await ctx.runMutation(
+                        internal.sourcesMission.reserve,
+                        scheduledArgs,
+                    );
+                } catch (error) {
+                    const code = executionFailureCode(error);
+                    if (!code || !isSourcesDomainRefusalCode(code)) throw error;
+                    return { kind: "refused", code };
+                }
                 if (
                     reserved.input.kind !== "acquire_document" ||
                     !reserved.sourceId

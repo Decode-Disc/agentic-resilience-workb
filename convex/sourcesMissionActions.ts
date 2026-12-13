@@ -3,8 +3,7 @@
 import { internal } from "@convex/_generated/api";
 import { type ActionCtx, internalAction } from "@convex/_generated/server";
 import { sha256Hex } from "@convex/domain/sourcePassages";
-import { preparationFailureCode } from "@convex/domain/sourcePreparationAuthority";
-import { SOURCES_RESOURCE_LIMIT_CODES } from "@convex/domain/sources";
+import { isSourcesDomainRefusalCode } from "@convex/domain/sources";
 import { consultableSourceResult } from "@convex/domain/sourcesOperationResults";
 import {
     buildOperationRefusal,
@@ -120,16 +119,9 @@ async function executeSourcesOperation(
             executionDeadlineAt,
         );
     } catch (error) {
-        const code =
-            executionFailureCode(error) ?? preparationFailureCode(error);
+        const code = executionFailureCode(error);
         if (!code) throw error;
-        if (
-            code === "source_candidate_limit" ||
-            Object.values(SOURCES_RESOURCE_LIMIT_CODES).some(
-                (limitCode) => limitCode === code,
-            )
-        )
-            return { kind: "refused", code };
+        if (isSourcesDomainRefusalCode(code)) return { kind: "refused", code };
         const issues = executionFailureIssues(error);
         return buildOperationRefusal("unavailable", code, issues);
     }

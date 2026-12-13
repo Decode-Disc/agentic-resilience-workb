@@ -5,6 +5,7 @@ import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import { sourceCaptureScopeKey } from "@convex/domain/sourceRetrievalPolicy";
+import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { initializeSources } from "@convex/domain/sources";
 import { sourcesDefinition as retainedSourcesDefinition } from "@convex/domain/sourcesAgent";
 import type { sourcesCompletionProposalValidator } from "@convex/domain/sourcesContracts";
@@ -361,6 +362,37 @@ export async function seedCapturedSources(
         passage,
         readRequestId: requestId,
     };
+}
+
+/** Records an analyst rejection through the decision and review rows that reservation and review reads consult. */
+export async function rejectFixtureSource(
+    f: Pick<
+        Awaited<ReturnType<typeof seedCapturedSources>>,
+        "t" | "runId" | "corpusRevisionId" | "sourceId"
+    >,
+    decisionKey: string,
+) {
+    await f.t.run(async (ctx) => {
+        const occurredAt = Date.now();
+        const decisionId = await ctx.db.insert("sourceDecisions", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            decisionKey,
+            occurredAt,
+        });
+        const row = await ctx.db.get(f.sourceId);
+        await upsertSourceReviewItem(ctx, {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId: f.sourceId,
+            decision: "rejected",
+            sourceCreatedAt: row?.createdAt ?? 1,
+            latestDecisionId: decisionId,
+            decisionOccurredAt: occurredAt,
+        });
+    });
 }
 
 /** Adds an adopted native reading only for scenarios exercising native documentary controls. */

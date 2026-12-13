@@ -1,5 +1,4 @@
 import { api, internal } from "@convex/_generated/api";
-import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { completeSources } from "@convex/domain/sources";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
@@ -8,6 +7,7 @@ import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     dispatchSourcesOperation,
+    rejectFixtureSource,
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
@@ -773,26 +773,7 @@ test("retained context counts follow the frozen capture when a newer capture is 
         retainedSnapshot: { captureId: f.captureId },
     });
     const frozen = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    await f.t.run(async (ctx) => {
-        const decisionId = await ctx.db.insert("sourceDecisions", {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            sourceId: f.sourceId,
-            decision: "rejected",
-            decisionKey: "exclude-frozen-context",
-            occurredAt: Date.now(),
-        });
-        const row = await ctx.db.get(f.sourceId);
-        await upsertSourceReviewItem(ctx, {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            sourceId: f.sourceId,
-            decision: "rejected",
-            sourceCreatedAt: row?.createdAt ?? 1,
-            latestDecisionId: decisionId,
-            decisionOccurredAt: Date.now(),
-        });
-    });
+    await rejectFixtureSource(f, "exclude-frozen-context");
     expect(
         await owner.query(api.sourcesWorkspace.overview, { runId: f.runId }),
     ).toMatchObject({
