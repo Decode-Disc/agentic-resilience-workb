@@ -121,6 +121,38 @@ async function incidentEvents(f: Fixture) {
     );
 }
 
+/** An uncertain acquisition settles unavailable, is stored as such, and records exactly one operation_unknown event. */
+async function expectAcquisitionUncertain(
+    f: Fixture,
+    requestId: Id<"agentOperationRequests">,
+    outcome: unknown,
+) {
+    expect(outcome).toEqual({
+        kind: "unavailable",
+        code: "operation_outcome_unknown",
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        outcome: { kind: "unavailable", code: "operation_outcome_unknown" },
+    });
+    expect(
+        await f.t.run((ctx) =>
+            ctx.db
+                .query("agentExecutionEvents")
+                .withIndex("by_mission_and_kind", (q) =>
+                    q
+                        .eq("missionId", f.missionId)
+                        .eq("kind", "operation_unknown"),
+                )
+                .collect(),
+        ),
+    ).toEqual([
+        expect.objectContaining({
+            requestId,
+            code: "operation_outcome_unknown",
+        }),
+    ]);
+}
+
 async function capturesFor(f: Fixture) {
     return (
         await f.t.run((ctx) => ctx.db.query("sourceCaptures").collect())
@@ -542,36 +574,8 @@ test("a source rejected during retention stays uncertain instead of refused", as
         internal.sourcesMission.retainCapture,
         () => rejectFixtureSource(f, "rejected-during-retention-fixture"),
     );
-    expect(outcome).toEqual({
-        kind: "unavailable",
-        code: "operation_outcome_unknown",
-    });
-    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
-        outcome: { kind: "unavailable", code: "operation_outcome_unknown" },
-    });
+    await expectAcquisitionUncertain(f, requestId, outcome);
 });
-
-/** A reserve failure outside the refusal allowlist settles uncertain. */
-async function expectReserveFailureStaysUncertain(
-    f: Fixture,
-    cause: string,
-    failReserve: () => Promise<void>,
-) {
-    const requestId = await enqueueAcquisition(f, cause);
-    const outcome = await runAcquisitionWithMutationHook(
-        f,
-        requestId,
-        internal.sourcesMission.reserve,
-        failReserve,
-    );
-    expect(outcome).toEqual({
-        kind: "unavailable",
-        code: "operation_outcome_unknown",
-    });
-    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
-        outcome: { kind: "unavailable", code: "operation_outcome_unknown" },
-    });
-}
 
 test("a lost reserve response after commit stays uncertain and consumes the acquisition exactly once", async () => {
     const f = await seedCapturedSources();
@@ -588,13 +592,7 @@ test("a lost reserve response after commit stays uncertain and consumes the acqu
         },
         "after",
     );
-    expect(outcome).toEqual({
-        kind: "unavailable",
-        code: "operation_outcome_unknown",
-    });
-    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
-        outcome: { kind: "unavailable", code: "operation_outcome_unknown" },
-    });
+    await expectAcquisitionUncertain(f, requestId, outcome);
     const after = (await f.t.run((ctx) => ctx.db.get(f.preparationId)))
         ?.sourcesMission;
     expect(after?.acquisitions).toBe(before.acquisitions + 1);
@@ -602,9 +600,14 @@ test("a lost reserve response after commit stays uncertain and consumes the acqu
 
 test("a version conflict at reserve stays uncertain", async () => {
     const f = await seedCapturedSources();
-    await expectReserveFailureStaysUncertain(
+    const requestId = await enqueueAcquisition(
         f,
         "version-conflict-reserve-failure",
+    );
+    const outcome = await runAcquisitionWithMutationHook(
+        f,
+        requestId,
+        internal.sourcesMission.reserve,
         () =>
             f.t.run((ctx) =>
                 ctx.db.patch(f.sourceId, {
@@ -612,6 +615,7 @@ test("a version conflict at reserve stays uncertain", async () => {
                 }),
             ),
     );
+    await expectAcquisitionUncertain(f, requestId, outcome);
 });
 
 test("a rejected source refuses a documentary check on the Sources operation path", async () => {
