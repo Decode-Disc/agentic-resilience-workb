@@ -18,6 +18,7 @@ import {
     documentDatesValidator,
 } from "@convex/domain/documentDates";
 import { readResearchState } from "@convex/domain/researchState";
+import { readSourcesMission } from "@convex/domain/sources";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
 import { requireInstructionVersion } from "@convex/execution/conversationCore";
@@ -76,7 +77,11 @@ import {
     operationEventObservation,
     retainExecutionEventPayload,
 } from "./journal";
-import { domainDataPatch, operationIdentityScope } from "./missionData";
+import {
+    domainDataPatch,
+    missionObjectiveKey,
+    operationIdentityScope,
+} from "./missionData";
 import {
     dispatchFailureValidator,
     historyReadReceiptValidator,
@@ -2279,25 +2284,37 @@ export const seedFixtureReceipt = internalMutation({
         }
         if (!validate(documentarySubmissionValue, value, { db: ctx.db }))
             throw new Error("Invalid retained receipt payload");
-        let mission = null;
-        for (const status of [
-            "ready",
-            "running",
-            "waiting",
-            "completed",
-            "blocked",
-            "cancelled",
-        ] as const) {
-            mission = await ctx.db
-                .query("agentMissions")
-                .withIndex("by_run_and_status", (q) =>
-                    q.eq("runId", args.runId).eq("status", status),
+        let mission = await readSourcesMission(ctx, run);
+        if (!mission) {
+            const capture = await ctx.db.get(args.captureId);
+            const preparationId = capture?.preparationId;
+            if (preparationId) {
+                mission = await ctx.db
+                    .query("agentMissions")
+                    .withIndex("by_run_and_objective_key", (q) =>
+                        q
+                            .eq("runId", args.runId)
+                            .eq(
+                                "objectiveKey",
+                                missionObjectiveKey({
+                                    kind: "sources_v1",
+                                    preparationId,
+                                }),
+                            ),
+                    )
+                    .order("desc")
+                    .first();
+                if (
+                    mission &&
+                    (!("scope" in mission) ||
+                        mission.scope.kind !== "sources_v1" ||
+                        mission.scope.preparationId !== preparationId)
                 )
-                .filter((q) => q.eq(q.field("definitionId"), "sources_v1"))
-                .first();
-            if (mission) break;
+                    mission = null;
+            }
         }
-        if (!mission) throw new Error("Fixture mission is unavailable");
+        if (!mission)
+            throw new Error("Fixture run has no owning sources mission");
         return ctx.db.insert("agentOperationRequests", {
             missionId: mission._id,
             runId: args.runId,
