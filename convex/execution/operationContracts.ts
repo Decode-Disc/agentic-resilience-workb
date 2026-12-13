@@ -211,9 +211,9 @@ const runStateBaseValidator = v.object({
     executionStatus: executionStatusValidator,
     executionGeneration: v.number(),
 });
-export const currentRunStateResultValidator =
-    runStateBaseValidator.extend({ research: researchStateValidator });
-export const runStateResultValidator = currentRunStateResultValidator;
+export const runStateResultValidator = runStateBaseValidator.extend({
+    research: researchStateValidator,
+});
 type FeedbackSchema = Validator<unknown, "required" | "optional", string>;
 type FeedbackFailure = { path: string; expected: string; depth: number };
 

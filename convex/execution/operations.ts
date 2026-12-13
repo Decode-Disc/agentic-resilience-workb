@@ -78,11 +78,11 @@ import {
 } from "./journal";
 import { domainDataPatch, operationIdentityScope } from "./missionData";
 import {
-    currentRunStateResultValidator,
     dispatchFailureValidator,
     historyReadReceiptValidator,
     historySourceFor,
     isCommonConsultation,
+    runStateResultValidator,
 } from "./operationContracts";
 import { validateOperationValue } from "./operationResults";
 import { schedulePiMission } from "./piControl";
@@ -765,7 +765,7 @@ export const readRunState = internalQuery({
         expectedGeneration: v.number(),
         missionId: v.id("agentMissions"),
     },
-    returns: currentRunStateResultValidator,
+    returns: runStateResultValidator,
     handler: async (ctx, args) => {
         const { run } = await requireMissionAuthority(
             ctx,

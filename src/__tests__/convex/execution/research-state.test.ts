@@ -9,7 +9,7 @@ import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { commonOperations } from "@convex/execution/commonOperations";
 import { operationReuseIdentity } from "@convex/execution/missionData";
-import { currentRunStateResultValidator } from "@convex/execution/operationContracts";
+import { runStateResultValidator } from "@convex/execution/operationContracts";
 import type { FunctionReturnType } from "convex/server";
 import { getDocumentSize, type Value } from "convex/values";
 import { validate } from "convex-helpers/validators";
@@ -1811,7 +1811,7 @@ test("completed version-two consultation replays byte-identically, pending versi
     // Historical result without progress still satisfies current validator without fabricating zero work
     expect(
         validate(
-            currentRunStateResultValidator,
+            runStateResultValidator,
             JSON.parse(legacyV2Outcome.valueJson),
             { db: undefined },
         ),
