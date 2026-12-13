@@ -222,7 +222,6 @@ export const findManualCandidateByProviderReference = internalQuery({
         runId: v.id("researchRuns"),
         providerReference: v.string(),
         corpusRevisionId: v.id("corpusRevisions"),
-        legacyRequestSuffix: v.optional(v.string()),
     },
     returns: v.union(
         v.object({
@@ -243,14 +242,7 @@ export const findManualCandidateByProviderReference = internalQuery({
         const source = sources.find(
             (candidate) =>
                 hasAnalystSourceProvenance(candidate) &&
-                (candidate.providerReference === args.providerReference ||
-                    (args.legacyRequestSuffix !== undefined &&
-                        candidate.providerReference?.includes(
-                            `:corpus:${args.corpusRevisionId}:step:`,
-                        ) &&
-                        candidate.providerReference.endsWith(
-                            args.legacyRequestSuffix,
-                        ))),
+                candidate.providerReference === args.providerReference,
         );
         return source
             ? {
