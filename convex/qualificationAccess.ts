@@ -91,10 +91,7 @@ export async function readWorkbenchQualification(
             run.executionStatus !== "idle")
     )
         return null;
-    if (
-        context.paidQualification?.resourcePolicy !== RESOURCE_POLICY_VERSION ||
-        context.paidQualification.costAccountingPolicy !== "known_final_v1"
-    )
+    if (context.paidQualification?.resourcePolicy !== RESOURCE_POLICY_VERSION)
         throw new ConvexError({
             area: "execution",
             code: "resource_policy_unsupported",

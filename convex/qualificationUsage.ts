@@ -132,7 +132,6 @@ export function qualificationReceiptUsage(call: Doc<"providerCalls">) {
         call.reportedCost ?? 0,
     );
     if (
-        call.costAccountingPolicy === "known_final_v1" &&
         call.reportedCost !== undefined &&
         (call.reportedCostFinal || call.billing?.state === "confirmed") &&
         call.billing?.state !== "conflict"

@@ -892,11 +892,6 @@ export const authorizeWorkbenchQualification = internalMutation({
             ? await requireCampaignLot(ctx, context.campaignLotId)
             : null;
         const configurable = scope ? scope.campaign.manifest : null;
-        if (
-            configurable &&
-            configurable.costAccountingPolicy !== "known_final_v1"
-        )
-            throw new Error("resource_policy_unsupported");
         const dossierEntries =
             args.dossiers ??
             args.sourcesLot?.map((e) => ({

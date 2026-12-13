@@ -298,12 +298,7 @@ export default defineSchema({
                 relayOrigin: v.optional(v.string()),
                 maximumSearchAttempts: v.optional(v.number()),
                 maximumAcquisitions: v.optional(v.number()),
-                costAccountingPolicy: v.optional(
-                    v.union(
-                        v.literal("conservative_v1"),
-                        v.literal("known_final_v1"),
-                    ),
-                ),
+                costAccountingPolicy: v.optional(v.literal("known_final_v1")),
                 maximumRequests: v.optional(v.number()),
                 maximumCostUsd: v.number(),
                 authorizedAt: v.number(),

@@ -315,9 +315,7 @@ const v2 = z
         version: z.literal(2),
         perLot: configurableCampaignLimitsSchema,
         total: configurableCampaignLimitsSchema,
-        costAccountingPolicy: z
-            .enum(["conservative_v1", "known_final_v1"])
-            .optional(),
+        costAccountingPolicy: z.literal("known_final_v1").optional(),
         executionSurface: z.enum(["browser", "backend"]).optional(),
         researchDurationMs: z.number().int().positive().safe().optional(),
         contextDurationMs: z

@@ -826,12 +826,6 @@ test("future policy settles a final known cost and retains reservations for unkn
     expect(after?.usage.model).toBe(2);
 });
 
-test("a new grant cannot silently replace an explicitly selected legacy accounting policy", async () => {
-    await expect(
-        liveQualificationFixture(23, false, "conservative_v1"),
-    ).rejects.toThrow("resource_policy_unsupported");
-}, 30_000);
-
 test.each([
     false,
     true,
