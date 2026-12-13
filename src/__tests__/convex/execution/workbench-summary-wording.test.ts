@@ -115,6 +115,72 @@ test("post-preparation guidance preserves current state without an unstarted-res
     });
 });
 
+test("an operation input sourceId surfaces its title as the operation subject", async () => {
+    const { t, client, runId } = await seedWorkbench(true);
+    const active = await t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: true,
+        },
+    );
+    assert(active);
+    await t.run(async (ctx) => {
+        const run = await ctx.db.get(runId);
+        assert(run?.activeCorpusRevisionId);
+        const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
+            runId,
+            canonicalUrl: "https://example.com/subject/10k",
+            title: "Subject 10-K",
+            origin: "analyst_url",
+            category: "analyst_supplied",
+            createdAt: 1,
+        });
+        const captureId = await ctx.db.insert("sourceCaptures", {
+            runId,
+            corpusRevisionId: run.activeCorpusRevisionId,
+            sourceId,
+            executionGeneration: 1,
+            captureKey: "subject-fixture",
+            requestInputHash: "subject",
+            status: "committed",
+            requestedUrl: "https://example.com/subject/10k",
+            normalizerVersion: "test-v1",
+            createdAt: 1,
+            updatedAt: 1,
+        });
+        await ctx.db.insert("agentOperationRequests", {
+            missionId: active.missionId,
+            runId,
+            actor: "agent",
+            cause: "fixture",
+            input: {
+                kind: "submit_documentary_qualification",
+                sourceId,
+                captureId,
+                expectedTaskId: null,
+                changes: [],
+            },
+            operationVersion: 1,
+            expectedGeneration: 1,
+            logicalKey: "subject-fixture",
+            status: "completed",
+            createdAt: 1,
+        });
+    });
+    const turnWork = await client.query(api.workbench.turnWork, {
+        runId,
+        turnId: active.turnId,
+    });
+    expect(turnWork?.operations[0]).toMatchObject({
+        subject: "Subject 10-K",
+    });
+    expect(turnWork?.operations[0]?.sourceId).toBeDefined();
+});
+
 test("Workbench context distinguishes unstarted, running, requested pause and effective pause in one dossier", async () => {
     const { t, client, runId } = await seedWorkbench(true);
     const active = await t.mutation(
