@@ -75,7 +75,7 @@ test("loads snapshots only on disclosure and renders their contents as escaped t
     expect(loadMore).toHaveBeenCalledWith(20);
 });
 
-test("distinguishes incomplete and historical snapshots and resets selection when the dossier changes", () => {
+test("distinguishes incomplete and unavailable snapshots and resets selection when the dossier changes", () => {
     convexReactHarness
         .query(api.adminOperations.readInvocationJournalPayload)
         .returns({
@@ -97,10 +97,10 @@ test("distinguishes incomplete and historical snapshots and resets selection whe
     expect(screen.queryByText("Incomplete snapshot")).toBeNull();
     convexReactHarness
         .query(api.adminOperations.readInvocationJournalPayload)
-        .returns({ kind: "unavailable", code: "historical_trace" });
+        .returns({ kind: "unavailable", code: "reply_not_recorded" });
     fireEvent.click(screen.getByRole("button", { name: /Reply recorded/ }));
     fireEvent.click(screen.getByRole("button", { name: "Reply snapshot" }));
-    expect(screen.getByText("Historical trace · partial journal")).toBeTruthy();
+    expect(screen.getByText("Outcome not recorded · unknown")).toBeTruthy();
 });
 
 test("recovers a failed payload query without collapsing the selected event", () => {

@@ -913,7 +913,7 @@ export const readInvocationVisibleOutput = query({
     },
 });
 
-/** Reads one bounded snapshot; legacy context is never invented into a provider request. */
+/** Reads one bounded snapshot. */
 export const readInvocationJournalPayload = query({
     args: invocationPayloadArgs.fields,
     returns: v.union(
@@ -945,9 +945,7 @@ async function readJournalPayload(
             kind: "unavailable" as const,
             code: hasKnownNonDispatch(invocation)
                 ? "not_dispatched"
-                : invocation.journalVersion
-                  ? `${args.part}_not_recorded`
-                  : "historical_trace",
+                : `${args.part}_not_recorded`,
         };
     if (payload.runId !== args.runId)
         throw new Error("Journal correlation mismatch");

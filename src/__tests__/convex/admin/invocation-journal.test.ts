@@ -122,11 +122,10 @@ test("only an active administrator can read paginated journal events and lazily 
     ).rejects.toThrow("Unauthorized");
 });
 
-test("historical inputs are not presented as reconstructed request snapshots", async () => {
+test("absent payloads are reported as not recorded", async () => {
     const { t, args, userId, visitorId, invocationId } = await journalFixture();
     await t.run(async (ctx) => {
         await ctx.db.patch(visitorId, { role: "admin" });
-        await ctx.db.patch(invocationId, { journalVersion: undefined });
         const payloads = await ctx.db
             .query("agentInvocationPayloads")
             .withIndex("by_invocation_and_part", (q) =>
@@ -142,7 +141,7 @@ test("historical inputs are not presented as reconstructed request snapshots", a
             invocationId,
             part: "request",
         }),
-    ).toEqual({ kind: "unavailable", code: "historical_trace" });
+    ).toEqual({ kind: "unavailable", code: "request_not_recorded" });
     await expect(
         t.query(api.adminOperations.readInvocationJournalPayload, {
             runId: args.runId,
