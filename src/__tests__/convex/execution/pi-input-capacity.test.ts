@@ -373,7 +373,6 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
                                               scope: "Fixed workflow",
                                           }
                                         : null,
-                                    modernSources: true,
                                     research: { controlAvailable },
                                     availableMaterials: material ? [{}] : [],
                                     documentaryPreparation: prepared

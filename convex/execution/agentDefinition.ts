@@ -163,7 +163,6 @@ export type AgentDefinition = {
                   activeWork: Record<string, unknown>;
               };
               admissionFacts?: {
-                  modernSources: boolean;
                   research: { controlAvailable: boolean };
               };
           }

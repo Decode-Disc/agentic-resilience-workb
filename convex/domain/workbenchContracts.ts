@@ -40,11 +40,7 @@ export const workbenchOperationAdmission = v.object({
                 v.literal("established"),
             ),
             approvals: v.boolean(),
-            sourceRequest: v.union(
-                v.literal("legacy"),
-                v.literal("modern"),
-                v.null(),
-            ),
+            sourceRequest: v.union(v.literal("modern"), v.null()),
             savedMaterial: v.boolean(),
             preparedNeeds: v.boolean(),
         }),

@@ -244,8 +244,6 @@ export async function readWorkbenchFacts(
         ...(options?.phaseCleanModelResearch
             ? {
                   admissionFacts: {
-                      modernSources:
-                          run.sourcesProtocol === "sources_mission_v1",
                       research: { controlAvailable: research.controlAvailable },
                   },
               }
