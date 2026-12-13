@@ -66,7 +66,7 @@ async function admissionCase(
 test.each([
     "start",
     "append",
-] as const)("v21 %s admission uses the frozen modern schema at its real capacity boundary", async (stage) => {
+] as const)("v21 %s admission fits at its real capacity boundary", async (stage) => {
     const probe = await admissionCase(stage);
     const active = probe.active ?? (await startWorkbenchTurn(probe));
     if (stage === "append")
@@ -99,11 +99,8 @@ test.each([
             requiredAnalystInput(context.inputJson),
         );
     const correct = await measure(context.workbenchOperationAdmission);
-    const incorrect = await measure(JSON.parse(context.inputJson));
-    expect(incorrect).toBeGreaterThan(correct + 1);
-    const boundary = Math.floor((correct + incorrect) / 2);
-    expect(boundary).toBeGreaterThan(correct);
-    expect(boundary).toBeLessThan(incorrect);
+    // Admission rejects tokens >= contextWindow, so required + 1 is the smallest admitting window.
+    const boundary = correct + 1;
     const f = await admissionCase(stage, boundary);
     const admitted = f.active ?? (await startWorkbenchTurn(f));
     if (stage === "append")

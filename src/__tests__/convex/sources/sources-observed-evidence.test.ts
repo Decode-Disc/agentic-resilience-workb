@@ -1,4 +1,6 @@
 import { internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
+import type { MutationCtx } from "@convex/_generated/server";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
@@ -22,6 +24,24 @@ afterEach(() => {
     vi.unstubAllEnvs();
     examiner.mockReset();
 });
+
+/** Rebinds a request to a distinct real mission copied from its current owner. */
+async function patchToForeignMission(
+    ctx: MutationCtx,
+    requestId: Id<"agentOperationRequests">,
+) {
+    const request = await ctx.db.get(requestId);
+    assert(request);
+    const mission = await ctx.db.get(request.missionId);
+    assert(mission);
+    const { _id, _creationTime, ...fields } = mission;
+    const foreignMissionId = await ctx.db.insert("agentMissions", {
+        ...fields,
+        requestKey: `${fields.requestKey}-foreign`,
+        objectiveKey: `${fields.objectiveKey}-foreign`,
+    });
+    await ctx.db.patch(requestId, { missionId: foreignMissionId });
+}
 
 async function qualifyObservedPassage() {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
@@ -686,7 +706,7 @@ test.each([
             });
             await ctx.db.patch(read._id, { runId: otherRun });
         } else if (variant === "foreign-mission") {
-            await ctx.db.patch(read._id, { missionId: undefined });
+            await patchToForeignMission(ctx, read._id);
         } else if (variant === "not-adopted") {
             await ctx.db.patch(read._id, { adoptedAt: undefined });
         } else if (variant === "adoption-refused") {
@@ -879,7 +899,7 @@ test.each([
             if (variant === "not-adopted")
                 await ctx.db.patch(requestId, { adoptedAt: undefined });
             else if (variant === "foreign-mission")
-                await ctx.db.patch(requestId, { missionId: undefined });
+                await patchToForeignMission(ctx, requestId);
             else if (variant === "failed")
                 await ctx.db.patch(requestId, {
                     outcome: { kind: "unavailable", code: "retrieval_failed" },

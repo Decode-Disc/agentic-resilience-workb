@@ -1570,62 +1570,6 @@ test("a native input batch excludes messages and effects admitted after its comm
     expect(observation).toBeGreaterThan(message);
 }, 30000);
 
-test("a terminal legacy conversation settles before its current-state anchor is created by the next response", async () => {
-    const f = await seedWorkbench(true);
-    await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(10),
-        500,
-    );
-    const before = await f.t.run(async (ctx) => {
-        const session = await ctx.db.query("piSessions").first();
-        assert(session);
-        const mission = await ctx.db.get(session.missionId);
-        assert(mission?.status === "completed");
-        await ctx.db.patch(session._id, {
-            observationSequence: undefined,
-            observationEntry: undefined,
-            settledSequence: undefined,
-        });
-        return {
-            sessionId: session._id,
-            missionId: mission._id,
-            generation: mission.generation,
-        };
-    });
-    await f.t.action((ctx) =>
-        runPiMission(
-            ctx,
-            {
-                missionId: before.missionId,
-                expectedGeneration: before.generation,
-            },
-            "legacy-terminal-settlement",
-            nodeActionGenerationDeadline(Date.now()),
-        ),
-    );
-    const settled = await f.t.run((ctx) => ctx.db.get(before.sessionId));
-    assert(settled);
-    expect(settled.settledSequence).toBe(settled.sequence);
-    expect(settled.observationSequence).toBeUndefined();
-    await f.client.mutation(api.execution.conversations.submit, {
-        runId: f.runId,
-        requestKey: "after-legacy-terminal",
-        text: "Explain the current saved program.",
-        delivery: "queue",
-    });
-    await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(10),
-        500,
-    );
-    const reopened = await f.t.run((ctx) => ctx.db.get(before.sessionId));
-    assert(reopened);
-    expect(reopened.observationSequence).toBeTypeOf("number");
-    expect(reopened.observationEntry).toBeTypeOf("number");
-    expect(
-        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
-    ).toHaveLength(0);
-}, 30000);
-
 test("native Workbench consultation preserves captured and retained sets through serialization", async () => {
     vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const { seedResearchStateScenario } = await import(

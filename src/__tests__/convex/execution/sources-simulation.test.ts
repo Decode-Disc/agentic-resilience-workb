@@ -15,18 +15,48 @@ const enabled = makeFunctionReference<
     { runId: Id<"researchRuns"> },
     boolean
 >("sourcesSimulation:enabled");
-const manifest = () => ({
-    version: 1,
+const manifest = (runCik: string) => ({
+    version: 2,
     key: "sources-simulation",
     objective: "Qualify real Sources execution with simulated external replies",
     capability: "sources",
     mode: "deterministic",
+    researchDurationMs: 15 * 60_000,
     batteryHash: "a".repeat(64),
     expectations: [{ id: "sources", checks: ["prepared"] }],
-    models: {
-        workbench: { model: "fixture", reasoning: "recommended" },
-        sources: { model: "fixture", reasoning: "recommended" },
-    },
+    configurations: [
+        {
+            id: "main",
+            purpose: "quality",
+            models: {
+                workbench: { model: "fixture", reasoning: "recommended" },
+                sources: { model: "fixture", reasoning: "recommended" },
+            },
+        },
+    ],
+    scenarios: [
+        {
+            id: "sources",
+            company: {
+                cik: runCik,
+                name: "Fixture",
+                ticker: "FIX",
+                websiteUrl: "https://example.com",
+            },
+            framing: {
+                scope: "Simulation of a documentary workflow",
+                questions: [
+                    {
+                        id: "workflow",
+                        text: "How does the documentary workflow operate?",
+                        shortLabel: "Workflow",
+                        rationale: "Exercise documentary preparation.",
+                    },
+                ],
+            },
+            steps: [{ id: "save", action: "save_framing" }],
+        },
+    ],
     correctionPaths: ["convex"],
     maximumLots: 2,
     repetitionsPerCandidate: 2,
@@ -34,6 +64,18 @@ const manifest = () => ({
     perLot: emptyCampaignLimits(),
     total: emptyCampaignLimits(),
 });
+/** Stages the scenario binding `bindCampaignScenarios` would write for a framing-lifecycle run. */
+async function bindSimulatedScenario(
+    t: Awaited<ReturnType<typeof seedWorkbench>>["t"],
+    contextId: Id<"browserTestContexts">,
+    runId: Id<"researchRuns">,
+) {
+    await t.run((ctx) =>
+        ctx.db.patch(contextId, {
+            simulatedScenarios: [{ id: "sources", runId }],
+        }),
+    );
+}
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -41,7 +83,10 @@ afterEach(() => {
 test("a zero-provider Sources campaign enables only its active owned local fixture and revokes without live fallback", async () => {
     const f = await seedWorkbench(true);
     expect(await f.t.query(enabled, { runId: f.runId })).toBe(false);
-    const m = campaignManifestSchema.parse(manifest());
+    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
+    if (!run?.browserTestContextId || !run.companySnapshot?.cik)
+        throw new Error("Missing browser context");
+    const m = campaignManifestSchema.parse(manifest(run.companySnapshot.cik));
     const campaignId = await f.t.mutation(
         internal.qualificationCampaigns.authorize,
         { manifest: m },
@@ -52,12 +97,11 @@ test("a zero-provider Sources campaign enables only its active owned local fixtu
         candidateHash: "b".repeat(64),
         changedPaths: [],
     });
-    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
-    if (!run?.browserTestContextId) throw new Error("Missing browser context");
     await f.t.mutation(internal.qualificationCampaigns.bind, {
         lotId,
         contextId: run.browserTestContextId,
     });
+    await bindSimulatedScenario(f.t, run.browserTestContextId, f.runId);
     expect(await f.t.query(enabled, { runId: f.runId })).toBe(true);
     const framing = await f.client.query(api.framing.get, { runId: f.runId });
     if (!framing || !run.ownerVisitorId)
@@ -344,12 +388,16 @@ test("simulated discovery, acquisition, reads and control use real operations wi
     const f = await seedCapturedSources();
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
-    await f.t.run(async (ctx) => {
+    const runCik = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
-        if (!run?.ownerVisitorId) throw new Error("Missing owner");
+        if (!run?.ownerVisitorId || !run.companyId)
+            throw new Error("Missing owner");
         const visitor = await ctx.db.get(run.ownerVisitorId);
         if (!visitor) throw new Error("Missing visitor");
         await ctx.db.patch(visitor.invitationId, { slotKey: "analyst-4" });
+        const company = await ctx.db.get(run.companyId);
+        if (!company) throw new Error("Missing company");
+        return company.cik;
     });
     const contextId = await f.t.mutation(
         internal.runWorkspace.openBrowserTestContext,
@@ -367,7 +415,7 @@ test("simulated discovery, acquisition, reads and control use real operations wi
     );
     const campaignId = await f.t.mutation(
         internal.qualificationCampaigns.authorize,
-        { manifest: campaignManifestSchema.parse(manifest()) },
+        { manifest: campaignManifestSchema.parse(manifest(runCik)) },
     );
     const lotId = await f.t.mutation(internal.qualificationCampaigns.admit, {
         campaignId,
@@ -379,6 +427,7 @@ test("simulated discovery, acquisition, reads and control use real operations wi
         lotId,
         contextId,
     });
+    await bindSimulatedScenario(f.t, contextId, f.runId);
     const prep = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     const need = prep?.sourcesMission?.needs[0];
     if (!need) throw new Error("Missing need");
@@ -560,12 +609,16 @@ test("simulator completes through real operations when the fixed query misses th
     });
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
-    await f.t.run(async (ctx) => {
+    const runCik = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
-        if (!run?.ownerVisitorId) throw new Error("Missing owner");
+        if (!run?.ownerVisitorId || !run.companyId)
+            throw new Error("Missing owner");
         const visitor = await ctx.db.get(run.ownerVisitorId);
         if (!visitor) throw new Error("Missing visitor");
         await ctx.db.patch(visitor.invitationId, { slotKey: "analyst-4" });
+        const company = await ctx.db.get(run.companyId);
+        if (!company) throw new Error("Missing company");
+        return company.cik;
     });
     const contextId = await f.t.mutation(
         internal.runWorkspace.openBrowserTestContext,
@@ -583,7 +636,7 @@ test("simulator completes through real operations when the fixed query misses th
     );
     const campaignId = await f.t.mutation(
         internal.qualificationCampaigns.authorize,
-        { manifest: campaignManifestSchema.parse(manifest()) },
+        { manifest: campaignManifestSchema.parse(manifest(runCik)) },
     );
     const lotId = await f.t.mutation(internal.qualificationCampaigns.admit, {
         campaignId,
@@ -595,6 +648,7 @@ test("simulator completes through real operations when the fixed query misses th
         lotId,
         contextId,
     });
+    await bindSimulatedScenario(f.t, contextId, f.runId);
     await f.t.run((ctx) =>
         ctx.db.patch(f.sourceId, { title: "Zephyr archival products" }),
     );
