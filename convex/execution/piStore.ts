@@ -638,7 +638,7 @@ export const nativeInputFragment = internalQuery({
     },
 });
 
-/** Pins admitted inputs and both record frontiers in one transaction, including a truthful legacy anchor. */
+/** Pins admitted inputs and both record frontiers in one transaction. */
 export const inputSnapshot = internalMutation({
     args: leaseValidator.fields,
     returns: v.object({
@@ -646,7 +646,6 @@ export const inputSnapshot = internalMutation({
         acknowledged: v.union(v.number(), v.null()),
         throughSequence: v.number(),
         controlsThroughCreationTime: v.number(),
-        anchor: v.union(v.string(), v.null()),
     }),
     handler: async (ctx, args) => {
         const session = await requirePiWriter(ctx, args, Date.now());
@@ -677,35 +676,11 @@ export const inputSnapshot = internalMutation({
             ctx,
             mission.runId,
         );
-        let anchor: string | null = null;
-        if (
-            session.observationSequence === undefined &&
-            !["completed", "cancelled"].includes(mission.status)
-        ) {
-            const current = await ctx.runQuery(
-                internal.execution.context.build,
-                {
-                    missionId: mission._id,
-                    expectedGeneration: args.generation,
-                    correctionAdmission: true,
-                },
-            );
-            if (current.kind !== "ready") throw executionError(current.code);
-            const input = JSON.parse(current.inputJson);
-            anchor = JSON.stringify({
-                version: 1,
-                topic: "current_state",
-                historicalSequenceUnknown: true,
-                domain: input.domain,
-                activeWork: input.activeWork,
-            });
-        }
         return {
             inputs,
             acknowledged: session.observationSequence ?? null,
             throughSequence,
             controlsThroughCreationTime: lastControl?._creationTime ?? 0,
-            anchor,
         };
     },
 });

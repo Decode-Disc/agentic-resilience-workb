@@ -205,50 +205,6 @@ test("a deferred request records transmission and adds the same need to current 
     });
 });
 
-test("a retained conversation receives one truthful current-state anchor without fabricated historical actions", async () => {
-    const requests: Array<{
-        messages: Array<{ role: string; content: string }>;
-    }> = [];
-    vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
-    vi.stubGlobal(
-        "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            return response("The current scope remains a research question.");
-        }),
-    );
-    const { t, client, runId } = await seedWorkbench(
-        false,
-        nativePiFixtureRoute,
-    );
-    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    await t.run(async (ctx) => {
-        const session = await ctx.db.query("piSessions").first();
-        assert(session);
-        await ctx.db.patch(session._id, {
-            observationSequence: undefined,
-            observationEntry: undefined,
-        });
-    });
-    await client.mutation(api.execution.conversations.submit, {
-        runId,
-        requestKey: "after-upgrade",
-        text: "Explain what is saved now.",
-        delivery: "queue",
-    });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(requests).toHaveLength(2);
-    const anchors = requests[1]?.messages.filter(
-        (message) =>
-            message.content.startsWith("Application observation") &&
-            message.content.includes('"topic":"current_state"'),
-    );
-    expect(anchors).toHaveLength(1);
-    expect(anchors?.[0]?.content).toContain('"historicalSequenceUnknown":true');
-    expect(anchors?.[0]?.content).toContain('"revision":2');
-});
-
 test("an analyst sufficiency decision retains its actual decision and reason", async () => {
     const f = await seedWorkbench(true);
     await saveUsableFramingProgram(f, { content: program(2) });
