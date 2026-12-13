@@ -93,18 +93,14 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
               })
             : { kind: "blocked", code: "simulation_material_unavailable" };
     }
-    if (
-        latest.input.kind === "search_available_material" &&
-        latest.outcome?.captureId
-    ) {
-        const passageOrder = activeWork.readingReferences?.find(
-            (read) => read.readRequestId === latest.requestId,
-        )?.passageOrders[0];
-        if (passageOrder === undefined)
-            return { kind: "blocked", code: "simulation_material_unavailable" };
-        return request("submit_documentary_qualification", {
+    const qualification = (
+        captureId: string,
+        readRequestId: string,
+        passageOrder: number,
+    ) =>
+        request("submit_documentary_qualification", {
             sourceId: source.sourceId,
-            captureId: latest.outcome.captureId,
+            captureId,
             changes: [
                 {
                     contribution: {
@@ -115,16 +111,43 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
                         modality: "Illustrative description",
                         attribution: "Simulation fixture; not live",
                         kind: "context",
-                        evidence: [
-                            {
-                                readRequestId: latest.requestId,
-                                passageOrder,
-                            },
-                        ],
+                        evidence: [{ readRequestId, passageOrder }],
                     },
                 },
             ],
         });
+    if (latest.input.kind === "search_available_material") {
+        if (latest.outcome?.captureId) {
+            const passageOrder = activeWork.readingReferences?.find(
+                (read) => read.readRequestId === latest.requestId,
+            )?.passageOrders[0];
+            if (passageOrder === undefined)
+                return {
+                    kind: "blocked",
+                    code: "simulation_material_unavailable",
+                };
+            return qualification(
+                latest.outcome.captureId,
+                latest.requestId,
+                passageOrder,
+            );
+        }
+        const capture = activeWork.captures?.find(
+            (c) => c.sourceId === source.sourceId,
+        );
+        const reference = capture?.readingReferences[0]?.reference;
+        return reference
+            ? request("read_in_context", { reference })
+            : { kind: "blocked", code: "simulation_material_unavailable" };
+    }
+    if (latest.input.kind === "read_in_context") {
+        const captureId = latest.outcome?.captureId;
+        const passageOrder = activeWork.readingReferences?.find(
+            (read) => read.readRequestId === latest.requestId,
+        )?.passageOrders[0];
+        if (!captureId || passageOrder === undefined)
+            return { kind: "blocked", code: "simulation_material_unavailable" };
+        return qualification(captureId, latest.requestId, passageOrder);
     }
     if (latest.input.kind === "submit_documentary_qualification")
         return {

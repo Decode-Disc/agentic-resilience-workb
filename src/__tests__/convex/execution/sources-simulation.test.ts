@@ -158,6 +158,150 @@ test("simulation context is invalid when the candidate has no acquisition refere
     });
 });
 
+const simulationSnapshot = (
+    latest: {
+        requestId: string;
+        input: { kind: string };
+        outcome: { kind: string; captureId?: string } | null;
+    },
+    readingReferences: {
+        readRequestId: string;
+        passageOrders: number[];
+    }[] = [],
+    captures: {
+        captureId?: string;
+        sourceId?: string;
+        readingReferences: { reference: string }[];
+    }[] = [
+        {
+            captureId: "capture-1",
+            sourceId: "source-1",
+            readingReferences: [{ reference: "reading-ref" }],
+        },
+    ],
+) => ({
+    activeWork: {
+        needs: [{ id: "need-1" }],
+        candidates: [
+            { sourceId: "source-1", acquisitionReference: "acquisition-ref" },
+        ],
+        captures,
+        readingReferences,
+    },
+    triggeringRequestsAndResults: [latest],
+});
+
+test("zero-passage search continues into a contextual read of the captured document", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot({
+            requestId: "search-1",
+            input: { kind: "search_available_material" },
+            outcome: { kind: "success" },
+        }),
+    );
+    expect(result).toMatchObject({
+        kind: "operations",
+        requests: [{ name: "read_in_context" }],
+    });
+    if (result?.kind !== "operations") throw new Error("Expected operations");
+    expect(JSON.parse(result.requests[0]?.inputJson ?? "{}")).toEqual({
+        reference: "reading-ref",
+    });
+});
+
+test("search with passages still submits qualification directly from the search", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot(
+            {
+                requestId: "search-1",
+                input: { kind: "search_available_material" },
+                outcome: { kind: "success", captureId: "capture-1" },
+            },
+            [{ readRequestId: "search-1", passageOrders: [7] }],
+        ),
+    );
+    expect(result).toMatchObject({
+        kind: "operations",
+        requests: [{ name: "submit_documentary_qualification" }],
+    });
+    if (result?.kind !== "operations") throw new Error("Expected operations");
+    expect(JSON.parse(result.requests[0]?.inputJson ?? "{}")).toMatchObject({
+        sourceId: "source-1",
+        captureId: "capture-1",
+        changes: [
+            {
+                contribution: {
+                    evidence: [{ readRequestId: "search-1", passageOrder: 7 }],
+                },
+            },
+        ],
+    });
+});
+
+test("contextual read after an empty search submits qualification citing the read", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot(
+            {
+                requestId: "read-1",
+                input: { kind: "read_in_context" },
+                outcome: { kind: "success", captureId: "capture-1" },
+            },
+            [{ readRequestId: "read-1", passageOrders: [3] }],
+        ),
+    );
+    expect(result).toMatchObject({
+        kind: "operations",
+        requests: [{ name: "submit_documentary_qualification" }],
+    });
+    if (result?.kind !== "operations") throw new Error("Expected operations");
+    expect(JSON.parse(result.requests[0]?.inputJson ?? "{}")).toMatchObject({
+        sourceId: "source-1",
+        captureId: "capture-1",
+        changes: [
+            {
+                contribution: {
+                    evidence: [{ readRequestId: "read-1", passageOrder: 3 }],
+                },
+            },
+        ],
+    });
+});
+
+test("contextual read yielding no passage stays typed-blocked", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot(
+            {
+                requestId: "read-1",
+                input: { kind: "read_in_context" },
+                outcome: { kind: "success", captureId: "capture-1" },
+            },
+            [{ readRequestId: "read-1", passageOrders: [] }],
+        ),
+    );
+    expect(result).toEqual({
+        kind: "blocked",
+        code: "simulation_material_unavailable",
+    });
+});
+
+test("zero-passage search without a captured reading reference stays typed-blocked", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot(
+            {
+                requestId: "search-1",
+                input: { kind: "search_available_material" },
+                outcome: { kind: "success" },
+            },
+            [],
+            [],
+        ),
+    );
+    expect(result).toEqual({
+        kind: "blocked",
+        code: "simulation_material_unavailable",
+    });
+});
+
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 test("simulated discovery, acquisition, reads and control use real operations without paid receipts", async () => {
