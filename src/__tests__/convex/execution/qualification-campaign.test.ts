@@ -52,22 +52,56 @@ const reserveAnalysis = makeFunctionReference<
     },
     null
 >("qualificationCampaigns:reserveAnalysis");
-const manifest = (): Extract<CampaignManifest, { version: 1 }> => ({
-    version: 1,
-    key: "campaign",
-    objective: "Qualify the protected Workbench path",
-    capability: "workbench",
-    mode: "deterministic",
-    batteryHash: "a".repeat(64),
-    expectations: [{ id: "framing", checks: ["saved"] }],
-    models: { workbench: { model: "fixture", reasoning: "recommended" } },
-    correctionPaths: ["convex/execution"],
-    maximumLots: 2,
-    repetitionsPerCandidate: 1,
-    expiresAt: Date.now() + 60000,
-    perLot: emptyCampaignLimits(),
-    total: emptyCampaignLimits(),
-});
+const manifest = (): CampaignManifest =>
+    campaignManifestSchema.parse({
+        version: 2,
+        key: "campaign",
+        objective: "Qualify the protected Workbench path",
+        capability: "workbench",
+        mode: "deterministic",
+        batteryHash: "a".repeat(64),
+        costAccountingPolicy: "known_final_v1",
+        expectations: [{ id: "framing", checks: ["saved"] }],
+        configurations: [
+            {
+                id: "current",
+                purpose: "harness_stress",
+                models: {
+                    workbench: { model: "fixture", reasoning: "recommended" },
+                },
+            },
+        ],
+        scenarios: [
+            {
+                id: "framing",
+                company: {
+                    cik: "1818201",
+                    name: "Simulation company",
+                    ticker: "FIX",
+                    websiteUrl: "https://example.com",
+                },
+                framing: {
+                    scope: "Simulation documentary workflow",
+                    questions: [
+                        {
+                            id: "position",
+                            text: "Which participants control this workflow?",
+                            shortLabel: "Control",
+                            rationale:
+                                "Inspect documentary evidence before drawing conclusions.",
+                        },
+                    ],
+                },
+                steps: [{ id: "frame", action: "save_framing" }],
+            },
+        ],
+        correctionPaths: ["convex/execution"],
+        maximumLots: 2,
+        repetitionsPerCandidate: 1,
+        expiresAt: Date.now() + 60000,
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+    });
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -974,12 +1008,18 @@ test("closing the campaign revokes an otherwise valid paid grant before further 
         manifest: {
             ...manifest(),
             mode: "live",
-            models: {
-                workbench: {
-                    model: WORKBENCH_MODEL_ROUTE.model,
-                    reasoning: "recommended",
+            configurations: [
+                {
+                    id: "current",
+                    purpose: "harness_stress",
+                    models: {
+                        workbench: {
+                            model: WORKBENCH_MODEL_ROUTE.model,
+                            reasoning: "recommended",
+                        },
+                    },
                 },
-            },
+            ],
             perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
             total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
         },
@@ -997,7 +1037,17 @@ test("closing the campaign revokes an otherwise valid paid grant before further 
     await f.t.mutation(bind, { lotId, contextId });
     await f.t.mutation(
         internal.execution.fixtures.authorizeWorkbenchQualification,
-        { runId: f.runId, fixtureKey: "qualification" },
+        {
+            runId: f.runId,
+            fixtureKey: "qualification",
+            dossiers: [
+                {
+                    runId: f.runId,
+                    fixtureKey: "qualification",
+                    scenarioId: "framing",
+                },
+            ],
+        },
     );
     expect(
         await f.t.run(async (ctx) => readWorkbenchQualification(ctx, run)),
@@ -1059,7 +1109,7 @@ test("reconciliation and a bound review allow two corrected candidates without a
         t.mutation(admit, {
             campaignId,
             key: "third",
-            candidateHash: "f".repeat(64),
+            candidateHash: "d".repeat(64),
             changedPaths: [],
         }),
     ).rejects.toThrow("satisfied");
@@ -1072,12 +1122,18 @@ test("known receipts retain conservative consumption and prevent a second alloca
         manifest: {
             ...manifest(),
             mode: "live",
-            models: {
-                workbench: {
-                    model: WORKBENCH_MODEL_ROUTE.model,
-                    reasoning: "recommended",
+            configurations: [
+                {
+                    id: "current",
+                    purpose: "harness_stress",
+                    models: {
+                        workbench: {
+                            model: WORKBENCH_MODEL_ROUTE.model,
+                            reasoning: "recommended",
+                        },
+                    },
                 },
-            },
+            ],
             perLot: { model: 2, search: 0, acquisition: 0, costUsd: 0.5 },
             total: { model: 3, search: 0, acquisition: 0, costUsd: 0.8 },
         },
@@ -1207,12 +1263,18 @@ test.each([
         manifest: {
             ...manifest(),
             mode: "live",
-            models: {
-                workbench: {
-                    model: WORKBENCH_MODEL_ROUTE.model,
-                    reasoning: "recommended",
+            configurations: [
+                {
+                    id: "current",
+                    purpose: "harness_stress",
+                    models: {
+                        workbench: {
+                            model: WORKBENCH_MODEL_ROUTE.model,
+                            reasoning: "recommended",
+                        },
+                    },
                 },
-            },
+            ],
             perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
             total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
         },
@@ -1289,9 +1351,18 @@ test("temporary reasoning changes restore through the real configuration owner a
     const root = mkdtempSync(join(tmpdir(), "campaign-config-"));
     const m = {
         ...manifest(),
-        models: {
-            workbench: { model: "test/campaign", reasoning: "medium" as const },
-        },
+        configurations: [
+            {
+                id: "current",
+                purpose: "harness_stress" as const,
+                models: {
+                    workbench: {
+                        model: "test/campaign",
+                        reasoning: "medium" as const,
+                    },
+                },
+            },
+        ],
     };
     const client = new ConvexHttpClient("http://127.0.0.1:3210", {
         fetch: async (url, init) => {
@@ -1376,12 +1447,18 @@ test("route pricing cannot change between campaign authorization and its first l
         manifest: {
             ...manifest(),
             mode: "live",
-            models: {
-                workbench: {
-                    model: WORKBENCH_MODEL_ROUTE.model,
-                    reasoning: "recommended",
+            configurations: [
+                {
+                    id: "current",
+                    purpose: "harness_stress",
+                    models: {
+                        workbench: {
+                            model: WORKBENCH_MODEL_ROUTE.model,
+                            reasoning: "recommended",
+                        },
+                    },
                 },
-            },
+            ],
             perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
             total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
         },
@@ -1411,7 +1488,17 @@ test("route pricing cannot change between campaign authorization and its first l
     await expect(
         f.t.mutation(
             internal.execution.fixtures.authorizeWorkbenchQualification,
-            { runId: f.runId, fixtureKey: "qualification" },
+            {
+                runId: f.runId,
+                fixtureKey: "qualification",
+                dossiers: [
+                    {
+                        runId: f.runId,
+                        fixtureKey: "qualification",
+                        scenarioId: "framing",
+                    },
+                ],
+            },
         ),
     ).rejects.toThrow("price drift");
 });

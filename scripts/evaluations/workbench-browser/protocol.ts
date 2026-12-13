@@ -1018,7 +1018,6 @@ export function assessQualification(root: string, input: unknown) {
 export function compactFramingReplayDocuments(
     manifest: CampaignManifest,
 ): CampaignManifest {
-    if (manifest.version === 1) return manifest;
     const shared = { ...manifest.sharedFramingDocuments };
     for (const [key, documents] of Object.entries(shared))
         assert.equal(

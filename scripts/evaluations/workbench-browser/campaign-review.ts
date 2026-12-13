@@ -79,13 +79,11 @@ type Template = ReturnType<typeof campaignReviewTemplate>;
 type Model = NonNullable<ReturnType<ModelRuntime["getModel"]>>;
 
 /**
- * Reviewer-facing scenarios. Historical v1 manifests already carry their
- * expectations directly; current manifests project each scenario's declared
- * checks beside its identity so the independent reviewer receives the same
- * per-scenario criteria the campaign was authorized with.
+ * Reviewer-facing scenarios project each scenario's declared checks beside
+ * its identity so the independent reviewer receives the same per-scenario
+ * criteria the campaign was authorized with.
  */
 export function reviewerScenarioContext(manifest: CampaignManifest) {
-    if (manifest.version === 1) return manifest.expectations;
     return manifest.scenarios.map(({ id, company, framing }) => ({
         id,
         company,
@@ -1485,34 +1483,26 @@ export async function runPiCampaignReview(options: {
         objective: captured.manifest.objective,
         capability: captured.manifest.capability,
         mode: captured.manifest.mode,
-        executionSurface:
-            captured.manifest.version === 1
-                ? "browser"
-                : (captured.manifest.executionSurface ?? "browser"),
+        executionSurface: captured.manifest.executionSurface ?? "browser",
         scenarios: reviewerScenarioContext(captured.manifest),
-        milestoneEvidence:
-            captured.manifest.version === 1
-                ? []
-                : captured.manifest.scenarios.map(({ id }) => ({
-                      scenario: id,
-                      savedFraming: existsSync(
-                          join(root, id, "agent-saved-framing.json"),
-                      )
-                          ? `${id}/agent-saved-framing.json`
-                          : null,
-                      firstSourcesInput: existsSync(
-                          join(root, id, "actual-start-input.json"),
-                      )
-                          ? `${id}/actual-start-input.json`
-                          : null,
-                      sourcesPrepared: existsSync(
-                          join(root, id, "sources-prepared-observation.json"),
-                      )
-                          ? `${id}/sources-prepared-observation.json`
-                          : null,
-                      interpretation:
-                          "Assess the saved program, confirmed dispatched input and completed preparation independently. Missing evidence is inconclusive; earlier milestones never establish completed preparation or analytical usefulness.",
-                  })),
+        milestoneEvidence: captured.manifest.scenarios.map(({ id }) => ({
+            scenario: id,
+            savedFraming: existsSync(join(root, id, "agent-saved-framing.json"))
+                ? `${id}/agent-saved-framing.json`
+                : null,
+            firstSourcesInput: existsSync(
+                join(root, id, "actual-start-input.json"),
+            )
+                ? `${id}/actual-start-input.json`
+                : null,
+            sourcesPrepared: existsSync(
+                join(root, id, "sources-prepared-observation.json"),
+            )
+                ? `${id}/sources-prepared-observation.json`
+                : null,
+            interpretation:
+                "Assess the saved program, confirmed dispatched input and completed preparation independently. Missing evidence is inconclusive; earlier milestones never establish completed preparation or analytical usefulness.",
+        })),
         mechanical: contextFile("campaign-result.json"),
         reconciliation: contextFile("reconciliation.json"),
         archivedSourcePrefix: "code/",
@@ -1554,9 +1544,7 @@ export async function runPiCampaignReview(options: {
         : campaignReviewNavigation(
               root,
               template.evidenceHash,
-              captured.manifest.version === 1
-                  ? []
-                  : captured.manifest.scenarios.map(({ id }) => id),
+              captured.manifest.scenarios.map(({ id }) => id),
               !retained || Object.hasOwn(retained.context, "scenarioDigests"),
           );
     // Pins retained before model-exchange navigation keep their original context and replay unchanged.

@@ -230,12 +230,9 @@ export async function requirePublicContextRequest(
             ctx,
             context.campaignLotId,
         );
-        const scenario =
-            campaign.manifest.version === 1
-                ? undefined
-                : campaign.manifest.scenarios.find(
-                      (entry) => entry.id === binding.id,
-                  );
+        const scenario = campaign.manifest.scenarios.find(
+            (entry) => entry.id === binding.id,
+        );
         if (!scenario?.framingPublicContext)
             throw executionError("paid_work_disabled");
         if (scenario.framingReplay) {

@@ -891,10 +891,7 @@ export const authorizeWorkbenchQualification = internalMutation({
         const scope = context.campaignLotId
             ? await requireCampaignLot(ctx, context.campaignLotId)
             : null;
-        const configurable =
-            scope && scope.campaign.manifest.version !== 1
-                ? scope.campaign.manifest
-                : null;
+        const configurable = scope ? scope.campaign.manifest : null;
         if (
             configurable &&
             configurable.costAccountingPolicy !== "known_final_v1"
@@ -1146,24 +1143,16 @@ export const authorizeWorkbenchQualification = internalMutation({
                 policy.enabled ? policy.model : undefined,
                 policy,
             );
-            const expectedHash =
-                m.version !== 1
-                    ? campaign.configurationHashes?.find(
-                          (c) => c.id === lot.configurationId,
-                      )?.hash
-                    : campaign.configurationHash;
-            if (
-                (m.version !== 1 && !expectedHash) ||
-                (expectedHash && expectedHash !== configurationHash)
-            )
+            const expectedHash = campaign.configurationHashes?.find(
+                (c) => c.id === lot.configurationId,
+            )?.hash;
+            if (!expectedHash || expectedHash !== configurationHash)
                 throw new Error("Campaign route or price drift");
-            if (m.version !== 1 && !context.paidQualification)
+            if (!context.paidQualification)
                 await checkPrerequisiteReservations(ctx, m, profile, binding, {
                     model: maximumRequests,
                     costUsd: maximumCostUsd,
                 });
-            if (m.version === 1)
-                await ctx.db.patch(campaign._id, { configurationHash });
             await ctx.db.patch(lot._id, { configurationHash });
             campaignLimits = {
                 search: lot.allocation.search,
@@ -1311,10 +1300,9 @@ export const activateWorkbench = internalMutation({
                 ctx,
                 context.campaignLotId,
             );
-            if (campaign.manifest.version !== 1)
-                framingRequest = campaign.manifest.scenarios.find(
-                    (entry) => entry.id === binding.id,
-                )?.framingRequest;
+            framingRequest = campaign.manifest.scenarios.find(
+                (entry) => entry.id === binding.id,
+            )?.framingRequest;
         }
         if (
             framingRequest &&

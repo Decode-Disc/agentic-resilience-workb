@@ -72,7 +72,6 @@ import {
     preserveQualificationCandidate,
     qualificationFingerprints,
     sha256,
-    sourcesBatterySchema,
     verifyQualificationCandidate,
 } from "./protocol.ts";
 import {
@@ -87,7 +86,6 @@ import {
     prepareCampaignScenarios,
     runCampaignScenarios,
 } from "./scenarios.ts";
-import { sourcesQualificationPhase } from "./sources.ts";
 
 function ref<R extends FunctionReference<"query" | "mutation", "internal">>(
     r: R,
@@ -98,11 +96,6 @@ function ref<R extends FunctionReference<"query" | "mutation", "internal">>(
         FunctionReturnType<R>
     >(getFunctionName(r));
 }
-const batteryPath = (m: CampaignManifest) =>
-    m.capability === "sources"
-        ? "scripts/evaluations/workbench-browser/sources-cases.json"
-        : browserBatteryPath;
-
 const fingerprints = qualificationFingerprints;
 
 /** Closes every owned browser-test context page, following the backend cursor to completion. */
@@ -396,24 +389,14 @@ async function executeCampaign(
             );
             await prepareCampaignReviewer(manifest, boundaries.modelRuntime);
         }
-        if (manifest.version !== 1) {
-            for (const scenario of manifest.scenarios)
-                if (scenario.initialFixture)
-                    assert.equal(
-                        scenario.initialFixture.hash,
-                        sha256(
-                            initialFixtureContent(scenario.initialFixture.id),
-                        ),
-                        "Initial fixture content changed",
-                    );
-            manifest.batteryHash = sha256(JSON.stringify(manifest.scenarios));
-        }
-        if (manifest.version === 1)
-            assert.equal(
-                sha256(readFileSync(batteryPath(manifest))),
-                manifest.batteryHash,
-                "Campaign battery changed",
-            );
+        for (const scenario of manifest.scenarios)
+            if (scenario.initialFixture)
+                assert.equal(
+                    scenario.initialFixture.hash,
+                    sha256(initialFixtureContent(scenario.initialFixture.id)),
+                    "Initial fixture content changed",
+                );
+        manifest.batteryHash = sha256(JSON.stringify(manifest.scenarios));
         assert(manifest.expiresAt > Date.now(), "Campaign expired");
         save(root, "campaign", {
             manifest,
@@ -434,8 +417,7 @@ async function executeCampaign(
     const manifest = campaignManifestSchema.parse(state.manifest);
     if (action === "run" && options.configuration)
         campaignConfiguration(manifest, options.configuration);
-    const backend =
-        manifest.version !== 1 && manifest.executionSurface === "backend";
+    const backend = manifest.executionSurface === "backend";
     const connection = boundaries.connect
         ? await boundaries.connect()
         : await (async () => {
@@ -813,9 +795,7 @@ async function executeCampaign(
     };
     const verifyBattery = () =>
         assert.equal(
-            manifest.version !== 1
-                ? sha256(JSON.stringify(manifest.scenarios))
-                : sha256(readFileSync(batteryPath(manifest))),
+            sha256(JSON.stringify(manifest.scenarios)),
             manifest.batteryHash,
             "Campaign battery changed",
         );
@@ -1074,14 +1054,9 @@ async function executeCampaign(
         parseEnv(command(["env", "list", "--include-values"]));
     const previousFlags = readSettings();
     if (action === "run" && !recovering && manifest.mode === "live") {
-        const startsResearch =
-            manifest.version === 1
-                ? manifest.capability === "sources"
-                : manifest.scenarios.some((scenario) =>
-                      scenario.steps.some(
-                          (step) => step.action === "start_research",
-                      ),
-                  );
+        const startsResearch = manifest.scenarios.some((scenario) =>
+            scenario.steps.some((step) => step.action === "start_research"),
+        );
         const required = [
             "OPENROUTER_API_KEY",
             ...(startsResearch
@@ -1243,11 +1218,7 @@ async function executeCampaign(
         }
         if (action === "authorize") {
             verifyBattery();
-            if (
-                manifest.mode === "live" &&
-                manifest.version !== 1 &&
-                !existingCampaign
-            )
+            if (manifest.mode === "live" && !existingCampaign)
                 await prepareBoundModels({ nativeOnly: true });
             state.campaignId = await client.mutation(
                 ref(internal.qualificationCampaigns.authorize),
@@ -1369,115 +1340,47 @@ async function executeCampaign(
             );
         }
         assert(!interrupted, "Campaign interrupted before dispatch");
-        if (manifest.version !== 1) {
-            assert(lot?.configurationId, "Declared configuration required");
-            save(lotRoot, "protocol", {
-                version: 3,
-                resourcePolicy: RESOURCE_POLICY_VERSION,
-                manifest,
-                configurationId: lot.configurationId,
-                maximumRequests: manifest.perLot.model,
-                maximumCostUsd: manifest.perLot.costUsd,
-                boundary: `protected_local_${backend ? "backend" : "browser"}_${manifest.mode === "deterministic" ? "simulated" : "real"}_providers`,
-            });
-            let relayOrigin: string | undefined;
-            if (
-                manifest.mode === "live" &&
-                manifest.capability === "workbench"
-            ) {
-                relay = createQualificationRelay(
-                    lotRoot,
-                    previousFlags.OPENROUTER_API_KEY,
-                );
-                relay.listen(0, "127.0.0.1");
-                await once(relay, "listening");
-                const address = relay.address();
-                assert(address && typeof address !== "string");
-                relayOrigin = `http://127.0.0.1:${address.port}`;
-            }
-            await prepareCampaignScenarios(
-                client,
+        assert(lot?.configurationId, "Declared configuration required");
+        save(lotRoot, "protocol", {
+            version: 3,
+            resourcePolicy: RESOURCE_POLICY_VERSION,
+            manifest,
+            configurationId: lot.configurationId,
+            maximumRequests: manifest.perLot.model,
+            maximumCostUsd: manifest.perLot.costUsd,
+            boundary: `protected_local_${backend ? "backend" : "browser"}_${manifest.mode === "deterministic" ? "simulated" : "real"}_providers`,
+        });
+        let relayOrigin: string | undefined;
+        if (manifest.mode === "live" && manifest.capability === "workbench") {
+            relay = createQualificationRelay(
                 lotRoot,
-                manifest,
-                lotId,
-                lot.configurationId,
-                relayOrigin,
+                previousFlags.OPENROUTER_API_KEY,
             );
-            await runCampaignScenarios(
-                page,
-                client,
-                web,
-                runtime.origins.convex,
-                lotRoot,
-                manifest,
-                () => interrupted,
-                session?.client,
-            );
-            completed = true;
-        } else if (manifest.capability === "workbench") {
-            assert(runWorkbench);
-            await runWorkbench({
-                mode: manifest.mode,
-                output: lotRoot,
-                locked: true,
-                "maximum-requests": String(Math.max(1, manifest.perLot.model)),
-                maximumCostUsd: manifest.perLot.costUsd,
-                campaignLotId: lotId,
-            });
-            const report = read(join(lotRoot, "report.json")) as {
-                executionIntegrity?: string;
-                cleanup?: { completed: boolean };
-            };
-            completed =
-                report.executionIntegrity === "passed" &&
-                report.cleanup?.completed === true;
-            process.exitCode = 0;
-        } else {
-            const profile = campaignConfiguration(
-                manifest,
-                lot?.configurationId,
-            );
-            const sourcesChoice = profile.models.sources;
-            assert(sourcesChoice, "Sources model required");
-            const sourceBattery = sourcesBatterySchema.parse({
-                ...(read(batteryPath(manifest)) as object),
-                version: 3,
-                mode: manifest.mode,
-                reasoningEffort: undefined,
-                modelRole: "harness_stress",
-                model: sourcesChoice.model,
-                workbenchModel: profile.models.workbench.model,
-                provider: sourcesChoice.provider,
-                responseControllerModel: profile.controllerModel,
-                reasoningByRole: {
-                    workbench: profile.models.workbench.reasoning,
-                    sources: sourcesChoice.reasoning,
-                },
-                maximumModelAttempts: manifest.perLot.model,
-                maximumSearchAttempts: manifest.perLot.search,
-                maximumAcquisitions: manifest.perLot.acquisition,
-                maximumCostUsd: manifest.perLot.costUsd,
-            });
-            await sourcesQualificationPhase("prepare", lotRoot, {
-                battery: sourceBattery,
-                lotId,
-            });
-            assert(
-                page && web,
-                "Legacy Sources qualification requires browser execution",
-            );
-            await runSourcesBrowser(
-                page,
-                web,
-                runtime.origins.convex,
-                lotRoot,
-                client,
-                sourceBattery,
-                () => interrupted,
-            );
-            await sourcesQualificationPhase("inspect", lotRoot);
-            completed = true;
+            relay.listen(0, "127.0.0.1");
+            await once(relay, "listening");
+            const address = relay.address();
+            assert(address && typeof address !== "string");
+            relayOrigin = `http://127.0.0.1:${address.port}`;
         }
+        await prepareCampaignScenarios(
+            client,
+            lotRoot,
+            manifest,
+            lotId,
+            lot.configurationId,
+            relayOrigin,
+        );
+        await runCampaignScenarios(
+            page,
+            client,
+            web,
+            runtime.origins.convex,
+            lotRoot,
+            manifest,
+            () => interrupted,
+            session?.client,
+        );
+        completed = true;
         assert.equal(
             candidateHash(fingerprints()),
             candidateHash(current),
@@ -1519,24 +1422,22 @@ async function executeCampaign(
         let reusableAfterCleanup = false;
         if (lotRoot && existsSync(join(lotRoot, "prepared.json"))) {
             try {
-                if (manifest.version !== 1) {
-                    const observation = await inspectCampaignScenarios(
-                        client,
+                const observation = await inspectCampaignScenarios(
+                    client,
+                    lotRoot,
+                    join(
                         lotRoot,
-                        join(
-                            lotRoot,
-                            "observations",
-                            `before-cleanup-${randomUUID()}`,
-                        ),
-                        {
-                            mode:
-                                completed && dispatchRevoked
-                                    ? "before_cleanup"
-                                    : "full",
-                        },
-                    );
-                    reusableAfterCleanup = observation.reusableAfterCleanup;
-                } else await sourcesQualificationPhase("inspect", lotRoot);
+                        "observations",
+                        `before-cleanup-${randomUUID()}`,
+                    ),
+                    {
+                        mode:
+                            completed && dispatchRevoked
+                                ? "before_cleanup"
+                                : "full",
+                    },
+                );
+                reusableAfterCleanup = observation.reusableAfterCleanup;
             } catch {
                 completed = false;
                 evidenceCaptureFailed = true;
@@ -1563,11 +1464,7 @@ async function executeCampaign(
                 diagnostics.push("context_cleanup_failed");
             }
         }
-        if (
-            lotRoot &&
-            manifest.version !== 1 &&
-            existsSync(join(lotRoot, "prepared.json"))
-        ) {
+        if (lotRoot && existsSync(join(lotRoot, "prepared.json"))) {
             const observation = join(
                 "observations",
                 `after-cleanup-${randomUUID()}`,
@@ -1741,299 +1638,6 @@ async function executeCampaign(
     }
 }
 
-type SourceBattery = ReturnType<typeof sourcesBatterySchema.parse>;
-async function runSourcesBrowser(
-    page: Page,
-    web: string,
-    convex: string,
-    root: string,
-    internalClient: ConvexHttpClient,
-    battery: SourceBattery,
-    interrupted: () => boolean,
-) {
-    const journal = openQualificationJournal(
-        root,
-        read(join(root, "protocol.json")) as Record<string, unknown>,
-    );
-    const prepared = read(join(root, "prepared.json")) as {
-        cases: Array<{
-            id: string;
-            runId: Id<"researchRuns">;
-            fixtureKey: string;
-        }>;
-    };
-    const errors: string[] = [];
-    let step = "initialize";
-    try {
-        await page.setViewportSize({ width: 1440, height: 1000 });
-        page.on("pageerror", () => errors.push("page_error"));
-        page.on("console", (message) => {
-            if (message.type() === "error") errors.push("console_error");
-        });
-        await page.goto(`${web}/workspace/dossiers`);
-        const token = await page.evaluate(() => {
-            const keys = Object.keys(localStorage).filter((k) =>
-                k.startsWith("__convexAuthJWT"),
-            );
-            return keys.length === 1
-                ? localStorage.getItem(keys[0] ?? "")
-                : null;
-        });
-        assert(token);
-        const admitted = qualificationClient(convex);
-        admitted.setAuth(token);
-        await expect
-            .poll(() => admitted.query(api.visitors.current), {
-                timeout: TOOLING_POLICY.browserInteractionTimeoutMs,
-            })
-            .toMatchObject({ status: "active" });
-        for (const item of prepared.cases) {
-            assert(journal.begin(item.id), "Source scenario already completed");
-            step = `${item.id}:framing`;
-            const scenario = battery.cases.find((c) => c.id === item.id);
-            assert(scenario);
-            const inspect = () =>
-                internalClient.query(
-                    ref(internal.execution.fixtures.inspectWorkbench),
-                    { runId: item.runId, fixtureKey: item.fixtureKey },
-                );
-            const settle = async (requireSources = false) => {
-                await expect
-                    .poll(
-                        async () => {
-                            assert(!interrupted(), "Campaign interrupted");
-                            const s = await inspect();
-                            return (
-                                (!requireSources ||
-                                    (s.missions.some(
-                                        (m) => m.definitionId === "sources_v1",
-                                    ) &&
-                                        s.phase === "sources_prepared" &&
-                                        s.executionStatus === "idle")) &&
-                                s.missions.length > 0 &&
-                                s.nativeSettled &&
-                                s.queuedCount === 0 &&
-                                s.missions.every((m) =>
-                                    [
-                                        "completed",
-                                        "blocked",
-                                        "failed",
-                                        "cancelled",
-                                    ].includes(m.status),
-                                )
-                            );
-                        },
-                        {
-                            timeout:
-                                battery.mode === "deterministic"
-                                    ? TOOLING_POLICY.deterministicObservationTimeoutMs
-                                    : TOOLING_POLICY.liveObservationTimeoutMs,
-                            intervals: [
-                                ...TOOLING_POLICY.legacyObservationIntervalsMs,
-                            ],
-                        },
-                    )
-                    .toBe(true);
-                return inspect();
-            };
-            await internalClient.mutation(
-                ref(internal.execution.fixtures.activateWorkbench),
-                {
-                    runId: item.runId,
-                    fixtureKey: item.fixtureKey,
-                    researchAngle: scenario.scope,
-                },
-            );
-            await page.goto(`${web}/workspace/${item.runId}`);
-            const framing = await settle();
-            save(root, `${item.id}-framing`, framing);
-            assert(framing.framing);
-            // Public save uses the genuinely admitted browser principal; Start is exercised through the UI.
-            await admitted.mutation(api.framing.save, {
-                runId: item.runId,
-                expectedRevision: framing.framing.revision,
-                requestKey: `campaign-${item.id}-framing`,
-                content: {
-                    scope: scenario.scope,
-                    questions: scenario.questions,
-                },
-            });
-            const firstQuestion = scenario.questions[0];
-            assert(
-                firstQuestion,
-                "Sources qualification requires a framed question",
-            );
-            await expect(
-                page.getByRole("button", {
-                    name: firstQuestion.shortLabel,
-                    exact: true,
-                }),
-            ).toBeVisible({
-                timeout: TOOLING_POLICY.browserInteractionTimeoutMs,
-            });
-            step = `${item.id}:start`;
-            await page
-                .getByRole("button", { name: "Start research", exact: true })
-                .click();
-            if (item.id === "ccc") {
-                step = `${item.id}:pause`;
-                await page
-                    .getByRole("button", {
-                        name: "Pause research",
-                        exact: true,
-                    })
-                    .click();
-                await expect
-                    .poll(async () => (await inspect()).executionStatus, {
-                        timeout: TOOLING_POLICY.sourcePauseTimeoutMs,
-                    })
-                    .toBe("paused");
-                save(root, `${item.id}-paused`, await inspect());
-                step = `${item.id}:reconnect`;
-                await page.goto(`${web}/workspace/dossiers`);
-                await page.setViewportSize({ width: 390, height: 844 });
-                await page.goto(`${web}/workspace/${item.runId}`);
-                step = `${item.id}:resume`;
-                await page
-                    .getByRole("button", {
-                        name: "Resume research",
-                        exact: true,
-                    })
-                    .click();
-            }
-            step = `${item.id}:settle-sources`;
-            const after = await settle(true);
-            save(root, `${item.id}-after`, after);
-            if (battery.mode === "deterministic") {
-                assert.equal(
-                    after.providerCallCount,
-                    0,
-                    "Simulated Sources dispatched a provider",
-                );
-                assert(
-                    after.allMissionsSimulated,
-                    "Live mission in simulation",
-                );
-                assert(
-                    after.missions.some(
-                        (m) =>
-                            m.definitionId === "sources_v1" &&
-                            m.status === "completed",
-                    ),
-                    "Sources did not complete",
-                );
-                const state = await internalClient.query(
-                    ref(
-                        internal.execution.fixtures.inspectSourcesQualification,
-                    ),
-                    { runId: item.runId, fixtureKey: item.fixtureKey },
-                );
-                save(root, `${item.id}-deterministic-assertions`, state);
-                for (const kind of [
-                    "discover_sources_for_need",
-                    "acquire_document",
-                    "search_available_material",
-                    "submit_documentary_qualification",
-                ])
-                    assert(
-                        state.requests.some(
-                            (r) =>
-                                r.input.kind === kind &&
-                                r.status === "completed" &&
-                                r.outcome?.kind === "success" &&
-                                r.adoptedAt !== undefined &&
-                                !r.adoptionRefusalCode,
-                        ),
-                        `Missing adopted Sources operation: ${kind}`,
-                    );
-                assert(
-                    state.captures.some(
-                        (c) => c.status === "committed" && c.contentHash,
-                    ),
-                    "No retained capture",
-                );
-                assert(
-                    state.tasks.some(
-                        (t) =>
-                            t.taskType === "documentary_control" &&
-                            t.executionMode === "showcase" &&
-                            !t.providerCallId,
-                    ),
-                    "Missing labelled simulated control",
-                );
-                assert.equal(
-                    state.preparation?.sourcesMission?.result?.outcome,
-                    "partial",
-                    "Simulation must preserve unfinished real research",
-                );
-                assert(
-                    state.preparation?.sourcesMission?.result?.documents.length,
-                    "No prepared documentary handoff",
-                );
-            }
-            step = `${item.id}:follow-up`;
-            const beforeCount = after.missions.length;
-            if (!(await page.getByRole("textbox").isVisible()))
-                await page
-                    .getByRole("button", { name: "Ask AI", exact: true })
-                    .click();
-            await expect(page.getByRole("textbox")).toBeVisible({
-                timeout: TOOLING_POLICY.browserInteractionTimeoutMs,
-            });
-            await page
-                .getByRole("textbox")
-                .fill(
-                    "Explain the available documentary material, unfinished work and limitations without starting new research.",
-                );
-            await page
-                .getByRole("button", { name: /Send (message|refinement)/ })
-                .click();
-            await expect
-                .poll(async () => (await inspect()).missions.length, {
-                    timeout: TOOLING_POLICY.browserInteractionTimeoutMs,
-                })
-                .toBeGreaterThan(beforeCount);
-            save(root, `${item.id}-published`, await settle());
-            await page.screenshot({
-                path: join(root, `${item.id}-final.png`),
-                fullPage: true,
-            });
-            await page.setViewportSize({ width: 1440, height: 1000 });
-            journal.finish(item.id, {
-                executionIntegrity: "passed",
-                semanticTask: "not_assessed",
-            });
-        }
-        step = "completed";
-        journal.finish("qualification", {
-            executionIntegrity: "captured",
-            semanticTask: "not_assessed",
-        });
-        assert.equal(errors.length, 0, "Browser errors observed");
-    } finally {
-        try {
-            save(root, "browser-final-state", {
-                step,
-                url: page.url(),
-                buttons: await page.getByRole("button").allTextContents(),
-                text: await page.locator("body").innerText(),
-            });
-            await page.screenshot({
-                path: join(root, "browser-final-state.png"),
-                fullPage: true,
-                mask: [page.locator("#invitation-code")],
-            });
-        } finally {
-            try {
-                save(root, "browser-errors", errors);
-            } finally {
-                await page.close();
-            }
-        }
-    }
-}
-
-/** Holds the OS lock throughout configuration, execution and cleanup; process death releases it. */
 export async function acquireCampaignLock(path: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const child = spawn(

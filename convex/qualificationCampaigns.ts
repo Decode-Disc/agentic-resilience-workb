@@ -59,7 +59,6 @@ import schema from "./schema";
 const hash = (value: unknown) => sha256Hex(stableStringify(value));
 const keys = ["model", "search", "acquisition", "costUsd"] as const;
 type CampaignProfile = ReturnType<typeof campaignConfiguration>;
-type ConfigurableCampaign = Exclude<CampaignManifest, { version: 1 }>;
 type CampaignModel = Pick<
     Doc<"modelRevisions">,
     "model" | "provider" | "descriptor"
@@ -130,7 +129,7 @@ async function campaignModelBinding(
 /** Checks the declared startup reservation before granting campaign or context authority. */
 export async function checkPrerequisiteReservations(
     ctx: QueryCtx,
-    manifest: ConfigurableCampaign,
+    manifest: CampaignManifest,
     profile: CampaignProfile,
     configurations: CampaignModel[],
     grant: { model?: number; costUsd: number },
@@ -260,15 +259,11 @@ export const authorize = internalMutation({
     returns: v.id("qualificationCampaigns"),
     handler: async (ctx, { manifest: input }) => {
         const manifest = campaignManifestSchema.parse(input);
-        if (manifest.version !== 1)
-            for (const [digest, documents] of Object.entries(
-                manifest.sharedFramingDocuments ?? {},
-            ))
-                if (
-                    sha256Hex(framingReplayDocumentsContent(documents)) !==
-                    digest
-                )
-                    throw new Error("Frozen framing documents hash changed");
+        for (const [digest, documents] of Object.entries(
+            manifest.sharedFramingDocuments ?? {},
+        ))
+            if (sha256Hex(framingReplayDocumentsContent(documents)) !== digest)
+                throw new Error("Frozen framing documents hash changed");
         const owner = await requireBrowserTestOwner(ctx, BROWSER_TEST_SLOT);
         const previous = await ctx.db
             .query("qualificationCampaigns")
@@ -295,23 +290,18 @@ export const authorize = internalMutation({
             for (const profile of campaignConfigurations(manifest)) {
                 const { configurations, profileHash } =
                     await campaignModelBinding(ctx, manifest, profile);
-                if (manifest.version !== 1)
-                    await checkPrerequisiteReservations(
-                        ctx,
-                        manifest,
-                        profile,
-                        configurations,
-                        manifest.perLot,
-                    );
+                await checkPrerequisiteReservations(
+                    ctx,
+                    manifest,
+                    profile,
+                    configurations,
+                    manifest.perLot,
+                );
                 configurationHashes.push({ id: profile.id, hash: profileHash });
             }
-        const configurationHash =
-            manifest.version === 1 ? configurationHashes[0]?.hash : undefined;
         return ctx.db.insert("qualificationCampaigns", {
             resourcePolicy: RESOURCE_POLICY_VERSION,
-            configurationHash,
-            configurationHashes:
-                manifest.version !== 1 ? configurationHashes : undefined,
+            configurationHashes,
             key: manifest.key,
             manifest,
             manifestHash,
@@ -367,74 +357,49 @@ export const admit = internalMutation({
             throw new Error("Campaign lot pending reconciliation or review");
         let configurationId: string | undefined;
         let coverage: Doc<"qualificationCoverage"> | null | undefined;
-        if (m.version !== 1) {
-            const entries = await Promise.all(
-                m.configurations.map(async (c) => ({
-                    configuration: c,
-                    coverage: await ctx.db
-                        .query("qualificationCoverage")
-                        .withIndex(
-                            "by_campaign_and_candidate_and_configuration",
-                            (q) =>
-                                q
-                                    .eq("campaignId", campaign._id)
-                                    .eq("candidateHash", args.candidateHash)
-                                    .eq("configurationId", c.id),
-                        )
-                        .unique(),
-                })),
+        const entries = await Promise.all(
+            m.configurations.map(async (c) => ({
+                configuration: c,
+                coverage: await ctx.db
+                    .query("qualificationCoverage")
+                    .withIndex(
+                        "by_campaign_and_candidate_and_configuration",
+                        (q) =>
+                            q
+                                .eq("campaignId", campaign._id)
+                                .eq("candidateHash", args.candidateHash)
+                                .eq("configurationId", c.id),
+                    )
+                    .unique(),
+            })),
+        );
+        if (entries.every((e) => e.coverage?.passed))
+            throw new Error("Campaign objective already satisfied");
+        const selected = args.configurationId
+            ? entries.find(
+                  (e) =>
+                      e.configuration.id ===
+                      campaignConfiguration(m, args.configurationId).id,
+              )
+            : entries.find(
+                  (e) =>
+                      !e.coverage?.passed &&
+                      (e.coverage?.attempts ?? 0) < m.repetitionsPerCandidate,
+              );
+        if (!selected)
+            throw new Error("Candidate repetition allowance exhausted");
+        configurationId = selected.configuration.id;
+        coverage = selected.coverage;
+        if ((coverage?.attempts ?? 0) >= m.repetitionsPerCandidate)
+            throw new Error("Candidate repetition allowance exhausted");
+        if (
+            campaign.lots &&
+            campaign.lastCandidateHash !== args.candidateHash &&
+            (!args.correction?.trim() || !args.changedPaths.length)
+        )
+            throw new Error(
+                "An authorized correction must identify the new candidate",
             );
-            if (entries.every((e) => e.coverage?.passed))
-                throw new Error("Campaign objective already satisfied");
-            const selected = args.configurationId
-                ? entries.find(
-                      (e) =>
-                          e.configuration.id ===
-                          campaignConfiguration(m, args.configurationId).id,
-                  )
-                : entries.find(
-                      (e) =>
-                          !e.coverage?.passed &&
-                          (e.coverage?.attempts ?? 0) <
-                              m.repetitionsPerCandidate,
-                  );
-            if (!selected)
-                throw new Error("Candidate repetition allowance exhausted");
-            configurationId = selected.configuration.id;
-            coverage = selected.coverage;
-            if ((coverage?.attempts ?? 0) >= m.repetitionsPerCandidate)
-                throw new Error("Candidate repetition allowance exhausted");
-            if (
-                campaign.lots &&
-                campaign.lastCandidateHash !== args.candidateHash &&
-                (!args.correction?.trim() || !args.changedPaths.length)
-            )
-                throw new Error(
-                    "An authorized correction must identify the new candidate",
-                );
-        } else {
-            const lots = await ctx.db
-                .query("qualificationLots")
-                .withIndex("by_campaign", (q) =>
-                    q.eq("campaignId", campaign._id),
-                )
-                .take(m.maximumLots + 1);
-            if (lots.some((l) => l.verdict === "passed"))
-                throw new Error("Campaign objective already satisfied");
-            if (
-                lots.filter((l) => l.candidateHash === args.candidateHash)
-                    .length >= m.repetitionsPerCandidate
-            )
-                throw new Error("Candidate repetition allowance exhausted");
-            if (
-                lots.length &&
-                lots.at(-1)?.candidateHash !== args.candidateHash &&
-                (!args.correction?.trim() || !args.changedPaths.length)
-            )
-                throw new Error(
-                    "An authorized correction must identify the new candidate",
-                );
-        }
         if (
             args.changedPaths.some(
                 (p) =>
@@ -460,7 +425,7 @@ export const admit = internalMutation({
         }
         if (campaign.lots >= m.maximumLots)
             throw new Error("Campaign lot allowance exhausted");
-        if (m.mode === "live" && m.version !== 1) {
+        if (m.mode === "live") {
             const profile = campaignConfiguration(m, configurationId);
             const { configurations, profileHash } = await campaignModelBinding(
                 ctx,
@@ -862,10 +827,7 @@ export const reconcile = internalMutation({
         if (!args.cleanupCompleted || (context && context.status !== "closed"))
             return { reconciled: false, usage: lotUsageSnapshot };
         const usage = emptyCampaignLimits();
-        if (
-            campaign.manifest.version !== 1 &&
-            context?.paidQualification?.scenarios
-        ) {
+        if (context?.paidQualification?.scenarios) {
             const retained = await readQualificationUsage(ctx, context._id);
             if (
                 !retained ||
@@ -986,47 +948,37 @@ export const inspect = internalQuery({
         const query = ctx.db
             .query("qualificationLots")
             .withIndex("by_campaign", (q) => q.eq("campaignId", campaign._id));
-        const page =
-            campaign.manifest.version !== 1
-                ? await query.order("desc").paginate(
-                      args.paginationOpts ?? {
-                          numItems:
-                              PERSISTENCE_PAGE_SIZE.qualificationAccounting,
-                          cursor: null,
-                      },
-                  )
-                : null;
-        const lots = page
-            ? page.page.reverse()
-            : await query.take(campaign.manifest.maximumLots + 1);
+        const page = await query.order("desc").paginate(
+            args.paginationOpts ?? {
+                numItems: PERSISTENCE_PAGE_SIZE.qualificationAccounting,
+                cursor: null,
+            },
+        );
+        const lots = page.page.reverse();
         const candidateHash = campaign.lastCandidateHash;
-        const coverage =
-            campaign.manifest.version !== 1 && candidateHash
-                ? (
-                      await Promise.all(
-                          campaign.manifest.configurations.map((c) =>
-                              ctx.db
-                                  .query("qualificationCoverage")
-                                  .withIndex(
-                                      "by_campaign_and_candidate_and_configuration",
-                                      (q) =>
-                                          q
-                                              .eq("campaignId", campaign._id)
-                                              .eq(
-                                                  "candidateHash",
-                                                  candidateHash,
-                                              )
-                                              .eq("configurationId", c.id),
-                                  )
-                                  .unique(),
-                          ),
-                      )
-                  ).flatMap((c) => (c ? [c] : []))
-                : [];
+        const coverage = candidateHash
+            ? (
+                  await Promise.all(
+                      campaign.manifest.configurations.map((c) =>
+                          ctx.db
+                              .query("qualificationCoverage")
+                              .withIndex(
+                                  "by_campaign_and_candidate_and_configuration",
+                                  (q) =>
+                                      q
+                                          .eq("campaignId", campaign._id)
+                                          .eq("candidateHash", candidateHash)
+                                          .eq("configurationId", c.id),
+                              )
+                              .unique(),
+                      ),
+                  )
+              ).flatMap((c) => (c ? [c] : []))
+            : [];
         return {
             campaign,
             lots,
-            continueCursor: page && !page.isDone ? page.continueCursor : null,
+            continueCursor: page.isDone ? null : page.continueCursor,
             coverage,
         };
     },

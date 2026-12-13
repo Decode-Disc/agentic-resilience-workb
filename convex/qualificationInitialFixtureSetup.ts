@@ -69,10 +69,7 @@ async function requireInitialFixture(
     if (!context?.campaignLotId)
         throw executionError("initial_fixture_not_authorized");
     const { campaign } = await requireCampaignLot(ctx, context.campaignLotId);
-    if (
-        campaign.manifest.version === 1 ||
-        campaign.manifest.capability !== "sources"
-    )
+    if (campaign.manifest.capability !== "sources")
         throw executionError("initial_fixture_not_authorized");
     const scenario = campaign.manifest.scenarios.find(
         (entry) => entry.id === args.scenarioId,

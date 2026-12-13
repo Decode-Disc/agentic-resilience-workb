@@ -225,13 +225,7 @@ export function qualificationAllowanceScopes(
     campaign: Doc<"qualificationCampaigns"> | null,
     runId: Id<"researchRuns">,
 ) {
-    if (
-        !context ||
-        !lot ||
-        !campaign ||
-        campaign.manifest.version === 1 ||
-        !context.paidQualification?.scenarios
-    )
+    if (!context || !lot || !campaign || !context.paidQualification?.scenarios)
         return null;
     const binding = context.paidQualification.scenarios.find(
         (s) => s.runId === runId,

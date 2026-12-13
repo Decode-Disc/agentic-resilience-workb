@@ -33,92 +33,6 @@ const role = z
         reasoning: z.enum(reasoningPreferenceValues),
     })
     .strict();
-/** An explicit mandate, shared by the local CLI and server admission. It never grants authority by itself. */
-export const legacyCampaignManifestSchema = z
-    .object({
-        version: z.literal(1),
-        costAccountingPolicy: z
-            .enum(["conservative_v1", "known_final_v1"])
-            .optional(),
-        key: z.string().regex(/^[a-z0-9-]{1,60}$/),
-        objective: z.string().min(10).max(2000),
-        capability: z.enum(["workbench", "sources"]),
-        mode: z.enum(["deterministic", "live"]),
-        batteryHash: z.string().regex(/^[a-f0-9]{64}$/),
-        expectations: z
-            .array(
-                z
-                    .object({
-                        id: z.string().min(1),
-                        checks: z.array(z.string().min(1)).min(1),
-                    })
-                    .strict(),
-            )
-            .min(1)
-            .max(40),
-        models: z
-            .object({ workbench: role, sources: role.optional() })
-            .strict(),
-        controllerModel: z.string().min(1).max(200).optional(),
-        correctionPaths: z.array(z.string().min(1).max(300)).min(1).max(100),
-        maximumLots: z.number().int().min(1).max(100),
-        repetitionsPerCandidate: z.number().int().min(1).max(100),
-        expiresAt: z.number().int().positive().safe(),
-        perLot: campaignLimitsSchema,
-        total: campaignLimitsSchema,
-    })
-    .strict()
-    .superRefine((m, ctx) => {
-        const issue = (message: string) =>
-            ctx.addIssue({ code: "custom", message });
-        if (m.capability === "sources" && !m.models.sources)
-            issue("Sources model required");
-        if (m.controllerModel && m.capability !== "sources")
-            issue("Controller qualification requires Sources");
-        if (
-            new Set(m.expectations.map((e) => e.id)).size !==
-                m.expectations.length ||
-            m.expectations.some(
-                (e) => new Set(e.checks).size !== e.checks.length,
-            )
-        )
-            issue("Duplicate expectations");
-        for (const path of m.correctionPaths)
-            if (
-                path.startsWith("/") ||
-                path.split("/").some((p) => p === ".." || p === "") ||
-                /[\\*?]/.test(path)
-            )
-                issue(
-                    "Correction paths must be explicit repository paths or directories",
-                );
-        for (const key of [
-            "model",
-            "search",
-            "acquisition",
-            "costUsd",
-        ] as const)
-            if (m.perLot[key] > m.total[key])
-                issue("Per-lot allowance exceeds campaign total");
-        if (
-            m.perLot.model > (m.capability === "sources" ? 40 : 20) ||
-            m.perLot.costUsd > (m.capability === "sources" ? 2 : 0.5) ||
-            m.perLot.search > (m.capability === "sources" ? 4 : 0) ||
-            m.perLot.acquisition > (m.capability === "sources" ? 12 : 0)
-        )
-            issue(
-                "Per-lot allowance exceeds the existing qualification boundary",
-            );
-        if (
-            m.mode === "live"
-                ? m.perLot.model < 1 || m.perLot.costUsd <= 0
-                : Object.values(m.total).some((v) => v !== 0)
-        )
-            issue(
-                "Explicit live allowance or zero simulated allowance required",
-            );
-    });
-
 export type CampaignLimits = z.infer<typeof campaignLimitsSchema>;
 export type ConfigurableCampaignLimits = z.infer<
     typeof configurableCampaignLimitsSchema
@@ -392,7 +306,13 @@ export const qualificationConfigurationSchema = z
     .strict();
 const v2 = z
     .object({
-        ...legacyCampaignManifestSchema.shape,
+        key: z.string().regex(/^[a-z0-9-]{1,60}$/),
+        objective: z.string().min(10).max(2000),
+        capability: z.enum(["workbench", "sources"]),
+        mode: z.enum(["deterministic", "live"]),
+        batteryHash: z.string().regex(/^[a-f0-9]{64}$/),
+        correctionPaths: z.array(z.string().min(1).max(300)).min(1).max(100),
+        expiresAt: z.number().int().positive().safe(),
         version: z.literal(2),
         perLot: configurableCampaignLimitsSchema,
         total: configurableCampaignLimitsSchema,
@@ -428,7 +348,6 @@ const v2 = z
         maximumLots: z.number().int().positive().safe(),
         repetitionsPerCandidate: z.number().int().positive().safe(),
     })
-    .omit({ models: true, controllerModel: true })
     .strict();
 export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
     const issue = (message: string) =>
@@ -1113,12 +1032,11 @@ const definedCampaignManifestSchema = v2
                 });
     });
 export const campaignManifestSchema = z.union([
-    legacyCampaignManifestSchema,
     configurableCampaignManifestSchema,
     automatedCampaignManifestSchema,
     definedCampaignManifestSchema,
 ]);
-/** Fresh Sources authority is explicit; historical manifests remain readable and replayable. */
+/** Fresh Sources authority is explicit; a new Sources mandate must state its research duration. */
 export const newCampaignManifestSchema = campaignManifestSchema.superRefine(
     (manifest, ctx) => {
         if (
@@ -1131,7 +1049,6 @@ export const newCampaignManifestSchema = campaignManifestSchema.superRefine(
             });
         if (
             manifest.capability === "sources" &&
-            manifest.version !== 1 &&
             manifest.researchDurationMs === undefined
         )
             ctx.addIssue({
@@ -1182,17 +1099,14 @@ export type ConfigurableCampaignManifest =
     | z.infer<typeof definedCampaignManifestSchema>;
 export type QualificationScenario = z.infer<typeof qualificationScenarioSchema>;
 
-/** Hydrates one scenario only; stored historical inline material keeps its original contract. */
+/** Hydrates one scenario only; inline documents keep their original contract. */
 export function resolveFramingReplay(
     manifest: CampaignManifest,
     scenario: QualificationScenario,
 ) {
     const replay = scenario.framingReplay;
     if (!replay || "documents" in replay) return replay;
-    const documents =
-        manifest.version !== 1
-            ? manifest.sharedFramingDocuments?.[replay.documentsRef]
-            : undefined;
+    const documents = manifest.sharedFramingDocuments?.[replay.documentsRef];
     if (!documents)
         throw new Error("Frozen framing documents reference is unavailable");
     return framingReplaySchema.parse({
@@ -1206,20 +1120,11 @@ export type QualificationStep = z.infer<typeof qualificationStepSchema>;
 export type QualificationConfiguration = z.infer<
     typeof qualificationConfigurationSchema
 >;
-/** Historical grants retain their original single configuration; new campaigns select a declared profile. */
+/** Every supported manifest declares its configurations explicitly. */
 export function campaignConfigurations(
     m: CampaignManifest,
 ): QualificationConfiguration[] {
-    return m.version !== 1
-        ? m.configurations
-        : [
-              {
-                  id: "legacy",
-                  purpose: "harness_stress",
-                  models: m.models,
-                  controllerModel: m.controllerModel,
-              },
-          ];
+    return m.configurations;
 }
 export function campaignConfiguration(
     m: CampaignManifest,

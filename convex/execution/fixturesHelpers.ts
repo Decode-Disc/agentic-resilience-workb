@@ -64,7 +64,6 @@ export async function requireCampaignScenarios(
     const { campaign } = await requireCampaignLot(ctx, context.campaignLotId);
     const m = campaign.manifest;
     if (
-        m.version === 1 ||
         dossiers.length !== m.scenarios.length ||
         new Set(dossiers.map((d) => d.runId)).size !== dossiers.length ||
         new Set(dossiers.map((d) => d.scenarioId)).size !== dossiers.length
