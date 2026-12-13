@@ -125,7 +125,7 @@ test("does not advertise manual source intake after corpus approval", () => {
     ).toBeNull();
     expect(
         screen.getByText(
-            /Independent web discovery is unavailable\. Filing sources remain available for the source review checkpoint\./i,
+            /Independent web discovery is unavailable\. Filing sources remain available in Sources\./i,
         ),
     ).toBeTruthy();
 });

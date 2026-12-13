@@ -3,19 +3,45 @@ import { stableStringify } from "@convex/domain/sourcePassages";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { preparePiReply } from "@convex/integrations/piInvocation";
 import { assert, expect, test } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
     retainFixtureOutput,
 } from "@/__tests__/setup/pi-mission";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
+
+/** Saves a provisional program so the current definition's initial-turn gate allows a prose completion. */
+async function saveFixtureProgram(
+    f: Awaited<ReturnType<typeof seedWorkbench>>,
+) {
+    const framing = await f.client.query(api.framing.get, {
+        runId: f.runId,
+    });
+    assert(framing);
+    await f.client.mutation(api.framing.save, {
+        runId: f.runId,
+        expectedRevision: framing.revision,
+        requestKey: "fixture-program",
+        content: {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Inspect the documented workflow.",
+                },
+            ],
+        },
+    });
+}
 
 async function begin(
     f: Awaited<ReturnType<typeof seedWorkbench>>,
@@ -47,6 +73,7 @@ test.each([
     "research",
 ] as const)("a changed %s triggers review of a tool-free follow-up", async (change) => {
     const f = await seedWorkbench(true);
+    await saveFixtureProgram(f);
     await f.t.run((ctx) => ctx.db.patch(f.runId, { agentExecutionVersion: 3 }));
     const first = await begin(f, "baseline");
     expect(
@@ -155,6 +182,7 @@ test.each([
 
 test("unchanged dossier facts exempt a tool-free reply but retain operation review", async () => {
     const f = await seedWorkbench(true);
+    await saveFixtureProgram(f);
     await f.t.run((ctx) => ctx.db.patch(f.runId, { agentExecutionVersion: 3 }));
     const first = await begin(f, "initial");
     await f.t.mutation(internal.execution.invocations.finish, {
@@ -231,6 +259,7 @@ test("unchanged dossier facts exempt a tool-free reply but retain operation revi
 
 test("a code-owned confirmation does not consume a changed-facts review", async () => {
     const f = await seedWorkbench(true);
+    await saveFixtureProgram(f);
     await f.t.run((ctx) => ctx.db.patch(f.runId, { agentExecutionVersion: 3 }));
     const first = await begin(f, "baseline");
     await f.t.mutation(internal.execution.invocations.finish, {
@@ -324,6 +353,7 @@ test("a code-owned confirmation does not consume a changed-facts review", async 
 
 test("a prepared reply is refused after facts change and every attempt stays reachable for purge", async () => {
     const f = await seedWorkbench(true);
+    await saveFixtureProgram(f);
     const active = await begin(f, "prepared-facts");
     const args = {
         invocationId: active.invocation.invocationId,

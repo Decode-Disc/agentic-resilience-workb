@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { afterEach, expect, test, vi } from "vitest";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
@@ -9,7 +10,7 @@ import {
 
 afterEach(() => vi.useRealTimers());
 
-test("native acquisition shares the persisted preparation concurrency limit and preserves refused allowance", async () => {
+test("acquisition shares the persisted preparation concurrency limit and preserves refused allowance", async () => {
     const f = await seedCapturedSources();
     await f.t.run((ctx) =>
         ctx.db.patch(f.preparationId, { maxConcurrentSources: 2 }),
@@ -28,24 +29,44 @@ test("native acquisition shares the persisted preparation concurrency limit and 
             }),
         );
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `acquire-${i}`,
                 input: {
-                    kind: "make_source_consultable",
-                    sourceId,
-                    needId: "common-context",
+                    kind: "acquire_document",
+                    reference: documentaryReference({
+                        issuer: "source",
+                        sourceId,
+                    }),
                 },
             },
         );
-        expect(
-            await startSourcesOperation(f.t, {
-                requestId,
-                expectedGeneration: 4,
-            }),
-        ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
+        if (i === 0) {
+            expect(
+                await startSourcesOperation(f.t, {
+                    requestId,
+                    expectedGeneration: 4,
+                }),
+            ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
+        } else {
+            // Mission claim serializes one durable effect at a time, so mark the
+            // scheduler-claimed state directly to exercise reserve admission.
+            const scheduledExecution = (
+                await f.t.run((ctx) =>
+                    ctx.db.get(requests[0] as Id<"agentOperationRequests">),
+                )
+            )?.scheduledExecution;
+            if (!scheduledExecution)
+                throw new Error("Missing started acquisition");
+            await f.t.run((ctx) =>
+                ctx.db.patch(requestId, {
+                    status: "waiting",
+                    scheduledExecution,
+                }),
+            );
+        }
         requests.push(requestId);
     }
     for (const requestId of requests.slice(0, 2))

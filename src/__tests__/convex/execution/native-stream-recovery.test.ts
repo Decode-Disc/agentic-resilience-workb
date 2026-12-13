@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { program } from "@/__tests__/setup/native-state-observations";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
@@ -399,6 +400,12 @@ test("an admitted native reply exposes committed public text before EOF and publ
         false,
         nativePiFixtureRoute,
     );
+    await client.mutation(api.framing.save, {
+        runId,
+        expectedRevision: 1,
+        requestKey: "program",
+        content: program(2),
+    });
     vi.stubEnv("OPENROUTER_API_KEY", "offline-progress-fixture");
     let upstream: ReadableStreamDefaultController<Uint8Array> | undefined;
     let upstreamClosed = false;

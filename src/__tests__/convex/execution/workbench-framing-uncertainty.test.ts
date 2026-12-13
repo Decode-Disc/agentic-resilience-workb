@@ -1,8 +1,8 @@
 import { publicSearchWireResult } from "@convex/domain/workbenchOperationResults";
-import { expect, test } from "vitest";
 import { validateOperationValue } from "@convex/execution/operationResults";
+import { expect, test } from "vitest";
 
-test("a v16 search lead requires a date or an explicit unknown date", () => {
+test("a search lead requires a date or an explicit unknown date", () => {
     const lead = {
         url: "https://example.org/news",
         publisher: "example.org",
@@ -12,7 +12,7 @@ test("a v16 search lead requires a date or an explicit unknown date", () => {
     const outcome = (
         candidate: typeof lead & { publishedAt?: string | null },
     ) => ({ searchId: "search", candidates: [candidate] });
-    const schema = publicSearchWireResult(16);
+    const schema = publicSearchWireResult();
     expect(() =>
         validateOperationValue(schema, outcome({ ...lead, publishedAt: null })),
     ).not.toThrow();
@@ -23,13 +23,4 @@ test("a v16 search lead requires a date or an explicit unknown date", () => {
         ),
     ).not.toThrow();
     expect(() => validateOperationValue(schema, outcome(lead))).toThrow();
-    expect(() =>
-        validateOperationValue(publicSearchWireResult(15), outcome(lead)),
-    ).not.toThrow();
-    expect(() =>
-        validateOperationValue(
-            publicSearchWireResult(15),
-            outcome({ ...lead, publishedAt: null }),
-        ),
-    ).toThrow();
 });

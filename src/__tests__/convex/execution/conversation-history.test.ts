@@ -643,15 +643,13 @@ test("empty conversation adds no facts and a large native state does not block e
     await f.t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(0));
 });
 
-test.each([
-    4, 5,
-])("historical analyst fragments preserve their receipt date only for Workbench v%s", async (version) => {
+test("historical analyst fragments preserve their receipt date for the current Workbench version", async () => {
     const text = "Dated analyst request. ".repeat(600);
     const f = await seedHistoryMission(text);
     await f.t.run(async (ctx) => {
         await ctx.db.patch(f.missionId, {
             definitionId: "workbench_v1",
-            definitionVersion: version,
+            definitionVersion: getAgentDefinition("workbench_v1").version,
             scope: { kind: "workbench_v1" },
             state: { kind: "workbench_v1" },
         });
@@ -682,9 +680,7 @@ test.each([
         const page = JSON.parse(result.outcome.valueJson);
         for (const entry of page.entries) {
             if (entry.role !== "user") continue;
-            expect(entry.receivedAt).toBe(
-                version === 5 ? "2026-11-18T00:00:00.000Z" : undefined,
-            );
+            expect(entry.receivedAt).toBe("2026-11-18T00:00:00.000Z");
             reconstructed += entry.content;
         }
         cursor = page.continueCursor ?? undefined;

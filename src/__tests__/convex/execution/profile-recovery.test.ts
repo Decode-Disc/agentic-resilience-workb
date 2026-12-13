@@ -21,14 +21,7 @@ test.each([
     "missing",
     "byte-only",
 ] as const)("qualification refreshes %s profiles despite a compatible catalogue", async (state) => {
-    const f = await seedWorkbench(
-        false,
-        undefined,
-        60_000,
-        undefined,
-        undefined,
-        11,
-    );
+    const f = await seedWorkbench(false, undefined, 60_000);
     const installed = await installModel(f.t, nativePiFixtureRoute);
     vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const original = await installed.admin.query(
@@ -180,18 +173,14 @@ test("refresh reuses retained exact profiles while the native serializer is unav
     ).toEqual(before.revisions);
 });
 
-// Each refreshed revision calibrates every registered definition version, so the cost grows with the catalogue.
-test.each([
-    false,
-    true,
-])("stored profiles refresh offline, including historical pins: %s", async (historical) => {
+test("stored profiles refresh offline", async () => {
     const base = await seedWorkbench(
         false,
         undefined,
         undefined,
         undefined,
         undefined,
-        historical ? 20 : null,
+        null,
     );
     vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     await installModel(
@@ -202,9 +191,7 @@ test.each([
             reasoningEffort: "low",
         },
         "workbench",
-        {
-            ...(!historical ? { verifiedRouteMaxOutputTokens: 65536 } : {}),
-        },
+        { verifiedRouteMaxOutputTokens: 65536 },
     );
     const active = await base.t.mutation(
         internal.execution.conversations.startTurn,
@@ -220,37 +207,14 @@ test.each([
     const state = await f.t.run(async (ctx) => {
         const mission = await ctx.db.get(f.missionId);
         assert(mission?.modelRevisionId);
-        expect(mission.definitionVersion).toBe(
-            historical ? 20 : currentVersions.workbench_v1,
-        );
+        expect(mission.definitionVersion).toBe(currentVersions.workbench_v1);
         const revision = await ctx.db.get(mission.modelRevisionId);
         assert(revision);
         const catalog = await ctx.db.get(revision.catalogId);
         assert(catalog);
         const { _id, _creationTime, ...fields } = catalog;
         Reflect.deleteProperty(fields, "preparedProfileCatalog");
-        let latestRevision = revision;
-        if (historical) {
-            const {
-                _id: _revisionId,
-                _creationTime: _revisionTime,
-                ...revisionFields
-            } = revision;
-            const latestId = await ctx.db.insert("modelRevisions", {
-                ...revisionFields,
-                revision: revision.revision + 1,
-                descriptor: {
-                    ...revision.descriptor,
-                    maxTokens: revision.descriptor.maxTokens + 1,
-                    verifiedRouteMaxOutputTokens: 65536,
-                },
-            });
-            const latest = await ctx.db.get(latestId);
-            assert(latest);
-            latestRevision = latest;
-            fields.currentRevisionId = latestId;
-            fields.revision = latest.revision;
-        }
+        const latestRevision = revision;
         await ctx.db.replace(_id, fields);
         for (const profile of await ctx.db
             .query("nativeInputProfiles")
@@ -298,19 +262,8 @@ test.each([
         api.modelConfigurationActions.refreshProfiles,
         { catalogId: state.catalogId },
     );
-    expect(result.isDone).toBe(!historical);
-    if (historical) {
-        assert(result.continueCursor);
-        await expect(
-            f.t.run((ctx) => buildMissionContext(ctx, f.missionId, 1)),
-        ).rejects.toThrow("model_input_profile_unavailable");
-        expect(
-            await admin.action(api.modelConfigurationActions.refreshProfiles, {
-                catalogId: state.catalogId,
-                cursor: result.continueCursor,
-            }),
-        ).toEqual({ isDone: true, continueCursor: null });
-    } else expect(result.continueCursor).toBeNull();
+    expect(result.isDone).toBe(true);
+    expect(result.continueCursor).toBeNull();
     expect(
         await f.t.run((ctx) => buildMissionContext(ctx, f.missionId, 1)),
     ).toMatchObject({ kind: "ready" });

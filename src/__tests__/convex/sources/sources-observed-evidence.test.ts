@@ -701,7 +701,8 @@ test.each([
     await f.t.run(async (ctx) => {
         const read = await ctx.db.get(f.readRequestId);
         assert(
-            read?.pin?.kind === "saved_material_inspection_v1" &&
+            read?.pin?.kind === "documentary_v1" &&
+                read.pin.target.kind === "capture" &&
                 read.outcome?.kind === "success",
         );
         if (variant === "foreign-run") {
@@ -726,8 +727,15 @@ test.each([
                 outcome: { kind: "unavailable", code: "retrieval_failed" },
             });
         } else if (variant === "capture-hash") {
+            assert(read.pin.target.kind === "capture");
             await ctx.db.patch(read._id, {
-                pin: { ...read.pin, expectedContentHash: "different-content" },
+                pin: {
+                    ...read.pin,
+                    target: {
+                        ...read.pin.target,
+                        contentHash: "different-content",
+                    },
+                },
             });
         } else {
             const result = JSON.parse(read.outcome.valueJson);
@@ -850,6 +858,15 @@ test.each([
     "capture-hash",
 ] as const)("a contextual-only gap requires an admitted reading: %s", async (variant) => {
     const f = await seedCapturedSources();
+    const seedRead = await f.t.run((ctx) => ctx.db.get(f.readRequestId));
+    assert(seedRead?.outcome?.kind === "success");
+    const passageReference = JSON.parse(
+        seedRead.outcome.valueJson,
+    ).passages.find(
+        (passage: { passageOrder: number }) =>
+            passage.passageOrder === f.passage.order,
+    )?.reference;
+    assert(typeof passageReference === "string");
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -858,8 +875,7 @@ test.each([
             cause: "examine-gap-in-context",
             input: {
                 kind: "read_in_context",
-                sourceId: f.sourceId,
-                passageOrder: f.passage.order,
+                reference: passageReference,
             },
         },
     );
@@ -885,7 +901,10 @@ test.each([
     if (variant !== "adopted") {
         await f.t.run(async (ctx) => {
             const retained = await ctx.db.get(requestId);
-            assert(retained?.pin?.kind === "saved_material_inspection_v1");
+            assert(
+                retained?.pin?.kind === "documentary_v1" &&
+                    retained.pin.target.kind === "capture",
+            );
             if (variant === "not-adopted")
                 await ctx.db.patch(requestId, { adoptedAt: undefined });
             else if (variant === "foreign-mission")
@@ -898,7 +917,10 @@ test.each([
                 await ctx.db.patch(requestId, {
                     pin: {
                         ...retained.pin,
-                        expectedContentHash: "different-capture",
+                        target: {
+                            ...retained.pin.target,
+                            contentHash: "different-capture",
+                        },
                     },
                 });
         });
@@ -935,7 +957,10 @@ test.each([
     } else {
         expect(outcome).toMatchObject({
             kind: "blocked",
-            code: "completion_correction_required",
+            code:
+                variant === "capture-hash"
+                    ? "documentary_quote_invalid"
+                    : "completion_correction_required",
         });
         expect(preparation?.sourcesMission?.result).toBeUndefined();
         expect(

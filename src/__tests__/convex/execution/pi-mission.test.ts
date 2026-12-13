@@ -16,6 +16,22 @@ import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
+async function fixtureReadingReference(
+    t: Awaited<ReturnType<typeof simulatedPiMissionFixture>>["t"],
+    missionId: Awaited<
+        ReturnType<typeof simulatedPiMissionFixture>
+    >["missionId"],
+) {
+    const context = await t.query(internal.execution.context.build, {
+        missionId,
+        expectedGeneration: 4,
+    });
+    if (context.kind !== "ready") throw new Error("Expected context");
+    const reference: string = JSON.parse(context.inputJson).domain
+        .availableMaterials[0].readingReferences[0].reference;
+    return reference;
+}
+
 test("Pi continues a mission when its domain requires refreshed completion context", async () => {
     const { savedMaterialInspectionDefinition } = await import(
         "@convex/domain/savedMaterialInspection"
@@ -171,6 +187,7 @@ test("public Resume drains more than four retained operations across the generat
     await f.t.run((ctx) =>
         ctx.db.patch(f.args.runId, { agentExecutionVersion: 3 }),
     );
+    const reference = await fixtureReadingReference(f.t, f.missionId);
     const requests = [];
     for (let i = 0; i < 6; i++)
         requests.push(
@@ -180,7 +197,7 @@ test("public Resume drains more than four retained operations across the generat
                 cause: `retained-${i}`,
                 input: {
                     kind: "search_available_material",
-                    sourceId: f.args.sourceId,
+                    reference,
                     query: `unmatched-word-${i}`,
                 },
             }),
@@ -222,8 +239,7 @@ test("a confirmed Pi completion refused for pending work can be adopted after th
         cause: "reading",
         input: {
             kind: "read_in_context",
-            sourceId: f.args.sourceId,
-            passageOrder: 0,
+            reference: await fixtureReadingReference(f.t, f.missionId),
         },
     });
     await dispatchFixtureOperation(f.t, {

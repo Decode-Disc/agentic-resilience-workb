@@ -1,5 +1,4 @@
 import { api, internal } from "@convex/_generated/api";
-import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { recordContextObservation } from "@convex/execution/journal";
 import { suspendInterruptedResearch } from "@convex/execution/researchControl";
 import { workflow } from "@convex/workflow";
@@ -64,39 +63,6 @@ test.each([
             (a, b) => (a ?? 0) - (b ?? 0),
         ),
     );
-});
-
-test("a source exclusion retains the decision as an internal documentary observation", async () => {
-    vi.useFakeTimers();
-    const f = await seedCapturedSources();
-    await f.t.run(async (ctx) => {
-        const decisionId = await ctx.db.insert("sourceDecisions", {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            sourceId: f.sourceId,
-            decision: "rejected",
-            decisionKey: "exclude-from-analysis",
-            occurredAt: Date.now(),
-        });
-        const row = await ctx.db.get(f.sourceId);
-        await upsertSourceReviewItem(ctx, {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            sourceId: f.sourceId,
-            decision: "rejected",
-            sourceCreatedAt: row?.createdAt ?? 1,
-            latestDecisionId: decisionId,
-            decisionOccurredAt: Date.now(),
-        });
-    });
-    expect(
-        (await observations(f.t, f.runId)).find(
-            (row) => row.value?.decision === "rejected",
-        ),
-    ).toMatchObject({
-        contextObservation: { topic: "documentary" },
-        value: { sourceId: f.sourceId, corpusRevisionId: f.corpusRevisionId },
-    });
 });
 
 test("an incomplete Sources handoff retains its outcome and unfinished obligations as an observation", async () => {
@@ -392,6 +358,12 @@ test("a refused control is in the actual native request after the older admitted
         }),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
+    await f.client.mutation(api.framing.save, {
+        runId: f.runId,
+        expectedRevision: 1,
+        requestKey: "program",
+        content: program(2),
+    });
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
         {

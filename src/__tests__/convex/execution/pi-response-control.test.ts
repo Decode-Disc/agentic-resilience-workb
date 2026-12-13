@@ -4,13 +4,13 @@ import { runPiMission } from "@convex/integrations/piMission";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { getFunctionName } from "convex/server";
 import { expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     nativePiFixtureRoute,
     nativeTextReply,
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
@@ -26,8 +26,6 @@ test.each([
         nativePiFixtureRoute,
         undefined,
         angle,
-        undefined,
-        7,
     );
     await t.run((ctx) =>
         ctx.db.insert("responseControlSettings", {
@@ -55,7 +53,7 @@ test.each([
             generations++;
             if (generations === 1)
                 return nativeToolReply("adjust_framing", {
-                    eventBasis: { kind: "open", activityExcerpt: angle },
+                    eventBasis: { kind: "none" },
                     content: {
                         scope: angle,
                         questions: [
@@ -150,7 +148,7 @@ test.each([
             ? []
             : [
                   expect.objectContaining({
-                      text: draft,
+                      text: `${draft}\n\nFraming saved. No public citation was recorded.`,
                       responseControl: { status: "unavailable" },
                   }),
               ],

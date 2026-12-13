@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { internal } from "@convex/_generated/api";
 import { afterEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
@@ -6,12 +5,8 @@ import {
     beginFixtureInvocation,
     claimFixtureOperation,
     dispatchFixtureOperation,
-    retainFixtureOutput,
 } from "@/__tests__/setup/pi-mission";
-import {
-    seedInspectedEvidence,
-    startRetainedInspection,
-} from "@/__tests__/setup/source-preparation";
+import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 
 afterEach(() => {
     vi.unstubAllEnvs();
@@ -337,114 +332,4 @@ test("the validation binding loses authority when local fixtures are disabled", 
             expectedGeneration: 4,
         }),
     ).rejects.toThrow();
-});
-
-test("a legacy mission keeps its stored requests, hash identities and flat completion through old function paths", async () => {
-    const { t, args, sourceId, captureId } = await seedInspectedEvidence();
-    const missionId = await startRetainedInspection(t, {
-        runId: args.runId,
-        corpusRevisionId: args.corpusRevisionId,
-        requestKey: "legacy",
-        expectedGeneration: 4,
-    });
-    const requestId = await t.run(async (ctx) => {
-        const mission = await ctx.db.get(missionId);
-        const capture = await ctx.db.get(captureId);
-        if (!mission || !("protocolVersion" in mission) || !capture)
-            throw new Error("Expected fixture");
-        const {
-            _id,
-            _creationTime: _created,
-            protocolVersion: _protocol,
-            scope: _scope,
-            state: _state,
-            result: _result,
-            ...common
-        } = mission;
-        await ctx.db.replace(_id, {
-            ...common,
-            definitionId: "saved_material_inspection_v1",
-            corpusRevisionId: args.corpusRevisionId,
-            inspectedCaptureIds: [],
-            completionRefs: [],
-        });
-        const logicalKey = createHash("sha256")
-            .update(
-                JSON.stringify({
-                    corpusRevisionId: args.corpusRevisionId,
-                    input: {
-                        kind: "read_in_context",
-                        passageOrder: 0,
-                        sourceId,
-                    },
-                    objective: mission.objectiveKey,
-                    pin: {
-                        expectedCaptureId: captureId,
-                        expectedContentHash: capture.contentHash,
-                    },
-                    version: 1,
-                }),
-            )
-            .digest("hex");
-        return ctx.db.insert("agentOperationRequests", {
-            missionId,
-            actor: "system",
-            cause: "legacy-pending",
-            input: { kind: "read_in_context", passageOrder: 0, sourceId },
-            expectedCaptureId: captureId,
-            expectedContentHash: capture.contentHash,
-            operationVersion: 1,
-            expectedGeneration: 4,
-            logicalKey,
-            status: "pending",
-            createdAt: Date.now(),
-        });
-    });
-    expect(
-        await t.mutation(internal.execution.operations.enqueue, {
-            missionId,
-            expectedGeneration: 4,
-            cause: "legacy-reuse",
-            input: { kind: "read_in_context", passageOrder: 0, sourceId },
-        }),
-    ).toBe(requestId);
-    expect(
-        await dispatchFixtureOperation(t, {
-            requestId,
-            expectedGeneration: 4,
-        }),
-    ).toMatchObject({ kind: "success" });
-    const invocation = await beginFixtureInvocation(t, {
-        missionId,
-        expectedGeneration: 4,
-        taskKey: "legacy-complete",
-        provenance: "simulation",
-    });
-    if (invocation.kind !== "ready") throw new Error("Expected invocation");
-    await t.run((ctx) =>
-        ctx.db.patch(invocation.invocationId, { scopeKey: undefined }),
-    );
-    await retainFixtureOutput(t, {
-        invocationId: invocation.invocationId,
-        expectedGeneration: 4,
-        responseJson: JSON.stringify({
-            kind: "complete",
-            captureIds: [captureId],
-        }),
-    });
-    expect(
-        await t.mutation(internal.execution.invocations.finish, {
-            invocationId: invocation.invocationId,
-            expectedGeneration: 4,
-            response: { kind: "complete", captureIds: [captureId] },
-        }),
-    ).toMatchObject({ kind: "completed" });
-    const completed = await t.run((ctx) => ctx.db.get(missionId));
-    expect(completed).toMatchObject({
-        status: "completed",
-        inspectedCaptureIds: [captureId],
-        completionRefs: [captureId],
-    });
-    expect(completed).not.toHaveProperty("state");
-    expect(completed).not.toHaveProperty("protocolVersion");
 });

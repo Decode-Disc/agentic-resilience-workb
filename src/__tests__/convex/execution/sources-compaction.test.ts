@@ -91,7 +91,9 @@ test("retained Sources compaction retains adopted reading handles in the subsequ
     expect(request.json).toContain(f.readRequestId);
     expect(request.json).toContain(f.captureId);
     const completion = JSON.parse(reasoning.outputJson ?? "null");
-    expect(completion).toMatchObject({
+    expect(completion).toMatchObject({ kind: "completion_submission" });
+    const proposal = JSON.parse(completion.call.inputJson);
+    expect(proposal).toMatchObject({
         kind: "complete",
         needs: expect.arrayContaining([
             expect.objectContaining({
@@ -105,7 +107,7 @@ test("retained Sources compaction retains adopted reading handles in the subsequ
         preparation?.sourcesMission?.result?.needs.map(
             ({ needId, unfinished }) => ({ needId, unfinished }),
         ),
-    ).toEqual(completion.needs);
+    ).toEqual(proposal.needs);
     expect(await f.t.run((ctx) => ctx.db.get(f.missionId))).toMatchObject({
         status: "completed",
     });

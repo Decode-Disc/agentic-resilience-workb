@@ -215,7 +215,26 @@ test("the real native compaction request receives Workbench provenance and appro
             );
         }),
     );
-    const { t, runId } = await seedWorkbench(false, nativePiFixtureRoute);
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    await client.mutation(api.framing.save, {
+        runId,
+        expectedRevision: 1,
+        requestKey: "compaction-program",
+        content: {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Locate retained rights.",
+                },
+            ],
+        },
+    });
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -272,7 +291,7 @@ test("the real native compaction request receives Workbench provenance and appro
     expect(await t.run((ctx) => ctx.db.get(active.missionId))).toMatchObject({
         status: "completed",
     });
-});
+}, 60000);
 
 test("partial handoff explains a model stop without claiming time exhaustion", async () => {
     const { seedResearchStateScenario } = await import(

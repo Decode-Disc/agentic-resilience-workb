@@ -262,6 +262,7 @@ test.each([
                                 ? { messageId: activeMessageId }
                                 : {}),
                             content,
+                            eventBasis: { kind: "none" },
                         }),
                     },
                 ],

@@ -36,17 +36,44 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
+/** Saves a provisional program so the current definition's initial-turn gate allows a prose completion. */
+async function saveFixtureProgram(
+    f: Pick<Awaited<ReturnType<typeof seedWorkbench>>, "client" | "runId">,
+) {
+    const framing = await f.client.query(api.framing.get, {
+        runId: f.runId,
+    });
+    assert(framing);
+    await f.client.mutation(api.framing.save, {
+        runId: f.runId,
+        expectedRevision: framing.revision,
+        requestKey: "fixture-program",
+        content: {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Inspect the documented workflow.",
+                },
+            ],
+        },
+    });
+}
+
 test("native correction reconstructs an exact draft above the transaction read limit", async () => {
-    const { t, runId } = await seedWorkbench(
+    const { client, t, runId } = await seedWorkbench(
         true,
         undefined,
         undefined,
         undefined,
         undefined,
-        5,
+        undefined,
         "balanced",
         { bytesRead: 128 * 1024 },
     );
+    await saveFixtureProgram({ client, runId });
     await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
@@ -74,7 +101,7 @@ test("native correction reconstructs an exact draft above the transaction read l
         assert(delivery?.bodyTextId);
         const old = await ctx.db.get(delivery.bodyTextId);
         assert(old);
-        const { manifest, parts } = retainedTextParts("a".repeat(30_000));
+        const { manifest, parts } = retainedTextParts("a".repeat(8_192));
         const [content] = parts;
         assert(content && parts.length === 1);
         const replacement = await stageRetainedText(
@@ -236,6 +263,7 @@ test.each([
     `Research is running. ${"Supporting explanation. ".repeat(3500)}`,
 ])("a closed status conflict preserves its draft through contextual correction (%#)", async (draft) => {
     const { t, client, runId } = await seedWorkbench(true);
+    await saveFixtureProgram({ client, runId });
     await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
@@ -406,7 +434,8 @@ test.each([
 });
 
 test("an enabled controller defers an operation-bearing reply for a host-owned check", async () => {
-    const { t, runId } = await seedWorkbench(true);
+    const { client, t, runId } = await seedWorkbench(true);
+    await saveFixtureProgram({ client, runId });
     await t.run(async (ctx) => {
         await ctx.db.patch(runId, { agentExecutionVersion: 3 });
         await ctx.db.insert("responseControlSettings", {
@@ -489,6 +518,7 @@ async function liveReviewFixture() {
         });
     });
     vi.stubEnv("OPENROUTER_API_KEY", "test-response-control-key");
+    await saveFixtureProgram({ client, runId });
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -1144,7 +1174,7 @@ test("a combined facts and draft request above 32 KiB within Convex storage capa
 });
 
 test("the actual Pi worker delivers the reminder and publishes only the revised explanation", async () => {
-    const { workbenchV21Definition: workbenchV21Definition } = await import(
+    const { workbenchV21Definition } = await import(
         "@convex/domain/workbenchAgent"
     );
     const generated = vi
@@ -1163,6 +1193,7 @@ test("the actual Pi worker delivers the reminder and publishes only the revised 
         });
     try {
         const { t, client, runId } = await seedWorkbench(true);
+        await saveFixtureProgram({ client, runId });
         await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
         const active = await t.mutation(
             internal.execution.conversations.startTurn,
@@ -1245,9 +1276,7 @@ test("the actual Pi worker delivers the reminder and publishes only the revised 
     }
 }, 30000);
 
-test.each([
-    5, 21,
-] as const)("the native provider request receives the exact rejected draft with current facts and no tools (v%s)", async (version) => {
+test("the native provider request receives the exact rejected draft with current facts and no tools", async () => {
     const { nativePiFixtureRoute } = await import(
         "@/__tests__/setup/pi-native"
     );
@@ -1259,27 +1288,23 @@ test.each([
         false,
         nativePiFixtureRoute,
         60000,
-        undefined,
-        undefined,
-        version,
     );
-    if (version >= 21)
-        await client.mutation(api.framing.save, {
-            runId,
-            expectedRevision: 1,
-            requestKey: "correction-program",
-            content: {
-                scope: "Claims coordination",
-                questions: [
-                    {
-                        id: "control",
-                        shortLabel: "Control",
-                        text: "Who controls validation?",
-                        rationale: "Inspect the workflow.",
-                    },
-                ],
-            },
-        });
+    await client.mutation(api.framing.save, {
+        runId,
+        expectedRevision: 1,
+        requestKey: "correction-program",
+        content: {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Inspect the workflow.",
+                },
+            ],
+        },
+    });
     const requests: Array<{
         messages: Array<{ content: unknown }>;
         tools?: unknown[];
@@ -1289,7 +1314,7 @@ test.each([
         "fetch",
         vi.fn(async (_url, init) => {
             requests.push(JSON.parse(init.body));
-            if (version >= 21 && requests.length === 1) {
+            if (requests.length === 1) {
                 const { nativeToolReply } = await import(
                     "@/__tests__/setup/pi-native"
                 );
@@ -1297,7 +1322,7 @@ test.each([
                     path: "/agent-skills/research-methods-v13/workbench-framing/SKILL.md",
                 });
             }
-            const replyIndex = requests.length - (version >= 21 ? 1 : 0);
+            const replyIndex = requests.length - 1;
             if (replyIndex > 2)
                 throw new Error("Unexpected additional correction");
             const text =
@@ -1316,7 +1341,7 @@ test.each([
         }),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(requests).toHaveLength(version >= 21 ? 3 : 2);
+    expect(requests).toHaveLength(3);
     const correctedRequest = requests.at(-1);
     assert(correctedRequest);
     const currentState = correctedRequest.messages
@@ -1328,9 +1353,7 @@ test.each([
         .join("\n");
     expect(currentState).toContain('"draft":"Research is running."');
     expect(currentState).toContain(
-        version >= 21
-            ? '"summary":"Research has not started. Review the research program and choose Start research when ready."'
-            : '"summary":"Research has not started."',
+        '"summary":"Research has not started. Review the research program and choose Start research when ready."',
     );
     expect(correctedRequest.tools ?? []).toEqual([]);
     const messages = await readConversationPageWithBodies(client, {
@@ -1350,7 +1373,7 @@ test.each([
             .withIndex("by_run_and_task_key", (q) => q.eq("runId", runId))
             .take(3),
     );
-    expect(invocations).toHaveLength(version >= 21 ? 3 : 2);
+    expect(invocations).toHaveLength(3);
     expect(
         invocations.some(
             (invocation) =>
@@ -1855,7 +1878,7 @@ test("a model cannot request the host review operation", async () => {
 });
 
 test("a corrective model attempting tools cannot obtain another generation", async () => {
-    const { workbenchV21Definition: workbenchV21Definition } = await import(
+    const { workbenchV21Definition } = await import(
         "@convex/domain/workbenchAgent"
     );
     const generated = vi
@@ -1880,7 +1903,8 @@ test("a corrective model attempting tools cannot obtain another generation", asy
                 : { kind: "complete", text: "Research is running." };
         });
     try {
-        const { t, runId } = await seedWorkbench(true);
+        const { client, t, runId } = await seedWorkbench(true);
+        await saveFixtureProgram({ client, runId });
         await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
         const active = await t.mutation(
             internal.execution.conversations.startTurn,

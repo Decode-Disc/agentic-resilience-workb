@@ -1045,20 +1045,19 @@ test.each([
     assert(revisionBefore);
     const route = revisionRoute(revisionBefore);
 
-    // Start an already-admitted historical v3 mission and a new default v5 mission.
+    // Start an already-admitted mission on another effort pin and a mission whose profile is missing.
     const v3MissionId = await f.t.mutation(internal.execution.missions.start, {
         runId: f.args.runId,
         corpusRevisionId: f.args.corpusRevisionId,
         definitionId: "saved_material_inspection_v1",
-        requestKey: `profile-refresh-v3-${mode}`,
+        requestKey: `profile-refresh-retained-${mode}`,
         expectedGeneration: 4,
     });
     await f.t.run((ctx) =>
         ctx.db.patch(v3MissionId, {
-            definitionVersion: 3,
             objectiveKey: `saved-material-historical:${f.args.corpusRevisionId}`,
             modelRevisionId: revisionBefore._id,
-            reasoningEffort: "low",
+            reasoningEffort: "medium",
         }),
     );
     const v5MissionId = await f.t.mutation(internal.execution.missions.start, {

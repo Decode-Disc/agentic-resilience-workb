@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
     beginFixtureInvocation,
@@ -70,7 +71,12 @@ test.each([
         );
         return { outcome, settlement, invocationId: begun.invocationId };
     }
-    const args = { sourceId: f.sourceId, passageOrder: 0 };
+    const args = {
+        reference: documentaryReference({
+            issuer: "capture",
+            captureId: f.captureId,
+        }),
+    };
     expect(
         (await turn("initial-read", "read_in_context", args)).outcome.kind,
     ).toBe("success");

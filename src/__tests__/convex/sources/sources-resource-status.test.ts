@@ -1,9 +1,11 @@
 import { internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { assert, expect, test } from "vitest";
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
+    startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 
 test("an exhausted discovery allowance refuses only discovery and records its specific reason", async () => {
@@ -51,7 +53,10 @@ test("an exhausted discovery allowance refuses only discovery and records its sp
             cause: "reading-after-discovery-limit",
             input: {
                 kind: "search_available_material",
-                sourceId: f.sourceId,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
                 query: "workflow",
             },
         },
@@ -127,9 +132,11 @@ test.each([
             input:
                 resource === "acquisitions"
                     ? {
-                          kind: "make_source_consultable",
-                          sourceId: f.sourceId,
-                          needId: "common-context",
+                          kind: "acquire_document",
+                          reference: documentaryReference({
+                              issuer: "source",
+                              sourceId: f.sourceId,
+                          }),
                       }
                     : {
                           kind: "request_documentary_check",
@@ -145,6 +152,31 @@ test.each([
                       },
         },
     );
+    if (resource === "acquisitions") {
+        // acquire_document reserves through its scheduled action, which owns
+        // the specific allowance code; assert it at that boundary.
+        expect(
+            await startSourcesOperation(f.t, {
+                requestId,
+                expectedGeneration: 4,
+            }),
+        ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
+        await expect(
+            f.t.mutation(internal.sourcesMission.reserve, {
+                epoch: 1,
+                requestId,
+                expectedGeneration: 4,
+            }),
+        ).rejects.toThrow(code);
+        expect(
+            (await f.t.run((ctx) => ctx.db.get(f.preparationId)))
+                ?.sourcesMission?.acquisitions,
+        ).toBe(
+            (await f.t.run((ctx) => ctx.db.get(f.preparationId)))
+                ?.sourcesMission?.envelope.acquisitions,
+        );
+        return;
+    }
     expect(
         await dispatchSourcesOperation(f.t, {
             requestId,
@@ -204,7 +236,10 @@ test("seven saved-material searches do not consume the external discovery allowa
                 cause: `saved-material-search-${i}`,
                 input: {
                     kind: "search_available_material",
-                    sourceId: f.sourceId,
+                    reference: documentaryReference({
+                        issuer: "capture",
+                        captureId: f.captureId,
+                    }),
                     query: `workflow ${i}`,
                 },
             },
@@ -242,7 +277,10 @@ test("a limited passage page remains continuable without consuming discovery", a
             cause: "next-passage-page",
             input: {
                 kind: "search_available_material",
-                sourceId: f.sourceId,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
                 query: "workflow",
                 continuation: page.continuation,
             },

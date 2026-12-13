@@ -15,7 +15,14 @@ afterEach(() => {
 });
 
 test("Pi required context references its journal without duplicating the prior reply while retaining current results", async () => {
-    const { t, missionId, args } = await seedPiMission();
+    const { t, missionId } = await seedPiMission();
+    const initialContext = await t.query(internal.execution.context.build, {
+        missionId,
+        expectedGeneration: 4,
+    });
+    if (initialContext.kind !== "ready") throw new Error("Expected context");
+    const readingReference: string = JSON.parse(initialContext.inputJson).domain
+        .availableMaterials[0].readingReferences[0].reference;
     const first = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
@@ -40,8 +47,7 @@ test("Pi required context references its journal without duplicating the prior r
                     callId: "read",
                     name: "read_in_context",
                     inputJson: JSON.stringify({
-                        sourceId: args.sourceId,
-                        passageOrder: 0,
+                        reference: readingReference,
                     }),
                 },
             ],

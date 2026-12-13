@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import {
     completeSources,
     summarizeSourcesPreparation,
@@ -169,11 +170,21 @@ test.each([
     "mission",
 ] as const)("blank saved-material search is refused without reading or establishing a gap: %s", async (mode) => {
     const f = await seedCapturedSources();
-    const input = {
-        kind: "search_available_material" as const,
-        sourceId: f.sourceId,
-        query: "   ",
-    };
+    const input =
+        mode === "native"
+            ? {
+                  kind: "search_available_material" as const,
+                  sourceId: f.sourceId,
+                  query: "   ",
+              }
+            : {
+                  kind: "search_available_material" as const,
+                  reference: documentaryReference({
+                      issuer: "capture",
+                      captureId: f.captureId,
+                  }),
+                  query: "   ",
+              };
     const requestId =
         mode === "native"
             ? await f.t.mutation(internal.execution.operations.enqueueNative, {
@@ -211,7 +222,9 @@ test.each([
                 ],
             }),
         ),
-    ).rejects.toThrow("sources_work_unfinished");
+    ).rejects.toThrow(
+        mode === "native" ? "sources_work_unfinished" : "sources_work_invalid",
+    );
 });
 
 test("a historical successful blank search cannot establish an examined gap", async () => {

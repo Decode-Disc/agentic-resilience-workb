@@ -50,7 +50,9 @@ test("a Workbench response lists only accepted intact captures and admits its qu
     assert(context.kind === "ready");
     const input = JSON.parse(context.inputJson);
     expect(input.domain.availableMaterials).toEqual([
-        expect.objectContaining({ title: "Material 2" }),
+        expect.objectContaining({
+            document: expect.objectContaining({ title: "Material 2" }),
+        }),
     ]);
     expect(input.conversationInstructions.messages).toHaveLength(20);
     expect(await t.run((ctx) => ctx.db.get(turn.turnId))).toMatchObject({

@@ -1,12 +1,13 @@
 import { internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import {
     seedInspectedEvidence,
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -78,13 +79,15 @@ test.each([
     "before_dispatch",
     "after_effect_commit",
 ])("a confirmed recoverable interruption %s resumes without repeating completed work", async (phase) => {
-    const { t, args, sourceId, captureId, missionId } =
-        await simulatedMissionFixture();
+    const { t, args, captureId, missionId } = await simulatedMissionFixture();
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId,
         expectedGeneration: 4,
         cause: phase,
-        input: { kind: "read_in_context", sourceId, passageOrder: 0 },
+        input: {
+            kind: "read_in_context",
+            reference: documentaryReference({ issuer: "capture", captureId }),
+        },
     });
     if (phase === "after_effect_commit")
         await dispatchFixtureOperation(t, {

@@ -556,8 +556,10 @@ test("the conversation exposes the same recorded Sources operation and keeps its
             operations: [
                 expect.objectContaining({
                     id: f.readRequestId,
-                    sourceId: f.sourceId,
+                    title: "Search retained documentary material",
+                    status: "completed",
                     succeeded: true,
+                    summary: "Search completed. Inspect the matching material.",
                 }),
             ],
         },

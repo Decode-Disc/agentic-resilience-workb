@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { completeSources } from "@convex/domain/sources";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
@@ -40,8 +41,10 @@ test("a fresh contextual read advances Sources once and repeats only increment t
                             callId: `read-${turn}`,
                             name: "read_in_context",
                             inputJson: JSON.stringify({
-                                sourceId: f.sourceId,
-                                passageOrder: f.passage.order,
+                                reference: documentaryReference({
+                                    issuer: "capture",
+                                    captureId: f.captureId,
+                                }),
                             }),
                         },
                     ],

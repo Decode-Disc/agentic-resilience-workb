@@ -7,6 +7,7 @@ import {
 } from "@/__tests__/setup/documentary-control";
 
 import { internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import type { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
 import { runPiMission } from "@convex/integrations/piMission";
 import {
@@ -382,9 +383,11 @@ test.each([
               }
             : family === "acquisition"
               ? {
-                    kind: "make_source_consultable" as const,
-                    needId: "common-context",
-                    sourceId: f.sourceId,
+                    kind: "acquire_document" as const,
+                    reference: documentaryReference({
+                        issuer: "source",
+                        sourceId: f.sourceId,
+                    }),
                 }
               : {
                     kind: "request_documentary_check" as const,
@@ -411,16 +414,27 @@ test.each([
     expect(await dispatchFixtureOperation(f.t, args)).toMatchObject({
         kind: "waiting",
     });
-    const outcome = await f.t.action(internal.sourcesMissionActions.execute, {
-        ...args,
-        epoch: 1,
-    });
+    const outcome =
+        family === "acquisition"
+            ? await f.t.action(internal.sourceCaptureActions.acquireDocument, {
+                  ...args,
+                  epoch: 1,
+              })
+            : await f.t.action(internal.sourcesMissionActions.execute, {
+                  ...args,
+                  epoch: 1,
+              });
     expect(outcome).toMatchObject({ kind: "success" });
     expect(
-        await f.t.action(internal.sourcesMissionActions.execute, {
-            ...args,
-            epoch: 1,
-        }),
+        await (family === "acquisition"
+            ? f.t.action(internal.sourceCaptureActions.acquireDocument, {
+                  ...args,
+                  epoch: 1,
+              })
+            : f.t.action(internal.sourcesMissionActions.execute, {
+                  ...args,
+                  epoch: 1,
+              })),
     ).toBeNull();
     expect(await dispatchFixtureOperation(f.t, args)).toMatchObject({
         kind: "success",

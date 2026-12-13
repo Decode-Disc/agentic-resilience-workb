@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { afterEach, expect, test, vi } from "vitest";
 import { seedConversation } from "@/__tests__/setup/agent-harness";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
@@ -116,7 +117,7 @@ afterEach(() => {
 
 test("confirmed native results survive an authorized generation resume without another dispatch", async () => {
     vi.useFakeTimers();
-    const { t, args, sourceId } = await seedInspectedEvidence();
+    const { t, args, captureId } = await seedInspectedEvidence();
     const workflowTest = (
         await import("@/__tests__/convex/workflows/workflow-test-register.js")
     ).default;
@@ -129,8 +130,7 @@ test("confirmed native results survive an authorized generation resume without a
     });
     const input = {
         kind: "read_in_context" as const,
-        sourceId,
-        passageOrder: 0,
+        reference: documentaryReference({ issuer: "capture", captureId }),
     };
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId,
