@@ -1,4 +1,4 @@
-import { type api, internal } from "@convex/_generated/api";
+import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type schema from "@convex/schema";
 import { workflow } from "@convex/workflow";
@@ -50,6 +50,32 @@ export async function createAdmittedPreflight(
         });
         return { userId, preflightId };
     });
+}
+
+/** Confirms a company and saves the opening framing revision through the real public mutations. */
+export async function confirmCompanyAndSaveFraming(
+    t: TestConvex<typeof schema>,
+    args: {
+        userId: Id<"users">;
+        preflightId: Id<"companyPreflights">;
+        confirmationKey: string;
+        saveRequestKey: string;
+        content: FunctionArgs<typeof api.framing.save>["content"];
+    },
+) {
+    const analyst = t.withIdentity({ subject: args.userId });
+    const { runId } = await analyst.mutation(api.framing.confirmCompany, {
+        preflightId: args.preflightId,
+        idempotencyKey: args.confirmationKey,
+        coveragePreset: "balanced",
+    });
+    const revision = await analyst.mutation(api.framing.save, {
+        runId,
+        expectedRevision: 1,
+        requestKey: args.saveRequestKey,
+        content: args.content,
+    });
+    return { analyst, runId, revision };
 }
 
 /** Seeds an already-admitted historical dossier and resumes its real registered workflow, without reopening retired admission. */

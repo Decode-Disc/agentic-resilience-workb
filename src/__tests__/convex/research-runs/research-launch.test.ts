@@ -12,6 +12,7 @@ import {
     simulateSec,
 } from "@/__tests__/setup/framing-publisher";
 import {
+    confirmCompanyAndSaveFraming,
     createAdmittedPreflight,
     seedHistoricalResearch,
 } from "@/__tests__/setup/research-launch";
@@ -68,6 +69,46 @@ test("confirmation refuses a reservation key belonging to a historical dossier",
         analyst.mutation(api.framing.confirmCompany, args),
     ).rejects.toThrow("Idempotency key belongs to another company preflight");
     expect(await snapshot()).toEqual(before);
+});
+
+test("invalid preparation limits reject explicit research start before reserving quota or calling providers", async () => {
+    activateSourcesMission();
+    vi.stubEnv("SOURCE_PREPARATION_WORK_LIMIT", "0");
+    try {
+        const t = convexTest(schema, modules);
+        workflowTest.register(t);
+        const { userId, preflightId } = await createAdmittedPreflight(t);
+
+        const { analyst, runId, revision } = await confirmCompanyAndSaveFraming(
+            t,
+            {
+                userId,
+                preflightId,
+                confirmationKey: "invalid-preparation-limits",
+                saveRequestKey: "prepare-start",
+                content: researchProgram,
+            },
+        );
+        const before = await t.run((ctx) => ctx.db.get(runId));
+        const request = vi.fn<typeof fetch>(async () => {
+            throw new Error("Unexpected provider call");
+        });
+        globalThis.fetch = request;
+        await expect(
+            analyst.mutation(api.framing.startResearch, {
+                runId,
+                expectedRevision: revision,
+                requestKey: "start-invalid-preparation-limits",
+            }),
+        ).rejects.toThrow("preparation_configuration_invalid");
+        expect(await t.run((ctx) => ctx.db.get(runId))).toEqual(before);
+        expect(
+            await t.run((ctx) => ctx.db.query("visitors").first()),
+        ).toMatchObject({ analysesReserved: 0 });
+        expect(request).not.toHaveBeenCalled();
+    } finally {
+        vi.unstubAllEnvs();
+    }
 });
 
 beforeEach(() => {

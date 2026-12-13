@@ -14,7 +14,10 @@ import {
     claimFixtureOperation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
-import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
+import {
+    confirmCompanyAndSaveFraming,
+    createAdmittedPreflight,
+} from "@/__tests__/setup/research-launch";
 import {
     activateSourcesMission,
     sourcesTestEnvelope,
@@ -268,16 +271,11 @@ test("a superseded research-control request cannot resume a newer analyst pause"
 
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);
-    const client = t.withIdentity({ subject: userId });
-    const { runId } = await client.mutation(api.framing.confirmCompany, {
+    const { analyst: client, runId } = await confirmCompanyAndSaveFraming(t, {
+        userId,
         preflightId,
-        idempotencyKey: "review-pin",
-        coveragePreset: "balanced",
-    });
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "program",
+        confirmationKey: "review-pin",
+        saveRequestKey: "program",
         content: {
             scope: "Claims",
             questions: [
