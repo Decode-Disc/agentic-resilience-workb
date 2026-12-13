@@ -37,7 +37,6 @@ import {
     framingReadingEntry,
     isAnalystReadingStep,
     isSourceReadingOperation,
-    legacyFramingDirectReadingIdentity,
     qualifiesForExaFallback,
     readingLedgerMatches,
     readingPlan,
@@ -713,20 +712,6 @@ export const recordAttempt = internalMutation({
                 : undefined;
         if (batchUrls !== undefined && framingStep !== "exa_contents_batch")
             throw sourcePreparationError("attempt_identity_conflict");
-        // Read receipts created before index downloads became a separate operation can still settle.
-        const legacyFramingSubmissions =
-            args.operation === "framing_context_read" &&
-            args.service === "sec" &&
-            args.stepKey === "sec_submissions";
-        const framingSecStep =
-            framingStep === "sec_filing_read" || legacyFramingSubmissions;
-        const legacyFramingDirectSettlement =
-            args.status !== "started" &&
-            framingScope &&
-            readingLedgerMatches(
-                args,
-                legacyFramingDirectReadingIdentity(framingScope),
-            );
         const framingSearch =
             args.operation === "framing_context_search" &&
             args.service === "exa" &&
@@ -742,8 +727,7 @@ export const recordAttempt = internalMutation({
                 args.executionGeneration === undefined ||
                 args.attempt !== 1 ||
                 (!framingStep &&
-                    !legacyFramingDirectSettlement &&
-                    (!(framingSearch || legacyFramingSubmissions) ||
+                    (!framingSearch ||
                         args.operationKey !==
                             `workbench:${args.operationRequestId}:${args.stepKey}`)) ||
                 !args.inputHash ||
@@ -828,17 +812,17 @@ export const recordAttempt = internalMutation({
                           }
                         : undefined,
                 });
-                const step = framingSecStep ? "sec_filing_read" : framingStep;
+                const step = framingStep;
                 if (
                     !step ||
                     step === "exa_contents_batch" ||
                     !plan.includes(step)
                 )
                     throw sourcePreparationError("attempt_identity_conflict");
-                const expected = readingStepInput(
-                    legacyFramingSubmissions ? "sec_submissions" : step,
-                    { url: reference.url, sec: reference.confirmedSec },
-                );
+                const expected = readingStepInput(step, {
+                    url: reference.url,
+                    sec: reference.confirmedSec,
+                });
                 if (
                     !expected ||
                     args.inputHash !==
@@ -1265,7 +1249,7 @@ export const recordAttempt = internalMutation({
                     args.operation === "framing_context_search"
                         ? args.operation
                         : "framing_context_read",
-                    framingSecStep,
+                    framingStep === "sec_filing_read",
                 );
             let recoveryOfProviderCallId: Id<"providerCalls"> | undefined;
             let structuredOutputPolicy: Doc<"providerCalls">["structuredOutputPolicy"];

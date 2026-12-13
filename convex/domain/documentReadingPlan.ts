@@ -1,8 +1,5 @@
 import { canonicalFramingUrl } from "@convex/domain/framingUrls";
-import {
-    resolveDirectFilingUrl,
-    secSubmissionsUrl,
-} from "@convex/domain/secUrls";
+import { resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 
 import {
@@ -123,7 +120,7 @@ export function readingStepInput(
     target: { urls: string[] },
 ): { urls: string[]; options: typeof exaReadOptions };
 export function readingStepInput(
-    step: SingleReadingStep | "sec_submissions",
+    step: SingleReadingStep,
     target: Pick<ReadingTarget, "url" | "sec">,
 ):
     | string
@@ -131,7 +128,7 @@ export function readingStepInput(
     | { cik: string; accession: string; url: string }
     | undefined;
 export function readingStepInput(
-    step: ReadingTransportStep | "sec_submissions",
+    step: ReadingTransportStep,
     target: Pick<ReadingTarget, "url" | "sec"> | { urls: string[] },
 ) {
     if ("urls" in target)
@@ -149,15 +146,11 @@ export function readingStepInput(
         case "reading_exa_fallback":
             return { urls: [url], options: exaReadOptions };
         case "sec_filing_read":
-        case "sec_submissions":
             return (
                 sec && {
                     cik: sec.cik,
                     accession: sec.accession,
-                    url:
-                        step === "sec_submissions"
-                            ? secSubmissionsUrl(sec.cik)
-                            : url,
+                    url,
                 }
             );
     }
@@ -281,18 +274,6 @@ export function readingStepIdentity(
         stepKey: isAnalystReadingStep(step) ? step : "source_preparation",
         operationKey: `${scope.preparationKey}:step:source_preparation:source:${scope.sourceId}:capture:${scope.captureId}:${transport.operation}:${url}`,
     } as const;
-}
-
-/** Identity used only to settle publisher reads admitted before reading_direct. */
-export function legacyFramingDirectReadingIdentity({
-    requestId,
-}: FramingReadingScope): ReadingLedgerIdentity {
-    return {
-        service: "url_metadata",
-        operation: "framing_context_read",
-        stepKey: "framing_context_read",
-        operationKey: `workbench:${requestId}:framing_context_read`,
-    };
 }
 
 export function readingLedgerMatches(

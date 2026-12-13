@@ -1544,7 +1544,6 @@ test("search_public_context with a settled receipt and lost acknowledgement does
 });
 
 test.each([
-    ["exa", "sec_submissions"],
     ["sec", "unrecognized"],
 ] as const)("SEC filing read admission refuses %s / %s", async (service, stepKey) => {
     const f = await enqueueLookup(secFiling, 1, "search_public_context");

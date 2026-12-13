@@ -23,10 +23,7 @@ import {
     simulatePublisher,
     simulateSilentPublisher,
 } from "@/__tests__/setup/framing-publisher";
-import {
-    dispatchFixtureOperation,
-    recordFixtureAttempt,
-} from "@/__tests__/setup/pi-mission";
+import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { pinnedLookup } from "@/__tests__/setup/public-dns";
 import {
     seedSecFilingAcquisition,
@@ -703,67 +700,6 @@ test("a stale Sources generation cannot fall back after a publisher refusal", as
             errorCode: "publisher_refused",
             dispatchOutcome: "response_received",
             status: "failed",
-        },
-    ]);
-});
-
-test("a pre-change publisher receipt settles without admitting a new attempt under its old identity", async () => {
-    const f = await framingPage();
-    await f.t.run(({ db }) => db.patch(f.requestId, { status: "running" }));
-    const authority = await f.t.query(
-        internal.workbenchPublicContext.forExecution,
-        {
-            requestId: f.requestId,
-            expectedGeneration: 1,
-        },
-    );
-    const legacy = {
-        runId: f.runId,
-        missionId: authority.missionId,
-        corpusRevisionId: authority.corpusRevisionId,
-        workflowVersion: authority.workflowVersion,
-        executionGeneration: 1,
-        operationRequestId: f.requestId,
-        service: "url_metadata" as const,
-        operation: "framing_context_read",
-        stepKey: "framing_context_read",
-        operationKey: `workbench:${f.requestId}:framing_context_read`,
-        inputHash: framingProviderInputHash({ url }),
-        attempt: 1,
-    };
-    await expect(
-        recordFixtureAttempt(f.t, {
-            ...legacy,
-            inputHash: framingProviderInputHash(url),
-            status: "started",
-        }),
-    ).rejects.toThrow("attempt_identity_conflict");
-    expect(await providerReceipts(f)).toEqual([]);
-
-    const providerCallId = await f.t.run(({ db }) =>
-        db.insert("providerCalls", {
-            ...legacy,
-            status: "started",
-            createdAt: Date.now(),
-        }),
-    );
-    await expect(
-        recordFixtureAttempt(f.t, {
-            ...legacy,
-            status: "succeeded",
-            dispatchOutcome: "response_received",
-        }),
-    ).resolves.toMatchObject({
-        providerCallId,
-        status: "succeeded",
-        shouldExecute: false,
-    });
-    expect(await providerReceipts(f)).toMatchObject([
-        {
-            _id: providerCallId,
-            ...legacy,
-            status: "succeeded",
-            dispatchOutcome: "response_received",
         },
     ]);
 });
