@@ -94,6 +94,13 @@ export async function executePreparationModel<
         );
         if (execution.kind === "blocked")
             return { reasonCode: execution.code, providerCallId, receipt };
+        const resourcePolicy = preparation.resourcePolicy;
+        if (!resourcePolicy)
+            return {
+                reasonCode: "resource_policy_unsupported",
+                providerCallId,
+                receipt,
+            };
         const plan = await ctx.runQuery(
             internal.providerCalls.nextPreparationAttemptForInput,
             {
@@ -191,12 +198,6 @@ export async function executePreparationModel<
         const reasoning: string[] = [];
         let providerIdentityObserved = false;
         try {
-            if (!preparation.resourcePolicy)
-                return {
-                    reasonCode: "resource_policy_unsupported",
-                    providerCallId,
-                    receipt,
-                };
             const deadlineAt = Math.min(
                 claimed.deadlineAt ?? 0,
                 input.executionDeadlineAt,
@@ -205,7 +206,7 @@ export async function executePreparationModel<
                 route,
                 {
                     authority: {
-                        resourcePolicy: preparation.resourcePolicy,
+                        resourcePolicy,
                         structuredOutputPolicy:
                             preparation.structuredOutputPolicy,
                         deadlineAt,
