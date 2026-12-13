@@ -14,7 +14,10 @@ import {
     activateSourcesMission,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
 beforeEach(() => activateSourcesMission());
@@ -32,12 +35,7 @@ test.each([
     "research_pause_cancelled",
 ])("public research transition records its ordered observation: %s", async (event) => {
     const { t, client, runId } = await seedWorkbench(true);
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "saved-program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
     await client.mutation(api.framing.startResearch, {
         runId,
         expectedRevision: 2,
@@ -223,12 +221,7 @@ test("a retained conversation receives one truthful current-state anchor without
         false,
         nativePiFixtureRoute,
     );
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     await t.run(async (ctx) => {
         const session = await ctx.db.query("piSessions").first();
@@ -258,12 +251,7 @@ test("a retained conversation receives one truthful current-state anchor without
 
 test("an analyst sufficiency decision retains its actual decision and reason", async () => {
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     await f.client.mutation(api.framing.startResearch, {
         runId: f.runId,
         expectedRevision: 2,
@@ -299,12 +287,7 @@ test("an analyst sufficiency decision retains its actual decision and reason", a
 
 test("a native agent can recover an exact application observation by its immutable history reference", async () => {
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "changed-program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     const event = (await observations(f.t, f.runId)).find(
         (row) => row.contextObservation?.topic === "framing",
     );
@@ -358,12 +341,7 @@ test("a refused control is in the actual native request after the older admitted
         }),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -419,12 +397,7 @@ test("a refused control is in the actual native request after the older admitted
 
 test("public cancellation retains a confirmed terminal observation", async () => {
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     await f.client.mutation(api.framing.startResearch, {
         runId: f.runId,
         expectedRevision: 2,
@@ -443,12 +416,7 @@ test("public cancellation retains a confirmed terminal observation", async () =>
 
 test("the retained source-review checkpoint records its analyst decision", async () => {
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     await f.client.mutation(api.framing.startResearch, {
         runId: f.runId,
         expectedRevision: 2,
@@ -521,12 +489,7 @@ test("a dossier observation reference cannot expose another dossier through miss
 test("a retained checkpoint retry records the confirmed recovery state", async () => {
     vi.spyOn(workflow, "restart").mockResolvedValue(undefined);
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     await f.client.mutation(api.framing.startResearch, {
         runId: f.runId,
         expectedRevision: 2,

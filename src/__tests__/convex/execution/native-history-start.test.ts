@@ -1,4 +1,4 @@
-import { api, internal } from "@convex/_generated/api";
+import { internal } from "@convex/_generated/api";
 import { assert, expect, test, vi } from "vitest";
 import { program } from "@/__tests__/setup/native-state-observations";
 import {
@@ -9,7 +9,10 @@ import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
 test.each([
@@ -53,12 +56,7 @@ test.each([
         false,
         nativePiFixtureRoute,
     );
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     const requests = await t.run((ctx) =>
         ctx.db.query("agentOperationRequests").collect(),

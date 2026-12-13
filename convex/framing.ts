@@ -360,14 +360,13 @@ export const get = query({
     },
 });
 
-/** Older workers expect a number. V3 dispatch preserves the retained receipt bytes. */
+/** V3 dispatch preserves the retained receipt bytes. */
 export const applyFromWorkbench = internalMutation({
     args: {
         requestId: v.id("agentOperationRequests"),
         expectedGeneration: v.number(),
     },
     returns: v.union(
-        v.number(),
         v.string(),
         v.object({
             valueJson: v.string(),

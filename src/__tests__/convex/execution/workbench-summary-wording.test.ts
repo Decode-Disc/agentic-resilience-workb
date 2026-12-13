@@ -5,7 +5,10 @@ import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import { seedPiHistory } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
 beforeEach(() => activateSourcesMission());
@@ -147,22 +150,7 @@ test("Workbench context distinguishes unstarted, running, requested pause and ef
         status: "idle",
         summary: "Research has not started.",
     });
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "wording-program",
-        content: {
-            scope: "Claims coordination",
-            questions: [
-                {
-                    id: "control",
-                    shortLabel: "Control",
-                    text: "Who controls coordination?",
-                    rationale: "Examine the workflow.",
-                },
-            ],
-        },
-    });
+    await saveUsableFramingProgram({ client, runId });
     await client.mutation(api.framing.startResearch, {
         runId,
         expectedRevision: 2,
@@ -219,22 +207,7 @@ test("the real native compaction request receives Workbench provenance and appro
         false,
         nativePiFixtureRoute,
     );
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "compaction-program",
-        content: {
-            scope: "Claims coordination",
-            questions: [
-                {
-                    id: "control",
-                    shortLabel: "Control",
-                    text: "Who controls validation?",
-                    rationale: "Locate retained rights.",
-                },
-            ],
-        },
-    });
+    await saveUsableFramingProgram({ client, runId });
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
         {

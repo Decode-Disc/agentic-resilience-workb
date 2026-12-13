@@ -25,6 +25,7 @@ import {
     readWorkbenchPageWithBodies,
 } from "@/__tests__/setup/retained-messages";
 import {
+    saveUsableFramingProgram,
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
@@ -35,32 +36,6 @@ afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
 });
-
-/** Saves a provisional program so the current definition's initial-turn gate allows a prose completion. */
-async function saveFixtureProgram(
-    f: Pick<Awaited<ReturnType<typeof seedWorkbench>>, "client" | "runId">,
-) {
-    const framing = await f.client.query(api.framing.get, {
-        runId: f.runId,
-    });
-    assert(framing);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: framing.revision,
-        requestKey: "fixture-program",
-        content: {
-            scope: "Claims coordination",
-            questions: [
-                {
-                    id: "control",
-                    shortLabel: "Control",
-                    text: "Who controls validation?",
-                    rationale: "Inspect the documented workflow.",
-                },
-            ],
-        },
-    });
-}
 
 test("native correction reconstructs an exact draft above the transaction read limit", async () => {
     const { client, t, runId } = await seedWorkbench(
@@ -73,7 +48,7 @@ test("native correction reconstructs an exact draft above the transaction read l
         "balanced",
         { bytesRead: 128 * 1024 },
     );
-    await saveFixtureProgram({ client, runId });
+    await saveUsableFramingProgram({ client, runId });
     await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
@@ -263,7 +238,7 @@ test.each([
     `Research is running. ${"Supporting explanation. ".repeat(3500)}`,
 ])("a closed status conflict preserves its draft through contextual correction (%#)", async (draft) => {
     const { t, client, runId } = await seedWorkbench(true);
-    await saveFixtureProgram({ client, runId });
+    await saveUsableFramingProgram({ client, runId });
     await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
@@ -435,7 +410,7 @@ test.each([
 
 test("an enabled controller defers an operation-bearing reply for a host-owned check", async () => {
     const { client, t, runId } = await seedWorkbench(true);
-    await saveFixtureProgram({ client, runId });
+    await saveUsableFramingProgram({ client, runId });
     await t.run(async (ctx) => {
         await ctx.db.patch(runId, { agentExecutionVersion: 3 });
         await ctx.db.insert("responseControlSettings", {
@@ -518,7 +493,7 @@ async function liveReviewFixture() {
         });
     });
     vi.stubEnv("OPENROUTER_API_KEY", "test-response-control-key");
-    await saveFixtureProgram({ client, runId });
+    await saveUsableFramingProgram({ client, runId });
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -1193,7 +1168,7 @@ test("the actual Pi worker delivers the reminder and publishes only the revised 
         });
     try {
         const { t, client, runId } = await seedWorkbench(true);
-        await saveFixtureProgram({ client, runId });
+        await saveUsableFramingProgram({ client, runId });
         await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
         const active = await t.mutation(
             internal.execution.conversations.startTurn,
@@ -1289,22 +1264,7 @@ test("the native provider request receives the exact rejected draft with current
         nativePiFixtureRoute,
         60000,
     );
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "correction-program",
-        content: {
-            scope: "Claims coordination",
-            questions: [
-                {
-                    id: "control",
-                    shortLabel: "Control",
-                    text: "Who controls validation?",
-                    rationale: "Inspect the workflow.",
-                },
-            ],
-        },
-    });
+    await saveUsableFramingProgram({ client, runId });
     const requests: Array<{
         messages: Array<{ content: unknown }>;
         tools?: unknown[];
@@ -1904,7 +1864,7 @@ test("a corrective model attempting tools cannot obtain another generation", asy
         });
     try {
         const { client, t, runId } = await seedWorkbench(true);
-        await saveFixtureProgram({ client, runId });
+        await saveUsableFramingProgram({ client, runId });
         await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
         const active = await t.mutation(
             internal.execution.conversations.startTurn,

@@ -8,39 +8,16 @@ import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { readMessageBodies } from "@/__tests__/setup/retained-messages";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
 });
-
-/** A dossier whose framing program is already saved, so a plain archived reply is not refused with `framing_program_required`. */
-async function seedSavedProgram() {
-    const fixture = await seedWorkbench(true);
-    const { client, runId } = fixture;
-    const framing = await client.query(api.framing.get, { runId });
-    assert(framing);
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: framing.revision,
-        requestKey: "saved-program",
-        content: {
-            ...framing.content,
-            scope: "Claims coordination",
-            questions: [
-                {
-                    id: "control",
-                    shortLabel: "Control",
-                    text: "Who controls this workflow?",
-                    rationale: "Inspect rule-setting authority.",
-                },
-            ],
-        },
-    });
-    return fixture;
-}
 
 test("a reopened final reply adopts once after an operation arrived before completion", async () => {
     const { t, client, runId } = await seedWorkbench(true);
@@ -289,9 +266,9 @@ test.each([
         });
     }
     // The mocked archived reply repeats verbatim, so the program must already exist; otherwise every attempt is corrected and replays the same refusal.
-    const { t, client, runId } = baseline
-        ? await seedSavedProgram()
-        : await seedWorkbench(true);
+    const fixture = await seedWorkbench(true);
+    if (baseline) await saveUsableFramingProgram(fixture);
+    const { t, client, runId } = fixture;
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
         {

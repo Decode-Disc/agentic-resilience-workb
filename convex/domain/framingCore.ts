@@ -3,10 +3,8 @@ import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
 import {
     attributedOpenEventInput,
-    FRAMING_RECEIPT_OPERATION_VERSION,
     type framingContentValidator,
     framingEventBasis,
-    framingRevisionResult,
     isMinimalAttributedOpenInput,
     type supportedProvisionalOpenEvent,
     unresolvedEventInput,
@@ -314,24 +312,18 @@ export async function prepareWorkbenchFraming(
         throw executionError("operation_not_allowed");
     await requireInstructionVersion(ctx, mission, request.instructionVersion);
     const citationPolicy = await turnFramingCitationPolicy(ctx, mission);
-    const reportsCitations =
-        request.operationVersion === FRAMING_RECEIPT_OPERATION_VERSION;
     if (request.effect?.outcome.kind === "success") {
-        const { valueJson } = request.effect.outcome;
-        if (reportsCitations) {
-            const retained = request.effect.outcome;
-            return {
-                kind: "retained" as const,
-                result:
-                    "advisories" in retained && retained.advisories
-                        ? { valueJson, advisories: retained.advisories }
-                        : valueJson,
-            };
-        }
-        const retained: unknown = JSON.parse(valueJson);
-        if (!validate(framingRevisionResult, retained))
-            throw executionError("operation_result_conflict");
-        return { kind: "retained" as const, result: retained.revision };
+        const retained = request.effect.outcome;
+        return {
+            kind: "retained" as const,
+            result:
+                "advisories" in retained && retained.advisories
+                    ? {
+                          valueJson: retained.valueJson,
+                          advisories: retained.advisories,
+                      }
+                    : retained.valueJson,
+        };
     }
     const currentRevision = run.currentFramingRevisionId
         ? await ctx.db.get(run.currentFramingRevisionId)
@@ -533,11 +525,10 @@ export async function prepareWorkbenchFraming(
         content = prepared.content;
         proposedBasis = prepared.basis;
     }
-    if (request.operationVersion === 2 || reportsCitations)
-        await requireFramingEditAuthority(ctx, mission, {
-            messageId: causingMessageId,
-            proposed: content,
-        });
+    await requireFramingEditAuthority(ctx, mission, {
+        messageId: causingMessageId,
+        proposed: content,
+    });
     if (
         !candidateInput &&
         !unresolved &&
@@ -547,9 +538,7 @@ export async function prepareWorkbenchFraming(
     )
         throw executionError("framing_event_basis_required");
     let eventBasis: Doc<"framingRevisions">["eventBasis"];
-    const fieldIssues = reportsCitations
-        ? framingDocumentaryFieldIssues(content)
-        : [];
+    const fieldIssues = framingDocumentaryFieldIssues(content);
     let contentCode = "framing_documentary_reference_in_text";
     if (v20) {
         if (!unresolved && inheritedOpenBasis?.kind !== "unresolved_event") {
@@ -734,9 +723,7 @@ export async function prepareWorkbenchFraming(
     );
     if (prepared.kind !== "ready")
         throw executionError("operation_result_conflict");
-    const value = reportsCitations
-        ? savedFramingReceipt(prepared.draft)
-        : { revision: prepared.draft.revision };
+    const value = savedFramingReceipt(prepared.draft);
     await prepareOperationEffect(ctx, request, value);
     return {
         kind: "ready" as const,
@@ -744,7 +731,6 @@ export async function prepareWorkbenchFraming(
         missionId: mission._id,
         request,
         value,
-        reportsCitations,
         definitionVersion: mission.definitionVersion,
     };
 }
@@ -752,11 +738,9 @@ export async function prepareWorkbenchFraming(
 export async function persistWorkbenchFraming(
     ctx: MutationCtx,
     state: Awaited<ReturnType<typeof prepareWorkbenchFraming>>,
-): Promise<
-    number | string | { valueJson: string; advisories: OperationAdvisory[] }
-> {
+): Promise<string | { valueJson: string; advisories: OperationAdvisory[] }> {
     if (state.kind === "retained") return state.result;
-    const { prepared, missionId, request, value, reportsCitations } = state;
+    const { prepared, missionId, request, value } = state;
     const revisionId = await persistFramingSave(ctx, prepared, "workbench", {
         type: "agent",
         missionId,
@@ -809,7 +793,7 @@ export async function persistWorkbenchFraming(
         diagnostic,
     );
     if (advisories) return { valueJson, advisories };
-    return reportsCitations ? valueJson : prepared.draft.revision;
+    return valueJson;
 }
 
 /** Applies a retained Workbench framing request inside the caller's transaction. */

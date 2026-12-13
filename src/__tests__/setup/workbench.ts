@@ -1,6 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import type { Id } from "@convex/_generated/dataModel";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { buildMissionContext } from "@convex/execution/context";
@@ -8,6 +8,7 @@ import { conversationInstructions } from "@convex/execution/conversations";
 import { agentToolSetKey } from "@convex/integrations/modelInput";
 import type { ModelRoute } from "@convex/integrations/modelRouting";
 import schema from "@convex/schema";
+import type { FunctionArgs } from "convex/server";
 import { convexTest } from "convex-test";
 import { assert, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
@@ -104,6 +105,51 @@ export async function seedWorkbench(
         await installModel(t, route);
     }
     return { t, client, runId };
+}
+
+type SavedFramingProgramContent = FunctionArgs<
+    typeof api.framing.save
+>["content"];
+
+/**
+ * Saves a usable framing program through the public mutation.
+ *
+ * The current workbench definition refuses a plain-text completion until a
+ * framing program with scope and questions exists, so tests that exercise a
+ * first turn must save one first; this keeps that prerequisite in one place.
+ */
+export async function saveUsableFramingProgram(
+    f: Pick<Awaited<ReturnType<typeof seedWorkbench>>, "client" | "runId">,
+    options?: {
+        content?: SavedFramingProgramContent;
+        expectedRevision?: number;
+        requestKey?: string;
+    },
+) {
+    let expectedRevision = options?.expectedRevision;
+    if (expectedRevision === undefined) {
+        const framing = await f.client.query(api.framing.get, {
+            runId: f.runId,
+        });
+        assert(framing);
+        expectedRevision = framing.revision;
+    }
+    return f.client.mutation(api.framing.save, {
+        runId: f.runId,
+        expectedRevision,
+        requestKey: options?.requestKey ?? "saved-program",
+        content: options?.content ?? {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Inspect the documented workflow.",
+                },
+            ],
+        },
+    });
 }
 
 /** Canonical manifest for lifecycle unit tests; Pi integration tests use actual retained submissions. */

@@ -3,7 +3,10 @@ import { afterEach, assert, expect, test, vi } from "vitest";
 import { program } from "@/__tests__/setup/native-state-observations";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -400,12 +403,7 @@ test("an admitted native reply exposes committed public text before EOF and publ
         false,
         nativePiFixtureRoute,
     );
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
     vi.stubEnv("OPENROUTER_API_KEY", "offline-progress-fixture");
     let upstream: ReadableStreamDefaultController<Uint8Array> | undefined;
     let upstreamClosed = false;

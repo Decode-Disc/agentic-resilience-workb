@@ -401,6 +401,12 @@ test("a framing caller can acknowledge and replay a saved adjustment", async () 
     // The worker receives the retained framing receipt as its RPC result.
     const receipt = await t.mutation(internal.framing.applyFromWorkbench, args);
     assert(typeof receipt === "string");
+    const expectedReceipt = {
+        revision: 2,
+        eventBasis: "none",
+        publicCitations: { event: [], conditions: [] },
+    };
+    expect(JSON.parse(receipt)).toEqual(expectedReceipt);
     expect(await t.mutation(internal.framing.applyFromWorkbench, args)).toBe(
         receipt,
     );
@@ -408,12 +414,16 @@ test("a framing caller can acknowledge and replay a saved adjustment", async () 
         kind: "success" as const,
         valueJson: receipt,
     };
-    expect(
-        await t.mutation(internal.execution.operations.recordResult, {
+    const recorded = await t.mutation(
+        internal.execution.operations.recordResult,
+        {
             ...args,
             outcome,
-        }),
-    ).toEqual(outcome);
+        },
+    );
+    expect(recorded).toEqual(outcome);
+    assert(recorded.kind === "success" && "valueJson" in recorded);
+    expect(JSON.parse(recorded.valueJson)).toEqual(expectedReceipt);
     expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
         status: "completed",
         adoptedAt: expect.any(Number),
