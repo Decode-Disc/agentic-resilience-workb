@@ -2,7 +2,6 @@ import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
 import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { preparationModelLimits } from "@convex/resourceLimits";
 import {
-    LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_SEC_ATTEMPTS,
     nodeActionGenerationDeadline,
@@ -152,59 +151,21 @@ export function preparationBudgetOutcome(
     return "incidents";
 }
 
-/** Legacy receipts are bounded by their original envelope; unexplained consumption stays reserved. */
+/** The stored budget is patched together with every attempt; a run without one has consumed none. */
 export async function readPreparationBudget(
-    db: GenericDatabaseReader<DataModel>,
+    _db: GenericDatabaseReader<DataModel>,
     run: Doc<"researchRuns">,
-    preparation?: Doc<"sourceSelectionProposalRebuilds">,
+    _preparation?: Doc<"sourceSelectionProposalRebuilds">,
 ): Promise<PreparationBudget> {
-    if (run.sourcePreparationBudget) return run.sourcePreparationBudget;
-    const histories = await Promise.all(
-        (["source_qualification", "source_comparison"] as const).map(
-            (operation) =>
-                db
-                    .query("providerCalls")
-                    .withIndex("by_run_operation_input_and_attempt", (q) =>
-                        q.eq("runId", run._id).eq("operation", operation),
-                    )
-                    .take(LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT + 1),
-        ),
+    return (
+        run.sourcePreparationBudget ?? {
+            version: PREPARATION_BUDGET_VERSION,
+            work: 0,
+            incidents: 0,
+            reserved: 0,
+            dispatches: 0,
+        }
     );
-    const budget: PreparationBudget = {
-        version: PREPARATION_BUDGET_VERSION,
-        work: 0,
-        incidents: 0,
-        reserved: 0,
-        dispatches: 0,
-    };
-    for (const call of histories.flat()) {
-        const outcome = preparationBudgetOutcome(call);
-        if (outcome === "released") continue;
-        budget.dispatches++;
-        budget[
-            call.inputHash && /^[a-f0-9]{64}$/.test(call.inputHash)
-                ? outcome
-                : "reserved"
-        ]++;
-    }
-    const unexplained = Math.max(
-        0,
-        Math.max(
-            run.sourceQualificationAttemptCount ?? 0,
-            preparation?.modelAttemptCount ?? 0,
-            // Without the cumulative counter, a clipped read can conceal the entire legacy envelope.
-            run.sourceQualificationAttemptCount === undefined &&
-                histories.some(
-                    (calls) =>
-                        calls.length > LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT,
-                )
-                ? LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT
-                : 0,
-        ) - budget.dispatches,
-    );
-    budget.reserved += unexplained;
-    budget.dispatches += unexplained;
-    return budget;
 }
 
 /** Both review and dispatch admission use the same conservative remaining capacity. */

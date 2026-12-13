@@ -137,8 +137,6 @@ export const MAX_QUOTATION_CHARS = 4000;
 export const MAX_REDIRECTS = 5;
 /** Immutable research window of the existing Sources qualification contract, not a generation timeout. */
 export const SOURCES_QUALIFICATION_RESEARCH_WINDOW_MS = 15 * 60_000;
-/** Only for inspecting historical dossiers without versioned accounting. */
-export const LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT = 120;
 export const MAX_HISTORICAL_SOURCE_CANDIDATES = 60;
 
 // Domain input capacities: counts and UTF-16 code units, not byte or token quantities.
