@@ -1,7 +1,9 @@
+import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { designThemeAlias } from "./scripts/design-theme.ts";
 import {
     getLocalRuntimeIdentity,
     getLocalRuntimePorts,
@@ -58,6 +60,8 @@ function localRuntimeAddressPlugin(): Plugin {
 export default defineConfig({
     resolve: {
         tsconfigPaths: true,
+        // Themes are source files next to this config, not runtime state under LOCAL_RUNTIME_ROOT.
+        alias: designThemeAlias(fileURLToPath(new URL(".", import.meta.url))),
     },
     plugins: [
         tailwindcss(),

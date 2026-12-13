@@ -324,10 +324,10 @@ export function FileDropzone({
                                 <img
                                     src={file.preview}
                                     alt={file.file.name}
-                                    className="size-10 rounded object-cover"
+                                    className="size-10 radius-4 object-cover"
                                 />
                             ) : (
-                                <span className="flex size-10 items-center justify-center rounded bg-muted">
+                                <span className="flex size-10 items-center justify-center radius-4 bg-muted">
                                     <Icon
                                         iconNode={File01Icon}
                                         size={20}

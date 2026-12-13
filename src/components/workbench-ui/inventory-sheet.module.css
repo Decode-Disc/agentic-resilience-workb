@@ -43,7 +43,7 @@
     @apply flex items-center gap-[2px] p-[3px] rounded-(--radius-tile) bg-fill-quiet bg-none;
 }
 .filter {
-    @apply inline-flex items-center justify-center gap-[7px] h-[30px] py-0 px-[11px] rounded-[9px] text-[13px] font-medium text-muted-foreground cursor-pointer whitespace-nowrap;
+    @apply inline-flex items-center justify-center gap-[7px] h-[30px] py-0 px-[11px] radius-9 text-[13px] font-medium text-muted-foreground cursor-pointer whitespace-nowrap;
 }
 .filter b {
     @apply font-medium text-foreground;
@@ -63,7 +63,7 @@
     @apply text-[12.5px] leading-[17px] justify-start text-foreground font-normal;
 }
 .questionId {
-    @apply shrink-0 w-[26px] h-[26px] rounded-[8px] inline-flex items-center justify-center font-mono text-[10.5px] font-medium bg-tint-ink bg-none;
+    @apply shrink-0 w-[26px] h-[26px] radius-8 inline-flex items-center justify-center font-mono text-[10.5px] font-medium bg-tint-ink bg-none;
 }
 .content {
     @apply flex-[1] min-h-[0] overflow-auto;

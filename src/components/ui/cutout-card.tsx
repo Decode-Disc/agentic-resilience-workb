@@ -27,7 +27,7 @@ export const cutoutCardSurfaceShadowClassName = cn(
 );
 
 export const cutoutCardSurfaceClassName = cn(
-    "group/cutout relative cursor-pointer overflow-hidden rounded-[28px] bg-card text-card-foreground",
+    "group/cutout relative cursor-pointer overflow-hidden radius-28 bg-card text-card-foreground",
     cutoutCardSurfaceShadowClassName,
 );
 

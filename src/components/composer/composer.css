@@ -4,7 +4,7 @@
     min-width: 0;
     overflow: visible;
     border: 1px solid var(--input-border);
-    border-radius: 16px;
+    border-radius: calc(16px * var(--radius-scale));
     background: var(--card);
     box-shadow: var(--surface-shadow-raised);
     transition: border-color 160ms ease-out;
@@ -16,7 +16,8 @@
     position: relative;
     min-width: 0;
     background: var(--input-surface);
-    border-radius: 15px 15px 0 0;
+    border-radius: calc(15px * var(--radius-scale))
+        calc(15px * var(--radius-scale)) 0 0;
 }
 .composer-field textarea {
     display: block;
@@ -43,7 +44,8 @@
 .composer-context {
     padding: 10px 14px 0;
     background: var(--input-surface);
-    border-radius: 15px 15px 0 0;
+    border-radius: calc(15px * var(--radius-scale))
+        calc(15px * var(--radius-scale)) 0 0;
 }
 .composer-context + .composer-field {
     border-radius: 0;
@@ -56,7 +58,8 @@
     min-width: 0;
     padding: 10px 12px;
     border-top: 1px solid var(--divider);
-    border-radius: 0 0 15px 15px;
+    border-radius: 0 0 calc(15px * var(--radius-scale))
+        calc(15px * var(--radius-scale));
 }
 .composer-toolbar-context {
     min-width: 0;
@@ -76,7 +79,7 @@
 }
 .composer-plus {
     position: relative;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     color: var(--muted-foreground);
 }
 .composer-tool-count {
@@ -84,14 +87,14 @@
     top: -2px;
     right: -2px;
     padding: 0 3px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--secondary);
     font-size: 9px;
 }
 .composer-tools-menu {
     width: 420px;
     padding: 6px;
-    border-radius: 16px;
+    border-radius: calc(16px * var(--radius-scale));
     max-width: calc(100vw - 24px);
 }
 [data-slot="composer-surface"][data-expanded="false"] {
@@ -105,7 +108,7 @@
 [data-slot="composer-surface"][data-expanded="false"] .composer-field {
     grid-column: 2;
     grid-row: 1;
-    border-radius: 15px;
+    border-radius: calc(15px * var(--radius-scale));
 }
 [data-slot="composer-surface"][data-expanded="false"] .composer-field textarea {
     min-height: 46px;
@@ -184,7 +187,7 @@
     min-width: 0;
     max-width: 100%;
     gap: 8px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     padding-inline: 12px;
     font-size: 14px;
     font-weight: 450;
@@ -194,7 +197,7 @@
     overflow-y: auto;
     width: 320px;
     max-width: calc(100vw - 32px);
-    border-radius: 16px;
+    border-radius: calc(16px * var(--radius-scale));
     padding: 6px;
     font-family: var(--font-sans);
     font-size: 14px;
@@ -204,7 +207,7 @@
     width: 256px;
 }
 .composer-model-option {
-    border-radius: 10px;
+    border-radius: calc(10px * var(--radius-scale));
     padding-block: 8px;
     font-weight: 450;
     white-space: normal;
@@ -221,18 +224,18 @@
     max-height: 224px;
     overflow: auto;
     border: 1px solid var(--border);
-    border-radius: 16px;
+    border-radius: calc(16px * var(--radius-scale));
     background: var(--popover);
     padding: 6px;
     color: var(--popover-foreground);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+    box-shadow: var(--shadow-menu);
 }
 .composer-slash-option {
     display: flex;
     width: 100%;
     align-items: center;
     gap: 10px;
-    border-radius: 10px;
+    border-radius: calc(10px * var(--radius-scale));
     padding: 8px 12px;
     text-align: left;
     font-size: 14px;
@@ -284,12 +287,12 @@
 .composer-submit [data-slot="prompt-composer-submit"]:not([data-text-action]) {
     width: 40px;
     height: 40px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
 }
 
 .composer-tool-item {
     gap: 12px;
-    border-radius: 10px;
+    border-radius: calc(10px * var(--radius-scale));
     padding: 10px;
 }
 .composer-tool-copy {
@@ -332,13 +335,13 @@
     width: auto;
     min-width: max-content;
     padding-inline: 16px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
 }
 
 .composer-command-menu {
     width: min(360px, calc(100vw - 32px));
     min-width: 0;
     max-width: calc(100vw - 32px);
-    border-radius: 16px;
+    border-radius: calc(16px * var(--radius-scale));
     padding: 6px;
 }

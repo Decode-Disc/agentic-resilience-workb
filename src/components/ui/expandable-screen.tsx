@@ -11,6 +11,7 @@ import {
     useState,
 } from "react";
 import Icon from "@/components/icon";
+import { themeRadius } from "@/lib/theme-radius";
 import { uiLayerClasses } from "@/lib/ui-layers";
 import type { PlatformIcon } from "@/types/ui";
 
@@ -57,8 +58,8 @@ export function ExpandableScreen({
     defaultExpanded = false,
     onExpandChange,
     layoutId = "expandable-card",
-    triggerRadius = "100px",
-    contentRadius = "24px",
+    triggerRadius = themeRadius(100),
+    contentRadius = themeRadius(24),
     animationDuration = 0.3,
     lockScroll = true,
 }: ExpandableScreenProps) {

@@ -34,7 +34,7 @@ function NavigationMenu({
                     className={cn("outline-none", uiLayerClasses.popup)}>
                     <NavigationMenuPrimitive.Popup
                         data-slot="navigation-menu-popup"
-                        className="origin-[var(--transform-origin)] rounded-lg border border-border bg-popover/94 text-popover-foreground shadow-floating backdrop-blur-xl transition-[opacity,transform,width,height] duration-200 ease-out data-ending-style:scale-[.98] data-ending-style:opacity-0 data-starting-style:scale-[.98] data-starting-style:opacity-0">
+                        className="origin-[var(--transform-origin)] rounded-lg border border-border bg-popover/94 text-popover-foreground shadow-floating backdrop-blur-glass transition-[opacity,transform,width,height] duration-200 ease-out data-ending-style:scale-[.98] data-ending-style:opacity-0 data-starting-style:scale-[.98] data-starting-style:opacity-0">
                         <NavigationMenuPrimitive.Viewport
                             data-slot="navigation-menu-viewport"
                             className="relative h-[var(--popup-height)] w-[var(--popup-width)] overflow-hidden transition-[width,height] duration-200"

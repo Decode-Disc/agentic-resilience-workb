@@ -77,7 +77,7 @@
 .wb-doc {
     @apply shrink-0 inline-flex;
     align-items: flex-end;
-    @apply justify-center box-border w-[24px] h-[30px] pb-[4px] rounded-[6px] bg-card bg-none;
+    @apply justify-center box-border w-[24px] h-[30px] pb-[4px] radius-6 bg-card bg-none;
     box-shadow: 0 0 0 1px
         color-mix(in oklab, var(--foreground) 12%, transparent);
     @apply font-mono text-[7px] font-medium text-muted-foreground;
@@ -87,7 +87,7 @@
     @apply w-[26px] h-[32px] text-[7.5px];
 }
 .wb-doc.wb-doc-lg {
-    @apply w-[34px] h-[40px] pb-[5px] rounded-[7px] text-[8.5px] tracking-[0.04em];
+    @apply w-[34px] h-[40px] pb-[5px] radius-7 text-[8.5px] tracking-[0.04em];
     box-shadow:
         0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent),
         0 4px 10px -6px color-mix(in oklab, var(--foreground) 35%, transparent);

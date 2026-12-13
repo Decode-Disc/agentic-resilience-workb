@@ -171,7 +171,7 @@ function LandingHeader() {
                 "fixed top-4 left-1/2 w-[min(calc(100%-1.5rem),64rem)] -translate-x-1/2",
                 uiLayerClasses.workbenchShellHeader,
             )}>
-            <div className="flex h-14 items-center justify-between gap-4 rounded-full border border-border/70 bg-card/30 px-3 shadow-floating backdrop-blur-xl sm:px-4">
+            <div className="flex h-14 items-center justify-between gap-4 rounded-full border border-border/70 bg-card/30 px-3 shadow-floating backdrop-blur-glass sm:px-4">
                 <div className="flex min-w-0 items-center gap-2.5">
                     <AppLogo />
                     <span className="text-sm sm:text-base font-semibold tracking-tight">
@@ -277,7 +277,7 @@ function CapabilityGrid() {
             aria-label="Research capabilities">
             {capabilities.map((capability) => (
                 <GridCard key={capability.title} tone="primary">
-                    <li className="bg-card/10 p-5 backdrop-blur-md">
+                    <li className="bg-card/10 p-5 backdrop-blur-veil">
                         <Icon
                             iconNode={capability.icon}
                             className="size-[1.125rem] text-muted-foreground"
@@ -303,8 +303,7 @@ function CapabilityGrid() {
 export function IndexPage() {
     return (
         <div className="relative isolate min-h-screen overflow-x-clip bg-(image:--landing-gradient)">
-            <div className="absolute inset-0 bg-[radial-gradient(circle_620px_at_50%_200px,rgba(103,37,235,0.35),transparent_70%)]" />
-            <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,#94a3b81f_1px,transparent_1px),linear-gradient(to_bottom,#94a3b81f_1px,transparent_1px)] bg-[size:22px_22px] [mask-image:radial-gradient(ellipse_85%_55%_at_50%_15%,#000_75%,transparent_100%)] [-webkit-mask-image:radial-gradient(ellipse_85%_55%_at_50%_15%,#000_75%,transparent_100%)] [mask-repeat:no-repeat] [-webkit-mask-repeat:no-repeat]" />
+            <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,var(--landing-grid-line)_1px,transparent_1px),linear-gradient(to_bottom,var(--landing-grid-line)_1px,transparent_1px)] bg-[size:22px_22px] [mask-image:radial-gradient(ellipse_85%_55%_at_50%_15%,#000_75%,transparent_100%)] [-webkit-mask-image:radial-gradient(ellipse_85%_55%_at_50%_15%,#000_75%,transparent_100%)] [mask-repeat:no-repeat] [-webkit-mask-repeat:no-repeat]" />
 
             <LandingHeader />
 

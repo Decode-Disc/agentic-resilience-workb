@@ -12,7 +12,7 @@
         var(--foreground)
     );
     box-shadow:
-        inset 0 1px 0 oklch(1 0 0 / 0.18),
+        var(--shadow-highlight),
         0 8px 16px -10px color-mix(in oklab, var(--foreground) 80%, transparent);
 }
 .treatment[data-use="opposes"] {

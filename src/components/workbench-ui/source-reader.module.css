@@ -33,20 +33,20 @@
     @apply flex items-center flex-wrap gap-[8px] ml-auto;
 }
 .stepper {
-    @apply inline-flex items-center gap-[2px] rounded-[10px] p-[2px] bg-foreground/5 bg-none;
+    @apply inline-flex items-center gap-[2px] radius-10 p-[2px] bg-foreground/5 bg-none;
 }
 .position {
     @apply px-[6px] font-mono text-[12px] text-foreground tabular-nums whitespace-nowrap;
 }
 .notesToggle {
-    @apply h-[30px] px-[10px] rounded-[9px] text-[12.5px];
+    @apply h-[30px] px-[10px] radius-9 text-[12.5px];
 }
 .notesToggle[aria-pressed="true"] {
     @apply border-brand-purple/45;
     background: color-mix(in oklab, var(--brand-purple) 8%, var(--card));
 }
 .original {
-    @apply inline-flex h-[30px] min-w-[30px] items-center justify-center gap-[6px] px-[7px] rounded-[9px] text-[12.5px] font-medium text-muted-foreground;
+    @apply inline-flex h-[30px] min-w-[30px] items-center justify-center gap-[6px] px-[7px] radius-9 text-[12.5px] font-medium text-muted-foreground;
 }
 /* The label shows when the reader has room; the icon alone otherwise. */
 .originalText {
@@ -68,7 +68,7 @@
     @apply text-foreground;
 }
 .followUp {
-    @apply h-[30px] px-[12px] rounded-[9px] text-[12.5px] gap-[6px];
+    @apply h-[30px] px-[12px] radius-9 text-[12.5px] gap-[6px];
 }
 .followUp svg {
     rotate: 90deg;
@@ -79,7 +79,7 @@
 /* A run of uncited paragraphs, folded so the citations lead. */
 .fold {
     all: unset;
-    @apply box-border ml-[36px] my-[2px] inline-flex items-center gap-[8px] py-[4px] px-[10px] rounded-[999px] font-mono text-[11px] text-muted-foreground cursor-pointer;
+    @apply box-border ml-[36px] my-[2px] inline-flex items-center gap-[8px] py-[4px] px-[10px] rounded-full font-mono text-[11px] text-muted-foreground cursor-pointer;
     box-shadow: inset 0 0 0 1px
         color-mix(in oklab, var(--foreground) 12%, transparent);
     width: fit-content;
@@ -110,7 +110,7 @@
 }
 .question {
     all: unset;
-    @apply relative isolate inline-flex items-center gap-[6px] h-[26px] py-0 px-[10px] rounded-[999px] text-[12.5px] font-medium text-muted-foreground cursor-pointer;
+    @apply relative isolate inline-flex items-center gap-[6px] h-[26px] py-0 px-[10px] rounded-full text-[12.5px] font-medium text-muted-foreground cursor-pointer;
     box-shadow: inset 0 0 0 1px
         color-mix(in oklab, var(--foreground) 12%, transparent);
 }
@@ -145,7 +145,7 @@
 }
 .activeFilterMore {
     all: unset;
-    @apply shrink-0 text-[12.5px] font-medium text-accent-foreground cursor-pointer rounded-[4px];
+    @apply shrink-0 text-[12.5px] font-medium text-accent-foreground cursor-pointer radius-4;
 }
 .activeFilterMore:focus-visible {
     outline: 2px solid var(--ring);
@@ -166,12 +166,12 @@
     @apply m-[0] text-[13.5px] text-muted-foreground;
 }
 .unplaced {
-    @apply mx-auto mb-[18px] max-w-[860px] flex flex-col gap-[10px] rounded-[14px] py-[12px] px-[14px];
+    @apply mx-auto mb-[18px] max-w-[860px] flex flex-col gap-[10px] radius-14 py-[12px] px-[14px];
     border: 1px dashed color-mix(in oklab, var(--foreground) 18%, transparent);
 }
 
 .page {
-    @apply mx-auto mb-[18px] max-w-[860px] flex flex-col gap-[14px] rounded-[8px] pt-[24px] pr-[24px] pb-[28px] pl-[12px] bg-card bg-none;
+    @apply mx-auto mb-[18px] max-w-[860px] flex flex-col gap-[14px] radius-8 pt-[24px] pr-[24px] pb-[28px] pl-[12px] bg-card bg-none;
     box-shadow:
         0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent),
         0 20px 40px -28px
@@ -198,7 +198,7 @@
     @apply opacity-[0.4];
 }
 .passage {
-    @apply m-[0] text-[15.5px] leading-[27px] rounded-[6px];
+    @apply m-[0] text-[15.5px] leading-[27px] radius-6;
     max-width: 68ch;
 }
 .quiet {
@@ -218,7 +218,7 @@
 
 .marker {
     all: unset;
-    @apply mt-[3px] inline-grid place-items-center size-[22px] rounded-[999px] font-mono text-[11px] font-medium text-accent-foreground cursor-pointer;
+    @apply mt-[3px] inline-grid place-items-center size-[22px] rounded-full font-mono text-[11px] font-medium text-accent-foreground cursor-pointer;
     background: color-mix(in oklab, var(--brand-purple) 12%, var(--card));
     transition:
         background-color 0.15s ease-out,
@@ -238,7 +238,7 @@
 }
 
 .note {
-    @apply flex flex-col gap-[10px] rounded-r-[8px] py-[8px] pr-[10px] pl-[12px];
+    @apply flex flex-col gap-[10px] rounded-r-[calc(8px*var(--radius-scale))] py-[8px] pr-[10px] pl-[12px];
     border-left: 2px solid
         color-mix(in oklab, var(--brand-purple) 55%, transparent);
     background: color-mix(in oklab, var(--brand-purple) 5%, transparent);
@@ -276,7 +276,7 @@
 .noteLine {
     all: unset;
     grid-column: 2;
-    @apply box-border mt-[6px] inline-flex items-center gap-[10px] w-fit max-w-[100%] py-[4px] pr-[10px] pl-[6px] rounded-[8px] cursor-pointer;
+    @apply box-border mt-[6px] inline-flex items-center gap-[10px] w-fit max-w-[100%] py-[4px] pr-[10px] pl-[6px] radius-8 cursor-pointer;
     box-shadow: inset 0 0 0 1px
         color-mix(in oklab, var(--foreground) 10%, transparent);
 }
@@ -319,7 +319,7 @@
 }
 .priorToggle {
     all: unset;
-    @apply inline-flex items-center gap-[5px] rounded-[5px] py-[2px] px-[4px] -mx-[4px] text-[12px] font-medium text-accent-foreground cursor-pointer;
+    @apply inline-flex items-center gap-[5px] radius-5 py-[2px] px-[4px] -mx-[4px] text-[12px] font-medium text-accent-foreground cursor-pointer;
 }
 .priorToggle svg {
     @apply shrink-0;
@@ -349,7 +349,7 @@
 }
 .priorLink {
     all: unset;
-    @apply w-fit rounded-[3px] text-[12px] font-medium text-accent-foreground underline cursor-pointer;
+    @apply w-fit radius-3 text-[12px] font-medium text-accent-foreground underline cursor-pointer;
 }
 .priorLink:focus-visible {
     outline: 2px solid var(--ring);
@@ -361,7 +361,7 @@
 }
 .linksToggle {
     all: unset;
-    @apply inline-flex items-center gap-[6px] font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground cursor-pointer rounded-[4px];
+    @apply inline-flex items-center gap-[6px] font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground cursor-pointer radius-4;
 }
 .linksToggle svg {
     transition: rotate 0.2s var(--wb-ease-arrive);

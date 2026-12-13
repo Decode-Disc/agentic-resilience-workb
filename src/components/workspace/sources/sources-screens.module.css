@@ -23,13 +23,13 @@
     @apply flex flex-wrap gap-[6px];
 }
 .handoff {
-    @apply mt-auto flex items-center gap-[10px] py-[10px] px-[12px] rounded-[12px] bg-accent bg-none text-[13px] leading-[18px] text-accent-foreground;
+    @apply mt-auto flex items-center gap-[10px] py-[10px] px-[12px] radius-12 bg-accent bg-none text-[13px] leading-[18px] text-accent-foreground;
 }
 .matrixActions {
     @apply flex flex-wrap items-center gap-[10px] max-w-[100%];
 }
 .search {
-    @apply w-[320px] max-w-[100%] h-[40px] rounded-[12px];
+    @apply w-[320px] max-w-[100%] h-[40px] radius-12;
 }
 .search input {
     @apply text-[14px];
@@ -38,7 +38,7 @@
     @apply flex items-center flex-wrap gap-y-[10px] gap-x-[14px];
 }
 .filterTrigger {
-    @apply h-[34px] rounded-[11px] gap-[6px] pt-0 pr-[10px] pb-0 pl-[12px] text-[13px] font-medium;
+    @apply h-[34px] radius-11 gap-[6px] pt-0 pr-[10px] pb-0 pl-[12px] text-[13px] font-medium;
 }
 .filterTrigger[data-active] {
     @apply border-brand-purple/45;
@@ -59,7 +59,7 @@
 }
 .activeFilter {
     all: unset;
-    @apply inline-flex items-center gap-[6px] h-[28px] pt-0 pr-[8px] pb-0 pl-[10px] rounded-[999px] text-[12.5px] font-medium;
+    @apply inline-flex items-center gap-[6px] h-[28px] pt-0 pr-[8px] pb-0 pl-[10px] rounded-full text-[12.5px] font-medium;
     background: color-mix(in oklab, var(--brand-purple) 9%, var(--card));
     box-shadow: inset 0 0 0 1px
         color-mix(in oklab, var(--brand-purple) 28%, transparent);
@@ -95,7 +95,7 @@
     @apply flex flex-col border-t border-border;
 }
 .processLine {
-    @apply flex flex-wrap w-[100%] items-center gap-x-[8px] gap-y-[2px] rounded-[10px] py-[12px] px-[4px] text-left text-[14px] cursor-pointer;
+    @apply flex flex-wrap w-[100%] items-center gap-x-[8px] gap-y-[2px] radius-10 py-[12px] px-[4px] text-left text-[14px] cursor-pointer;
 }
 .processLine:hover {
     @apply bg-foreground/4 bg-none;
@@ -159,7 +159,7 @@
     @apply min-h-[0];
 }
 .readerDocument {
-    @apply min-h-[0] min-w-[0] rounded-[22px] overflow-hidden;
+    @apply min-h-[0] min-w-[0] radius-22 overflow-hidden;
 }
 .drawer {
     --drawer-height: calc(100dvh - 2.5rem);
@@ -172,7 +172,7 @@
     @apply relative flex-[1] min-h-[0] flex flex-col overflow-hidden rounded-[inherit] bg-background bg-none text-foreground;
 }
 .drawerClose {
-    @apply shrink-0 -mt-[4px] -mr-[4px] -mb-[4px] ml-0 rounded-[999px];
+    @apply shrink-0 -mt-[4px] -mr-[4px] -mb-[4px] ml-0 rounded-full;
 }
 .count {
     @apply ml-auto;
@@ -181,11 +181,11 @@
     @apply flex flex-wrap justify-end gap-[8px];
 }
 .readerPrimary {
-    @apply h-[38px] rounded-[12px] text-[13.5px];
-    box-shadow: inset 0 1px 0 color-mix(in oklab, white 20%, transparent);
+    @apply h-[38px] radius-12 text-[13.5px];
+    box-shadow: var(--shadow-highlight);
 }
 .readerSecondary {
-    @apply h-[38px] rounded-[12px] text-[13.5px];
+    @apply h-[38px] radius-12 text-[13.5px];
 }
 .matrixLink {
     @apply text-[13px] font-medium p-[0] h-auto;

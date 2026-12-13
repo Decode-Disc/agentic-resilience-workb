@@ -29,7 +29,7 @@
 .observed {
     @apply w-[260px] min-h-[112px] py-[16px] px-[20px] bg-primary bg-none text-primary-foreground;
     box-shadow:
-        inset 0 1px 0 color-mix(in oklab, white 22%, transparent),
+        var(--shadow-highlight),
         0 0 0 1px color-mix(in oklab, var(--brand-purple) 50%, transparent),
         0 0 0 7px color-mix(in oklab, var(--brand-purple) 12%, transparent),
         0 24px 60px -18px
