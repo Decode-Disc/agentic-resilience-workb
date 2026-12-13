@@ -108,11 +108,11 @@ test("Sources and Workbench expose the same phase-bound discovery allowance", as
     });
 });
 
-test.each([
-    ["acquisitions", "sources_acquisition_limit"],
-    ["controls", "sources_control_limit"],
-] as const)("an exhausted %s allowance keeps its own refusal reason", async (resource, code) => {
-    const f = await seedCapturedSources();
+/** Spends the whole allowance of one resource the way a long mission would, without running that many operations. */
+async function exhaustAllowance(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
+    resource: "acquisitions" | "controls",
+) {
     await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         assert(preparation?.sourcesMission);
@@ -123,66 +123,75 @@ test.each([
             },
         });
     });
+}
+
+test("an exhausted controls allowance keeps its own refusal reason", async () => {
+    const f = await seedCapturedSources();
+    await exhaustAllowance(f, "controls");
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
             missionId: f.missionId,
             expectedGeneration: 4,
-            cause: `exhausted-${resource}`,
-            input:
-                resource === "acquisitions"
-                    ? {
-                          kind: "acquire_document",
-                          reference: documentaryReference({
-                              issuer: "source",
-                              sourceId: f.sourceId,
-                          }),
-                      }
-                    : {
-                          kind: "request_documentary_check",
-                          sourceId: f.sourceId,
-                          needId: "common-context",
-                          proposition: "The document describes the workflow.",
-                          evidence: [
-                              {
-                                  readRequestId: f.readRequestId,
-                                  passageOrder: f.passage.order,
-                              },
-                          ],
-                      },
+            cause: "exhausted-controls",
+            input: {
+                kind: "request_documentary_check",
+                sourceId: f.sourceId,
+                needId: "common-context",
+                proposition: "The document describes the workflow.",
+                evidence: [
+                    {
+                        readRequestId: f.readRequestId,
+                        passageOrder: f.passage.order,
+                    },
+                ],
+            },
         },
     );
-    if (resource === "acquisitions") {
-        // acquire_document reserves through its scheduled action, which owns
-        // the specific allowance code; assert it at that boundary.
-        expect(
-            await startSourcesOperation(f.t, {
-                requestId,
-                expectedGeneration: 4,
-            }),
-        ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
-        await expect(
-            f.t.mutation(internal.sourcesMission.reserve, {
-                epoch: 1,
-                requestId,
-                expectedGeneration: 4,
-            }),
-        ).rejects.toThrow(code);
-        expect(
-            (await f.t.run((ctx) => ctx.db.get(f.preparationId)))
-                ?.sourcesMission?.acquisitions,
-        ).toBe(
-            (await f.t.run((ctx) => ctx.db.get(f.preparationId)))
-                ?.sourcesMission?.envelope.acquisitions,
-        );
-        return;
-    }
     expect(
         await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
-    ).toMatchObject({ kind: "refused", code });
+    ).toMatchObject({ kind: "refused", code: "sources_control_limit" });
+});
+
+test("an exhausted acquisitions allowance is refused at reservation under its own code and consumes nothing", async () => {
+    const f = await seedCapturedSources();
+    await exhaustAllowance(f, "acquisitions");
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "exhausted-acquisitions",
+            input: {
+                kind: "acquire_document",
+                reference: documentaryReference({
+                    issuer: "source",
+                    sourceId: f.sourceId,
+                }),
+            },
+        },
+    );
+    // The scheduled acquire_document action reserves first; reserve owns the allowance code.
+    expect(
+        await startSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
+    const mission = async () =>
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission;
+    const before = await mission();
+    await expect(
+        f.t.mutation(internal.sourcesMission.reserve, {
+            epoch: 1,
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).rejects.toThrow("sources_acquisition_limit");
+    expect(await mission()).toEqual(before);
 });
 
 test("the preparation work capacity has a distinct refusal without consuming discovery", async () => {
