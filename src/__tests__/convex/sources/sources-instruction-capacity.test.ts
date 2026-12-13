@@ -18,7 +18,7 @@ import {
     dispatchSourcesOperation,
     prepareSourcesResult,
     recordDocumentaryRead,
-    seedObservedSources,
+    seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 
@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 async function seedInstructionPreparation() {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     const framingId = await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         assert(preparation?.sourcesMission);
@@ -227,6 +227,7 @@ test.each([
         const readRequestId = await f.t.run((ctx) =>
             recordDocumentaryRead(ctx, {
                 runId: f.runId,
+                missionId: f.missionId,
                 captureId: document.captureId,
                 evidence: [
                     {
@@ -237,9 +238,9 @@ test.each([
             }),
         );
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `qualify-${document.sourceId}`,
                 input: {
@@ -481,9 +482,9 @@ test("unavailable controls and later requests retain explicit outcomes within co
     const requestIds: Id<"agentOperationRequests">[] = [];
     for (let i = 0; i < 140; i++) {
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `unavailable-${i}`,
                 input: {
@@ -502,7 +503,7 @@ test("unavailable controls and later requests retain explicit outcomes within co
                                 kind: "context",
                                 evidence: [
                                     {
-                                        readRequestId: f.nativeReadRequestId,
+                                        readRequestId: f.readRequestId,
                                         passageOrder: f.passage.order,
                                     },
                                 ],
@@ -611,7 +612,7 @@ test.each([
     assert(instructionId);
     const evidence = [
         {
-            readRequestId: f.nativeReadRequestId,
+            readRequestId: f.readRequestId,
             passageOrder: f.passage.order,
         },
     ];
@@ -644,9 +645,9 @@ test.each([
                   evidence,
               };
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "engaged-control",
             input,

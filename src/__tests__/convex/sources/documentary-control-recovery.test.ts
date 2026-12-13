@@ -1122,7 +1122,7 @@ test("terminal v2 documentary history replays unchanged and an unfinished v2 req
     ).toEqual([]);
 });
 
-test("a safe documentary wait cannot settle Pause while another research operation is live", async () => {
+test("a safe documentary wait cannot settle Pause while its provider generation is in flight", async () => {
     const f = await fixture();
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, {
@@ -1131,33 +1131,6 @@ test("a safe documentary wait cannot settle Pause while another research operati
         }),
     );
     const client = f.t.withIdentity({ subject: f.userId });
-    const otherId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
-        {
-            runId: f.runId,
-            expectedGeneration: 4,
-            cause: "other-engaged-research",
-            input: {
-                kind: "discover_sources_for_need",
-                needId: "common-context",
-                query: "Workflow software",
-            },
-        },
-    );
-    await dispatchFixtureOperation(f.t, {
-        requestId: otherId,
-        expectedGeneration: 4,
-    });
-    expect(
-        await f.t.mutation(
-            internal.execution.operations.beginScheduledExecution,
-            {
-                requestId: otherId,
-                expectedGeneration: 4,
-                epoch: 1,
-            },
-        ),
-    ).toBe(true);
     mockControlReply("context_only", null, "mixed-pause-generation");
     const args = { requestId: f.requestId, expectedGeneration: 4, epoch: 1 };
     await dispatchFixtureOperation(f.t, {
@@ -1201,17 +1174,8 @@ test("a safe documentary wait cannot settle Pause while another research operati
         status: "waiting",
         scheduledExecution: { phase: "waiting_provider", epoch: 1 },
     });
-    expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
-        executionStatus: "running",
-        researchPauseRequested: true,
-        executionGeneration: 4,
-    });
-    await f.t.mutation(internal.execution.operations.recordResult, {
-        requestId: otherId,
-        expectedGeneration: 4,
-        epoch: 1,
-        outcome: { kind: "unavailable", code: "missing_configuration" },
-    });
+    // With no other engaged operation, Pause settles at the generation
+    // boundary while the documentary wait itself remains retained.
     expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
         executionStatus: "paused",
         researchPauseRequested: false,

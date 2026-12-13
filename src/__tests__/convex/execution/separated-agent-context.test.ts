@@ -13,7 +13,7 @@ import { ConvexError } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
-    seedObservedSources,
+    seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 test("Sources projects adopted reading references independently of compactable conversation text", async () => {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     const context = await f.t.run(async (ctx) => {
         const mission = await ctx.db.get(f.missionId);
         const run = await ctx.db.get(f.runId);
@@ -46,9 +46,6 @@ test("Sources projects adopted reading references independently of compactable c
             }),
         ]),
     });
-    expect(JSON.stringify(context.context.activeWork)).not.toContain(
-        f.nativeReadRequestId,
-    );
     await f.t.run((ctx) =>
         ctx.db.patch(f.readRequestId, { adoptedAt: undefined }),
     );
@@ -66,7 +63,7 @@ test("Sources projects adopted reading references independently of compactable c
 });
 
 test("Sources declares incomplete reading coverage when its bounded context window is exceeded", async () => {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     await f.t.run(async (ctx) => {
         const read = await ctx.db.get(f.readRequestId);
         assert(read);
@@ -130,7 +127,7 @@ test("new definitions keep stable instructions at the root independently of conv
 });
 
 test("current Sources context exposes task obligations rather than its persistence record", async () => {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     const context = await f.t.run(async (ctx) => {
         const mission = await ctx.db.get(f.missionId);
         const run = await ctx.db.get(f.runId);
@@ -156,7 +153,7 @@ test("current Sources context exposes task obligations rather than its persisten
 });
 
 test("authorized availability exposes capture limitations without confusing them with response trimming", async () => {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     await f.t.run((ctx) =>
         ctx.db.patch(f.captureId, {
             readingCompleteness: "partial",
@@ -186,7 +183,7 @@ test("authorized availability exposes capture limitations without confusing them
 });
 
 test("Sources reports all detectable accounting defects in one bounded correction", async () => {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     const result = await f.t.run(async (ctx) => {
         const mission = await ctx.db.get(f.missionId);
         const preparation = await ctx.db.get(f.preparationId);
@@ -293,11 +290,11 @@ test("action facts agree with the Start admission guard and distinguish a comple
 });
 
 test("Sources distinguishes reserved work observations from exact completion references", async () => {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "task-context",
             input: {
@@ -373,7 +370,7 @@ test("resume applicability includes the same occupied execution slot as the comm
 });
 
 test("all maximum-need accounting defects fit one correction without omitting affected paths", async () => {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     const needs = await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         assert(preparation?.sourcesMission);
@@ -397,9 +394,9 @@ test("all maximum-need accounting defects fit one correction without omitting af
         return needs;
     });
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "maximum-accounting",
             input: {
@@ -418,7 +415,7 @@ test("all maximum-need accounting defects fit one correction without omitting af
                             kind: "context",
                             evidence: [
                                 {
-                                    readRequestId: f.nativeReadRequestId,
+                                    readRequestId: f.readRequestId,
                                     passageOrder: f.passage.order,
                                 },
                             ],

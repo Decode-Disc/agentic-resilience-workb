@@ -129,28 +129,6 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
         expectedGeneration: 4,
     });
     expect(outcome.kind).toBe("success");
-    const nativeId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
-        {
-            runId: f.runId,
-            expectedGeneration: 4,
-            cause: "native-read",
-            input: {
-                kind: "search_available_material",
-                sourceId: f.sourceId,
-                query: "workflow",
-            },
-        },
-    );
-    const native = await dispatchFixtureOperation(f.t, {
-        requestId: nativeId,
-        expectedGeneration: 4,
-    });
-    expect(native.kind).toBe("success");
-    if (native.kind === "success")
-        expect(JSON.parse(native.valueJson)).toMatchObject({
-            captureId: f.captureId,
-        });
     if (outcome.kind === "success")
         expect(JSON.parse(outcome.valueJson)).toMatchObject({
             captureId: f.captureId,
@@ -211,10 +189,17 @@ test("a need cannot be completed by a successful search that neither supplies ma
         expectedGeneration: 3,
         envelope,
     });
+    const missionId = await f.t.mutation(internal.execution.missions.start, {
+        runId: f.runId,
+        expectedGeneration: 3,
+        definitionId: "sources_v1",
+        scope: { kind: "sources_v1", preparationId },
+        requestKey: "empty-search-fixture",
+    });
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId,
             expectedGeneration: 3,
             cause: "empty-search",
             input: {
@@ -322,12 +307,19 @@ test("distinct need-bound queries retain distinct provider identities within the
         expectedGeneration: 3,
         envelope,
     });
+    const missionId = await f.t.mutation(internal.execution.missions.start, {
+        runId: f.runId,
+        expectedGeneration: 3,
+        definitionId: "sources_v1",
+        scope: { kind: "sources_v1", preparationId },
+        requestKey: "distinct-queries-fixture",
+    });
     const hashes = [];
     for (const query of ["workflow documentation", "interoperability guide"]) {
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId,
                 expectedGeneration: 3,
                 cause: "search",
                 input: {
@@ -355,6 +347,15 @@ test("distinct need-bound queries retain distinct provider identities within the
                     expectedGeneration: 3,
                 })
             ).inputHash,
+        );
+        // The mission admits one engaged operation at a time; settle this
+        // search before claiming the next query's operation.
+        await f.t.run((ctx) =>
+            ctx.db.patch(requestId, {
+                status: "completed",
+                outcome: { kind: "success", valueJson: '{"inserted":0}' },
+                completedAt: Date.now(),
+            }),
         );
     }
     expect(new Set(hashes).size).toBe(2);
@@ -391,10 +392,20 @@ test("the coverage preset orients the reserved query without adding searches", a
                 envelope,
             },
         );
-        const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+        const missionId = await f.t.mutation(
+            internal.execution.missions.start,
             {
                 runId: f.runId,
+                expectedGeneration: 3,
+                definitionId: "sources_v1",
+                scope: { kind: "sources_v1", preparationId },
+                requestKey: "coverage-preset-fixture",
+            },
+        );
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId,
                 expectedGeneration: 3,
                 cause: "search",
                 input: {

@@ -7,18 +7,13 @@ import {
     dispatchSourcesOperation,
     recordDocumentaryRead,
     seedCapturedSources,
-    seedObservedSources,
 } from "@/__tests__/setup/sources-mission";
 
 afterEach(() => vi.unstubAllEnvs());
 
-test.each([
-    "mission",
-    "native",
-] as const)("%s qualification locates the unreturned passage in a multi-contribution batch without adopting any contribution", async (caller) => {
-    const f = await seedObservedSources();
-    const readRequestId =
-        caller === "mission" ? f.readRequestId : f.nativeReadRequestId;
+test("mission qualification locates the unreturned passage in a multi-contribution batch without adopting any contribution", async () => {
+    const f = await seedCapturedSources();
+    const readRequestId = f.readRequestId;
     const contribution = {
         needIds: ["common-context"],
         statement: "Attributed context.",
@@ -47,20 +42,15 @@ test.each([
             },
         ],
     };
-    const requestId =
-        caller === "mission"
-            ? await f.t.mutation(internal.execution.operations.enqueue, {
-                  missionId: f.missionId,
-                  expectedGeneration: 4,
-                  cause: "diagnose-passage",
-                  input,
-              })
-            : await f.t.mutation(internal.execution.operations.enqueueNative, {
-                  runId: f.runId,
-                  expectedGeneration: 4,
-                  cause: "diagnose-passage",
-                  input,
-              });
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "diagnose-passage",
+            input,
+        },
+    );
     const outcome = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
@@ -94,10 +84,7 @@ test.each([
     ).toEqual([]);
 });
 
-test.each([
-    "mission",
-    "native",
-] as const)("%s qualification identifies the contribution missing primary-capture evidence before consuming work", async (caller) => {
+test("mission qualification identifies the contribution missing primary-capture evidence before consuming work", async () => {
     const f = await seedCapturedSources();
     const otherCaptureId = await f.t.run(async (ctx) => {
         const capture = await ctx.db.get(f.captureId);
@@ -122,7 +109,7 @@ test.each([
         });
         return recordDocumentaryRead(ctx, {
             runId: f.runId,
-            missionId: caller === "mission" ? f.missionId : undefined,
+            missionId: f.missionId,
             captureId: otherCaptureId,
             evidence: [{ passageOrder: 0, quotation: "Context." }],
         });
@@ -151,20 +138,15 @@ test.each([
             },
         ],
     };
-    const requestId =
-        caller === "mission"
-            ? await f.t.mutation(internal.execution.operations.enqueue, {
-                  missionId: f.missionId,
-                  expectedGeneration: 4,
-                  cause: "diagnose",
-                  input,
-              })
-            : await f.t.mutation(internal.execution.operations.enqueueNative, {
-                  runId: f.runId,
-                  expectedGeneration: 4,
-                  cause: "diagnose",
-                  input,
-              });
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "diagnose",
+            input,
+        },
+    );
     const outcome = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
@@ -200,7 +182,7 @@ test.each([
 });
 
 test("Sources normalization refusal preserves qualification_observation_unavailable and its diagnostic", async () => {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         const capture = await ctx.db.get(f.captureId);

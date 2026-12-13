@@ -10,13 +10,14 @@ test("accepts only the canonical saved-material operation inputs", () => {
         { kind: "consult_mission_state", cursor: "history-cursor" },
         {
             kind: "search_available_material",
-            sourceId: "sources:approved",
+            reference:
+                '{"version":2,"issuer":"capture","captureId":"sourceCaptures:approved"}',
             query: "pricing pressure",
         },
         {
             kind: "read_in_context",
-            sourceId: "sources:approved",
-            passageOrder: 12,
+            reference:
+                '{"version":2,"issuer":"capture","captureId":"sourceCaptures:approved"}',
         },
     ];
 
@@ -26,7 +27,8 @@ test("accepts only the canonical saved-material operation inputs", () => {
     expect(
         operationSchema.safeParse({
             kind: "search_available_material",
-            sourceId: "sources:approved",
+            reference:
+                '{"version":2,"issuer":"capture","captureId":"sourceCaptures:approved"}',
         }).success,
     ).toBe(false);
     expect(

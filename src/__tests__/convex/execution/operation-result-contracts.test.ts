@@ -38,12 +38,12 @@ import {
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 test("every registered operation declares its result schema", () => {
     for (const definition of registeredAgentDefinitions())
@@ -112,18 +112,21 @@ test("malformed documentary success stays observed but cannot be adopted or repl
     });
 });
 
-test("native settlement replay preserves the adoption refusal and rechecks current authority", async () => {
+test("mission settlement replay preserves the adoption refusal and rechecks current authority", async () => {
     const f = await seedCapturedSources();
+    await claimFixturePiLease(f.t, f.missionId, 4);
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "malformed-settlement-replay",
             input: {
                 kind: "read_in_context",
-                sourceId: f.sourceId,
-                passageOrder: 0,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
             },
         },
     );
@@ -161,10 +164,7 @@ test("native settlement replay preserves the adoption refusal and rechecks curre
     ).toEqual({ kind: "refused", code: "not_authorized" });
 });
 
-test.each([
-    "native",
-    "mission",
-] as const)("%s identity refusal retains the exact observation and immutable journal", async (mode) => {
+test("mission identity refusal retains the exact observation and immutable journal", async () => {
     const f = await seedCapturedSources();
     const observed = await f.t.run(async (ctx) => {
         const requests = await ctx.db
@@ -184,35 +184,22 @@ test.each([
         const { _id, _creationTime, ...fields } = source;
         return ctx.db.insert("sources", fields);
     });
-    const common = {
-        expectedGeneration: 4,
-        cause: "wrong-source-observation",
-        input:
-            mode === "mission"
-                ? {
-                      kind: "search_available_material" as const,
-                      reference: documentaryReference({
-                          issuer: "capture",
-                          captureId: f.captureId,
-                      }),
-                      query: "workflow observation",
-                  }
-                : {
-                      kind: "search_available_material" as const,
-                      sourceId: f.sourceId,
-                      query: "workflow observation",
-                  },
-    };
-    const requestId =
-        mode === "native"
-            ? await f.t.mutation(internal.execution.operations.enqueueNative, {
-                  ...common,
-                  runId: f.runId,
-              })
-            : await f.t.mutation(internal.execution.operations.enqueue, {
-                  ...common,
-                  missionId: f.missionId,
-              });
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "wrong-source-observation",
+            input: {
+                kind: "search_available_material" as const,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
+                query: "workflow observation",
+            },
+        },
+    );
     expect(
         await startSourcesOperation(f.t, {
             requestId,
@@ -260,20 +247,6 @@ test.each([
     expect(events.some((event) => event.kind === "operation_completed")).toBe(
         false,
     );
-    if (mode === "native") {
-        expect(
-            await f.t.mutation(
-                internal.execution.operations.recordResult,
-                args,
-            ),
-        ).toEqual(refused);
-        expect(
-            await dispatchSourcesOperation(f.t, {
-                requestId,
-                expectedGeneration: 4,
-            }),
-        ).toEqual(refused);
-    }
 });
 
 test("registration rejects an operation without a result validator", () => {

@@ -117,6 +117,7 @@ test("admission stops before control I/O while every previously admitted qualifi
         const readRequestId = await f.t.run((ctx) =>
             recordDocumentaryRead(ctx, {
                 runId: f.runId,
+                missionId: f.missionId,
                 captureId: document.captureId,
                 evidence: [
                     {
@@ -127,9 +128,9 @@ test("admission stops before control I/O while every previously admitted qualifi
             }),
         );
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `qualify-${document.sourceId}`,
                 input: {

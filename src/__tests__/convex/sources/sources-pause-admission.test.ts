@@ -235,8 +235,8 @@ test("a requested pause refuses new native research dispatch while an engaged op
         });
     });
     const enqueue = (query: string) =>
-        f.t.mutation(internal.execution.operations.enqueueNative, {
-            runId: f.runId,
+        f.t.mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: query,
             input: {

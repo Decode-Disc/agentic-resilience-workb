@@ -366,9 +366,9 @@ async function fixture() {
     };
     const search = async (key: string) => {
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: key,
                 input: {
@@ -387,6 +387,15 @@ async function fixture() {
             requestId,
             expectedGeneration: 4,
         });
+        // A mission admits one engaged operation at a time; settle this search
+        // so the next fixture search can be claimed against the same mission.
+        await f.t.run((ctx) =>
+            ctx.db.patch(requestId, {
+                status: "completed",
+                outcome: { kind: "success", valueJson: '{"inserted":0}' },
+                completedAt: Date.now(),
+            }),
+        );
         return {
             runId: f.runId,
             corpusRevisionId: f.corpusRevisionId,

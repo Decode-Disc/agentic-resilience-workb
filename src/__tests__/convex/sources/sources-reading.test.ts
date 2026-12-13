@@ -119,86 +119,25 @@ test("contextual passage batch RPC declares its return contract", () => {
     });
 });
 
-test("a retained operation result without capture omission metadata remains usable and immutable", async () => {
+test("blank saved-material search is refused without reading or establishing a gap", async () => {
     const f = await seedCapturedSources();
+    const input = {
+        kind: "search_available_material" as const,
+        reference: documentaryReference({
+            issuer: "capture",
+            captureId: f.captureId,
+        }),
+        query: "   ",
+    };
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
-            cause: "retained-reading",
-            input: {
-                kind: "search_available_material",
-                sourceId: f.sourceId,
-                query: "workflow",
-            },
+            cause: "blank-search",
+            input,
         },
     );
-    const current = await dispatchFixtureOperation(f.t, {
-        requestId,
-        expectedGeneration: 4,
-    });
-    assert(current.kind === "success");
-    const value = JSON.parse(current.valueJson);
-    expect(value.documentaryStatus.capture).toHaveProperty(
-        "captureOmittedPassageCount",
-    );
-    delete value.documentaryStatus.capture.captureOmittedPassageCount;
-    delete value.document;
-    const retained = { ...current, valueJson: JSON.stringify(value) };
-    await f.t.run((ctx) =>
-        ctx.db.patch(requestId, {
-            status: "observed",
-            outcome: retained,
-            adoptionRefusalCode: undefined,
-            completedAt: undefined,
-        }),
-    );
-    expect(
-        await dispatchFixtureOperation(f.t, {
-            requestId,
-            expectedGeneration: 4,
-        }),
-    ).toEqual(retained);
-    expect((await f.t.run((ctx) => ctx.db.get(requestId)))?.outcome).toEqual(
-        retained,
-    );
-});
-
-test.each([
-    "native",
-    "mission",
-] as const)("blank saved-material search is refused without reading or establishing a gap: %s", async (mode) => {
-    const f = await seedCapturedSources();
-    const input =
-        mode === "native"
-            ? {
-                  kind: "search_available_material" as const,
-                  sourceId: f.sourceId,
-                  query: "   ",
-              }
-            : {
-                  kind: "search_available_material" as const,
-                  reference: documentaryReference({
-                      issuer: "capture",
-                      captureId: f.captureId,
-                  }),
-                  query: "   ",
-              };
-    const requestId =
-        mode === "native"
-            ? await f.t.mutation(internal.execution.operations.enqueueNative, {
-                  runId: f.runId,
-                  expectedGeneration: 4,
-                  cause: "blank-search",
-                  input,
-              })
-            : await f.t.mutation(internal.execution.operations.enqueue, {
-                  missionId: f.missionId,
-                  expectedGeneration: 4,
-                  cause: "blank-search",
-                  input,
-              });
     const reads = vi.spyOn(Blob.prototype, "text");
     expect(
         await dispatchFixtureOperation(f.t, {
@@ -222,57 +161,7 @@ test.each([
                 ],
             }),
         ),
-    ).rejects.toThrow(
-        mode === "native" ? "sources_work_unfinished" : "sources_work_invalid",
-    );
-});
-
-test("a historical successful blank search cannot establish an examined gap", async () => {
-    const f = await seedCapturedSources();
-    const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
-        {
-            runId: f.runId,
-            expectedGeneration: 4,
-            cause: "historical-search",
-            input: {
-                kind: "search_available_material",
-                sourceId: f.sourceId,
-                query: "workflow",
-            },
-        },
-    );
-    expect(
-        await dispatchFixtureOperation(f.t, {
-            requestId,
-            expectedGeneration: 4,
-        }),
-    ).toMatchObject({ kind: "success" });
-    await f.t.run((ctx) =>
-        ctx.db.patch(requestId, {
-            input: {
-                kind: "search_available_material",
-                sourceId: f.sourceId,
-                query: "   ",
-            },
-        }),
-    );
-    await expect(
-        f.t.run((ctx) =>
-            completeSources(ctx, f.preparationId, {
-                kind: "complete",
-                needsRevision: 1,
-                needs: [
-                    {
-                        needId: "common-context",
-                        gap: "Nothing found.",
-                        unfinished: [],
-                        workRequestIds: [requestId],
-                    },
-                ],
-            }),
-        ),
-    ).rejects.toThrow("documentary_gap_not_examined");
+    ).rejects.toThrow("sources_work_invalid");
 });
 
 test("the conversational summary bounds need previews while retaining their total and exact preparation reference", async () => {
@@ -393,14 +282,17 @@ test("shared reading stays usable when the capture contains large observed desti
     );
     await f.t.run((ctx) => ctx.db.patch(f.captureId, { observedDestinations }));
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "bounded-read",
             input: {
                 kind: "search_available_material",
-                sourceId: f.sourceId,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
                 query: "workflow",
             },
         },
@@ -415,13 +307,11 @@ test("shared reading stays usable when the capture contains large observed desti
         65536,
     );
     const value = JSON.parse(outcome.valueJson);
-    expect(value.documentaryStatus.capture).toMatchObject({
-        _id: f.captureId,
-        observedDestinationCount: 20,
+    expect(value).toMatchObject({
+        kind: "search_available_material",
+        captureId: f.captureId,
     });
-    expect(value.documentaryStatus.observedDestinations).toHaveLength(20);
-    expect(value.documentaryStatus.observedDestinations[0]).toMatchObject({
-        index: 0,
-    });
+    expect(value.passages.length).toBeGreaterThan(0);
     expect(outcome.valueJson).not.toContain("storageId");
+    expect(outcome.valueJson).not.toContain("observedDestinations");
 });

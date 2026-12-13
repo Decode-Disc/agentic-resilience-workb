@@ -27,7 +27,7 @@ import {
     seedSourcePreparation,
 } from "./source-preparation";
 
-/** Declares an already-adopted read for capacity/history fixtures; reading behavior tests dispatch the real operation. */
+/** Declares an already-adopted referenced read for capacity/history fixtures; reading behavior tests dispatch the real operation. */
 export async function recordDocumentaryRead(
     ctx: MutationCtx,
     args: {
@@ -43,15 +43,84 @@ export async function recordDocumentaryRead(
         throw new Error("Recorded read requires a captured source");
     const source = await ctx.db.get(capture.sourceId);
     if (!source) throw new Error("Recorded read requires source metadata");
+    const missionId =
+        args.missionId ??
+        [
+            ...(await ctx.db
+                .query("agentMissions")
+                .filter((q) => q.eq(q.field("runId"), args.runId))
+                .collect()),
+        ]
+            .reverse()
+            .find((mission) => mission.scope.kind === "sources_v1")?._id;
+    if (!missionId) throw new Error("Recorded read requires a Sources mission");
+    const mission = await ctx.db.get(missionId);
+    if (mission?.scope.kind !== "sources_v1")
+        throw new Error("Recorded read requires a Sources mission");
+    const preparation = await ctx.db.get(mission.scope.preparationId);
     const passages = [
         ...new Map(args.evidence.map((e) => [e.passageOrder, e])).values(),
     ];
-    return ctx.db.insert("agentOperationRequests", {
+    const indexed = await ctx.db
+        .query("sourceSearchPassages")
+        .withIndex("by_scope_capture_order", (q) =>
+            q
+                .eq("scopeKey", sourceCaptureScopeKey(args.runId))
+                .eq("captureId", capture._id),
+        )
+        .collect()
+        .catch(() => []);
+    const buildValue = (operationId: Id<"agentOperationRequests">) =>
+        JSON.stringify({
+            kind: "search_available_material",
+            sourceId: capture.sourceId,
+            captureId: capture._id,
+            contentHash: capture.contentHash,
+            canonicalUrl:
+                capture.resolvedUrl ??
+                capture.requestedUrl ??
+                source.canonicalUrl,
+            retrievedAt: capture.retrievedAt ?? null,
+            document: {
+                title: source.title,
+                form: null,
+                publishedAt: null,
+                date: null,
+                dateKind: null,
+                dates: {
+                    publication: { status: "unknown", evidence: [] },
+                    filing: { status: "unknown", evidence: [] },
+                    event: { status: "unknown", evidence: [] },
+                },
+            },
+            representationCompleteness:
+                capture.representationCompleteness ?? "complete",
+            passages: passages.map((e, index) => {
+                const row = indexed.find((p) => p.order === e.passageOrder);
+                return {
+                    reference: documentaryReference({
+                        issuer: "operation",
+                        operationId,
+                        item: "passage",
+                        index,
+                    }),
+                    passageOrder: e.passageOrder,
+                    exactQuote: e.quotation,
+                    headingPath: row?.headingPath ?? [],
+                    range: {
+                        startOffset: row?.startOffset ?? 0,
+                        endOffset: row?.endOffset ?? e.quotation.length,
+                    },
+                };
+            }),
+            limitReached: false,
+        });
+    const requestId = await ctx.db.insert("agentOperationRequests", {
         runId: args.runId,
-        missionId: args.missionId,
-        actor: args.missionId ? "agent" : "system",
+        missionId,
+        actor: "agent",
         cause: "recorded-documentary-read",
-        logicalKey: `recorded-read:${args.captureId}:${args.missionId ?? "native"}:${passages.length}`,
+        logicalKey: `recorded-read:${args.captureId}:${missionId}:${passages.map((e) => e.passageOrder).join("-")}`,
         expectedGeneration: run.executionGeneration,
         operationVersion: 1,
         status: "completed",
@@ -60,34 +129,42 @@ export async function recordDocumentaryRead(
         adoptedAt: 1,
         input: {
             kind: "search_available_material",
-            sourceId: capture.sourceId,
+            reference: documentaryReference({
+                issuer: "capture",
+                captureId: capture._id,
+            }),
             query: "recorded passage selection",
         },
         pin: {
-            kind: "saved_material_inspection_v1",
-            expectedCaptureId: capture._id,
-            expectedContentHash: capture.contentHash,
+            kind: "documentary_v1",
+            scope: {
+                kind: "sources",
+                preparationId: mission.scope.preparationId,
+                needsRevision: preparation?.sourcesMission?.needsRevision ?? 1,
+            },
+            target: {
+                kind: "capture",
+                sourceId: capture.sourceId,
+                captureId: capture._id,
+                contentHash: capture.contentHash,
+            },
         },
         outcome: {
             kind: "success",
             captureId: capture._id,
-            valueJson: JSON.stringify({
-                kind: "search_available_material",
-                sourceId: capture.sourceId,
-                captureId: capture._id,
-                contentHash: capture.contentHash,
-                canonicalUrl: source.canonicalUrl,
-                retrievedAt: capture.retrievedAt,
-                passages: passages.map((e) => ({
-                    passageOrder: e.passageOrder,
-                    exactQuote: e.quotation,
-                    headingPath: [],
-                })),
-                omittedPassageCount: 0,
-                limitReached: false,
-            }),
+            valueJson: buildValue(
+                "000000000000000000000000agentOperationRequests" as Id<"agentOperationRequests">,
+            ),
         },
     });
+    await ctx.db.patch(requestId, {
+        outcome: {
+            kind: "success",
+            captureId: capture._id,
+            valueJson: buildValue(requestId),
+        },
+    });
+    return requestId;
 }
 
 export const sourcesTestEnvelope = {
@@ -316,7 +393,7 @@ export async function seedCapturedSources(
         scope: { kind: "sources_v1", preparationId },
         requestKey: "sources-fixture",
     });
-    // These fixtures supply retained sourceId/passageOrder receipts to existing callers.
+    // Pin the fixture mission to the current retained Sources definition version.
     await f.t.run((ctx) =>
         ctx.db.patch(missionId, {
             definitionVersion: retainedSourcesDefinition.version,
@@ -393,33 +470,6 @@ export async function rejectFixtureSource(
             decisionOccurredAt: occurredAt,
         });
     });
-}
-
-/** Adds an adopted native reading only for scenarios exercising native documentary controls. */
-export async function seedObservedSources(
-    options: Parameters<typeof seedCapturedSources>[0] = {},
-) {
-    const f = await seedCapturedSources(options);
-    const nativeReadRequestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
-        {
-            runId: f.runId,
-            expectedGeneration: 4,
-            cause: "fixture-native-read",
-            input: {
-                kind: "read_in_context",
-                sourceId: f.sourceId,
-                passageOrder: f.passage.order,
-            },
-        },
-    );
-    const nativeOutcome = await dispatchFixtureOperation(f.t, {
-        requestId: nativeReadRequestId,
-        expectedGeneration: 4,
-    });
-    if (nativeOutcome.kind !== "success")
-        throw new Error("Native fixture read failed");
-    return { ...f, nativeReadRequestId };
 }
 
 /** Retains exact Sources proposals through native observation before testing adoption or refusal. */

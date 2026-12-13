@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { afterEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import {
@@ -74,7 +75,8 @@ test("shared durable execution completes a second definition through temporary i
 async function validationFixture() {
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3212");
-    const { t, args, invitationId, sourceId } = await seedInspectedEvidence();
+    const { t, args, invitationId, sourceId, captureId } =
+        await seedInspectedEvidence();
     await t.run((ctx) => ctx.db.patch(invitationId, { slotKey: "analyst-4" }));
     const contextId = await t.mutation(
         internal.runWorkspace.openBrowserTestContext,
@@ -102,7 +104,7 @@ async function validationFixture() {
         internal.execution.missions.start,
         input,
     );
-    return { t, args, input, missionId, sourceId };
+    return { t, args, input, missionId, sourceId, captureId };
 }
 
 test("a registered validation agent starts without an approved corpus and retains its own typed state", async () => {
@@ -171,15 +173,21 @@ test("confirmed operations are reused without adding progress or provider attemp
     });
 });
 
-test("native and agent requests cannot acquire another definition's operations", async () => {
-    const { t, args, missionId, sourceId } = await validationFixture();
-    const native = await t.mutation(internal.execution.operations.enqueue, {
+test("system and agent requests cannot acquire another definition's operations", async () => {
+    const { t, args, missionId, captureId } = await validationFixture();
+    const enqueued = await t.mutation(internal.execution.operations.enqueue, {
         missionId,
         expectedGeneration: 4,
         cause: "forbidden",
-        input: { kind: "read_in_context", sourceId: sourceId, passageOrder: 0 },
+        input: {
+            kind: "read_in_context",
+            reference: documentaryReference({
+                issuer: "capture",
+                captureId,
+            }),
+        },
     });
-    expect(await t.run((ctx) => ctx.db.get(native))).toMatchObject({
+    expect(await t.run((ctx) => ctx.db.get(enqueued))).toMatchObject({
         status: "completed",
         outcome: { kind: "refused", code: "operation_not_allowed" },
     });
@@ -200,8 +208,10 @@ test("native and agent requests cannot acquire another definition's operations",
                     callId: "forbidden",
                     name: "read_in_context",
                     inputJson: JSON.stringify({
-                        sourceId: sourceId,
-                        passageOrder: 0,
+                        reference: documentaryReference({
+                            issuer: "capture",
+                            captureId,
+                        }),
                     }),
                 },
             ],

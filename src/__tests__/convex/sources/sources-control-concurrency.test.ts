@@ -7,7 +7,7 @@ import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
     dispatchSourcesOperation,
     recordDocumentaryRead,
-    seedObservedSources,
+    seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 
@@ -26,8 +26,8 @@ test.each([
     ["qualification", "check"],
     ["check", "qualification"],
     ["check", "check"],
-] as const)("native %s and %s share one unsettled control per preparation without spending a refused allowance", async (first, second) => {
-    const f = await seedObservedSources();
+] as const)("%s and %s share one unsettled control per preparation without spending a refused allowance", async (first, second) => {
+    const f = await seedCapturedSources();
     const input = (
         kind: "qualification" | "check",
         statement: string,
@@ -67,38 +67,38 @@ test.each([
                   ],
               };
     };
-    const firstId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
-        {
-            runId: f.runId,
-            expectedGeneration: 4,
-            cause: "first-control",
-            input: input(first, "First contribution", f.nativeReadRequestId),
-        },
-    );
+    const firstId = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        cause: "first-control",
+        input: input(first, "First contribution", f.readRequestId),
+    });
     const secondId = await f.t.mutation(internal.execution.operations.enqueue, {
         missionId: f.missionId,
         expectedGeneration: 4,
         cause: "second-control",
         input: input(second, "Second contribution", f.readRequestId),
     });
-    for (const requestId of [firstId, secondId])
-        await startSourcesOperation(f.t, {
-            requestId,
-            expectedGeneration: 4,
-        });
+    await startSourcesOperation(f.t, {
+        requestId: firstId,
+        expectedGeneration: 4,
+    });
     await f.t.mutation(internal.sourcesMission.reserve, {
         epoch: 1,
         requestId: firstId,
         expectedGeneration: 4,
     });
-    await expect(
-        f.t.mutation(internal.sourcesMission.reserve, {
-            epoch: 1,
+    // The mission admits one engaged operation at a time, so the second
+    // control is refused at claim while the first remains unsettled.
+    expect(
+        await startSourcesOperation(f.t, {
             requestId: secondId,
             expectedGeneration: 4,
         }),
-    ).rejects.toThrow("documentary_control_in_progress");
+    ).toMatchObject({
+        kind: "outcome",
+        outcome: { kind: "unavailable", code: "operation_in_progress" },
+    });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
             ?.controls,
@@ -109,6 +109,10 @@ test.each([
             outcome: { kind: "unavailable", code: "missing_configuration" },
         }),
     );
+    await startSourcesOperation(f.t, {
+        requestId: secondId,
+        expectedGeneration: 4,
+    });
     await f.t.mutation(internal.sourcesMission.reserve, {
         epoch: 1,
         requestId: secondId,
@@ -120,10 +124,10 @@ test.each([
     ).toBe(2);
 });
 
-test("overlapping native qualifications cannot admit material that exceeds final handoff capacity", async () => {
+test("overlapping qualifications cannot admit material that exceeds final handoff capacity", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     await installModel(
         f.t,
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
@@ -227,6 +231,7 @@ test("overlapping native qualifications cannot admit material that exceeds final
         const readRequestId = await f.t.run((ctx) =>
             recordDocumentaryRead(ctx, {
                 runId: f.runId,
+                missionId: f.missionId,
                 captureId: document.captureId,
                 evidence: [
                     {
@@ -237,8 +242,8 @@ test("overlapping native qualifications cannot admit material that exceeds final
             }),
         );
         requestIds.push(
-            await f.t.mutation(internal.execution.operations.enqueueNative, {
-                runId: f.runId,
+            await f.t.mutation(internal.execution.operations.enqueue, {
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `control-${document.sourceId}`,
                 input: {
@@ -288,7 +293,7 @@ test("overlapping native qualifications cannot admit material that exceeds final
         Array.from({ length: 5 }, () =>
             expect.objectContaining({
                 kind: "unavailable",
-                code: "documentary_control_in_progress",
+                code: "operation_in_progress",
             }),
         ),
     );

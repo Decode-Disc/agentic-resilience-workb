@@ -1467,6 +1467,10 @@ test("running preparation exposes compact progress across Sources, Workbench and
         });
 
         // Insert 33 admitted search_available_material readings to exercise incomplete window (> 32)
+        const readWindowPreparation = await ctx.db.get(f.preparationId);
+        const readWindowNeedsRevision =
+            readWindowPreparation?.sourcesMission?.needsRevision ?? 1;
+        const readWindowSource = await ctx.db.get(capFull.sourceId);
         const dummyWorkRequestIds: Id<"agentOperationRequests">[] = [];
         for (const sourceId of [
             capturingSourceId,
@@ -1494,26 +1498,45 @@ test("running preparation exposes compact progress across Sources, Workbench and
             dummyWorkRequestIds.push(reqId);
         }
         for (let i = 0; i < 33; i++) {
-            await ctx.db.insert("agentOperationRequests", {
-                runId: f.runId,
-                missionId: f.missionId,
-                logicalKey: `read-window-${i}`,
-                operationVersion: 1,
-                actor: "agent",
-                cause: `read-${i}`,
-                expectedGeneration: 1,
-                pin: {
-                    kind: "saved_material_inspection_v1",
-                    expectedCaptureId: capFullId,
-                    expectedContentHash: capFull.contentHash ?? "",
+            const readRequestId = await ctx.db.insert(
+                "agentOperationRequests",
+                {
+                    runId: f.runId,
+                    missionId: f.missionId,
+                    logicalKey: `read-window-${i}`,
+                    operationVersion: 1,
+                    actor: "agent",
+                    cause: `read-${i}`,
+                    expectedGeneration: 1,
+                    pin: {
+                        kind: "documentary_v1",
+                        scope: {
+                            kind: "sources",
+                            preparationId: f.preparationId,
+                            needsRevision: readWindowNeedsRevision,
+                        },
+                        target: {
+                            kind: "capture",
+                            sourceId: capFull.sourceId,
+                            captureId: capFullId,
+                            contentHash: capFull.contentHash ?? "",
+                        },
+                    },
+                    input: {
+                        kind: "search_available_material",
+                        reference: documentaryReference({
+                            issuer: "capture",
+                            captureId: capFullId,
+                        }),
+                        query: `q-${i}`,
+                    },
+                    status: "completed",
+                    adoptedAt: 10 + i,
+                    createdAt: 10 + i,
+                    completedAt: 10 + i,
                 },
-                input: {
-                    kind: "search_available_material",
-                    sourceId: capFull.sourceId,
-                    query: `q-${i}`,
-                },
-                status: "completed",
-                adoptedAt: 10 + i,
+            );
+            await ctx.db.patch(readRequestId, {
                 outcome: {
                     kind: "success",
                     valueJson: JSON.stringify({
@@ -1523,19 +1546,42 @@ test("running preparation exposes compact progress across Sources, Workbench and
                         contentHash: capFull.contentHash ?? "",
                         canonicalUrl: "https://example.com/workflow/1",
                         retrievedAt: 1,
+                        document: {
+                            title: readWindowSource?.title ?? "Workflow",
+                            form: null,
+                            publishedAt: null,
+                            date: null,
+                            dateKind: null,
+                            dates: {
+                                publication: {
+                                    status: "unknown",
+                                    evidence: [],
+                                },
+                                filing: { status: "unknown", evidence: [] },
+                                event: { status: "unknown", evidence: [] },
+                            },
+                        },
+                        representationCompleteness: "complete",
                         passages: [
                             {
+                                reference: documentaryReference({
+                                    issuer: "operation",
+                                    operationId: readRequestId,
+                                    item: "passage",
+                                    index: 0,
+                                }),
                                 passageOrder: i,
                                 exactQuote: `Match ${i}`,
                                 headingPath: [],
+                                range: {
+                                    startOffset: 0,
+                                    endOffset: `Match ${i}`.length,
+                                },
                             },
                         ],
-                        omittedPassageCount: 0,
                         limitReached: false,
                     }),
                 },
-                createdAt: 10 + i,
-                completedAt: 10 + i,
             });
         }
 

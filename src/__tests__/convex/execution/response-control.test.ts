@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
@@ -1969,48 +1970,75 @@ test.each([
         assert(capture?.contentHash);
         const ids = [];
         for (let index = 0; index < 2; index++) {
-            const value = {
+            const buildValue = (operationId: Id<"agentOperationRequests">) => ({
                 kind: "search_available_material" as const,
                 sourceId,
                 captureId,
                 contentHash: capture.contentHash,
                 canonicalUrl: capture.requestedUrl,
                 retrievedAt: 1,
+                document: {
+                    title: "Documented workflow",
+                    form: null,
+                    publishedAt: null,
+                    date: null,
+                    dateKind: null,
+                    dates: {
+                        publication: {
+                            status: "unknown" as const,
+                            evidence: [],
+                        },
+                        filing: { status: "unknown" as const, evidence: [] },
+                        event: { status: "unknown" as const, evidence: [] },
+                    },
+                },
+                representationCompleteness: "complete" as const,
                 passages: Array.from({ length: 12 }, (_, order) => ({
+                    reference: documentaryReference({
+                        issuer: "operation",
+                        operationId,
+                        item: "passage",
+                        index: order,
+                    }),
                     passageOrder: order,
                     exactQuote: "Documented workflow economics. ".repeat(50),
                     headingPath: [],
+                    range: { startOffset: 0, endOffset: 1500 },
                 })),
-                omittedPassageCount: 0,
                 limitReached: false,
-            };
+            });
+            const requestId = await ctx.db.insert("agentOperationRequests", {
+                runId,
+                missionId: active.missionId,
+                actor: "agent",
+                cause: "retained-search-fixture",
+                input: {
+                    kind: "search_available_material",
+                    reference: documentaryReference({
+                        issuer: "capture",
+                        captureId,
+                    }),
+                    query: `workflow ${index}`,
+                },
+                operationVersion: 1,
+                expectedGeneration: 1,
+                logicalKey: `large-search-${index}`,
+                status: "completed",
+                createdAt: 1,
+                completedAt: 1,
+                adoptedAt: 1,
+            });
+            const value = buildValue(requestId);
             expect(searchAvailableMaterialResult.safeParse(value).success).toBe(
                 true,
             );
-            ids.push(
-                await ctx.db.insert("agentOperationRequests", {
-                    runId,
-                    missionId: active.missionId,
-                    actor: "agent",
-                    cause: "retained-search-fixture",
-                    input: {
-                        kind: "search_available_material",
-                        sourceId,
-                        query: `workflow ${index}`,
-                    },
-                    operationVersion: 1,
-                    expectedGeneration: 1,
-                    logicalKey: `large-search-${index}`,
-                    status: "completed",
-                    outcome: {
-                        kind: "success",
-                        valueJson: JSON.stringify(value),
-                    },
-                    createdAt: 1,
-                    completedAt: 1,
-                    adoptedAt: 1,
-                }),
-            );
+            await ctx.db.patch(requestId, {
+                outcome: {
+                    kind: "success",
+                    valueJson: JSON.stringify(value),
+                },
+            });
+            ids.push(requestId);
         }
         return ids;
     });

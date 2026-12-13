@@ -609,33 +609,9 @@ test("Sources completes from semantic need outcomes while the domain supplies th
     expect(preparation?.sourcesMission?.result?.documents).toHaveLength(1);
 });
 
-test.each([
-    "native",
-    "mission",
-] as const)("%s refuses a passage present in the index but absent from the selected read result before examiner work", async (caller) => {
+test("mission refuses a passage present in the index but absent from the selected read result before examiner work", async () => {
     const f = await seedCapturedSources();
-    const readRequestId =
-        caller === "mission"
-            ? f.readRequestId
-            : await f.t.mutation(internal.execution.operations.enqueueNative, {
-                  runId: f.runId,
-                  expectedGeneration: 4,
-                  cause: "native-observed-read",
-                  input: {
-                      kind: "search_available_material",
-                      sourceId: f.sourceId,
-                      query: "workflow",
-                  },
-              });
-    if (caller === "native")
-        expect(
-            (
-                await dispatchSourcesOperation(f.t, {
-                    requestId: readRequestId,
-                    expectedGeneration: 4,
-                })
-            ).kind,
-        ).toBe("success");
+    const readRequestId = f.readRequestId;
     await f.t.run(async (ctx) => {
         const { _id, _creationTime, ...passage } = f.passage;
         await ctx.db.insert("sourceSearchPassages", { ...passage, order: 999 });
@@ -659,20 +635,15 @@ test.each([
             },
         ],
     };
-    const requestId =
-        caller === "native"
-            ? await f.t.mutation(internal.execution.operations.enqueueNative, {
-                  runId: f.runId,
-                  expectedGeneration: 4,
-                  cause: "unobserved-passage",
-                  input,
-              })
-            : await f.t.mutation(internal.execution.operations.enqueue, {
-                  missionId: f.missionId,
-                  expectedGeneration: 4,
-                  cause: "unobserved-passage",
-                  input,
-              });
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "unobserved-passage",
+            input,
+        },
+    );
     const result = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
