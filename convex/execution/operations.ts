@@ -18,8 +18,8 @@ import {
     documentDatesValidator,
 } from "@convex/domain/documentDates";
 import { readResearchState } from "@convex/domain/researchState";
-import { readSourcesMission } from "@convex/domain/sources";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { readSourcesMission } from "@convex/domain/sources";
 import { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
 import { requireInstructionVersion } from "@convex/execution/conversationCore";
 import { pauseResearchAtBoundary } from "@convex/execution/researchControlCore";

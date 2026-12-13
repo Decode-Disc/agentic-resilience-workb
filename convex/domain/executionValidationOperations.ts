@@ -12,6 +12,7 @@ import {
     checkValueInputValidator,
     validationOperationSuccessValidator,
 } from "./executionValidationContracts";
+
 const validationOperationBehavior: Pick<
     Extract<AgentOperationDefinition, { effectKind: "read" }>,
     "effectKind" | "pin" | "execute" | "validateOutcome" | "identity"

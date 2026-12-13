@@ -114,8 +114,10 @@ test("the grouped capture listing retains generation, ownership, availability an
 });
 
 test("ended documentary treatment has the same current outcome in model context and workspace", async () => {
-    const { t, runId, captureId, start, client } =
-        await seedWorkbenchMaterials(1, 1);
+    const { t, runId, captureId, start, client } = await seedWorkbenchMaterials(
+        1,
+        1,
+    );
     await t.run(async (ctx) => {
         const capture = await ctx.db.get(captureId);
         assert(capture?.preparationId);

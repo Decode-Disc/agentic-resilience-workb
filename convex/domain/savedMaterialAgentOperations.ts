@@ -105,11 +105,7 @@ const savedMaterialOperationBehavior: Pick<
         AgentOperationDefinition,
         { effectKind: "durable_effect"; execute: unknown }
     >,
-    | "effectKind"
-    | "pin"
-    | "execute"
-    | "validateOutcome"
-    | "identity"
+    "effectKind" | "pin" | "execute" | "validateOutcome" | "identity"
 > = {
     effectKind: "durable_effect",
     identity: operationReuseIdentity,
