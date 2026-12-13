@@ -1920,7 +1920,6 @@ async function runSourcesBrowser(
                     "discover_sources_for_need",
                     "acquire_document",
                     "search_available_material",
-                    "read_in_context",
                     "submit_documentary_qualification",
                 ])
                     assert(
