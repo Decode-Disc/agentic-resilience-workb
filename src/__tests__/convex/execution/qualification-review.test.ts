@@ -624,7 +624,7 @@ for (const { subscription, compaction, fault } of [
             };
             const exitCode = process.exitCode;
             try {
-                await runCampaign("run", root, {}, undefined, boundaries);
+                await runCampaign("run", root, {}, boundaries);
                 if (httpError) throw httpError;
                 expect((await t.run((ctx) => ctx.db.get(lotId)))?.status).toBe(
                     "finished",
@@ -655,7 +655,7 @@ for (const { subscription, compaction, fault } of [
                 ).toMatchObject({ verdict: "passed" });
                 const completed = requests;
                 expect(completed).toBe(3);
-                await runCampaign("close", root, {}, undefined, boundaries);
+                await runCampaign("close", root, {}, boundaries);
                 expect(requests).toBe(completed);
                 expect(archived).toBe(1);
                 expect(
@@ -937,8 +937,8 @@ for (const { subscription, compaction, fault } of [
                     return undefined;
                 },
             };
-            await runCampaign("run", root, {}, undefined, boundaries);
-            await runCampaign("close", root, {}, undefined, boundaries);
+            await runCampaign("run", root, {}, boundaries);
+            await runCampaign("close", root, {}, boundaries);
             const lot = await t.run((ctx) => ctx.db.get(lotId));
             const campaign = await t.run((ctx) => ctx.db.get(campaignId));
             const attempts = await t.run((ctx) =>
@@ -1035,7 +1035,7 @@ for (const { subscription, compaction, fault } of [
             const logged = vi
                 .spyOn(console, "log")
                 .mockImplementation(() => {});
-            await runCampaign("status", root, {}, undefined, boundaries);
+            await runCampaign("status", root, {}, boundaries);
             const status = JSON.parse(logged.mock.calls.at(-1)?.[0] ?? "{}");
             expect(status.diagnosticReports[0]).toMatchObject({
                 lot: "lot-1",
