@@ -1122,7 +1122,7 @@ test("terminal v2 documentary history replays unchanged and an unfinished v2 req
     ).toEqual([]);
 });
 
-test("a safe documentary wait cannot settle Pause while its provider generation is in flight", async () => {
+test("Pause settles at the generation boundary while a safe documentary wait remains retained", async () => {
     const f = await fixture();
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, {
