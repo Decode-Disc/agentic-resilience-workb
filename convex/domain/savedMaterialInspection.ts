@@ -56,13 +56,8 @@ export const savedMaterialInspectionDefinition: AgentDefinition & {
     simulate: savedMaterialSimulation,
     operations: savedMaterialOperations,
     modelOperation(name, operation) {
-        const wire = savedMaterialWireContract(name, "referenced", true);
-        return wire
-            ? {
-                  description: operation.description,
-                  ...wire,
-              }
-            : operation;
+        const wire = savedMaterialWireContract(name, true);
+        return wire ? wire : operation;
     },
     initialState(scope) {
         if (scope.kind !== "saved_material_inspection_v1")

@@ -440,7 +440,7 @@ export const preparedNeedInspectionValidator = v.object({
     nextCapability: preparedMaterialInspectionValidator.fields.nextCapability,
 });
 /** Reading exposes bounded status and exact references; full snapshots stay with their owners. */
-export const retainedDocumentaryStatusValidator = v.object({
+const retainedDocumentaryStatusValidator = v.object({
     capture: v.object({
         _id: sourceMaterialReferenceValidator.fields.captureId,
         contentHash: v.string(),

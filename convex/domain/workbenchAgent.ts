@@ -160,9 +160,8 @@ function nativeWorkbenchOperation(
     _version?: number,
     framingState: WorkbenchToolAvailability["framing"] = "established",
 ) {
-    const materialWire = savedMaterialWireContract(name, "referenced", true);
-    if (materialWire)
-        return { description: operation.description, ...materialWire };
+    const materialWire = savedMaterialWireContract(name, true);
+    if (materialWire) return materialWire;
     if (name === "transmit_source_request" && modernSources)
         return {
             description:

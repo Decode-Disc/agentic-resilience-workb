@@ -37,7 +37,6 @@ import {
     type QueryCtx,
     query,
 } from "@convex/_generated/server";
-import { savedMaterialBinding } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
     conversationBodyAccess,
@@ -351,11 +350,7 @@ export const claimTurn = internalMutation({
             .take(single ? 1 : HISTORY_PAGE_SIZE);
         if (!messages.length) return null;
         const turnId = await ctx.db.insert("agentConversationTurns", {
-            ...(conversation.definitionId === "workbench_v1" &&
-            savedMaterialBinding(
-                conversation.definitionId,
-                conversation.definitionVersion,
-            ) === "referenced"
+            ...(conversation.definitionId === "workbench_v1"
                 ? {
                       framingCitationPolicy:
                           await readFramingCitationPolicy(ctx),

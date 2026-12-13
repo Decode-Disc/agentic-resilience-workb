@@ -42,8 +42,8 @@ import {
     acquireDocumentOperation,
     savedMaterialOperations,
 } from "./savedMaterialAgentOperations";
-import { SOURCES_TOOL_GUIDANCE_VERSION } from "./savedMaterialScope";
 import { documentaryReference } from "./savedMaterialOperations";
+import { SOURCES_TOOL_GUIDANCE_VERSION } from "./savedMaterialScope";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { preparationFailureCode } from "./sourcePreparationAuthority";
 import {
@@ -416,8 +416,8 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
         );
     },
     modelOperation(name, operation, snapshot) {
-        const wire = savedMaterialWireContract(name, "referenced", true);
-        if (wire) return { description: operation.description, ...wire };
+        const wire = savedMaterialWireContract(name, true);
+        if (wire) return wire;
         if (name === "submit_documentary_qualification") {
             const inputValidator = qualificationModelInput(snapshot);
             return {

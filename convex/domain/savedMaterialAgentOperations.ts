@@ -28,7 +28,6 @@ import {
     documentaryReference,
     readInContextInputValidator,
     referencedSavedMaterialOperation,
-    savedMaterialBinding,
     savedMaterialOperationValidator,
     searchAvailableMaterialInputValidator,
 } from "./savedMaterialOperations";
@@ -153,10 +152,7 @@ const savedMaterialOperationBehavior: Pick<
         if (request.pin?.kind === "documentary_v1") {
             if (outcome.kind !== "success") return outcome;
             const value: unknown = JSON.parse(outcome.valueJson);
-            const wire = savedMaterialWireContract(
-                request.input.kind,
-                "referenced",
-            );
+            const wire = savedMaterialWireContract(request.input.kind);
             const capture = await resolveDocumentaryPinCapture(
                 ctx,
                 request.pin.target,
@@ -211,13 +207,7 @@ const savedMaterialOperationBehavior: Pick<
         input,
         runId,
     ) {
-        if (
-            mission &&
-            savedMaterialBinding(
-                mission.definitionId,
-                mission.definitionVersion,
-            ) === "referenced"
-        ) {
+        if (mission) {
             if (!validate(referencedSavedMaterialOperation, input))
                 return { kind: "unavailable", code: "operation_not_allowed" };
             const { pin } = await resolveDocumentaryMaterialReference(
@@ -228,8 +218,7 @@ const savedMaterialOperationBehavior: Pick<
             return { kind: "available", pin };
         }
         const run = runId ? await ctx.db.get(runId) : null;
-        if (!mission && !run)
-            return { kind: "unavailable", code: "mission_required" };
+        if (!run) return { kind: "unavailable", code: "mission_required" };
         if (input.kind === "invalid")
             return {
                 kind: "available" as const,
@@ -242,10 +231,9 @@ const savedMaterialOperationBehavior: Pick<
         const allowed = await ctx.runQuery(
             internal.sourceRetrieval.approvedCaptureForMission,
             {
-                missionId: mission?._id,
-                runId: mission ? undefined : run?._id,
-                expectedGeneration:
-                    mission?.generation ?? run?.executionGeneration ?? -1,
+                missionId: undefined,
+                runId: run?._id,
+                expectedGeneration: run?.executionGeneration ?? -1,
                 sourceId: input.sourceId,
             },
         );

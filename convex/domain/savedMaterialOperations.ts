@@ -277,15 +277,3 @@ export const materialFields = {
     document: v.optional(modelSourceDocumentMetadataValidator),
     documentaryStatus: v.optional(documentaryStatusValidator),
 };
-export type SavedMaterialBinding = "legacy" | "referenced";
-
-/**
- * Every admitted definition uses the referenced documentary contract. Kept as a
- * named helper for the storage-boundary modules that still consume it.
- */
-export function savedMaterialBinding(
-    _definitionId?: string,
-    _version?: number,
-): SavedMaterialBinding {
-    return "referenced";
-}

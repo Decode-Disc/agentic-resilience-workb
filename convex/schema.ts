@@ -1,6 +1,4 @@
 import { dateEvidenceValidator } from "@convex/domain/documentDates";
-import { providerCallsTable } from "./execution/providerReceiptValidators";
-
 import {
     framingCitationPolicy,
     framingContentValidator,
@@ -84,6 +82,7 @@ import {
     publicContextAllowanceValidator,
     workbenchInstructionTransmissionStatus,
 } from "./domain/workbenchContracts";
+import { providerCallsTable } from "./execution/providerReceiptValidators";
 import { executionTables } from "./execution/tableValidators";
 import {
     modelConfigurationTables,
@@ -634,7 +633,7 @@ export default defineSchema({
             "updatedAt",
         ])
         .index("by_status_and_updated_at", ["status", "updatedAt"]),
-    // Corpus revision boundary for a run's source set; retained across preparation and evidence reads.
+    // Corpus revision boundary for a run's source set; read by active Sources preparation and Phase 5 Evidence Matrix direct reads, so not scheduled for Phase 8 removal.
     corpusRevisions: defineTable({
         runId: v.id("researchRuns"),
         revision: v.number(),
@@ -838,7 +837,7 @@ export default defineSchema({
             "rank",
             "sourceId",
         ]),
-    // Append-only analyst source decisions per corpus revision; accepted decisions anchor evidence artifacts.
+    // Append-only analyst source decisions per corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix accepted-decision checks, so not scheduled for Phase 8 removal.
     sourceDecisions: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
@@ -857,7 +856,7 @@ export default defineSchema({
             "occurredAt",
         ])
         .index("by_run_and_decision_key", ["runId", "decisionKey"]),
-    // Projected source-review queue materialized from sourceDecisions for a corpus revision.
+    // Projected source-review queue materialized from sourceDecisions for a corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix direct reads, so not scheduled for Phase 8 removal.
     sourceReviewItems: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),

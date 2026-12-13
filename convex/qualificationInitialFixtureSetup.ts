@@ -2,7 +2,6 @@ import { textDateEvidence } from "@convex/domain/documentDates";
 import {
     documentaryReference,
     referencedSavedMaterialOperation,
-    savedMaterialBinding,
     savedMaterialOperationValidator,
 } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
@@ -207,8 +206,6 @@ export const seed = internalMutation({
                 }),
             },
         );
-        const mission = await ctx.db.get(missionId);
-        if (!mission) throw executionError("mission_unavailable");
         return {
             preparationId,
             missionId,
@@ -219,17 +216,10 @@ export const seed = internalMutation({
             readingInput: {
                 kind: "search_available_material",
                 query: "documentary workflow",
-                ...(savedMaterialBinding(
-                    mission.definitionId,
-                    mission.definitionVersion,
-                ) === "referenced"
-                    ? {
-                          reference: documentaryReference({
-                              issuer: "capture",
-                              captureId: reserved.capture._id,
-                          }),
-                      }
-                    : { sourceId }),
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: reserved.capture._id,
+                }),
             },
         };
     },
