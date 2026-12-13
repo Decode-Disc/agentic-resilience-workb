@@ -21,7 +21,7 @@ import {
     writeFileSync,
 } from "./qualification-campaign-setup.mjs";
 
-test("fresh preparation refuses a subscription draft when a shared API key is configured", async (t) => {
+test("fresh preparation keeps a declared subscription route when a shared API key is configured", async (t) => {
     const previous = process.env.OPENAI_API_KEY;
     delete process.env.OPENAI_API_KEY;
     t.after(() => {
@@ -55,13 +55,16 @@ test("fresh preparation refuses a subscription draft when a shared API key is co
                     },
                 }),
             );
-            await assert.rejects(
-                runCampaign("prepare", root, { manifest: input }, undefined, {
-                    modelRuntime: runtime,
-                }),
-                /OpenAI API.*preferred/,
-            );
-            assert.equal(existsSync(join(root, "campaign.json")), false);
+            // The declared accounting selects the route; a configured API key
+            // neither overrides a subscription draft nor gets loaded by it.
+            await runCampaign("prepare", root, { manifest: input }, undefined, {
+                modelRuntime: runtime,
+            });
+            const recorded = readFileSync(join(root, "campaign.json"), "utf8");
+            const saved = JSON.parse(recorded).manifest;
+            assert.equal(saved.analysis.routes[0].provider, "openai-codex");
+            assert.equal(saved.analysis.accounting, "native_subscription");
+            assert.equal(recorded.includes("sk-synthetic"), false);
             assert.equal(process.env.OPENAI_API_KEY, undefined);
         },
         {
@@ -198,22 +201,17 @@ for (const condition of [
                         undefined,
                         { modelRuntime: runtime },
                     );
+                // Subscription drafts ignore OpenAI API key state (empty,
+                // unreadable, malformed or unusable stored/runtime keys): the
+                // declared accounting selects the route, never a fallback.
                 const error = {
-                    empty: /API key is empty/,
-                    unreadable: /Cannot read shared reviewer/,
-                    malformed: /Malformed.*OPENAI_API_KEY/,
-                    "legacy-accounting": /explicit api_cost/,
+                    "legacy-accounting":
+                        /explicit native_subscription or api_cost accounting/,
                     "pricing-drift": /pricing.*changed/i,
                     "unknown-model": /model is unavailable/,
                     "future-pricing": /pricing.*future/i,
                     "native-auth-error":
                         /Cannot configure Pi reviewer API credentials/,
-                    "native-stored-empty":
-                        /Configured native OpenAI API credentials cannot be resolved/,
-                    "native-stored-unresolved":
-                        /Configured native OpenAI API credentials cannot be resolved/,
-                    "native-runtime-empty":
-                        /Configured native OpenAI API credentials cannot be resolved/,
                 }[condition];
                 if (error) {
                     await assert.rejects(prepare, (failure) => {
@@ -483,7 +481,7 @@ test("reviewer reasoning reports shared configuration I/O failure without dispat
         await assert.rejects(runPiCampaignReview(fixture.options), (error) => {
             assert.match(
                 error.message,
-                /Cannot read shared reviewer reasoning configuration/,
+                /Cannot read shared reviewer configuration/,
             );
             assert.equal(error.cause?.code, "EISDIR");
             return true;
