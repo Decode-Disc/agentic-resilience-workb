@@ -374,9 +374,6 @@ test("an explicitly pinned native-tool conversation refuses a historical backend
     const { seedConversation } = await import(
         "@/__tests__/setup/agent-harness"
     );
-    const { HISTORICAL_AGENT_BACKEND } = await import(
-        "@convex/execution/executionProtocol"
-    );
     const f = await seedConversation(true);
     await f.client.mutation(
         (await import("@convex/_generated/api")).api.execution.conversations
@@ -409,7 +406,7 @@ test("an explicitly pinned native-tool conversation refuses a historical backend
             scope: { kind: "conversation_validation_v1" },
             requestKey: "pinned-native-historical",
             expectedGeneration: 1,
-            generationBackend: HISTORICAL_AGENT_BACKEND,
+            generationBackend: { id: "convex-agent", version: 2 },
         }),
     ).rejects.toThrow("generation_backend_unknown");
 });

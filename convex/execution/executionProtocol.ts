@@ -279,10 +279,6 @@ export const AI_SDK_BACKEND: AgentBackendIdentity = {
     id: "ai-sdk",
     version: 1,
 };
-export const HISTORICAL_AGENT_BACKEND: AgentBackendIdentity = {
-    id: "convex-agent",
-    version: 2,
-};
 export const DEFAULT_AGENT_BACKEND: AgentBackendIdentity = {
     id: "pi-durable",
     version: 1,

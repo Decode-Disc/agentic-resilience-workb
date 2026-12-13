@@ -42,7 +42,6 @@ const TEST_ONLY_ALLOWLIST = new Set<string>([
     "convex/execution/agentSkills.ts:skillPackage",
     "convex/execution/approvalContracts.ts:approvalStatusValidator",
     "convex/execution/approvalContracts.ts:approvalOutcomeValidator",
-    "convex/execution/executionProtocol.ts:HISTORICAL_AGENT_BACKEND",
     "src/lib/presentation/approvals.ts:APPROVAL_STALE_COPY",
 ]);
 

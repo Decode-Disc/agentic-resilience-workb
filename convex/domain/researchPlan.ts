@@ -22,7 +22,7 @@ export const assessmentDimensionKeyValidator = v.union(
 
 export const RESEARCH_PLAN_TEMPLATE_VERSION = 2;
 
-/** Bounds persisted question reads for both legacy and framed plans. */
+/** Upper bound on questions in a saved research plan or framing: the assessment dimensions plus one. */
 export const MAX_RESEARCH_PLAN_QUESTIONS = ASSESSMENT_DIMENSION_KEYS.length + 1;
 
 const DIMENSION_LABELS: Record<AssessmentDimensionKey, string> = {
