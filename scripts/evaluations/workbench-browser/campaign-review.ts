@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { SseDecoder } from "@earendil-works/pi-ai/utils/sse";
 import {
@@ -186,10 +187,9 @@ function readReviewJson<S extends z.ZodType>(
     }
 }
 
-function reviewerSetting(
-    name: "WORKBENCH_REVIEW_REASONING" | "OPENAI_API_KEY",
-): string | undefined {
-    if (process.env[name] !== undefined) return process.env[name];
+function reviewerLocalEnv():
+    | { values: Record<string, string>; raw: string }
+    | undefined {
     const git = spawnSync("git", ["worktree", "list", "--porcelain", "-z"], {
         encoding: "utf8",
         timeout: GIT_METADATA_TIMEOUT_MS,
@@ -219,20 +219,94 @@ function reviewerSetting(
             error.code === "ENOENT"
         )
             return undefined;
-        throw new Error(
-            `Cannot read shared reviewer ${name === "OPENAI_API_KEY" ? "API" : "reasoning"} configuration`,
-            {
-                cause: error,
-            },
-        );
+        throw new Error("Cannot read shared reviewer configuration", {
+            cause: error,
+        });
     }
-    const value = parseEnv(content)[name];
+    return {
+        values: parseEnv(content) as Record<string, string>,
+        raw: content,
+    };
+}
+
+function reviewerSetting(name: string): string | undefined {
+    if (process.env[name] !== undefined) return process.env[name];
+    const local = reviewerLocalEnv();
+    if (!local) return undefined;
+    const value = local.values[name];
     if (
         value === undefined &&
-        new RegExp(`^\\s*(?:export\\s+)?${name}(?:\\s|=|$)`, "m").test(content)
+        new RegExp(`^\\s*(?:export\\s+)?${name}(?:\\s|=|$)`, "m").test(
+            local.raw,
+        )
     )
         throw new Error(`Malformed shared reviewer setting ${name}`);
     return value;
+}
+
+type PiEnvApiKeys = {
+    findEnvKeys: (
+        provider: string,
+        env?: Record<string, string>,
+    ) => string[] | undefined;
+    getEnvApiKey: (
+        provider: string,
+        env?: Record<string, string>,
+    ) => string | undefined;
+};
+let piEnvApiKeys: Promise<PiEnvApiKeys> | undefined;
+/** Pi's own provider env-var mapping; its exports map does not expose the module directly. */
+function loadPiEnvApiKeys() {
+    piEnvApiKeys ??= (async (): Promise<PiEnvApiKeys> => {
+        // Resolve an exported subpath sibling to locate Pi's dist directory.
+        const piDist = dirname(
+            dirname(
+                fileURLToPath(
+                    import.meta.resolve("@earendil-works/pi-ai/utils/sse"),
+                ),
+            ),
+        );
+        return (await import(
+            pathToFileURL(join(piDist, "env-api-keys.js")).href
+        )) as PiEnvApiKeys;
+    })();
+    return piEnvApiKeys;
+}
+
+/**
+ * Resolve the selected provider's API key from the process environment, then the
+ * Git-reported main worktree `.env.local`, using Pi's env-var mapping. Values are
+ * never logged; malformed shared settings refuse instead of falling back.
+ */
+async function reviewerProviderApiKey(
+    provider: string,
+): Promise<string | undefined> {
+    const { findEnvKeys, getEnvApiKey } = await loadPiEnvApiKeys();
+    // A probe env reporting every name present reveals Pi's mapped names for the provider.
+    const names =
+        findEnvKeys(
+            provider,
+            new Proxy({}, { get: () => "present" }) as Record<string, string>,
+        ) ?? [];
+    const fromProcess = getEnvApiKey(
+        provider,
+        process.env as Record<string, string>,
+    );
+    if (fromProcess !== undefined) return fromProcess;
+    const local = reviewerLocalEnv();
+    if (!local) return undefined;
+    const fromLocal = getEnvApiKey(provider, local.values);
+    if (fromLocal !== undefined) return fromLocal;
+    const malformed = names.find(
+        (name) =>
+            local.values[name] === undefined &&
+            new RegExp(`^\\s*(?:export\\s+)?${name}(?:\\s|=|$)`, "m").test(
+                local.raw,
+            ),
+    );
+    if (malformed)
+        throw new Error(`Malformed shared reviewer setting ${malformed}`);
+    return undefined;
 }
 
 async function reviewerRuntime(
@@ -245,12 +319,12 @@ async function reviewerRuntime(
             allowModelNetwork: false,
             refreshOnCreate: false,
         }));
-    if (provider === undefined || provider === "openai") {
-        const key = reviewerSetting("OPENAI_API_KEY");
+    if (provider !== undefined) {
+        const key = await reviewerProviderApiKey(provider);
         if (key !== undefined) {
-            assert(key.trim(), "Configured OpenAI API key is empty");
+            assert(key.trim(), `Configured ${provider} API key is empty`);
             try {
-                await selected.setRuntimeApiKey("openai", key);
+                await selected.setRuntimeApiKey(provider, key);
             } catch {
                 throw new Error("Cannot configure Pi reviewer API credentials");
             }
@@ -259,50 +333,52 @@ async function reviewerRuntime(
     return selected;
 }
 
-/** Resolve fresh route preference before immutable authorization; existing mandates never pass here. */
+/** Validate the declared route against Pi before immutable authorization; existing mandates never pass here. */
 export async function prepareCampaignReviewer(
     manifest: Extract<CampaignManifest, { version: 3 | 4 }>,
     runtime?: ModelRuntime,
 ) {
-    const selected = await reviewerRuntime(runtime);
-    const api = await selected.checkAuth("openai");
-    if (api?.type !== "api_key") {
-        const stored = (await selected.listCredentials()).some(
-            (credential) =>
-                credential.providerId === "openai" &&
-                credential.type === "api_key",
-        );
+    const route = manifest.analysis.routes[0];
+    assert(route, "Reviewer mandate requires a route");
+    const subscription = manifest.analysis.accounting === "native_subscription";
+    const apiCost = manifest.analysis.accounting === "api_cost";
+    assert(
+        subscription || apiCost,
+        "Fresh reviewer preparation requires explicit native_subscription or api_cost accounting",
+    );
+    const selected = await reviewerRuntime(
+        runtime,
+        apiCost ? route.provider : undefined,
+    );
+    if (apiCost) {
+        const api = await selected.checkAuth(route.provider);
+        if (api?.type !== "api_key") {
+            const stored = (await selected.listCredentials()).some(
+                (credential) =>
+                    credential.providerId === route.provider &&
+                    credential.type === "api_key",
+            );
+            assert(
+                !stored &&
+                    selected.getProviderAuthStatus(route.provider).source !==
+                        "runtime",
+                `Configured native ${route.provider} API credentials cannot be resolved`,
+            );
+        }
         assert(
-            !stored &&
-                selected.getProviderAuthStatus("openai").source !== "runtime",
-            "Configured native OpenAI API credentials cannot be resolved",
+            api?.type === "api_key",
+            `Sign in through Pi with /login ${route.provider} or configure its API key before preparing this review`,
+        );
+    } else {
+        const authentication = await selected.checkAuth(route.provider);
+        assert(
+            authentication?.type === "oauth",
+            `Sign in through Pi with /login ${route.provider}`,
         );
     }
-    const preferred = api?.type === "api_key" ? "openai" : "openai-codex";
-    const route = manifest.analysis.routes[0];
-    assert(
-        route?.provider === preferred,
-        preferred === "openai"
-            ? "OpenAI API is preferred when an API key is configured; prepare an openai model and API allowance"
-            : "No OpenAI API key configured; prepare an openai-codex subscription mandate",
-    );
-    const authentication = await selected.checkAuth(preferred);
-    assert(
-        authentication &&
-            (preferred !== "openai-codex" || authentication.type === "oauth"),
-        `Sign in through Pi with /login ${preferred}`,
-    );
-    const model = selected.getModel(preferred, route.model);
+    const model = selected.getModel(route.provider, route.model);
     assert(model, "Reviewer model is unavailable in the selected Pi provider");
-    assert(
-        manifest.analysis.accounting ===
-            (preferred === "openai" ? "api_cost" : "native_subscription"),
-        preferred === "openai"
-            ? "Fresh API review requires explicit api_cost authority"
-            : "Fresh subscription review requires native_subscription accounting",
-    );
-    if (preferred === "openai")
-        verifiedPricingHash(model, manifest.analysis.pricing);
+    if (apiCost) verifiedPricingHash(model, manifest.analysis.pricing);
 }
 
 function verifiedPricingHash(
@@ -657,13 +733,20 @@ export async function runAccountableCampaignReview(options: {
             reason: "analysis_not_authorized",
         };
     const route = manifest.analysis.routes[0];
-    if (!route || route.provider === "opencode-go")
+    const subscription = manifest.analysis.accounting === "native_subscription";
+    const apiCost = manifest.analysis.accounting === "api_cost";
+    if (!route)
+        return {
+            status: "pending" as const,
+            reason: "analysis_not_authorized",
+        };
+    // Only openai-codex carries a verifiable no-charge subscription guarantee;
+    // every other provider dispatches under api_cost accounting instead.
+    if (subscription && route.provider !== "openai-codex")
         return {
             status: "pending" as const,
             reason: "subscription_guarantee_unverified",
         };
-    const subscription = manifest.analysis.accounting === "native_subscription";
-    const apiCost = manifest.analysis.accounting === "api_cost";
     const mandateHash = sha256(JSON.stringify(manifest));
     const protocolPath = join(root, "protocol.json");
     const protocol = existsSync(protocolPath)
@@ -829,11 +912,13 @@ export async function runAccountableCampaignReview(options: {
     const transport = options.transport ?? { fetch: globalThis.fetch };
     const model = runtime.getModel(route.provider, route.model);
     if (
-        (model?.api !== "openai-responses" &&
-            model?.api !== "openai-codex-responses") ||
-        (subscription &&
-            (route.provider !== "openai-codex" ||
-                model.api !== "openai-codex-responses")) ||
+        !model ||
+        (subscription
+            ? model.api !== "openai-codex-responses"
+            : apiCost
+              ? model.api !== "openai-responses"
+              : model.api !== "openai-responses" &&
+                model.api !== "openai-codex-responses") ||
         (manifest.analysis.maxOutputTokens ?? model.maxTokens) >
             model.maxTokens ||
         (!subscription &&
@@ -859,7 +944,7 @@ export async function runAccountableCampaignReview(options: {
         }
     }
     const configuredApiKey = apiCost
-        ? reviewerSetting("OPENAI_API_KEY")
+        ? await reviewerProviderApiKey(route.provider)
         : undefined;
     const diagnosticSecrets = configuredApiKey ? [configuredApiKey] : [];
     const reserveRef = makeFunctionReference<
@@ -1377,8 +1462,7 @@ export async function runPiCampaignReview(options: {
     if (
         options.transport === "mock"
             ? model.provider !== "faux"
-            : !["openai", "openai-codex"].includes(model.provider) ||
-              !["openai-responses", "openai-codex-responses"].includes(
+            : !["openai-responses", "openai-codex-responses"].includes(
                   model.api,
               )
     )

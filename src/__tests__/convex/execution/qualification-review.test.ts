@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { internal } from "@convex/_generated/api";
 import {
     type AnalysisReceipt,
+    analysisMandateSchema,
     campaignManifestSchema,
     emptyCampaignLimits,
 } from "@convex/qualificationCampaignPolicy";
@@ -32,6 +33,7 @@ import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import {
     qualificationReviewApiAnalysis,
+    qualificationReviewOpenCodeGoAnalysis,
     qualificationReviewPayload,
     qualificationReviewReport,
     qualificationReviewResponse,
@@ -1065,6 +1067,8 @@ async function createDiagnosticReviewHarness(options: {
     timeoutMs?: number;
     loseFirstFailureAck?: boolean;
     beforeReservation?: () => void;
+    analysis?: ReturnType<typeof qualificationReviewOpenCodeGoAnalysis>;
+    runtimeProvider?: "openai" | "opencode-go";
     fetchImpl: (
         input: Parameters<typeof fetch>[0],
         init?: RequestInit,
@@ -1089,7 +1093,7 @@ async function createDiagnosticReviewHarness(options: {
         batteryHash: "a".repeat(64),
         perLot: emptyCampaignLimits(),
         total: emptyCampaignLimits(),
-        analysis: {
+        analysis: options.analysis ?? {
             ...qualificationReviewApiAnalysis("gpt-4o-mini"),
             settlementPolicy: "verified_usage_v1",
             perLot: { requests: 3, costMicros: 300000 },
@@ -1171,7 +1175,9 @@ async function createDiagnosticReviewHarness(options: {
             args[1] ?? {},
         ),
     );
-    const modelRuntime = await qualificationReviewRuntime("openai");
+    const modelRuntime = await qualificationReviewRuntime(
+        options.runtimeProvider ?? "openai",
+    );
     const { runAccountableCampaignReview } = await import(
         "@evaluations/workbench-browser/campaign-review"
     );
@@ -2083,3 +2089,260 @@ test.each([
         receipt: { input: 400, cacheRead: 100, output: 250 },
     });
 });
+
+test("api_cost accepts a single priced opencode-go route with Pi-consistent pricing", () => {
+    const mandate = analysisMandateSchema.parse(
+        qualificationReviewOpenCodeGoAnalysis(),
+    );
+    expect(mandate.routes).toEqual([
+        { provider: "opencode-go", model: "gpt-5.6-luna" },
+    ]);
+    expect(mandate.pricing?.provider).toBe("opencode-go");
+});
+
+test("api_cost accepts a non-OpenAI provider route priced for that provider", () => {
+    const analysis = qualificationReviewOpenCodeGoAnalysis();
+    const mandate = analysisMandateSchema.parse({
+        ...analysis,
+        routes: [{ provider: "deepseek", model: "gpt-5.6-luna" }],
+        pricing: { ...analysis.pricing, provider: "deepseek" },
+    });
+    expect(mandate.routes[0]?.provider).toBe("deepseek");
+});
+
+test("native subscription refuses opencode-go and any non-Codex provider", () => {
+    for (const provider of ["opencode-go", "deepseek", "openai"]) {
+        const result = analysisMandateSchema.safeParse({
+            scope: "evidence_review",
+            accounting: "native_subscription",
+            routes: [{ provider, model: "gpt-5.6-luna" }],
+            perLot: { requests: 2 },
+            total: { requests: 2 },
+            timeoutMs: 10000,
+        });
+        expect(result.success, provider).toBe(false);
+    }
+});
+
+test("api_cost refuses a route priced for a different provider", () => {
+    const analysis = qualificationReviewOpenCodeGoAnalysis();
+    const result = analysisMandateSchema.safeParse({
+        ...analysis,
+        routes: [{ provider: "openai", model: "gpt-5.6-luna" }],
+    });
+    expect(result.success).toBe(false);
+});
+
+test("historical OpenAI api_cost and Codex subscription mandates remain readable", () => {
+    expect(
+        analysisMandateSchema.safeParse(qualificationReviewApiAnalysis())
+            .success,
+    ).toBe(true);
+    expect(
+        analysisMandateSchema.safeParse({
+            scope: "evidence_review",
+            accounting: "native_subscription",
+            routes: [{ provider: "openai-codex", model: "gpt-6.1-sol" }],
+            perLot: { requests: 2 },
+            total: { requests: 2 },
+            timeoutMs: 10000,
+        }).success,
+    ).toBe(true);
+});
+
+async function opencodeGoManifest(
+    analysis: ReturnType<typeof qualificationReviewOpenCodeGoAnalysis>,
+) {
+    const manifest = campaignManifestSchema.parse({
+        ...configurableCampaign(),
+        version: 3,
+        mode: "deterministic",
+        batteryHash: "a".repeat(64),
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+        analysis,
+    });
+    assert(manifest.version === 3);
+    return manifest;
+}
+
+async function bareModelRuntime() {
+    const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+    const root = mkdtempSync(join(tmpdir(), "pi-prepare-fixture-"));
+    return ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath: null,
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+}
+
+async function prepareOpencodeGo(
+    analysis: ReturnType<typeof qualificationReviewOpenCodeGoAnalysis>,
+    env: Record<string, string>,
+) {
+    const { prepareCampaignReviewer } = await import(
+        "@evaluations/workbench-browser/campaign-review"
+    );
+    const runtime = await bareModelRuntime();
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    const manifest = await opencodeGoManifest(analysis);
+    return {
+        runtime,
+        prepare: () => prepareCampaignReviewer(manifest, runtime),
+    };
+}
+
+test("preparation accepts opencode-go api_cost and resolves OPENCODE_API_KEY through Pi", async () => {
+    const { runtime, prepare } = await prepareOpencodeGo(
+        qualificationReviewOpenCodeGoAnalysis(),
+        { OPENCODE_API_KEY: "sk-synthetic-opencode-go-env-key" },
+    );
+    await prepare();
+    expect(await runtime.checkAuth("opencode-go")).toMatchObject({
+        type: "api_key",
+    });
+});
+
+test("preparation refuses malformed opencode-go credentials without falling back to subscription or OpenAI", async () => {
+    const { runtime, prepare } = await prepareOpencodeGo(
+        qualificationReviewOpenCodeGoAnalysis(),
+        {
+            OPENCODE_API_KEY: "",
+            OPENAI_API_KEY: "sk-synthetic-openai-key-must-not-be-used",
+        },
+    );
+    await expect(prepare()).rejects.toThrow(/empty|resolve|Sign in/i);
+    expect(await runtime.checkAuth("opencode-go")).toBeUndefined();
+});
+
+test("preparation refuses a model unknown to Pi and pricing inconsistent with Pi cost metadata", async () => {
+    const env = { OPENCODE_API_KEY: "sk-synthetic-opencode-go-env-key" };
+    const unknown = qualificationReviewOpenCodeGoAnalysis();
+    await expect(
+        (
+            await prepareOpencodeGo(
+                {
+                    ...unknown,
+                    routes: [
+                        { provider: "opencode-go", model: "no-such-model" },
+                    ],
+                    pricing: { ...unknown.pricing, model: "no-such-model" },
+                },
+                env,
+            )
+        ).prepare(),
+    ).rejects.toThrow(/unavailable/i);
+    await expect(
+        (
+            await prepareOpencodeGo(
+                {
+                    ...unknown,
+                    pricing: {
+                        ...unknown.pricing,
+                        cost: { ...unknown.pricing.cost, output: 999 },
+                    },
+                    perLot: { requests: 4, costMicros: 200000000 },
+                    total: { requests: 4, costMicros: 200000000 },
+                    maxRequestCostMicros: 200000000,
+                },
+                env,
+            )
+        ).prepare(),
+    ).rejects.toThrow(/pricing/i);
+});
+
+test("runner dispatches an api_cost opencode-go review and reconciles tiered pricing", async () => {
+    let requests = 0;
+    let harness: Awaited<ReturnType<typeof createDiagnosticReviewHarness>>;
+    const tierUsage = {
+        input_tokens: 300000,
+        output_tokens: 100,
+        input_tokens_details: { cached_tokens: 0 },
+    };
+    const draft =
+        "# Findings\n\nThe saved framing matches the captured evidence; investigation can continue.";
+    harness = await createDiagnosticReviewHarness({
+        analysis: qualificationReviewOpenCodeGoAnalysis(),
+        runtimeProvider: "opencode-go",
+        fetchImpl: async (_input, _init) => {
+            void _input;
+            void _init;
+            requests++;
+            if (requests === 1)
+                return qualificationReviewResponse(
+                    "",
+                    requests,
+                    {
+                        name: "read",
+                        arguments: { path: "published.json" },
+                    },
+                    tierUsage,
+                );
+            if (requests === 2)
+                return qualificationReviewResponse(
+                    "",
+                    requests,
+                    {
+                        name: "write",
+                        arguments: {
+                            path: "automated-review-report.md",
+                            content: draft,
+                        },
+                    },
+                    tierUsage,
+                );
+            const template = harness.template;
+            const review = {
+                ...template,
+                cases: template.cases.map((item) => ({
+                    ...item,
+                    checks: Object.fromEntries(
+                        Object.keys(item.checks).map((key) => [key, "passed"]),
+                    ),
+                    finding:
+                        "The synthetic fixture records the expected saved framing.",
+                    evidence: ["published.json"],
+                })),
+            };
+            return qualificationReviewResponse(
+                qualificationReviewReport(review),
+                requests,
+                undefined,
+                tierUsage,
+            );
+        },
+    });
+    // The harness defaults reasoning to off; gpt-5.6-luna does not offer an off level.
+    vi.stubEnv("WORKBENCH_REVIEW_REASONING", "high");
+    const stage = await runCampaignReviewStage(harness.stageOptions);
+    expect(stage.status, JSON.stringify(stage)).toBe("awaiting_reconciliation");
+    expect(requests).toBeGreaterThanOrEqual(3);
+    const attempts = await harness.t.run((ctx) =>
+        ctx.db
+            .query("qualificationAnalysisAttempts")
+            .withIndex("by_lot_and_attempt", (q) =>
+                q.eq("lotId", harness.lotId),
+            )
+            .collect(),
+    );
+    expect(attempts).toHaveLength(requests);
+    // Tier rate above 272k input: 300000*$0.40/1M + 100*$1.80/1M = $0.12018.
+    // Base rates would charge only about $0.06012, so this range proves the tier applied.
+    for (const attempt of attempts) {
+        expect(attempt.status).toBe("settled");
+        expect(attempt.receipt?.accounting).toBe("api_cost");
+        expect(attempt.receipt?.costBasis).toBe("sdk_estimate");
+        expect(attempt.receipt?.costMicros).toBeGreaterThan(120000);
+        expect(attempt.receipt?.costMicros).toBeLessThanOrEqual(120181);
+        expect(attempt.costMicros).toBe(attempt.receipt?.costMicros);
+    }
+    const lot = await harness.t.run((ctx) => ctx.db.get(harness.lotId));
+    expect(lot?.analysisAllocated?.requests).toBe(requests);
+    expect(lot?.analysisAllocated?.costMicros).toBe(
+        attempts.reduce(
+            (sum, attempt) => sum + (attempt.receipt?.costMicros ?? 0),
+            0,
+        ),
+    );
+}, 60000);

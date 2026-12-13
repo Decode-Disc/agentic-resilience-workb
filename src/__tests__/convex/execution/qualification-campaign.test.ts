@@ -36,6 +36,18 @@ const admit = makeFunctionReference<
     },
     Id<"qualificationLots">
 >("qualificationCampaigns:admit");
+const reserveAnalysis = makeFunctionReference<
+    "mutation",
+    {
+        lotId: Id<"qualificationLots">;
+        attemptKey: string;
+        evidenceHash: string;
+        provider: string;
+        model: string;
+        reservationMicros?: number;
+    },
+    null
+>("qualificationCampaigns:reserveAnalysis");
 const manifest = (): Extract<CampaignManifest, { version: 1 }> => ({
     version: 1,
     key: "campaign",
@@ -769,28 +781,16 @@ test("analysis does not repeat a route while its prior dispatch outcome is unkno
     ).rejects.toThrow("unknown");
 });
 
-test("analysis reservation refuses OpenCode Go without a verified subscription-only guarantee", async () => {
+async function seedAnalysisLot(analysis: Record<string, unknown>) {
     const { t } = await seedWorkbench(true);
-    const base = configurableCampaign();
     const m = campaignManifestSchema.parse({
-        ...base,
+        ...configurableCampaign(),
         version: 3,
         mode: "deterministic",
         batteryHash: "a".repeat(64),
         perLot: emptyCampaignLimits(),
         total: emptyCampaignLimits(),
-        analysis: {
-            scope: "evidence_review",
-            routes: [
-                { provider: "openai", model: "fixture" },
-                { provider: "opencode-go", model: "fallback" },
-            ],
-            perLot: { requests: 2, costMicros: 200 },
-            total: { requests: 2, costMicros: 200 },
-            maxInputTokens: 1000,
-            maxOutputTokens: 100,
-            timeoutMs: 10000,
-        },
+        analysis,
     });
     const campaignId = await t.mutation(authorize, { manifest: m });
     const lotId = await t.mutation(admit, {
@@ -800,28 +800,50 @@ test("analysis reservation refuses OpenCode Go without a verified subscription-o
         changedPaths: [],
     });
     await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
-    const reserve = makeFunctionReference<
-        "mutation",
-        {
-            lotId: Id<"qualificationLots">;
-            attemptKey: string;
-            evidenceHash: string;
-            provider: "opencode-go";
-            model: string;
-            reservationMicros: number;
-        },
-        null
-    >("qualificationCampaigns:reserveAnalysis");
+    return { t, lotId };
+}
+
+test("analysis reservation admits a priced opencode-go route and refuses non-Codex subscription dispatch", async () => {
+    const { t, lotId } = await seedAnalysisLot({
+        scope: "evidence_review",
+        routes: [
+            { provider: "openai", model: "fixture" },
+            { provider: "opencode-go", model: "fallback" },
+        ],
+        perLot: { requests: 2, costMicros: 200 },
+        total: { requests: 2, costMicros: 200 },
+        maxInputTokens: 1000,
+        maxOutputTokens: 100,
+        timeoutMs: 10000,
+    });
+    await t.mutation(reserveAnalysis, {
+        lotId,
+        attemptKey: "fallback",
+        evidenceHash: "c".repeat(64),
+        provider: "opencode-go",
+        model: "fallback",
+        reservationMicros: 200,
+    });
+});
+
+test("analysis reservation refuses a non-Codex provider under subscription accounting", async () => {
+    const { t, lotId } = await seedAnalysisLot({
+        scope: "evidence_review",
+        accounting: "native_subscription",
+        routes: [{ provider: "openai-codex", model: "fixture" }],
+        perLot: { requests: 2 },
+        total: { requests: 2 },
+        timeoutMs: 10000,
+    });
     await expect(
-        t.mutation(reserve, {
+        t.mutation(reserveAnalysis, {
             lotId,
             attemptKey: "fallback",
             evidenceHash: "c".repeat(64),
             provider: "opencode-go",
             model: "fallback",
-            reservationMicros: 100,
         }),
-    ).rejects.toThrow("subscription-only");
+    ).rejects.toThrow("subscription guarantee");
 });
 
 test("one immutable authorization admits a lot idempotently and refuses a concurrent second lot", async () => {

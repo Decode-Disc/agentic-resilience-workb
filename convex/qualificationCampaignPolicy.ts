@@ -603,9 +603,9 @@ export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
 });
 export const analysisPricingSchema = z
     .object({
-        provider: z.literal("openai"),
+        provider: z.string().min(1).max(200),
         model: z.string().min(1),
-        api: z.literal("openai-responses"),
+        api: z.string().min(1).max(200),
         contextWindow: z.number().int().positive().safe(),
         maxTokens: z.number().int().positive().safe(),
         cost: z
@@ -650,21 +650,34 @@ export const analysisPricingSchema = z
             })
             .strict(),
         serviceTier: z.literal("default"),
-        sourceUrl: z.url().refine((value) => {
-            try {
-                const url = new URL(value);
-                return (
-                    url.protocol === "https:" &&
-                    (url.hostname === "openai.com" ||
-                        url.hostname.endsWith(".openai.com"))
-                );
-            } catch {
-                return false;
-            }
-        }, "Official OpenAI pricing source required"),
+        sourceUrl: z.url(),
         verifiedAt: z.number().int().positive().safe(),
     })
-    .strict();
+    .strict()
+    .superRefine((pricing, ctx) => {
+        let url: URL;
+        try {
+            url = new URL(pricing.sourceUrl);
+        } catch {
+            return;
+        }
+        const official =
+            url.protocol === "https:" &&
+            url.username === "" &&
+            url.password === "" &&
+            (pricing.provider !== "openai" ||
+                url.hostname === "openai.com" ||
+                url.hostname.endsWith(".openai.com"));
+        if (!official)
+            ctx.addIssue({
+                code: "custom",
+                path: ["sourceUrl"],
+                message:
+                    pricing.provider === "openai"
+                        ? "Official OpenAI pricing source required"
+                        : "Official provider pricing source required",
+            });
+    });
 
 /** Canonical pricing identity and conservative native-capacity quote; USD/million tokens equals micros/token. */
 export function analysisPricingAuthority(
@@ -799,7 +812,7 @@ export const analysisReceiptSchema = z
             });
     });
 
-/** Upper bound for validated OpenAI token usage at the prices pinned in the mandate. */
+/** Upper bound for validated provider token usage at the prices pinned in the mandate. */
 export function analysisUsageChargeMicros(
     pricing: z.infer<typeof analysisPricingSchema>,
     receipt: z.infer<typeof analysisReceiptSchema>,
@@ -854,11 +867,8 @@ const analysisAllowanceSchema = z
         costMicros: z.number().int().positive().safe().optional(),
     })
     .strict();
-export const analysisProviderSchema = z.enum([
-    "openai",
-    "openai-codex",
-    "opencode-go",
-]);
+/** Provider identity is a Pi provider id; Pi catalogue membership is enforced at preparation. */
+export const analysisProviderSchema = z.string().min(1).max(200);
 export type AnalysisProvider = z.infer<typeof analysisProviderSchema>;
 export const analysisMandateSchema = z
     .object({
@@ -905,15 +915,6 @@ export const analysisMandateSchema = z
                 code: "custom",
                 message: "Pricing metadata requires api_cost accounting",
             });
-        if (
-            m.routes[0]?.provider === "opencode-go" ||
-            (m.routes[1] && m.routes[1].provider !== "opencode-go")
-        )
-            ctx.addIssue({
-                code: "custom",
-                message:
-                    "Analysis routes must use OpenAI first and OpenCode Go only as fallback",
-            });
         if (m.accounting === "native_subscription") {
             if (
                 m.routes.length !== 1 ||
@@ -932,7 +933,7 @@ export const analysisMandateSchema = z
             if (
                 !m.pricing ||
                 m.routes.length !== 1 ||
-                m.routes[0]?.provider !== "openai" ||
+                m.routes[0]?.provider !== m.pricing.provider ||
                 m.routes[0]?.model !== m.pricing.model ||
                 m.perLot.costMicros === undefined ||
                 m.total.costMicros === undefined ||
@@ -943,7 +944,7 @@ export const analysisMandateSchema = z
                 ctx.addIssue({
                     code: "custom",
                     message:
-                        "Native API review requires one OpenAI route, verified pricing and dollar authority without a legacy input proxy",
+                        "Native API review requires one priced provider route, verified pricing and dollar authority without a legacy input proxy",
                 });
             else {
                 try {

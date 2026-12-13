@@ -557,10 +557,6 @@ export const reserveAnalysis = internalMutation({
         const manifest = campaign.manifest;
         if (campaign.resourcePolicy !== RESOURCE_POLICY_VERSION)
             throw new Error("resource_policy_unsupported");
-        if (args.provider === "opencode-go")
-            throw new Error(
-                "OpenCode Go subscription-only guarantee unverified",
-            );
         if (
             !("analysis" in manifest) ||
             campaign.status !== "active" ||
@@ -571,6 +567,10 @@ export const reserveAnalysis = internalMutation({
             throw new Error("Analysis not authorized");
         const subscription =
             manifest.analysis.accounting === "native_subscription";
+        if (subscription && args.provider !== "openai-codex")
+            throw new Error(
+                "Only openai-codex carries a verifiable subscription guarantee",
+            );
         if (
             !/^[a-zA-Z0-9-]{1,100}$/.test(args.attemptKey) ||
             !/^[a-f0-9]{64}$/.test(args.evidenceHash) ||
