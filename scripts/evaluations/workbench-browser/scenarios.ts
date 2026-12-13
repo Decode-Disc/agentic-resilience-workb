@@ -1564,7 +1564,7 @@ export async function runCampaignScenarios(
                     pending: accounting.pending,
                     unknown: accounting.unknown,
                     overruns: accounting.overruns,
-                    conflicts: accounting.conflicts ?? 0,
+                    conflicts: accounting.conflicts,
                     relay,
                     publication,
                 });

@@ -1102,22 +1102,6 @@ test("the input pointer advances past proven non-dispatch but keeps an uncertain
     ).toBe(a.invocationId);
 });
 
-test("legacy usage without conflict accounting cannot authorize another attempt", async () => {
-    const f = await liveQualificationFixture();
-    await f.t.run(async (ctx) => {
-        for (const row of await ctx.db
-            .query("qualificationUsage")
-            .withIndex("by_context_and_run", (q) =>
-                q.eq("contextId", f.contextId),
-            )
-            .collect())
-            await ctx.db.patch(row._id, { conflicts: undefined });
-    });
-    await expect(recordFixtureAttempt(f.t, await f.attempt(0))).rejects.toThrow(
-        "qualification_outcome_unresolved",
-    );
-});
-
 test.each([
     "matched",
     "missing",

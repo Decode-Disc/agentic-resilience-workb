@@ -211,7 +211,7 @@ export default defineSchema({
     }).index("by_owner_and_key", ["ownerVisitorId", "key"]),
     qualificationUsage: defineTable({
         projectionVersion: v.literal(2),
-        conflicts: v.optional(v.number()),
+        conflicts: v.number(),
         contextId: v.id("browserTestContexts"),
         runId: v.optional(v.id("researchRuns")),
         usage: zodToConvex(campaignLimitsSchema),

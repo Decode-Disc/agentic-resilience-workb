@@ -204,14 +204,10 @@ export async function updateQualificationUsage(
             pending: row.pending + next.pending - previous.pending,
             unknown: row.unknown + next.unknown - previous.unknown,
             overruns: row.overruns + next.overruns - previous.overruns,
-            conflicts:
-                row.conflicts === undefined
-                    ? undefined
-                    : row.conflicts + next.conflicts - previous.conflicts,
+            conflicts: row.conflicts + next.conflicts - previous.conflicts,
         });
     }
 }
-/** Missing legacy conflict counters preserve uncertainty until an explicit reconciliation. */
 export function qualificationUsageResolved(
     row: Doc<"qualificationUsage"> | null,
 ) {
