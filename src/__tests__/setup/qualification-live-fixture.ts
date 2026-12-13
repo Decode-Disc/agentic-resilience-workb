@@ -274,7 +274,6 @@ export async function liveQualificationFixture(
         const invocationId = await f.t.run((ctx) =>
             ctx.db.insert("agentInvocations", {
                 missionId: mission._id,
-                    journalVersion: 1,
                 runId,
                 generation: mission.generation,
                 definitionVersion: mission.definitionVersion,

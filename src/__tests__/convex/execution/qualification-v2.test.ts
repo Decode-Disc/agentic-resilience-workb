@@ -357,7 +357,6 @@ test.each([
     const invocationId = await f.t.run((ctx) =>
         ctx.db.insert("agentInvocations", {
             missionId,
-                journalVersion: 1,
             runId: f.runId,
             generation: run.executionGeneration,
             definitionVersion: sourceMission.definitionVersion,
@@ -994,7 +993,6 @@ test("a proven local refusal is not a Sources input observation despite its HTTP
         });
         const invocationId = await ctx.db.insert("agentInvocations", {
             runId: run._id,
-                journalVersion: 1,
             missionId: sourceMission._id,
             generation: run.executionGeneration,
             definitionVersion: 1,
@@ -1422,7 +1420,6 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
         const m = state.mission;
         const id = await ctx.db.insert("agentInvocations", {
             missionId: m._id,
-                journalVersion: 1,
             runId: m.runId,
             status: "returned",
             definitionVersion: m.definitionVersion,

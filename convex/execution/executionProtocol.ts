@@ -37,9 +37,8 @@ export {
     operationInputValidator,
 } from "./agentSchemas";
 
-/** Stored authority remains readable when historical policy metadata is absent. */
 export const generationAuthorityValidator = v.object({
-    resourcePolicy: v.optional(v.string()),
+    resourcePolicy: v.string(),
     deadlineAt: v.number(),
 });
 

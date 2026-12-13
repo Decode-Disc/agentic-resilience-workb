@@ -191,6 +191,12 @@ export async function executePreparationModel<
         const reasoning: string[] = [];
         let providerIdentityObserved = false;
         try {
+            if (!preparation.resourcePolicy)
+                return {
+                    reasonCode: "resource_policy_unsupported",
+                    providerCallId,
+                    receipt,
+                };
             const deadlineAt = Math.min(
                 claimed.deadlineAt ?? 0,
                 input.executionDeadlineAt,
