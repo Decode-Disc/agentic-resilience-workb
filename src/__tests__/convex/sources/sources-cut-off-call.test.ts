@@ -197,6 +197,26 @@ test("Resume after the host limit carries on with one new call", async () => {
     });
     await f.resume();
     await expectContinuedOnce(f);
+    const replacementBody = JSON.parse(
+        String(f.network.mock.calls[1]?.[1]?.body),
+    ) as {
+        messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(
+        replacementBody.messages.filter(
+            (message) => message.role === "assistant",
+        ),
+    ).toEqual([]);
+    expect(
+        replacementBody.messages.some(
+            (message) =>
+                message.role === "user" &&
+                typeof message.content === "string" &&
+                message.content.includes(
+                    "The preceding model call ended without a confirmed result and was not sent again. Do not repeat completed operations.",
+                ),
+        ),
+    ).toBe(true);
 }, 60_000);
 
 test("a resume that is refused pauses the dossier again instead of failing it", async () => {

@@ -28,7 +28,11 @@ export function response(text: string) {
 }
 
 export type NativeWireRequest = {
-    messages: Array<{ role: string; content: string | null }>;
+    messages: Array<{
+        role: string;
+        content: string | null;
+        tool_calls?: Array<{ function: { name: string } }>;
+    }>;
 };
 
 /** SSE tool-call reply used by the native provider stub across the state-observation suites. */

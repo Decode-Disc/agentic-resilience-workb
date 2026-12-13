@@ -267,6 +267,8 @@ export async function runPiMission(
     let progressWrite: Promise<unknown> = Promise.resolve();
     let nativeSettled = false;
     let preparationChanges = 0;
+    // Set by the resume sites in request(), consumed once by onYield's user-role continuation; resetTurnPreparation must not clear it. A replayed slice re-derives it from persisted state.
+    let resumedCallFact: string | undefined;
     let pendingTurnContext:
         | Awaited<ReturnType<typeof buildTurnContext>>
         | undefined;
@@ -282,11 +284,7 @@ export async function runPiMission(
         resetTurnPreparation();
         if (++preparationChanges >= 3)
             throw executionError("native_preparation_stalled");
-        return fauxAssistantMessage(
-            fauxText(
-                "The request preparation changed before dispatch. Continue with freshly prepared state, active instructions and tools.",
-            ),
-        );
+        return fauxAssistantMessage([]);
     }
     const nativeDelivery = createNativeInputDelivery(ctx, args, storage);
     function syncInputs() {
@@ -762,13 +760,16 @@ export async function runPiMission(
                             ) {
                                 await syncInputs();
                                 await refreshTools();
+                                const base =
+                                    state.correctionRequired &&
+                                    !state.staleInstructions
+                                        ? "Application observation (data, not an analyst message): the preceding draft was not delivered to the analyst. Follow lastObservableInvocation.correction in the current required state, then write a complete standalone reply for the analyst without mentioning internal validation or refusal."
+                                        : "Application observation (data, not an analyst message): required mission context changed. Continue with the current required state and active instructions before completing.";
+                                const fact = resumedCallFact;
+                                resumedCallFact = undefined;
                                 return {
                                     kind: "continue",
-                                    continue:
-                                        state.correctionRequired &&
-                                        !state.staleInstructions
-                                            ? "Application observation (data, not an analyst message): the preceding draft was not delivered to the analyst. Follow lastObservableInvocation.correction in the current required state, then write a complete standalone reply for the analyst without mentioning internal validation or refusal."
-                                            : "Application observation (data, not an analyst message): required mission context changed. Continue with the current required state and active instructions before completing.",
+                                    continue: fact ? `${base} ${fact}` : base,
                                 };
                             }
                             return undefined;
@@ -1036,11 +1037,9 @@ export async function runPiMission(
                 return changedPreparation();
             if (begun.code === RELINQUISHED_CALL) {
                 preparationChanges++;
-                return fauxAssistantMessage(
-                    fauxText(
-                        "The preceding model call ended without a confirmed result and was not sent again. This mission has explicitly resumed under current authority. Continue using current required state and do not repeat completed operations.",
-                    ),
-                );
+                resumedCallFact =
+                    "The preceding model call ended without a confirmed result and was not sent again. Do not repeat completed operations.";
+                return fauxAssistantMessage([]);
             }
             throw executionError(begun.code);
         }
@@ -1111,11 +1110,9 @@ export async function runPiMission(
         ) {
             // Resume authorizes a new continuation, not adoption or dispatch of the refused generation.
             preparationChanges++;
-            return fauxAssistantMessage(
-                fauxText(
-                    "The preceding response was refused and remains recorded. This mission has explicitly resumed under current authority. Continue using current required state, correct the response and do not repeat completed operations.",
-                ),
-            );
+            resumedCallFact =
+                "The preceding response was refused and remains recorded. Correct the response from the current required state and do not repeat completed operations.";
+            return fauxAssistantMessage([]);
         }
         if (retainedResponseJson) {
             const response = JSON.parse(retainedResponseJson);

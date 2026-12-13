@@ -604,6 +604,13 @@ test("an analyst edit during read continuation is delivered before the next prov
     expect(rejectedPreparation).toBe(true);
     expect(requests).toHaveLength(2);
     const messages = requests[1]?.messages ?? [];
+    const assistantMessages = messages.filter(
+        (message) => message.role === "assistant",
+    );
+    expect(assistantMessages).toHaveLength(1);
+    expect(
+        assistantMessages[0]?.tool_calls?.map((call) => call.function.name),
+    ).toEqual(["consult_mission_state"]);
     const section = messages.find(
         (message) => message.role === "system",
     )?.content;

@@ -45,8 +45,10 @@ test.each([
         })),
     };
     let resumed = false;
-    const network = vi.fn(async () =>
-        resumed
+    const resumedBodies: string[] = [];
+    const network = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (resumed && init?.body) resumedBodies.push(String(init.body));
+        return resumed
             ? nativeToolReply("submit_completion", completion)
             : new Response(
                   [
@@ -56,8 +58,8 @@ test.each([
                       "",
                   ].join("\n\n"),
                   { headers: { "content-type": "text/event-stream" } },
-              ),
-    );
+              );
+    });
     vi.stubGlobal("fetch", network);
     if (code === "repetition_stop") {
         // This stop can be present on a retained mission. Current execution only records repetition as a diagnostic.
@@ -106,6 +108,27 @@ test.each([
         generation,
     });
     expect(network).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(resumedBodies).toHaveLength(1);
+    const resumedBody = JSON.parse(resumedBodies[0] ?? "{}") as {
+        messages: Array<{
+            role: string;
+            content: unknown;
+        }>;
+    };
+    expect(
+        resumedBody.messages.filter((message) => message.role === "assistant"),
+    ).toEqual([]);
+    if (code === "invalid_output")
+        expect(
+            resumedBody.messages.some(
+                (message) =>
+                    message.role === "user" &&
+                    typeof message.content === "string" &&
+                    message.content.includes(
+                        "The preceding response was refused and remains recorded. Correct the response from the current required state and do not repeat completed operations.",
+                    ),
+            ),
+        ).toBe(true);
     expect(await f.t.run((ctx) => ctx.db.get(f.preparationId))).toMatchObject({
         deadlineAt: preparation.deadlineAt,
     });
