@@ -1,9 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
+import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
+import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { afterEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
-import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
-import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
 afterEach(() => {

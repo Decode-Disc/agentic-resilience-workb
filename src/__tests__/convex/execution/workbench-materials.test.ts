@@ -1,8 +1,8 @@
 import { api, internal } from "@convex/_generated/api";
-import { afterEach, assert, expect, test, vi } from "vitest";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedWorkbenchMaterials } from "@/__tests__/setup/workbench-materials";
 
 afterEach(() => vi.useRealTimers());

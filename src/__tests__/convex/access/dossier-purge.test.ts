@@ -1,4 +1,6 @@
 import { internal } from "@convex/_generated/api";
+import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { recordContextObservation } from "@convex/execution/journal";
 import {
     appendRetainedText,
@@ -8,8 +10,6 @@ import {
     stageRetainedText,
 } from "@convex/execution/retainedText";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
-import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
 import {
     DOSSIER_PURGE_BATCH,
     RESOURCE_POLICY_VERSION,
