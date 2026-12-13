@@ -82,12 +82,22 @@ function expectSettledAttempts(
     }
 }
 
-function completionsTurn(request: number, finalReport: () => string) {
-    const usageFrame = `data: ${JSON.stringify({
-        id: "chatcmpl-fixture",
-        choices: [],
-        usage: shapeUsage,
-    })}\n\n`;
+function completionsTurn(
+    request: number,
+    finalReport: () => string,
+    usage: Record<string, unknown> = shapeUsage,
+    partialUsage?: Record<string, unknown>,
+) {
+    const usageFrame = (value: Record<string, unknown>) =>
+        `data: ${JSON.stringify({
+            id: "chatcmpl-fixture",
+            choices: [],
+            usage: value,
+        })}\n\n`;
+    const frames = [
+        ...(partialUsage ? [usageFrame(partialUsage)] : []),
+        usageFrame(usage),
+    ];
     const toolCall = (
         id: string,
         name: string,
@@ -113,7 +123,7 @@ function completionsTurn(request: number, finalReport: () => string) {
         return sseFrames([
             completionsChunk({ role: "assistant" }, null),
             toolCall("call_read", "read", { path: "published.json" }),
-            usageFrame,
+            ...frames,
             "data: [DONE]\n\n",
         ]);
     if (request === 2)
@@ -122,12 +132,12 @@ function completionsTurn(request: number, finalReport: () => string) {
                 path: "automated-review-report.md",
                 content: "# Findings\n\nDraft findings.",
             }),
-            usageFrame,
+            ...frames,
             "data: [DONE]\n\n",
         ]);
     return sseFrames([
         completionsChunk({ content: finalReport() }, "stop"),
-        usageFrame,
+        ...frames,
         "data: [DONE]\n\n",
     ]);
 }
@@ -194,7 +204,6 @@ test("runner reconciles an api_cost anthropic-messages review", async () => {
     let requests = 0;
     const usage = {
         input_tokens: 1000,
-        output_tokens: 1,
         cache_read_input_tokens: 200,
         cache_creation_input_tokens: 100,
         cache_creation: {
@@ -573,8 +582,312 @@ test("runner dispatches an unknown wire shape and settles at the full reservatio
     for (const attempt of attempts) {
         expect(attempt.status).toBe("settled");
         expect(attempt.receipt?.costBasis).toBe("unverified_reservation");
+        expect(attempt.receipt?.unverifiedReason).toBe("unknown_wire_shape");
         expect(attempt.costMicros).toBe(250000);
     }
     const lot = await harness.t.run((ctx) => ctx.db.get(harness.lotId));
     expect(lot?.analysisAllocated?.costMicros).toBe(250000 * requests);
 }, 60000);
+
+test("runner settles a known-shape inconsistent-counter stream as unverified reservation", async () => {
+    const { qualificationReviewShapeAnalysis } = await import(
+        "@/__tests__/setup/qualification-review"
+    );
+    let requests = 0;
+    const harness = await createDiagnosticReviewHarness({
+        analysis: qualificationReviewShapeAnalysis({
+            model: "deepseek-v4-pro",
+            api: "openai-completions",
+            contextWindow: 1000000,
+            maxTokens: 384000,
+            cost: {
+                input: 0.66,
+                output: 1.98,
+                cacheRead: 0.022,
+                cacheWrite: 0,
+            },
+            // Every unverified attempt consumes its full 4,000,000 reservation.
+            costMicros: 16000000,
+        }) as never,
+        runtimeProvider: "opencode-go",
+        fetchImpl: async (_input, _init) => {
+            void _input;
+            void _init;
+            requests++;
+            return completionsTurn(
+                requests,
+                () =>
+                    qualificationReviewReport(
+                        qualificationReviewFromTemplate(harness.template),
+                    ),
+                {
+                    prompt_tokens: 1000,
+                    completion_tokens: 100,
+                    prompt_tokens_details: { cached_tokens: 2000 },
+                },
+            );
+        },
+    });
+    await runDiagnosticReviewStage(harness, "high");
+    expect(requests).toBeGreaterThanOrEqual(3);
+    const attempts = await settledAttemptsFor(harness, requests);
+    for (const attempt of attempts) {
+        expect(attempt.status).toBe("settled");
+        expect(attempt.receipt?.costBasis).toBe("unverified_reservation");
+        expect(attempt.receipt?.unverifiedReason).toBe("usage_unverified");
+        expect(attempt.costMicros).toBe(4000000);
+    }
+    const lot = await harness.t.run((ctx) => ctx.db.get(harness.lotId));
+    expect(lot?.analysisAllocated?.costMicros).toBe(4000000 * requests);
+}, 60000);
+
+test("runner reconciles completions partial-invalid then final-valid usage", async () => {
+    const { qualificationReviewShapeAnalysis } = await import(
+        "@/__tests__/setup/qualification-review"
+    );
+    let requests = 0;
+    const harness = await createDiagnosticReviewHarness({
+        analysis: qualificationReviewShapeAnalysis({
+            model: "deepseek-v4-pro",
+            api: "openai-completions",
+            contextWindow: 1000000,
+            maxTokens: 384000,
+            cost: {
+                input: 0.66,
+                output: 1.98,
+                cacheRead: 0.022,
+                cacheWrite: 0,
+            },
+        }) as never,
+        runtimeProvider: "opencode-go",
+        fetchImpl: async (_input, _init) => {
+            void _input;
+            void _init;
+            requests++;
+            return completionsTurn(
+                requests,
+                () =>
+                    qualificationReviewReport(
+                        qualificationReviewFromTemplate(harness.template),
+                    ),
+                shapeUsage,
+                {
+                    prompt_tokens: 10,
+                    completion_tokens: 5,
+                    prompt_tokens_details: { cached_tokens: 999 },
+                },
+            );
+        },
+    });
+    await runDiagnosticReviewStage(harness, "high");
+    const attempts = await settledAttemptsFor(harness, requests);
+    for (const attempt of attempts) {
+        expect(attempt.status).toBe("settled");
+        expect(attempt.receipt).toMatchObject({
+            costBasis: "sdk_estimate",
+            input: 800,
+            output: 100,
+            cacheRead: 200,
+        });
+    }
+}, 60000);
+
+test("runner settles a non-fetch transport as unobserved unverified reservation", async () => {
+    const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+    const { createProvider, envApiKeyAuth } = await import(
+        "@earendil-works/pi-ai"
+    );
+    const { streamSimple: completionsStreamSimple } = await import(
+        "@earendil-works/pi-ai/api/openai-completions"
+    );
+    const root = mkdtempSync(join(tmpdir(), "pi-stealth-fixture-"));
+    const runtime = await ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath: null,
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+    let harness: Awaited<ReturnType<typeof createDiagnosticReviewHarness>>;
+    let turns = 0;
+    const syntheticFetch = async () => {
+        turns++;
+        return completionsTurn(turns, () =>
+            qualificationReviewReport(
+                qualificationReviewFromTemplate(harness.template),
+            ),
+        );
+    };
+    const cost = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 };
+    const model = {
+        id: "stealth-1",
+        name: "Stealth 1",
+        api: "openai-completions",
+        provider: "stealth",
+        baseUrl: "https://example.com/v1",
+        reasoning: false,
+        input: ["text"] as ("text" | "image")[],
+        cost,
+        contextWindow: 100000,
+        maxTokens: 10000,
+    };
+    runtime.registerNativeProvider(
+        createProvider({
+            id: "stealth",
+            name: "Stealth",
+            auth: {
+                apiKey: envApiKeyAuth("Stealth API key", ["STEALTH_API_KEY"]),
+            },
+            models: [model],
+            api: {
+                "openai-completions": {
+                    stream: (m: never, c: never, o: never) =>
+                        completionsStreamSimple(m, c, {
+                            ...(o as object),
+                            fetch: syntheticFetch,
+                        } as never),
+                    streamSimple: (m: never, c: never, o: never) =>
+                        completionsStreamSimple(m, c, {
+                            ...(o as object),
+                            fetch: syntheticFetch,
+                        } as never),
+                } as never,
+            },
+        }),
+    );
+    await runtime.setRuntimeApiKey("stealth", "sk-synthetic-stealth-key");
+    let requests = 0;
+    harness = await createDiagnosticReviewHarness({
+        analysis: {
+            scope: "evidence_review" as const,
+            accounting: "api_cost" as const,
+            settlementPolicy: "verified_usage_v1" as const,
+            routes: [{ provider: "stealth", model: "stealth-1" }],
+            perLot: { requests: 4, costMicros: 1000000 },
+            total: { requests: 4, costMicros: 1000000 },
+            maxRequestCostMicros: 250000,
+            timeoutMs: 10000,
+            pricing: {
+                provider: "stealth",
+                model: "stealth-1",
+                api: "openai-completions",
+                contextWindow: 100000,
+                maxTokens: 10000,
+                cost,
+                sourceUrl: "https://example.com/pricing",
+                verifiedAt: Date.now(),
+            },
+        } as never,
+        modelRuntime: runtime as never,
+        fetchImpl: async (_input, _init) => {
+            void _input;
+            void _init;
+            requests++;
+            throw new Error("Injected transport must not be called");
+        },
+    });
+    await runDiagnosticReviewStage(harness, "off");
+    expect(turns).toBeGreaterThanOrEqual(3);
+    expect(requests).toBe(0);
+    const attempts = await settledAttemptsFor(harness, turns);
+    for (const attempt of attempts) {
+        expect(attempt.status).toBe("settled");
+        expect(attempt.receipt?.costBasis).toBe("unverified_reservation");
+        expect(attempt.receipt?.unverifiedReason).toBe("unobserved_transport");
+        expect(attempt.receipt?.observationHash).toBeUndefined();
+        expect(attempt.costMicros).toBe(250000);
+    }
+    const lot = await harness.t.run((ctx) => ctx.db.get(harness.lotId));
+    expect(lot?.analysisAllocated?.costMicros).toBe(250000 * turns);
+}, 60000);
+
+test("extractors take the last valid usage frame and Pi fallback placements", async () => {
+    const { extractorForShape } = await import(
+        "@evaluations/workbench-browser/wire-shape-extractors"
+    );
+    const completions = extractorForShape("openai-completions");
+    const completionsAcc = completions.createAccumulator();
+    completions.inspect(
+        completionsAcc,
+        {
+            choices: [],
+            usage: {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                prompt_cache_hit_tokens: 999,
+            },
+        },
+        true,
+    );
+    completions.inspect(
+        completionsAcc,
+        {
+            choices: [],
+            usage: {
+                prompt_tokens: 1000,
+                completion_tokens: 100,
+                prompt_cache_hit_tokens: 200,
+            },
+        },
+        true,
+    );
+    expect(completions.rawUsage(completionsAcc)).toMatchObject({
+        input: 800,
+        output: 100,
+        cacheRead: 200,
+    });
+    // choice.usage placement (some providers nest usage on the choice).
+    const choiceAcc = completions.createAccumulator();
+    completions.inspect(
+        choiceAcc,
+        {
+            choices: [
+                {
+                    usage: {
+                        prompt_tokens: 500,
+                        completion_tokens: 50,
+                        cached_tokens: 100,
+                    },
+                },
+            ],
+        },
+        true,
+    );
+    expect(completions.rawUsage(choiceAcc)).toMatchObject({
+        input: 400,
+        output: 50,
+        cacheRead: 100,
+    });
+    const google = extractorForShape("google-generative-ai");
+    const googleAcc = google.createAccumulator();
+    google.inspect(
+        googleAcc,
+        {
+            candidates: [{ finishReason: "STOP" }],
+            usageMetadata: {
+                promptTokenCount: 100,
+                candidatesTokenCount: 10,
+                cachedContentTokenCount: 200,
+            },
+        },
+        true,
+    );
+    google.inspect(
+        googleAcc,
+        {
+            candidates: [{ finishReason: "STOP" }],
+            usageMetadata: {
+                promptTokenCount: 1000,
+                candidatesTokenCount: 50,
+                cachedContentTokenCount: 200,
+                thoughtsTokenCount: 10,
+                totalTokenCount: 1060,
+            },
+        },
+        true,
+    );
+    expect(google.rawUsage(googleAcc)).toMatchObject({
+        input: 800,
+        output: 60,
+        cacheRead: 200,
+    });
+});

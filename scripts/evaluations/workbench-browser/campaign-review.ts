@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { SseDecoder } from "@earendil-works/pi-ai/utils/sse";
 import {
     createAgentSession,
@@ -249,58 +249,31 @@ function reviewerSetting(name: string): string | undefined {
     return value;
 }
 
-type PiEnvApiKeys = {
-    findEnvKeys: (
-        provider: string,
-        env?: Record<string, string>,
-    ) => string[] | undefined;
-    getEnvApiKey: (
-        provider: string,
-        env?: Record<string, string>,
-    ) => string | undefined;
-};
-let piEnvApiKeys: Promise<PiEnvApiKeys> | undefined;
-/** Pi's own provider env-var mapping; its exports map does not expose the module directly. */
-function loadPiEnvApiKeys() {
-    piEnvApiKeys ??= (async (): Promise<PiEnvApiKeys> => {
-        // Resolve an exported subpath sibling to locate Pi's dist directory.
-        const piDist = dirname(
-            dirname(
-                fileURLToPath(
-                    import.meta.resolve("@earendil-works/pi-ai/utils/sse"),
-                ),
-            ),
-        );
-        return (await import(
-            pathToFileURL(join(piDist, "env-api-keys.js")).href
-        )) as PiEnvApiKeys;
-    })();
-    return piEnvApiKeys;
-}
-
 /**
  * Resolve the selected provider's API key from the process environment, then the
  * Git-reported main worktree `.env.local`, using Pi's env-var mapping. Values are
  * never logged; malformed shared settings refuse instead of falling back.
+ * Pi's `"<authenticated>"` ambient marker (and any `<...>` placeholder) is never
+ * installed as a key: ambient auth stays with Pi's own resolution.
  */
 async function reviewerProviderApiKey(
     provider: string,
 ): Promise<string | undefined> {
-    const { findEnvKeys, getEnvApiKey } = await loadPiEnvApiKeys();
+    const usable = (value: string | undefined) =>
+        value !== undefined && !/^<[^>]+>$/.test(value) ? value : undefined;
     // A probe env reporting every name present reveals Pi's mapped names for the provider.
     const names =
         findEnvKeys(
             provider,
             new Proxy({}, { get: () => "present" }) as Record<string, string>,
         ) ?? [];
-    const fromProcess = getEnvApiKey(
-        provider,
-        process.env as Record<string, string>,
+    const fromProcess = usable(
+        getEnvApiKey(provider, process.env as Record<string, string>),
     );
     if (fromProcess !== undefined) return fromProcess;
     const local = reviewerLocalEnv();
     if (!local) return undefined;
-    const fromLocal = getEnvApiKey(provider, local.values);
+    const fromLocal = usable(getEnvApiKey(provider, local.values));
     if (fromLocal !== undefined) return fromLocal;
     const malformed = names.find(
         (name) =>
@@ -806,12 +779,14 @@ export async function runAccountableCampaignReview(options: {
             "Analysis receipt accounting changed",
         );
         const path = responsePath(attempt);
-        assert.equal(
-            sha256(readFileSync(path)),
-            receipt.observationHash,
-            "Retained analysis observation changed",
-        );
-        readRetainedReviewerResponse(path);
+        if (receipt.observationHash !== undefined) {
+            assert.equal(
+                sha256(readFileSync(path)),
+                receipt.observationHash,
+                "Retained analysis observation changed",
+            );
+            readRetainedReviewerResponse(path);
+        }
         completed.push({ bound, receipt });
     }
     for (const entry of completed)
@@ -1238,53 +1213,51 @@ export async function runAccountableCampaignReview(options: {
                     usage.output >= 0,
                 "Invalid analysis usage",
             );
-            let unverifiedReservation = false;
+            let unverifiedReason:
+                | "unobserved_transport"
+                | "unknown_wire_shape"
+                | "usage_unverified"
+                | undefined;
             let unverifiedReservationMicros = 0;
+            const staged = existsSync(responsePath(attempt));
             if (apiCost) {
+                assert(
+                    usage.input +
+                        usage.output +
+                        usage.cacheRead +
+                        usage.cacheWrite >
+                        0,
+                    "Native API usage unavailable",
+                );
                 const raw = rawUsageByAttempt.get(attempt) ?? null;
-                if (extractor.known) {
-                    assert(raw, "Native API usage incomplete or invalid");
-                    assert(
-                        usage.input +
-                            usage.output +
-                            usage.cacheRead +
-                            usage.cacheWrite >
-                            0,
-                        "Native API usage unavailable",
+                const mismatch =
+                    raw !== null &&
+                    manifest.analysis.settlementPolicy ===
+                        "verified_usage_v1" &&
+                    !(
+                        raw.input === usage.input &&
+                        raw.output === usage.output &&
+                        raw.cacheRead === usage.cacheRead &&
+                        raw.cacheWrite === usage.cacheWrite &&
+                        (raw.reasoning === undefined ||
+                            raw.reasoning <= usage.output) &&
+                        (raw.serviceTier === undefined ||
+                            raw.serviceTier === "default") &&
+                        (raw.longTtlCacheWrite ?? 0) === 0
                     );
-                    if (
-                        manifest.analysis.settlementPolicy ===
-                        "verified_usage_v1"
-                    )
-                        assert(
-                            raw.input === usage.input &&
-                                raw.output === usage.output &&
-                                raw.cacheRead === usage.cacheRead &&
-                                raw.cacheWrite === usage.cacheWrite &&
-                                (raw.reasoning === undefined ||
-                                    raw.reasoning <= usage.output) &&
-                                (raw.serviceTier === undefined ||
-                                    raw.serviceTier === "default") &&
-                                (raw.longTtlCacheWrite ?? 0) === 0,
-                            "Native API usage does not match the pinned billing terms",
-                        );
-                } else {
-                    // No extractor for this wire shape: settle at the full
-                    // reservation, never at an unverifiable SDK estimate.
-                    unverifiedReservation = true;
+                // Pi completed the call but usage cannot be verified: settle
+                // at the full reservation instead of wedging the campaign.
+                if (!staged) unverifiedReason = "unobserved_transport";
+                else if (!extractor.known)
+                    unverifiedReason = "unknown_wire_shape";
+                else if (!raw || mismatch)
+                    unverifiedReason = "usage_unverified";
+                if (unverifiedReason) {
                     assert(
                         reservationMicros !== undefined,
                         "Analysis reservation unavailable",
                     );
                     unverifiedReservationMicros = reservationMicros;
-                    assert(
-                        usage.input +
-                            usage.output +
-                            usage.cacheRead +
-                            usage.cacheWrite >
-                            0,
-                        "Native API usage unavailable",
-                    );
                 }
             }
             const bound = identity(attempt);
@@ -1295,7 +1268,7 @@ export async function runAccountableCampaignReview(options: {
                 ...(subscription
                     ? { accounting: "native_subscription" }
                     : apiCost
-                      ? unverifiedReservation
+                      ? unverifiedReason
                           ? {
                                 accounting: "api_cost",
                                 cacheRead: usage.cacheRead,
@@ -1304,6 +1277,7 @@ export async function runAccountableCampaignReview(options: {
                                     unverifiedReservationMicros / 1_000_000,
                                 costMicros: unverifiedReservationMicros,
                                 costBasis: "unverified_reservation" as const,
+                                unverifiedReason,
                                 pricingHash,
                             }
                           : {
@@ -1321,7 +1295,13 @@ export async function runAccountableCampaignReview(options: {
                                 pricingHash,
                             }
                       : { costMicros: 0 }),
-                observationHash: sha256(readFileSync(responsePath(attempt))),
+                ...(staged
+                    ? {
+                          observationHash: sha256(
+                              readFileSync(responsePath(attempt)),
+                          ),
+                      }
+                    : {}),
             });
             journal.finishAnalysis(bound, receipt);
             await settleReceipt(bound, receipt);
@@ -1984,7 +1964,7 @@ export async function runPiCampaignReview(options: {
                     : context;
             const response = await original(selected, requestContext, {
                 ...streamOptions,
-                // Pi1.5.0 SimpleStreamOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
+                // Pi 1.6.1 streamSimple/buildBaseOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
                 ...(options.serviceTier
                     ? {
                           onPayload: async (payload: unknown, model: Model) => {

@@ -144,7 +144,13 @@ const responsesExtractor: WireShapeExtractor<ResponsesAccumulator> = {
         const details = usage.input_tokens_details;
         const ttl = details?.cache_write_tokens_details;
         const cacheWrite = details?.cache_write_tokens ?? 0;
-        if ((ttl?.ttl_30m_tokens ?? 0) !== cacheWrite) return null;
+        // Cache writes without a TTL breakdown are default-TTL writes at the
+        // pinned cacheWrite rate; a present breakdown must not exceed them.
+        if (
+            ttl &&
+            (ttl.ttl_30m_tokens ?? 0) + (ttl.ttl_12h_tokens ?? 0) > cacheWrite
+        )
+            return null;
         const cacheRead = details?.cached_tokens ?? 0;
         return {
             input: usage.input_tokens - cacheRead - cacheWrite,
@@ -160,12 +166,12 @@ const responsesExtractor: WireShapeExtractor<ResponsesAccumulator> = {
 
 type CompletionsAccumulator = {
     usage: RawUsageCounters | null;
-    invalid: boolean;
+    lastValid: boolean;
 };
 const completionsExtractor: WireShapeExtractor<CompletionsAccumulator> = {
     known: true,
     eofTerminal: true,
-    createAccumulator: () => ({ usage: null, invalid: false }),
+    createAccumulator: () => ({ usage: null, lastValid: false }),
     inspect(accumulator, frame) {
         if (frame === "[DONE]") return { terminal: true };
         const record = shapeRecord(frame);
@@ -203,9 +209,11 @@ const completionsExtractor: WireShapeExtractor<CompletionsAccumulator> = {
             reasoning > completion ||
             (total !== undefined && total !== prompt + completion)
         ) {
-            accumulator.invalid = true;
+            // Pi overwrites usage per chunk; only the final frame must verify.
+            accumulator.lastValid = false;
             return { terminal: false };
         }
+        accumulator.lastValid = true;
         accumulator.usage = {
             input: prompt - cached - write,
             output: completion,
@@ -216,7 +224,7 @@ const completionsExtractor: WireShapeExtractor<CompletionsAccumulator> = {
         return { terminal: false };
     },
     rawUsage(accumulator) {
-        return accumulator.invalid ? null : accumulator.usage;
+        return accumulator.lastValid ? accumulator.usage : null;
     },
 };
 
@@ -271,10 +279,9 @@ const anthropicExtractor: WireShapeExtractor<AnthropicAccumulator> = {
                     merge(creation, "ephemeral_1h_input_tokens", (v) => {
                         accumulator.longTtl = v;
                     });
-                if (
-                    accumulator.input !== undefined &&
-                    accumulator.output !== undefined
-                )
+                // Pi defaults message_start output to 0 and lets later deltas
+                // overwrite it, so only input presence anchors the stream.
+                if (accumulator.input !== undefined)
                     accumulator.seenStart = true;
             }
         } else if (record.type === "message_delta") {
@@ -339,12 +346,12 @@ const anthropicExtractor: WireShapeExtractor<AnthropicAccumulator> = {
 
 type GoogleAccumulator = {
     usage: RawUsageCounters | null;
-    invalid: boolean;
+    lastValid: boolean;
 };
 const googleExtractor: WireShapeExtractor<GoogleAccumulator> = {
     known: true,
     eofTerminal: true,
-    createAccumulator: () => ({ usage: null, invalid: false }),
+    createAccumulator: () => ({ usage: null, lastValid: false }),
     inspect(accumulator, frame) {
         const record = shapeRecord(frame);
         if (!record) return { terminal: false };
@@ -365,6 +372,10 @@ const googleExtractor: WireShapeExtractor<GoogleAccumulator> = {
             const totalRaw = metadata.totalTokenCount;
             const total =
                 totalRaw === undefined ? undefined : shapeCounter(totalRaw);
+            // Pi overwrites usage per chunk and bills from components, never
+            // from totalTokenCount. A total below the component sum would
+            // contradict the billed basis; a larger total cannot hide an
+            // undercount of the independently reconciled components.
             if (
                 prompt === undefined ||
                 candidatesCount === undefined ||
@@ -373,10 +384,11 @@ const googleExtractor: WireShapeExtractor<GoogleAccumulator> = {
                 (totalRaw !== undefined && total === undefined) ||
                 cached > prompt ||
                 (total !== undefined &&
-                    total !== prompt + candidatesCount + thoughts)
+                    total < prompt + candidatesCount + thoughts)
             )
-                accumulator.invalid = true;
-            else
+                accumulator.lastValid = false;
+            else {
+                accumulator.lastValid = true;
                 accumulator.usage = {
                     input: prompt - cached,
                     output: candidatesCount + thoughts,
@@ -384,6 +396,7 @@ const googleExtractor: WireShapeExtractor<GoogleAccumulator> = {
                     cacheWrite: 0,
                     reasoning: thoughts,
                 };
+            }
         }
         return {
             terminal:
@@ -391,7 +404,7 @@ const googleExtractor: WireShapeExtractor<GoogleAccumulator> = {
         };
     },
     rawUsage(accumulator) {
-        return accumulator.invalid ? null : accumulator.usage;
+        return accumulator.lastValid ? accumulator.usage : null;
     },
 };
 
@@ -407,6 +420,12 @@ const unknownWireShapeExtractor: WireShapeExtractor<unknown> = {
  * The single extractor table the stream observer and settlement ask for terminal
  * detection, provider errors and raw counters. Unknown shapes are never refused;
  * they simply never produce verifiable counters.
+ *
+ * The wire is re-parsed here instead of trusting Pi's `onProviderStreamEvent`
+ * callback because verification must stay independent of SDK parsing choices:
+ * the `[DONE]` sentinel never reaches Pi events as data, retained response
+ * bytes replay through this same observer, and HTTP error bodies that never
+ * become SDK events are still classified.
  */
 export const wireShapeExtractors: Record<
     string,

@@ -14,6 +14,8 @@ import { internal } from "@convex/_generated/api";
 import {
     type AnalysisReceipt,
     analysisMandateSchema,
+    analysisPricingSchema,
+    analysisUsageChargeMicros,
     campaignManifestSchema,
     emptyCampaignLimits,
 } from "@convex/qualificationCampaignPolicy";
@@ -33,8 +35,8 @@ import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import {
     qualificationReviewApiAnalysis,
-    qualificationReviewOpenCodeGoAnalysis,
     qualificationReviewFromTemplate,
+    qualificationReviewOpenCodeGoAnalysis,
     qualificationReviewPayload,
     qualificationReviewReport,
     qualificationReviewResponse,
@@ -676,15 +678,24 @@ for (const { subscription, compaction, fault } of [
         }
         let stage = await runCampaignReviewStage(stageOptions);
         if (httpError && fault !== "api_unknown") throw httpError;
-        if (usageCase?.receipt) {
+        if (usageCase) {
             expect(stage.status).toBe("awaiting_reconciliation");
             expect(requests).toBe(1);
             const [attempt] = await t.run((ctx) =>
                 ctx.db.query("qualificationAnalysisAttempts").collect(),
             );
+            expect(attempt?.reservationMicros).toBeGreaterThan(0);
             expect(attempt).toMatchObject({
                 status: "settled",
-                receipt: { costBasis: "sdk_estimate", ...usageCase.receipt },
+                // Unverifiable raw usage settles at the full reservation instead
+                // of leaving the attempt reserved and blocking the campaign.
+                receipt: usageCase.receipt
+                    ? { costBasis: "sdk_estimate", ...usageCase.receipt }
+                    : {
+                          costBasis: "unverified_reservation",
+                          unverifiedReason: "usage_unverified",
+                          costMicros: attempt?.reservationMicros,
+                      },
             });
             return;
         }
@@ -2071,7 +2082,9 @@ test("preparation refuses malformed opencode-go credentials without falling back
     const { runtime, prepare } = await prepareOpencodeGo(
         qualificationReviewOpenCodeGoAnalysis(),
         {
-            OPENCODE_API_KEY: "",
+            // Whitespace-only is present-but-empty: it must refuse in-process
+            // instead of falling through to any machine-local .env.local.
+            OPENCODE_API_KEY: "   ",
             OPENAI_API_KEY: "sk-synthetic-openai-key-must-not-be-used",
         },
     );
@@ -2221,3 +2234,134 @@ test("pricing serviceTier is required only for OpenAI Responses snapshots", () =
         }).success,
     ).toBe(false);
 });
+
+test("provider-reported cost is floored at the pinned-rate bound", () => {
+    const pricing = analysisPricingSchema.parse(
+        qualificationReviewApiAnalysis().pricing,
+    );
+    const charge = analysisUsageChargeMicros(pricing, {
+        input: 800,
+        output: 100,
+        cacheRead: 200,
+        cacheWrite: 0,
+        costUsd: 0.000001,
+        costMicros: 1,
+        costBasis: "provider_reported",
+        pricingHash: "a".repeat(64),
+        observationHash: "b".repeat(64),
+    });
+    // Bound at pinned rates: 800*0.15 + 100*0.6 + 200*0.075 = 195 micros.
+    expect(charge).toBe(195);
+});
+
+test("preparation never installs Pi ambient-auth markers as runtime API keys", async () => {
+    const { prepareCampaignReviewer } = await import(
+        "@evaluations/workbench-browser/campaign-review"
+    );
+    const runtime = await bareModelRuntime();
+    vi.stubEnv("AWS_PROFILE", "synthetic-profile");
+    const manifest = campaignManifestSchema.parse({
+        ...configurableCampaign(),
+        version: 3,
+        mode: "deterministic",
+        batteryHash: "a".repeat(64),
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+        analysis: {
+            scope: "evidence_review",
+            accounting: "api_cost",
+            settlementPolicy: "verified_usage_v1",
+            routes: [
+                {
+                    provider: "amazon-bedrock",
+                    model: "amazon.nova-2-lite-v1:0",
+                },
+            ],
+            perLot: { requests: 2, costMicros: 2000000 },
+            total: { requests: 2, costMicros: 2000000 },
+            maxRequestCostMicros: 1000000,
+            timeoutMs: 10000,
+            pricing: {
+                provider: "amazon-bedrock",
+                model: "amazon.nova-2-lite-v1:0",
+                api: "bedrock-converse-stream",
+                contextWindow: 1000000,
+                maxTokens: 65535,
+                cost: {
+                    input: 0.33,
+                    output: 2.75,
+                    cacheRead: 0.0825,
+                    cacheWrite: 0,
+                },
+                sourceUrl: "https://aws.amazon.com/bedrock/pricing/",
+                verifiedAt: Date.now(),
+            },
+        },
+    });
+    assert(manifest.version === 3);
+    await prepareCampaignReviewer(manifest, runtime);
+    expect(runtime.getProviderAuthStatus("amazon-bedrock").source).not.toBe(
+        "runtime",
+    );
+});
+
+test("runner settles a non-default service_tier echo as unverified reservation", async () => {
+    let requests = 0;
+    const usage = {
+        input_tokens: 100,
+        output_tokens: 100,
+        input_tokens_details: { cached_tokens: 20 },
+    };
+    const harness = await createDiagnosticReviewHarness({
+        fetchImpl: async (_input, _init) => {
+            void _input;
+            void _init;
+            requests++;
+            const tool =
+                requests === 1
+                    ? undefined
+                    : requests === 2
+                      ? {
+                            name: "write",
+                            arguments: {
+                                path: "automated-review-report.md",
+                                content: "# Findings\n\nDraft findings.",
+                            },
+                        }
+                      : null;
+            const review = qualificationReviewFromTemplate(harness.template);
+            const base = qualificationReviewResponse(
+                requests >= 3
+                    ? qualificationReviewReport(review)
+                    : "# Findings\n\nDraft findings.",
+                requests,
+                tool as never,
+                usage,
+            );
+            const body = (await base.text()).replace(
+                '"output":',
+                '"service_tier":"priority","output":',
+            );
+            return new Response(body, {
+                headers: { "content-type": "text/event-stream" },
+            });
+        },
+    });
+    await runDiagnosticReviewStage(harness, "off");
+    expect(requests).toBeGreaterThanOrEqual(3);
+    const attempts = await harness.t.run((ctx) =>
+        ctx.db
+            .query("qualificationAnalysisAttempts")
+            .withIndex("by_lot_and_attempt", (q) =>
+                q.eq("lotId", harness.lotId),
+            )
+            .collect(),
+    );
+    expect(attempts).toHaveLength(requests);
+    for (const attempt of attempts) {
+        expect(attempt.status).toBe("settled");
+        expect(attempt.receipt?.costBasis).toBe("unverified_reservation");
+        expect(attempt.receipt?.unverifiedReason).toBe("usage_unverified");
+        expect(attempt.costMicros).toBe(100000);
+    }
+}, 60000);

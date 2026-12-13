@@ -675,7 +675,7 @@ export const analysisPricingSchema = z
                 message:
                     pricing.provider === "openai"
                         ? "Official OpenAI pricing source required"
-                        : "Official provider pricing source required",
+                        : "HTTPS pricing source URL required",
             });
         const openaiResponses =
             pricing.provider === "openai" && pricing.api === "openai-responses";
@@ -779,6 +779,14 @@ export const analysisReceiptSchema = z
                 "unverified_reservation",
             ])
             .optional(),
+        /** Why usage could not be verified; present exactly when costBasis is unverified_reservation. */
+        unverifiedReason: z
+            .enum([
+                "unobserved_transport",
+                "unknown_wire_shape",
+                "usage_unverified",
+            ])
+            .optional(),
         pricingHash: z
             .string()
             .regex(/^[a-f0-9]{64}$/)
@@ -803,7 +811,8 @@ export const analysisReceiptSchema = z
                 receipt.costUsd === undefined ||
                 receipt.costBasis === undefined ||
                 receipt.pricingHash === undefined ||
-                receipt.observationHash === undefined ||
+                (receipt.observationHash === undefined &&
+                    receipt.unverifiedReason !== "unobserved_transport") ||
                 (receipt.costBasis !== "unverified_reservation" &&
                     receipt.costMicros !==
                         Math.ceil(receipt.costUsd * 1_000_000)))
@@ -812,6 +821,16 @@ export const analysisReceiptSchema = z
                 code: "custom",
                 message:
                     "Complete native API usage, cost provenance and pricing identity required",
+            });
+        if (
+            (receipt.costBasis === "unverified_reservation") !==
+            (receipt.unverifiedReason !== undefined)
+        )
+            ctx.addIssue({
+                code: "custom",
+                path: ["unverifiedReason"],
+                message:
+                    "Unverified reservation receipts require exactly one typed unverified reason",
             });
         if (
             receipt.accounting === "native_subscription" &&
@@ -845,18 +864,17 @@ export function analysisUsageChargeMicros(
         cacheWrite === undefined ||
         costMicros === undefined ||
         receipt.costBasis === undefined ||
-        receipt.observationHash === undefined
+        (receipt.observationHash === undefined &&
+            receipt.unverifiedReason !== "unobserved_transport")
     )
         throw new Error("Verified analysis usage required");
 
     const totalInput = input + cacheRead + cacheWrite;
     if (totalInput > pricing.contextWindow || output > pricing.maxTokens)
         throw new Error("Analysis usage exceeds the authorized capacity");
-    if (
-        receipt.costBasis === "provider_reported" ||
-        receipt.costBasis === "unverified_reservation"
-    )
-        return costMicros;
+    if (receipt.costBasis === "unverified_reservation") return costMicros;
+    // provider_reported falls through to the same pinned-rate floor as
+    // sdk_estimate: a gateway's self-reported cost is not independently verified.
 
     const { tiers, ...base } = pricing.cost;
     let rates = base;

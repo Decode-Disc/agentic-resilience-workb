@@ -800,8 +800,56 @@ async function seedAnalysisLot(analysis: Record<string, unknown>) {
         changedPaths: [],
     });
     await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
-    return { t, lotId };
+    return { t, lotId, manifest: m };
 }
+
+test("analysis settlement refuses an unverified reservation below the reserved charge", async () => {
+    const { t, lotId, manifest } = await seedAnalysisLot(
+        qualificationReviewApiAnalysis() as never,
+    );
+    assert(
+        manifest.version === 3 &&
+            "analysis" in manifest &&
+            manifest.analysis.pricing,
+    );
+    await t.mutation(internal.qualificationCampaigns.reserveAnalysis, {
+        lotId,
+        attemptKey: "first",
+        evidenceHash: "c".repeat(64),
+        provider: "openai",
+        model: "gpt-4o-mini",
+        reservationMicros: 100000,
+    });
+    const receipt = {
+        accounting: "api_cost" as const,
+        input: 100,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costBasis: "unverified_reservation" as const,
+        unverifiedReason: "usage_unverified" as const,
+        costUsd: 0.099999,
+        costMicros: 99999,
+        pricingHash: sha256Hex(JSON.stringify(manifest.analysis.pricing)),
+        observationHash: "d".repeat(64),
+    };
+    await expect(
+        t.mutation(internal.qualificationCampaigns.settleAnalysis, {
+            lotId,
+            attemptKey: "first",
+            receipt,
+        }),
+    ).rejects.toThrow(/reservation/);
+    await t.mutation(internal.qualificationCampaigns.settleAnalysis, {
+        lotId,
+        attemptKey: "first",
+        receipt: { ...receipt, costUsd: 0.1, costMicros: 100000 },
+    });
+    const [attempt] = await t.run((ctx) =>
+        ctx.db.query("qualificationAnalysisAttempts").collect(),
+    );
+    expect(attempt).toMatchObject({ status: "settled", costMicros: 100000 });
+});
 
 test("analysis reservation admits a priced opencode-go route and refuses non-Codex subscription dispatch", async () => {
     const { t, lotId } = await seedAnalysisLot({

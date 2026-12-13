@@ -768,6 +768,14 @@ export const settleAnalysis = internalMutation({
                     : receipt.costMicros;
             if (
                 api &&
+                receipt.costBasis === "unverified_reservation" &&
+                charge !== attempt.reservationMicros
+            )
+                throw new Error(
+                    "Unverified reservation must equal the reserved charge",
+                );
+            if (
+                api &&
                 (attempt.reservationMicros === undefined ||
                     charge === undefined ||
                     charge > attempt.reservationMicros)
