@@ -41,7 +41,6 @@ import {
     receivedResponseDigest,
     retainedNativeCalls,
 } from "./journalReads";
-import { retainedTextualOutcome } from "./missionData";
 import { operationRequestStatusValidator } from "./operationContracts";
 import {
     needsNativeSettlement,
@@ -1143,21 +1142,6 @@ export const publicationState = internalQuery({
             };
         }
         if (
-            completed &&
-            !delivery &&
-            mission.textualOutcome?.ownership === "mission"
-        ) {
-            const outcome = await retainedTextualOutcome(ctx, mission);
-            if (!outcome)
-                throw executionError("publication_context_unavailable");
-            return {
-                completed,
-                staleInstructions,
-                correctionRequired,
-                publishedReply: { contentHash: outcome.contentHash },
-            };
-        }
-        if (
             !completed ||
             !getAgentAuthority(mission.definitionId, mission.definitionVersion)
                 .hasConversationReply
@@ -1182,21 +1166,13 @@ export const publicationFragment = internalQuery({
         sizeBytes: v.number(),
     }),
     handler: async (ctx, args) => {
-        const { mission, delivery, completed } = await loadPublication(
-            ctx,
-            args,
-        );
+        const { delivery } = await loadPublication(ctx, args);
         const text =
             delivery &&
             delivery._id === args.messageId &&
             deliveryBodyHash(delivery) === args.contentHash
                 ? await retainedDeliveryBody(ctx, delivery)
-                : completed &&
-                    !delivery &&
-                    args.messageId === undefined &&
-                    mission.textualOutcome?.ownership === "mission"
-                  ? await retainedTextualOutcome(ctx, mission)
-                  : undefined;
+                : undefined;
         if (!text || text.contentHash !== args.contentHash)
             throw executionError("publication_context_unavailable");
         return {

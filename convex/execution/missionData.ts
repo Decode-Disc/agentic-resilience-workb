@@ -131,23 +131,6 @@ export function textualMissionOutcomePatch(
     };
 }
 
-/** Returns a validated completion identity for bounded inspection and replay. */
-export async function retainedTextualOutcome(
-    ctx: QueryCtx,
-    mission: Doc<"agentMissions">,
-) {
-    if (!mission.textualOutcome) return undefined;
-    const outcome = mission.textualOutcome;
-    const text = await completeRetainedText(ctx, outcome.textId);
-    if (
-        text.key !== textualOutcomeKey(mission) ||
-        text.contentHash !== outcome.contentHash ||
-        outcome.kind !== mission.definitionId
-    )
-        throw executionError("invocation_result_invalid");
-    return text;
-}
-
 export async function missionResultPatch(
     ctx: MutationCtx,
     mission: Doc<"agentMissions">,
@@ -196,14 +179,8 @@ export async function retainedMissionResult(
     return text;
 }
 
-function missionTextualResultKey(missionId: Id<"agentMissions">) {
-    return `${missionId}:textual_outcome`;
-}
-
 /** A completed result either shares a published delivery or owns its own exact text. */
 export function textualOutcomeKey(mission: Doc<"agentMissions">) {
-    if (mission.textualOutcome?.ownership === "mission")
-        return missionTextualResultKey(mission._id);
     if (mission.conversationTurnId)
         return retainedReplyKey(mission.conversationTurnId);
     throw executionError("invocation_result_invalid");

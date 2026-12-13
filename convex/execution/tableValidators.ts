@@ -372,7 +372,6 @@ export const executionTables = {
         textualOutcome: v.optional(
             v.object({
                 version: v.literal(1),
-                ownership: v.optional(v.literal("mission")),
                 kind: v.union(
                     v.literal("workbench_v1"),
                     v.literal("conversation_validation_v1"),
