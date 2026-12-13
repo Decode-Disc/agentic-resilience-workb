@@ -12,6 +12,13 @@ const config = "--config workbench-ui.vite.config.ts";
 export default defineConfig({
     testDir: "./src/__tests__/design-system/workbench-ui/browser",
     outputDir: "test-results/workbench-ui",
+    reporter: [
+        ["list"],
+        [
+            "./scripts/playwright-step-summary-reporter.ts",
+            { label: "Workbench UI browser tests" },
+        ],
+    ],
     fullyParallel: false,
     workers: process.env.CI ? 2 : 1,
     retries: 0,

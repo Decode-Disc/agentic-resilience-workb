@@ -30,13 +30,44 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
 
       # The first parent of the pull_request merge commit is its base.
-      - name: Review newly duplicated test setup (advisory)
+      - id: duplication_review
+        name: Review newly duplicated test setup (advisory)
         if: github.event_name == 'pull_request'
         continue-on-error: true
         run: pnpm test:duplication HEAD^1
 
-      - name: Run quality checks
-        run: pnpm check:static && pnpm test:protocol && pnpm build
+      - id: static_checks
+        name: Run static checks
+        run: pnpm check:static
+
+      - id: protocol_tests
+        name: Run protocol tests
+        run: pnpm test:protocol
+
+      - id: build
+        name: Build application
+        run: pnpm build
+
+      - name: Summarize quality checks
+        if: always()
+        env:
+          DUPLICATION_REVIEW_OUTCOME: ${{ steps.duplication_review.outcome }}
+          STATIC_CHECKS_OUTCOME: ${{ steps.static_checks.outcome }}
+          PROTOCOL_TESTS_OUTCOME: ${{ steps.protocol_tests.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+        run: |
+          {
+            echo "## Quality Report"
+            echo ""
+            echo "### Summary"
+            echo ""
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| Duplicated test setup review (advisory, PR only) | $DUPLICATION_REVIEW_OUTCOME |"
+            echo "| Static checks | $STATIC_CHECKS_OUTCOME |"
+            echo "| Protocol tests | $PROTOCOL_TESTS_OUTCOME |"
+            echo "| Build | $BUILD_OUTCOME |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # With quality, covers what `pnpm check` runs locally.
   unit-tests:
@@ -93,7 +124,9 @@ jobs:
         with:
           install-chromium-shell: "true"
       - name: Check reusable component interactions
-        run: pnpm workbench-ui:check --shard=${{ matrix.shard }}/2 --reporter=list
+        env:
+          PLAYWRIGHT_STEP_SUMMARY_LABEL: "shard ${{ matrix.shard }}/2"
+        run: pnpm workbench-ui:check --shard=${{ matrix.shard }}/2
 
   browser-e2e:
     runs-on: ubuntu-latest
@@ -105,6 +138,7 @@ jobs:
     env:
       CONVEX_AGENT_MODE: anonymous
       WORKBENCH_E2E_WORKERS: 2
+      PLAYWRIGHT_STEP_SUMMARY_LABEL: "shard ${{ matrix.shard }}/4"
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -41,6 +41,10 @@ export default defineConfig({
     reporter: [
         ["html", { open: "never", outputFolder: join(outputRoot, "report") }],
         ["list"],
+        [
+            "./scripts/playwright-step-summary-reporter.ts",
+            { label: "Browser E2E tests" },
+        ],
     ],
     timeout: 60_000,
     expect: { timeout: 10_000 },
