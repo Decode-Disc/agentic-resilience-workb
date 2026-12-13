@@ -69,10 +69,7 @@ import {
     hasWaitingWorkbenchInstructions,
     processWorkbenchInstructions,
 } from "@convex/domain/workbenchInstructions";
-import {
-    getAgentDefinition,
-    getNativeOperation,
-} from "@convex/execution/agentCatalog";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import {
     requireDossierAuthority,
     requireMissionObservationAuthority,
@@ -601,18 +598,14 @@ export const reserve = internalMutation({
             originalExaminationJson = original.inputJson;
         } else
             await ctx.db.patch(preparation._id, { sourcesMission: nextData });
-        const mission = request.missionId
-            ? await ctx.db.get(request.missionId)
-            : null;
-        const definition = mission
-            ? getAgentDefinition(
-                  mission.definitionId,
-                  mission.definitionVersion,
-              )
-            : null;
-        const operation =
-            definition?.operations[input.kind] ??
-            getNativeOperation(input.kind);
+        if (!request.missionId) throw executionError("mission_unavailable");
+        const mission = await ctx.db.get(request.missionId);
+        if (!mission) throw executionError("mission_unavailable");
+        const definition = getAgentDefinition(
+            mission.definitionId,
+            mission.definitionVersion,
+        );
+        const operation = definition.operations[input.kind];
         return {
             preparation,
             originalExaminationJson,

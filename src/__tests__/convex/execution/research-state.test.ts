@@ -442,6 +442,7 @@ test("dossier consultation rejects foreign and stale authority", async () => {
     await expect(
         f.t.query(internal.execution.operations.readRunState, {
             runId: f.runId,
+            missionId: f.workbenchMissionId,
             expectedGeneration: 3,
         }),
     ).rejects.toMatchObject({ data: { code: "stale_execution" } });
@@ -472,7 +473,8 @@ test("foreign retained document metadata is rejected while missing metadata stay
     await expect(
         f.t.query(internal.execution.operations.readRunState, {
             runId: f.runId,
-            expectedGeneration: 4,
+            missionId: f.workbenchMissionId,
+            expectedGeneration: 1,
         }),
     ).rejects.toMatchObject({ data: { code: "not_authorized" } });
 });

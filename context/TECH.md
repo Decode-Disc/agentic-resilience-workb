@@ -119,7 +119,7 @@ Convex owns the OpenRouter catalogue and per-agent model defaults; bootstrap see
 
 ### Mission Lifecycle and Operation Handoffs
 
-The agent catalogue selects the named current definition, or an authorized comparison binding, for new work; admission checks retained scope and identity before returning a replay. Native waits end once the worker finds their unrecoverable process dead, and at the latest at the mission deadline or, for an operation request admitted without a mission, at the default cumulative dossier window recorded on the request ([resource policy](../convex/resourcePolicy.ts)); the outcome is `unknown` until factual settlement. Child missions inherit the parent backend and stay strictly domain-granted. Atomic operations persist validated receipts and domain pins transactionally, and settlement rejects mismatched receipts. Mutations execute sequentially; completion drains outstanding native and child work before artifact validation.
+The agent catalogue selects the named current definition, or an authorized comparison binding, for new work; admission checks retained scope and identity before returning a replay. Native waits end once the worker finds their unrecoverable process dead, and at the latest at the mission deadline ([resource policy](../convex/resourcePolicy.ts)); the outcome is `unknown` until factual settlement. Child missions inherit the parent backend and stay strictly domain-granted. Atomic operations persist validated receipts and domain pins transactionally, and settlement rejects mismatched receipts. Mutations execute sequentially; completion drains outstanding native and child work before artifact validation.
 
 ### Sources Mission and Prepared Material
 

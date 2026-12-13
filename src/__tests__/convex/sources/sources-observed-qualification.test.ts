@@ -1,10 +1,7 @@
 import { sourcesDefinition } from "@convex/domain/sourcesAgent";
 import { qualificationSubmissionInput } from "@convex/domain/sourcesContracts";
 import { getAgentAuthority } from "@convex/execution/agentAuthorityCatalog";
-import {
-    getAgentDefinition,
-    getNativeOperation,
-} from "@convex/execution/agentCatalog";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { piInputProfileKey } from "@convex/integrations/modelInput";
 import {
@@ -72,9 +69,7 @@ test("the offered Sources tool states its existing contribution capacity before 
 
 test("Sources matches acquire_document and qualification guidance to runtime acceptance", () => {
     const v11 = getAgentDefinition("sources_v1");
-    expect(getNativeOperation("acquire_document")).toBe(
-        v11.operations.acquire_document,
-    );
+    expect(v11.operations.acquire_document).toBeDefined();
     const v11AcquireDescription =
         agentToolSchemas(v11).acquire_document?.description;
     expect(v11AcquireDescription).toContain(

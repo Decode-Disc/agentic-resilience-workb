@@ -97,23 +97,6 @@ export function invocationScopeFields(mission: Doc<"agentMissions">) {
         : {};
 }
 
-export function retainedOperationPin(
-    request: Doc<"agentOperationRequests">,
-): OperationPin {
-    if (request.pin) return request.pin;
-    return request.input.kind === "consult_mission_state"
-        ? { kind: "mission_history" }
-        : {
-              kind: "saved_material_inspection_v1",
-              ...(request.expectedCaptureId
-                  ? { expectedCaptureId: request.expectedCaptureId }
-                  : {}),
-              ...(request.expectedContentHash
-                  ? { expectedContentHash: request.expectedContentHash }
-                  : {}),
-          };
-}
-
 export function operationIdentityScope(
     mission: Doc<"agentMissions">,
     pin: OperationPin | undefined,
@@ -127,15 +110,14 @@ export function operationReuseIdentity(
         import("./executionProtocol").AgentOperationDefinition["identity"]
     >[0],
 ) {
-    const { mission, runId, version, input, pin } = context;
-    return mission
-        ? {
-              objective: mission.objectiveKey,
-              version,
-              ...operationIdentityScope(mission, pin),
-              input,
-          }
-        : { runId, version, pin, input };
+    const { mission, version, input, pin } = context;
+    if (!mission) throw executionError("mission_unavailable");
+    return {
+        objective: mission.objectiveKey,
+        version,
+        ...operationIdentityScope(mission, pin),
+        input,
+    };
 }
 
 export function textualMissionOutcomePatch(

@@ -207,34 +207,6 @@ export function registeredAgentDefinitions(): readonly AgentDefinition[] {
     return supported.map(({ id, version }) => getAgentDefinition(id, version));
 }
 
-let nativeOperations: Map<string, AgentOperationDefinition> | undefined;
-
-function registeredNativeOperations() {
-    if (nativeOperations) return nativeOperations;
-    const entries = new Map<string, AgentOperationDefinition>();
-    const declarations = [
-        ...Object.entries(commonOperations),
-        ...supportedDefinitions().flatMap((definition) =>
-            Object.entries(definitionOperations(definition)),
-        ),
-    ];
-    for (const [name, operation] of declarations) {
-        if (!operation.nativeAuthority) continue;
-        assertOperationContract(name, operation);
-        const existing = entries.get(name);
-        if (existing && existing !== operation)
-            throw executionError("operation_definition_conflict");
-        entries.set(name, operation);
-    }
-    nativeOperations = entries;
-    return entries;
-}
-
-/** Only missionless operations use the native catalogue. Missions resolve their pinned definition. */
-export function getNativeOperation(name: string) {
-    return registeredNativeOperations().get(name);
-}
-
 /** Resolves the static domain binding; routing and execution mechanics remain separate owners. */
 export function getAgentDefinition(
     id: Doc<"agentMissions">["definitionId"],
