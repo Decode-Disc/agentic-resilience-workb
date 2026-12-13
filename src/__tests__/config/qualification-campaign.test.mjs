@@ -70,7 +70,13 @@ test("new analysis mandates require independent finite allowances and leave old 
         ...base,
         version: 3,
         configurations: [
-            { id: "main", purpose: "quality", models: base.models },
+            {
+                id: "main",
+                purpose: "quality",
+                models: {
+                    workbench: { model: "fixture", reasoning: "recommended" },
+                },
+            },
         ],
         scenarios: [
             {
@@ -250,7 +256,8 @@ for (const fault of [
                 "../../../scripts/evaluations/workbench-browser/campaign.ts"
             );
         const base = makeManifest();
-        const { models, ...shared } = base;
+        const models = base.configurations[0].models;
+        const { configurations: _c, scenarios: _s, ...shared } = base;
         const manifest = campaignManifestSchema.parse({
             ...shared,
             version: 3,

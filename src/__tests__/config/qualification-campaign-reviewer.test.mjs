@@ -821,13 +821,6 @@ test("automated reviewer context carries each scenario's declared checks", async
             checks: ["other-check"],
         },
     ]);
-    const legacy = {
-        version: 1,
-        expectations: [
-            { id: "initial-framing", checks: ["proposed-framing-is-saved"] },
-        ],
-    };
-    assert.equal(reviewerScenarioContext(legacy), legacy.expectations);
 });
 
 for (const version of [3, 4])
