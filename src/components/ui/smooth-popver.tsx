@@ -5,6 +5,7 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import * as React from "react";
 import Icon from "@/components/icon";
+import { themeRadius } from "@/lib/theme-radius";
 import { uiLayerClasses } from "@/lib/ui-layers";
 import { cn } from "@/lib/utils";
 
@@ -146,7 +147,7 @@ function PopoverTrigger({
                     "flex h-9 items-center border border-zinc-950/10 bg-white px-3 text-zinc-950 dark:border-zinc-50/10 dark:bg-zinc-700 dark:text-zinc-50",
                     className,
                 )}
-                style={{ borderRadius: 8 }}>
+                style={{ borderRadius: themeRadius(8) }}>
                 <motion.span
                     layoutId={`cult-popover-label-${uniqueId}`}
                     className="text-sm">

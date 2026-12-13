@@ -1,20 +1,14 @@
+import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 
 const modules = import.meta.glob("/convex/**/*.ts");
-const originalSourceCandidateLimit = process.env.SOURCE_CANDIDATE_LIMIT;
-
-afterEach(() => {
-    if (originalSourceCandidateLimit === undefined) {
-        delete process.env.SOURCE_CANDIDATE_LIMIT;
-    } else {
-        process.env.SOURCE_CANDIDATE_LIMIT = originalSourceCandidateLimit;
-    }
-});
+afterEach(() => vi.unstubAllEnvs());
 const getReviewSummary = makeFunctionReference<
     "query",
     {
@@ -145,19 +139,17 @@ async function createSourceReviewFixture(t: ReturnType<typeof convexTest>) {
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
-        await ctx.db.insert("visitors", {
+        await seedAdmittedVisitor(ctx, {
             authUserId: otherUserId,
             invitationId: otherInvitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 0,
             admittedAt: 1,
         });
@@ -184,6 +176,7 @@ async function createSourceReviewFixture(t: ReturnType<typeof convexTest>) {
             runId,
             canonicalUrl: "https://example.com/report",
             title: "Public report",
+            dateEvidence: [],
             origin: "exa",
             category: "independent_analysis",
             createdAt: 1,
@@ -316,6 +309,7 @@ test("paginates the all view by pending, accepted, then rejected groups", async 
             suffix: string,
         ) => {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: fixture.runId,
                 canonicalUrl: `https://example.com/${suffix}`,
                 title: `${decision} source`,
@@ -377,8 +371,8 @@ test("paginates the all view by pending, accepted, then rejected groups", async 
 });
 
 test("rejects a manual URL before inspection when the dossier is at capacity", async () => {
-    process.env.SOURCE_CANDIDATE_LIMIT = "1";
-    process.env.SOURCE_RECOMMENDATION_CEILING = "1";
+    vi.stubEnv("SOURCE_CANDIDATE_LIMIT", "1");
+    vi.stubEnv("SOURCE_RECOMMENDATION_CEILING", "1");
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     const fixture = await createSourceReviewFixture(t);
@@ -449,13 +443,15 @@ test("rejects duplicate and stale manual candidates without inserting source sta
     });
 });
 
-test("recomputes the source proposal after an analyst adds a source", async () => {
+test("adding a manual candidate preserves the proposal until the analyst requests recomputation", async () => {
     const t = convexTest(schema, modules);
     const fixture = await createSourceReviewFixture(t);
     const owner = t.withIdentity({
         subject: `${fixture.userId}|source-owner`,
     });
 
+    const previous = await t.run((ctx) => ctx.db.get(fixture.corpusRevisionId));
+    expect(previous?.sourceSelectionProposalId).toBeDefined();
     const manualSourceId = await owner.mutation(persistManualCandidate, {
         runId: fixture.runId,
         corpusRevisionId: fixture.corpusRevisionId,
@@ -463,6 +459,24 @@ test("recomputes the source proposal after an analyst adds a source", async () =
         providerReference: "url_metadata:manual-proposal",
         canonicalUrl: "https://example.com/manual-proposal",
         title: "Analyst supplied source",
+    });
+
+    expect(
+        await t.run((ctx) => ctx.db.get(fixture.corpusRevisionId)),
+    ).toMatchObject({
+        sourceSelectionProposalId: previous?.sourceSelectionProposalId,
+    });
+    expect(
+        await t.run((ctx) =>
+            ctx.db.query("sourceSelectionProposalRebuilds").collect(),
+        ),
+    ).toEqual([]);
+    if (!previous?.sourceSelectionProposalId)
+        throw new Error("Expected current proposal");
+    await owner.mutation(api.sourceSelectionProposals.recompute, {
+        runId: fixture.runId,
+        corpusRevisionId: fixture.corpusRevisionId,
+        expectedProposalId: previous.sourceSelectionProposalId,
     });
 
     const recomputed = await t.run(async (ctx) => {

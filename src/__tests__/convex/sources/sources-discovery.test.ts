@@ -4,22 +4,28 @@ import { completeSources } from "@convex/domain/sources";
 import { execute } from "@convex/sourcesMissionActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
+import {
+    dispatchSourcesOperation,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 
-vi.mock("node:dns/promises", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("node:dns/promises")>()),
-    lookup: vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]),
-}));
+vi.mock("node:dns/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:dns/promises")>();
+    const lookup = vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]);
+    return { ...actual, default: { ...actual, lookup }, lookup };
+});
 
 afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
 });
 
 test("confirmed discovery survives a committed settlement whose acknowledgement is lost without repeating provider work", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     const fetch = vi.fn(
-        async () =>
+        async (_url: string, _init: RequestInit) =>
             new Response(
                 JSON.stringify({
                     results: [],
@@ -31,6 +37,19 @@ test("confirmed discovery survives a committed settlement whose acknowledgement 
     );
     vi.stubGlobal("fetch", fetch);
     const f = await seedCapturedSources();
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation?.sourcesMission);
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                coveragePolicy: {
+                    version: "sources_coverage_v1",
+                    preset: "independent_scrutiny",
+                },
+            },
+        });
+    });
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueueNative,
         {
@@ -41,6 +60,7 @@ test("confirmed discovery survives a committed settlement whose acknowledgement 
                 kind: "discover_sources_for_need",
                 needId: "common-context",
                 query: "Additional material",
+                focus: "official",
             },
         },
     );
@@ -49,7 +69,7 @@ test("confirmed discovery survives a committed settlement whose acknowledgement 
             requestId,
             expectedGeneration: 4,
         }),
-    ).toMatchObject({ kind: "execute" });
+    ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
     const registered = execute as typeof execute & {
         _handler(
             ctx: ActionCtx,
@@ -81,10 +101,13 @@ test("confirmed discovery survives a committed settlement whose acknowledgement 
                         return result;
                     },
                 },
-                { requestId, expectedGeneration: 4 },
+                { requestId, expectedGeneration: 4, epoch: 1 },
             ),
         ),
-    ).rejects.toThrow("simulated lost settlement acknowledgement");
+    ).resolves.toMatchObject({
+        kind: "unavailable",
+        code: "operation_outcome_unknown",
+    });
     const calls = await f.t.run((ctx) =>
         ctx.db
             .query("providerCalls")
@@ -101,10 +124,126 @@ test("confirmed discovery survives a committed settlement whose acknowledgement 
     });
     expect(
         await f.t.action((ctx) =>
-            registered._handler(ctx, { requestId, expectedGeneration: 4 }),
+            registered._handler(ctx, {
+                requestId,
+                expectedGeneration: 4,
+                epoch: 1,
+            }),
         ),
-    ).toMatchObject({ kind: "unavailable", code: "operation_outcome_unknown" });
+    ).toBeNull();
+    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "unavailable", code: "operation_outcome_unknown" },
+    });
     expect(fetch).toHaveBeenCalledTimes(1);
+    const body = fetch.mock.calls[0]?.[1].body;
+    assert(typeof body === "string");
+    expect(JSON.parse(body).query).toBe(
+        "Additional material\nPrioritize relevant issuer and regulatory publications.",
+    );
+});
+
+/** A Sources agent's own search request, under its running mission. */
+async function requestSearch(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
+    query: string,
+) {
+    return f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        cause: query,
+        input: {
+            kind: "discover_sources_for_need",
+            needId: "common-context",
+            query,
+        },
+    });
+}
+
+/** The agent's next search, answered by Exa, must run whatever became of the previous one. */
+async function expectNextSearchToSucceed(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
+) {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ results: [] })),
+    );
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId: await requestSearch(f, "Reformulated query"),
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+}
+
+test.each([
+    {
+        failure: "Exa refuses",
+        answer: async () => new Response(null, { status: 503 }),
+        code: "http_503",
+        dispatchOutcome: "response_received",
+    },
+    {
+        failure: "Exa never answers",
+        answer: async () => {
+            throw new TypeError("fetch failed");
+        },
+        code: "discovery_unavailable",
+        dispatchOutcome: "unknown",
+    },
+])("a search fails without stopping its mission when $failure", async ({
+    answer,
+    code,
+    dispatchOutcome,
+}) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const exa = vi.fn(answer);
+    vi.stubGlobal("fetch", exa);
+    const f = await seedCapturedSources();
+    const requestId = await requestSearch(f, "Initial query");
+
+    expect(
+        await dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toEqual({ kind: "unavailable", code });
+
+    expect(exa).toHaveBeenCalledTimes(1);
+    expect(
+        (await f.t.run(({ db }) => db.query("providerCalls").collect())).find(
+            ({ operation }) => operation === "source_need_search",
+        ),
+    ).toMatchObject({ status: "failed", errorCode: code, dispatchOutcome });
+    await expectNextSearchToSucceed(f);
+});
+
+test("a search whose process dies does not block its mission once its time has run out", async () => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    const f = await seedCapturedSources();
+    const requestId = await requestSearch(f, "Lost query");
+    await dispatchFixtureOperation(f.t, { requestId, expectedGeneration: 4 });
+    const mission = await f.t.run(({ db }) => db.get(f.missionId));
+    assert(mission);
+    vi.useFakeTimers({ toFake: ["Date"], now: mission.deadlineAt });
+
+    await f.t.mutation(internal.execution.operations.expire, {
+        requestId,
+        expectedGeneration: 4,
+    });
+
+    expect(
+        await f.t.run(async ({ db }) => ({
+            request: await db.get(requestId),
+            mission: await db.get(f.missionId),
+        })),
+    ).toMatchObject({
+        request: {
+            status: "completed",
+            outcome: { kind: "unavailable", code: "operation_outcome_unknown" },
+        },
+        mission: { status: mission.status },
+    });
 });
 
 test("mixed discovery retains usable candidates and partial provider status", async () => {
@@ -148,7 +287,7 @@ test("mixed discovery retains usable candidates and partial provider status", as
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -220,7 +359,7 @@ test.each([
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -294,7 +433,7 @@ test("a confirmed discovery reply after cancellation settles facts without adopt
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -342,6 +481,7 @@ test("full candidate capacity refuses discovery before provider work and does no
     await f.t.run(async (ctx) => {
         for (let i = 1; i < 48; i++)
             await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/${i}`,
                 title: `Candidate ${i}`,
@@ -363,7 +503,7 @@ test("full candidate capacity refuses discovery before provider work and does no
             },
         },
     );
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -416,7 +556,7 @@ test("discovery retains provider-declared cost and search telemetry", async () =
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),

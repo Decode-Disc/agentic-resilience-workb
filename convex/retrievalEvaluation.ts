@@ -1,7 +1,9 @@
 import {
+    findCaptureIndex,
     SOURCE_RETRIEVAL_VERSION,
     sourceEmbeddingScopeKey,
 } from "@convex/domain/sourceRetrievalPolicy";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 /** Local, internal fixture operations for the frozen retrieval experiment. Never exposes test endpoints. */
 
 import {
@@ -66,7 +68,7 @@ export const seed = internalMutation({
         const visitor = invitation?.claimedByVisitorId
             ? await ctx.db.get(invitation.claimedByVisitorId)
             : null;
-        if (invitation?.status !== "claimed" || visitor?.status !== "active")
+        if (!isAdmitted(visitor, invitation))
             throw new Error("Admitted fixture visitor required");
         const reservationKey = `retrieval-evaluation:${args.fixtureKey}`;
         const existing = await ctx.db
@@ -191,6 +193,7 @@ export const commitDocument = internalMutation({
             return previous._id;
         }
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: p.runId,
             canonicalUrl: args.url,
             title: `[Retrieval fixture] ${args.title}`,
@@ -292,17 +295,7 @@ export const importVectors = internalMutation({
             args.items.length > 32
         )
             throw new Error("Invalid evaluation profile");
-        const state = await ctx.db
-            .query("sourceSearchCaptures")
-            .withIndex("by_scope_and_capture", (q) =>
-                q
-                    .eq(
-                        "scopeKey",
-                        `${p.runId}:${p.corpusRevisionId}:${SOURCE_RETRIEVAL_VERSION}`,
-                    )
-                    .eq("captureId", args.captureId),
-            )
-            .unique();
+        const state = await findCaptureIndex(ctx.db, p, args.captureId);
         if (!state) throw new Error("Missing evaluation index");
         let count = state.embeddedCount ?? 0;
         for (const item of args.items) {

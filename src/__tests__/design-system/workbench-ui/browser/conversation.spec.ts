@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 test("a growing framing dock keeps the latest alert visible without pulling a history reader down", async ({
@@ -70,8 +71,7 @@ for (const theme of ["light", "dark"] as const) {
         test(`START ${theme} ${width} growing reply respects the reader and stationary dock`, async ({
             page,
         }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (error) => errors.push(error.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({
                 width,
                 height: width === 390 ? 844 : 1000,
@@ -367,7 +367,7 @@ for (const width of [390, 1440]) {
             log.getByRole("button", { name: /Inspect reference/ }),
         ).toHaveCount(0);
         await expect(
-            page.getByRole("region", { name: "Plan", exact: true }),
+            page.getByRole("region", { name: "Scope", exact: true }),
         ).toBeVisible();
         await page
             .getByRole("button", {
@@ -389,7 +389,7 @@ for (const width of [390, 1440]) {
             await expect(
                 page
                     .locator(".chat-context-card")
-                    .getByRole("button", { name, exact: true }),
+                    .getByRole("heading", { name, exact: true }),
             ).toBeVisible();
         await expect(
             page.getByRole("region", { name: "Outputs", exact: true }),
@@ -401,7 +401,7 @@ for (const width of [390, 1440]) {
         await expect(source).toHaveCount(0);
         await page
             .locator(".chat-context-card")
-            .getByRole("button", { name: "Sources", exact: true })
+            .getByRole("button", { name: "Show sources", exact: true })
             .click();
         await source.click();
         await expect(
@@ -460,8 +460,7 @@ for (const width of [390, 1440])
             width,
             height: width === 390 ? 844 : 1000,
         });
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.goto("/?layout=start&screen=framing&theme=dark");
         await page
             .getByRole("textbox", {
@@ -544,16 +543,12 @@ for (const width of [390, 1440])
         ).toBeVisible();
         await expect(group).toHaveAttribute("aria-expanded", "true");
         await context.click();
-        await page
-            .locator(".chat-context-card")
-            .getByRole("button", {
-                name: "Inspect Sources Agent work",
-                exact: true,
-            })
-            .click();
         await expect(
-            page.getByText("1 working", { exact: true }),
-        ).toBeVisible();
+            page
+                .locator(".chat-context-card")
+                .getByRole("region", { name: "Work", exact: true })
+                .getByRole("status"),
+        ).toContainText("Working");
         await page
             .getByRole("button", {
                 name: "Close research context",
@@ -586,8 +581,10 @@ for (const width of [390, 1440])
         ).toBeVisible();
         await context.click();
         await expect(
-            page.getByText("No active work", { exact: true }),
-        ).toBeVisible();
+            page
+                .locator(".chat-context-card")
+                .getByRole("region", { name: "Work", exact: true }),
+        ).toHaveCount(0);
         await expect(
             page.getByText("Workbench response", { exact: true }),
         ).toHaveCount(0);

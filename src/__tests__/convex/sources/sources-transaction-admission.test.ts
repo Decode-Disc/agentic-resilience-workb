@@ -2,7 +2,11 @@ import { internal } from "@convex/_generated/api";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
+import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
+import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
+    dispatchSourcesOperation,
+    prepareSourcesResult,
     recordDocumentaryRead,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
@@ -34,16 +38,15 @@ test("admission stops before control I/O while every previously admitted qualifi
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic: "Controlled context.",
                 })),
-            },
+            ),
         };
     });
     const documents = await f.t.run(async (ctx) => {
@@ -70,6 +73,7 @@ test("admission stops before control I/O while every previously admitted qualifi
                 i === 0
                     ? f.sourceId
                     : await ctx.db.insert("sources", {
+                          dateEvidence: [],
                           runId: f.runId,
                           canonicalUrl: `https://example.com/${i}`,
                           title: `Document ${i}`,
@@ -150,10 +154,10 @@ test("admission stops before control I/O while every previously admitted qualifi
             },
         );
         const callsBefore = examiner.mock.calls.length;
-        const outcome = await f.t.action(
-            internal.execution.operations.dispatch,
-            { requestId, expectedGeneration: 4 },
-        );
+        const outcome = await dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        });
         if (outcome.kind !== "success") {
             expect(outcome).toMatchObject({
                 kind: "unavailable",
@@ -170,32 +174,28 @@ test("admission stops before control I/O while every previously admitted qualifi
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     assert(preparation?.sourcesMission);
     expect(preparation.sourcesMission.qualifications).toHaveLength(admitted);
-    const invocation = await f.t.mutation(
-        internal.execution.invocations.begin,
+    const invocation = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "complete-admitted-material",
+        provenance: "simulation",
+    });
+    assert(invocation.kind === "ready");
+    const preparedResult = await prepareSourcesResult(
+        f.t,
+        { invocationId: invocation.invocationId, expectedGeneration: 4 },
         {
-            missionId: f.missionId,
-            expectedGeneration: 4,
-            taskKey: "complete-admitted-material",
-            provenance: "simulation",
+            kind: "complete",
+            needs: [{ needId: "common-context", unfinished: [] }],
         },
     );
-    assert(invocation.kind === "ready");
     const completed = await f.t.run((ctx) =>
         ctx.runMutation(
             internal.execution.invocations.finish,
             {
                 invocationId: invocation.invocationId,
                 expectedGeneration: 4,
-                response: {
-                    kind: "complete",
-
-                    needs: [
-                        {
-                            needId: "common-context",
-                            unfinished: [],
-                        },
-                    ],
-                },
+                preparedResult,
             },
             {
                 transactionLimits: {

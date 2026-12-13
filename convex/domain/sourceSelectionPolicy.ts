@@ -1,8 +1,42 @@
+import {
+    SOURCE_COVERAGE_ROLES,
+    sourceCoverageRoleValidator,
+} from "./sourceCoverageRole";
+
+export {
+    SOURCE_COVERAGE_ROLES,
+    sourceCoverageRoleValidator,
+} from "./sourceCoverageRole";
+
 import type { CoveragePreset } from "@convex/domain/researchPlan";
 import { type Infer, v } from "convex/values";
 import type { SourceComparisonDisposition } from "./sourceComparison";
 import type { SourceQualification } from "./sourceQualification";
 import type { sourceDecisionValidator } from "./validators";
+
+/**
+ * Category of a document first recorded while framing. A filing the analyst supplied is read
+ * through SEC, so its origin names the SEC channel and its category keeps the analyst provenance.
+ */
+export function framingSourceCategory(
+    origin: string,
+    provenance: "analyst" | "exa_candidate",
+) {
+    return provenance === "analyst" && origin === "sec"
+        ? ("analyst_supplied" as const)
+        : ("public_context" as const);
+}
+
+/** An analyst-supplied filing retains its analyst provenance after SEC confirmation. */
+export function hasAnalystSourceProvenance(source: {
+    origin: string;
+    category: string;
+}) {
+    return (
+        source.origin === "analyst_url" ||
+        source.category === "analyst_supplied"
+    );
+}
 
 export const SOURCE_SELECTION_POLICY_VERSION = "source-selection-v14";
 export const SOURCE_PUBLISHER_REGISTRY_VERSION = "source-publishers-v4";
@@ -28,24 +62,6 @@ export const SOURCE_FAMILIES = [
     "counter_evidence",
     "official_security",
     "independent_analysis",
-] as const;
-
-export const SOURCE_COVERAGE_ROLES = [
-    "regulatory_annual",
-    "regulatory_interim",
-    "regulatory_material_event",
-    "investor_results",
-    "investor_presentation",
-    "official_product_platform",
-    "official_product_integration",
-    "official_commercial_pricing",
-    "official_commercial_terms",
-    "counter_evidence_primary",
-    "counter_evidence_secondary",
-    "official_security_architecture",
-    "official_security_trust",
-    "independent_analysis_primary",
-    "independent_analysis_secondary",
 ] as const;
 
 export const SOURCE_DOCUMENT_KINDS = [
@@ -93,9 +109,6 @@ export const SOURCE_COMPANY_LINKAGE_BASES = [
 
 export const sourceFamilyValidator = v.union(
     ...SOURCE_FAMILIES.map((value) => v.literal(value)),
-);
-export const sourceCoverageRoleValidator = v.union(
-    ...SOURCE_COVERAGE_ROLES.map((value) => v.literal(value)),
 );
 export const sourceDocumentKindValidator = v.union(
     ...SOURCE_DOCUMENT_KINDS.map((value) => v.literal(value)),
@@ -173,7 +186,6 @@ export const SOURCE_SELECTION_REASON_CODES = [
     "no_new_coverage",
     "recommendation_ceiling_reached",
     "integrity_conflict",
-    "targeted_search_review",
 ] as const;
 export const sourceSelectionReasonCodeValidator = v.union(
     ...SOURCE_SELECTION_REASON_CODES.map((code) => v.literal(code)),
@@ -193,7 +205,6 @@ export type SourceSelectionCandidate = {
     secAccessionNumber?: string;
     providerResultPosition?: number;
     discoveryQueryIndex?: number;
-    requiresAnalystReview?: boolean;
     createdAt: number;
     inspection?:
         | {
@@ -1793,10 +1804,9 @@ export function classifySourceCandidate(
             inspection.status === "unavailable"
                 ? "unavailable"
                 : inspection.readingCompleteness,
-        eligible:
-            candidate.origin === "analyst_url"
-                ? base.eligible
-                : useful.length > 0,
+        eligible: hasAnalystSourceProvenance(candidate)
+            ? base.eligible
+            : useful.length > 0,
         alternativeReason: !subject
             ? "company_identity_unverified"
             : kind === "search_or_index"
@@ -1936,12 +1946,6 @@ function preferAsDuplicateWinner(
     candidate: ClassifiedCandidate,
     current: ClassifiedCandidate,
 ): boolean {
-    if (
-        Boolean(candidate.requiresAnalystReview) !==
-        Boolean(current.requiresAnalystReview)
-    ) {
-        return !candidate.requiresAnalystReview;
-    }
     if (candidate.eligible !== current.eligible) {
         return candidate.eligible;
     }
@@ -2217,12 +2221,7 @@ export function buildSourceSelectionProposal(input: {
     const angleTokens = new Set(normalizedTokens(input.researchAngle));
     const classified = input.candidates
         .map((candidate) => classifySourceCandidate(candidate, input.company))
-        .sort(
-            (left, right) =>
-                Number(Boolean(left.requiresAnalystReview)) -
-                    Number(Boolean(right.requiresAnalystReview)) ||
-                compareCandidates(left, right, angleTokens),
-        );
+        .sort((left, right) => compareCandidates(left, right, angleTokens));
 
     const duplicateReasons = new Map<
         string,
@@ -2277,9 +2276,7 @@ export function buildSourceSelectionProposal(input: {
 
     const selectable = classified.filter(
         (candidate) =>
-            candidate.eligible &&
-            !candidate.requiresAnalystReview &&
-            !duplicateReasons.has(candidate.sourceId),
+            candidate.eligible && !duplicateReasons.has(candidate.sourceId),
     );
     const selected: Array<ClassifiedCandidate> = [];
     const selections = new Map<
@@ -2290,7 +2287,8 @@ export function buildSourceSelectionProposal(input: {
         }
     >();
     const selectedDiscoveryCount = () =>
-        selected.filter(({ origin }) => origin !== "analyst_url").length;
+        selected.filter((candidate) => !hasAnalystSourceProvenance(candidate))
+            .length;
     const select = (
         candidate: ClassifiedCandidate,
         reason: SourceSelectionReasonCode,
@@ -2307,9 +2305,7 @@ export function buildSourceSelectionProposal(input: {
         selections.set(candidate.sourceId, { reason, rationale });
     };
 
-    for (const candidate of selectable.filter(
-        ({ origin }) => origin === "analyst_url",
-    )) {
+    for (const candidate of selectable.filter(hasAnalystSourceProvenance)) {
         select(
             candidate,
             "added_by_analyst",
@@ -2408,12 +2404,9 @@ export function buildSourceSelectionProposal(input: {
         const duplicate = duplicateReasons.get(candidate.sourceId);
         const selection = selections.get(candidate.sourceId);
         const selectionReason = selection?.reason;
-        const needsAttentionReason = candidate.requiresAnalystReview
-            ? ("targeted_search_review" as const)
-            : candidate.needsAttentionReason;
+        const needsAttentionReason = candidate.needsAttentionReason;
         const needsAttention = Boolean(
-            candidate.requiresAnalystReview ||
-                (needsAttentionReason && !attentionConflictAssigned),
+            needsAttentionReason && !attentionConflictAssigned,
         );
         if (needsAttention) {
             attentionConflictAssigned = true;
@@ -2494,64 +2487,4 @@ export function buildSourceSelectionProposal(input: {
             ).length,
         },
     };
-}
-
-/** Legal control permissions depend on the submitted documentary role, not wording or model preference. */
-export function documentaryPermittedUses(
-    kind: import("./sourcesContracts").DocumentaryContribution["kind"],
-) {
-    return kind === "forecast" || kind === "attributed_argument"
-        ? (["attributed_argument_only", "context_only", "blocked"] as const)
-        : ([
-              "documentary",
-              "attributed_argument_only",
-              "context_only",
-              "blocked",
-          ] as const);
-}
-
-/** Interprets a controlled contribution for its declared use, independently of corpus membership. */
-export function controlledDocumentaryUse(
-    contribution: import("./sourcesContracts").DocumentaryContribution,
-    control:
-        | import("convex/values").Infer<
-              typeof import("./sourcesContracts").documentaryControlValidator
-          >
-        | null,
-    restrictions: readonly {
-        contributionId: string;
-        version: number;
-        permittedUse?:
-            | "documentary"
-            | "attributed_argument_only"
-            | "context_only"
-            | "blocked";
-    }[] = [],
-): "documentary" | "attributed_argument_only" | "context_only" | "blocked" {
-    const finding = control?.findings.find(
-        (item) => item.contributionId === contribution.id,
-    );
-    if (finding?.conclusion !== "supported") return "blocked";
-    if (
-        !documentaryPermittedUses(contribution.kind).some(
-            (use) => use === finding.permittedUse,
-        )
-    )
-        return "blocked";
-    let permittedUse = finding.permittedUse;
-    for (const restriction of restrictions) {
-        if (
-            restriction.contributionId !== contribution.id ||
-            restriction.version !== contribution.version
-        )
-            continue;
-        const narrower = restriction.permittedUse ?? "blocked";
-        if (permittedUse === "blocked" || narrower === "blocked")
-            return "blocked";
-        if (narrower === "documentary") continue;
-        if (permittedUse === "documentary" || permittedUse === narrower)
-            permittedUse = narrower;
-        else return "blocked";
-    }
-    return permittedUse;
 }

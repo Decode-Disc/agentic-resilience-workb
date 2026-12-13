@@ -1,5 +1,6 @@
 import type { api } from "@convex/_generated/api";
 import { agentName } from "@convex/domain/agentIdentities";
+import { documentaryExplanation } from "@convex/domain/sourcesContracts";
 import type { FunctionReturnType } from "convex/server";
 import type { ConversationWorkItem } from "@/components/chat/conversation-activity";
 import { Badge } from "@/components/ui/badge";
@@ -7,6 +8,7 @@ import type { DocumentaryNeed } from "@/components/workbench-ui/documentary-need
 import {
     ClaimGlyph,
     type ClaimTone,
+    readingLabels as captureReadingLabels,
     WorkbenchIcon,
 } from "@/components/workbench-ui/glyphs";
 import type { SourceMatrixRow } from "@/components/workbench-ui/source-matrix";
@@ -14,13 +16,20 @@ import type {
     ReaderContribution,
     ReaderObservedLink,
     ReaderPage,
+    ReaderPriorDecision,
 } from "@/components/workbench-ui/source-reader";
 import type { SourceReaderListItem } from "@/components/workbench-ui/source-reader-list";
 import type {
     SourcesMatrixFilter,
     SourcesPreparationView,
 } from "@/components/workspace/sources/sources-screens";
-import { sourceDocumentKindLabel } from "@/lib/presentation/research-copy";
+import {
+    addedByAnalystLabel,
+    coveragePresetOptions,
+    sourceDocumentKindLabel,
+} from "@/lib/presentation/research-copy";
+import { sourcesPhaseState } from "@/lib/presentation/sources-phase-state";
+import { workspaceSections } from "@/lib/workspace/navigation";
 
 type Overview = NonNullable<
     FunctionReturnType<typeof api.sourcesWorkspace.overview>
@@ -36,6 +45,11 @@ type Run = NonNullable<FunctionReturnType<typeof api.researchRuns.getMine>>;
 export type SourcesPhase = Run["sourcesPhase"];
 
 const sourcesAgent = `The ${agentName("sources")}`;
+
+export type {
+    SourcesStateMark,
+    SourcesStateTone,
+} from "@/lib/presentation/sources-phase-state";
 
 /** Analyst copy for the Sources phase Convex derives; every surface translates the same phase. */
 const phaseCopy: Record<
@@ -60,21 +74,21 @@ const phaseCopy: Record<
         label: "Waiting",
         outcome: "Waiting",
         title: "Documentary preparation is waiting",
-        detail: `${sourcesAgent} continues when its current step can proceed. Material read so far remains inspectable.`,
+        detail: `${sourcesAgent} is waiting before its next step. Captured material remains inspectable.`,
     },
     paused: {
         workState: "paused",
         label: "Paused",
         outcome: "Paused",
         title: "Documentary preparation paused",
-        detail: "Research is paused. Material read so far remains inspectable. Resume research to continue.",
+        detail: "Research is paused. Captured material remains inspectable.",
     },
     time_limit: {
         workState: "paused",
         label: "Decision needed",
         outcome: "Decision needed",
         title: `${sourcesAgent} reached its time limit`,
-        detail: `${sourcesAgent} used its time window before finishing. Continue preparation to use the remaining capacity, or use what's prepared now.`,
+        detail: `${sourcesAgent} used its time window before finishing.`,
     },
     completed: {
         workState: "completed",
@@ -95,21 +109,21 @@ const phaseCopy: Record<
         label: "No material",
         outcome: "No material",
         title: "No usable material prepared",
-        detail: `${sourcesAgent} stopped without keeping any document. The documents it found remain listed as leads in Sources. Investigation is not available yet.`,
+        detail: `${sourcesAgent} handed off without retaining any document. You can inspect any available captures and leads in Sources. Investigation is not available yet.`,
     },
     interrupted: {
         workState: "interrupted",
         label: "Interrupted",
         outcome: "Interrupted",
         title: "Documentary preparation interrupted",
-        detail: `${sourcesAgent} stopped before handing off its material. Documents read so far remain visible.`,
+        detail: `${sourcesAgent} stopped before handing off its material. Captured documents remain visible.`,
     },
     failed: {
         workState: "interrupted",
         label: "Stopped",
         outcome: "Stopped",
         title: "Documentary preparation stopped",
-        detail: "Preparation stopped because of an internal problem and cannot continue. Gathered sources remain visible in Sources. Start a new analysis to continue.",
+        detail: "Preparation stopped before handing off its material. Captured documents remain available for inspection.",
     },
     insufficient_evidence: {
         workState: "blocked",
@@ -120,12 +134,58 @@ const phaseCopy: Record<
     },
 };
 
+/** A phase's copy with its shared tone and glyph, so working, waiting for the analyst and handed off read apart at a glance. */
 export function sourcesPhasePresentation(phase: SourcesPhase) {
-    return phaseCopy[phase];
+    return { ...phaseCopy[phase], ...sourcesPhaseState[phase] };
+}
+
+/** Phases in which Sources has handed its result back; later dossier activity never reopens them. */
+const handedOffPhases: ReadonlySet<SourcesPhase> = new Set([
+    "completed",
+    "completed_with_limits",
+    "ended_without_material",
+    "insufficient_evidence",
+]);
+
+/** Whether Sources has handed off, so its result replaces collection progress. */
+export function sourcesHandedOff(phase: SourcesPhase) {
+    return handedOffPhases.has(phase);
+}
+
+export type DossierStage = {
+    key: "framing" | "sources" | "investigation" | "synthesis";
+    label: string;
+    state: "done" | "current" | "upcoming" | "unavailable";
+};
+
+/**
+ * The dossier's stages for a launched program. Investigation and Synthesis stay
+ * unavailable until those capabilities exist; they never read as upcoming work.
+ */
+export function dossierStages(phase: SourcesPhase): DossierStage[] {
+    const unavailable = new Map(
+        workspaceSections.map((section) => [section.key, section.unavailable]),
+    );
+    const later = (key: "investigation" | "synthesis", label: string) =>
+        ({
+            key,
+            label,
+            state: unavailable.get(key) ? "unavailable" : "upcoming",
+        }) satisfies DossierStage;
+    return [
+        { key: "framing", label: "Framing", state: "done" },
+        {
+            key: "sources",
+            label: "Sources",
+            state: sourcesHandedOff(phase) ? "done" : "current",
+        },
+        later("investigation", "Investigation"),
+        later("synthesis", "Synthesis"),
+    ];
 }
 
 /** Documentary contributions borrow claim tones for colour only; their labels never imply an inventory class. */
-const documentaryKinds: Record<
+export const documentaryKinds: Record<
     ContributionKind,
     { tone: ClaimTone; label: string; counted: [string, string] }
 > = {
@@ -170,7 +230,7 @@ const familyLabels: Record<SourcesRow["family"], string> = {
     counter_evidence: "Counter-evidence",
     official_security: "Security pages",
     independent_analysis: "Independent analysis",
-    analyst_supplied: "Added by analyst",
+    analyst_supplied: addedByAnalystLabel,
     unrecognized: "Other web sources",
 };
 const relationshipLabels: Record<SourcesRow["authorityTier"], string> = {
@@ -180,8 +240,9 @@ const relationshipLabels: Record<SourcesRow["authorityTier"], string> = {
     institutional_independent: "Independent",
     qualified_partner: "Partner",
     unverified: "Unverified origin",
-    analyst_supplied: "Added by analyst",
+    analyst_supplied: addedByAnalystLabel,
 };
+
 const docTags: Partial<Record<SourcesRow["documentKind"], string>> = {
     regulatory_annual: "10-K",
     regulatory_interim: "10-Q",
@@ -201,11 +262,10 @@ const docTags: Partial<Record<SourcesRow["documentKind"], string>> = {
     community_content: "POST",
     search_or_index: "INDEX",
 };
+/** Capture completeness, not agent reading; mirrors the library's reading labels. */
 const readingLabels: Record<SourcesRow["reading"], string> = {
-    full: "Full reading",
-    partial: "Partial reading",
+    ...captureReadingLabels,
     capturing: "Capturing",
-    unavailable: "Unavailable",
     not_captured: "Not captured",
 };
 
@@ -236,8 +296,14 @@ function rowMeta(row: SourcesRow) {
         .join(" · ");
 }
 
+function relationshipLabel(row: SourcesRow) {
+    return relationshipLabels[
+        row.analystSupplied ? "analyst_supplied" : row.authorityTier
+    ];
+}
+
 function readingState(reading: SourcesRow["reading"]) {
-    return reading === "full" || reading === "partial"
+    return reading === "full" || reading === "partial" || reading === "unknown"
         ? reading
         : ("unavailable" as const);
 }
@@ -284,11 +350,34 @@ function controlBadge(tally: NonNullable<SourcesRow["contributions"]>) {
 function restrictionText(row: SourcesRow) {
     const tally = row.contributions;
     if (!tally) return undefined;
-    if (tally.inspectionOnly)
-        return `${tally.inspectionOnly} for inspection only`;
-    if (tally.restricted) return `${tally.restricted} with narrowed use`;
-    if (row.contextOnly) return "Context only";
-    return undefined;
+    return (
+        [
+            tally.effectiveUses.blocked
+                ? `${tally.effectiveUses.blocked} for inspection only`
+                : null,
+            tally.effectiveUses.attributed_argument_only
+                ? `${tally.effectiveUses.attributed_argument_only} attribution only`
+                : null,
+            tally.effectiveUses.context_only
+                ? `${tally.effectiveUses.context_only} context only`
+                : null,
+            tally.restricted ? `${tally.restricted} with narrowed use` : null,
+        ]
+            .filter(Boolean)
+            .join(" · ") || undefined
+    );
+}
+
+/** A counted documentary kind, using claim tones only for visual presentation. */
+export function documentaryContributionSegment(
+    kind: ContributionKind,
+    count: number,
+) {
+    return {
+        kind: documentaryKinds[kind].tone,
+        count,
+        label: plural(count, documentaryKinds[kind].counted),
+    };
 }
 
 /** One matrix row; inclusion, reading, contribution and control remain separate columns. */
@@ -299,10 +388,10 @@ export function sourcesMatrixRow(row: SourcesRow): SourceMatrixRow {
         docType: docTag(row),
         title: row.title,
         meta: rowMeta(row),
-        relationship: relationshipLabels[row.authorityTier],
+        relationship: relationshipLabel(row),
         reading: readingState(row.reading),
         readingLabel: readingLabels[row.reading],
-        missing: row.reading !== "full" && row.reading !== "partial",
+        missing: readingState(row.reading) === "unavailable",
         quiet:
             row.membership === "not_retained" || row.membership === "excluded",
         contributions: tally
@@ -310,19 +399,29 @@ export function sourcesMatrixRow(row: SourcesRow): SourceMatrixRow {
                   count: tally.total,
                   segments: kindOrder
                       .filter((kind) => tally.kinds[kind] > 0)
-                      .map((kind) => ({
-                          kind: documentaryKinds[kind].tone,
-                          count: tally.kinds[kind],
-                          label: plural(
+                      .map((kind) =>
+                          documentaryContributionSegment(
+                              kind,
                               tally.kinds[kind],
-                              documentaryKinds[kind].counted,
                           ),
-                      })),
+                      ),
               }
             : undefined,
+        emptyContributionsLabel:
+            row.qualification.status === "not_recorded"
+                ? "No qualification recorded"
+                : undefined,
         restriction: restrictionText(row),
         control: tally ? controlBadge(tally) : undefined,
-        selection: membershipBadge(row),
+        selection: (
+            <>
+                {membershipBadge(row)}
+                {row.retainedSnapshot &&
+                row.capture?.captureId !== row.retainedSnapshot.captureId ? (
+                    <span>Retained from another capture</span>
+                ) : null}
+            </>
+        ),
     };
 }
 
@@ -336,18 +435,19 @@ export const sourcesMatrixFilters = [
             { id: "investor_relations", label: "Investor relations" },
             { id: "company", label: "Company pages" },
             { id: "independent", label: "Independent" },
-            { id: "analyst_supplied", label: "Added by analyst" },
+            { id: "analyst_supplied", label: addedByAnalystLabel },
             { id: "unrecognized", label: "Other web sources" },
         ],
     },
     {
         id: "reading",
-        label: "Reading",
+        label: "Capture",
         options: [
-            { id: "any", label: "Any reading" },
-            { id: "full", label: "Full" },
+            { id: "any", label: "Any capture" },
+            { id: "full", label: "Complete" },
             { id: "partial", label: "Partial" },
-            { id: "unread", label: "Not read" },
+            { id: "unknown", label: "Completeness unverified" },
+            { id: "unread", label: "Not captured" },
         ],
     },
     {
@@ -417,14 +517,16 @@ export function filterSourcesRows(
                 ? companyFamilies.has(row.family)
                 : kind === "independent"
                   ? independentFamilies.has(row.family)
-                  : row.family === kind)
+                  : kind === "analyst_supplied"
+                    ? row.analystSupplied
+                    : row.family === kind)
         )
             return false;
         const reading = filters.reading;
         if (
             reading !== "any" &&
             (reading === "unread"
-                ? row.reading === "full" || row.reading === "partial"
+                ? readingState(row.reading) !== "unavailable"
                 : row.reading !== reading)
         )
             return false;
@@ -439,6 +541,23 @@ export function filterSourcesRows(
 }
 
 /** Retained material first, then work still under way, then sources outside the prepared set. */
+const membershipRank: Record<SourcesRow["membership"], number> = {
+    retained: 0,
+    pending: 1,
+    not_retained: 2,
+    excluded: 3,
+};
+
+/** Contribution count first, then retained before pending, not retained and excluded, then title. */
+export function sortSourcesRows(rows: readonly SourcesRow[]) {
+    return [...rows].sort(
+        (a, b) =>
+            (b.contributions?.total ?? 0) - (a.contributions?.total ?? 0) ||
+            membershipRank[a.membership] - membershipRank[b.membership] ||
+            a.title.localeCompare(b.title),
+    );
+}
+
 export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
     const item = (row: SourcesRow): SourceReaderListItem => ({
         id: row.sourceId,
@@ -450,7 +569,10 @@ export function sourcesReaderGroups(rows: readonly SourcesRow[]) {
               ? `${plural(row.contributions.total, ["contribution", "contributions"])} · ${row.host}`
               : `${readingLabels[row.reading]} · ${row.host}`,
         ...(row.contributions?.conflict
-            ? { metaTone: "counter" as const }
+            ? {
+                  metaTone: "counter" as const,
+                  conflicts: row.contributions.conflict,
+              }
             : {}),
         reading: readingState(row.reading),
     });
@@ -483,16 +605,32 @@ function questionLabels(overview: Overview | null | undefined) {
 
 const familyOrder = Object.keys(familyLabels) as SourcesRow["family"][];
 
-/** Preparation figures for the overview; the outcome label follows the shared Sources mission state. */
+/** Why one need ended as it did, joined from its gap and unfinished notes. */
+function needReason(need: Overview["needs"][number]) {
+    return (
+        [need.gap, ...need.unfinished].filter(Boolean).join(" ") || undefined
+    );
+}
+
+function controlCounts(tally: Overview["contributions"]) {
+    return {
+        supported: tally.supported,
+        conflict: tally.conflict,
+        notEstablished: tally.notEstablished,
+        unfinished: tally.unchecked,
+    };
+}
+
 export function sourcesPreparationView(
     overview: Overview,
     run: Run,
     rows: readonly SourcesRow[],
 ): SourcesPreparationView {
-    const presentation = sourcesPhasePresentation(run.sourcesPhase);
+    const phase = overview.research.sources?.phase ?? run.sourcesPhase;
+    const presentation = sourcesPhasePresentation(phase);
     const state = presentation.workState;
     const labels = questionLabels(overview);
-    const settled = state === "completed";
+    const settled = state === "completed" || phase === "ended_without_material";
     const count = (outcome: DocumentaryNeed["outcome"]) =>
         overview.needs.filter((need) => need.outcome === outcome).length;
     const needs = plural(overview.needs.length, [
@@ -501,37 +639,87 @@ export function sourcesPreparationView(
     ]);
     const gaps = count("gap");
     const unfinished = count("unfinished");
-    const summary = overview.materialOutcome
-        ? [
-              `${plural(overview.organize.retained, ["document", "documents"])} retained across ${needs}.`,
-              gaps
-                  ? `${plural(gaps, ["need", "needs"])} found no usable public document.`
-                  : undefined,
-              unfinished
-                  ? `${plural(unfinished, ["need", "needs"])} ${unfinished === 1 ? "has" : "have"} unfinished work.`
-                  : undefined,
-              "Investigation is not available yet.",
-          ]
-              .filter(Boolean)
-              .join(" ")
-        : run.sourcesPhase === "time_limit"
-          ? `${sourcesAgent} used its time window with ${plural(overview.reading.captured, ["document", "documents"])} read for ${needs}. Continue preparation to use the remaining capacity, or use what's prepared now.`
-          : state === "paused"
-            ? `${sourcesAgent} is paused with ${plural(overview.reading.captured, ["document", "documents"])} read so far for ${needs}.`
-            : run.sourcesPhase === "failed"
-              ? `Preparation stopped because of an internal problem and cannot continue. ${plural(overview.reading.captured, ["document", "documents"])} read so far remain visible. Start a new analysis to continue.`
-              : state === "interrupted"
-                ? `${sourcesAgent} stopped before handing off its material. ${plural(overview.reading.captured, ["document", "documents"])} read so far remain available.`
-                : `${sourcesAgent} is collecting and reading material for ${needs}. Outcomes settle when it hands off.`;
-    const families = new Map<SourcesRow["family"], "found" | "unavailable">();
-    for (const row of rows) families.set(row.family, "found");
-    for (const family of overview.collect.failedFamilies)
-        if (!families.has(family)) families.set(family, "unavailable");
+    // One stop explanation for the stage: the mission's current recorded stop, else the reason shared by the handoff notes.
+    const reasons = overview.needs
+        .map((need) => needReason(need))
+        .filter((reason): reason is string => Boolean(reason));
+    const sharedReason = reasons.find(
+        (reason) => reasons.filter((entry) => entry === reason).length > 1,
+    );
+    const stop = overview.currentStop ?? sharedReason;
+    const handoffNote =
+        sharedReason && sharedReason !== stop
+            ? `Recorded at handoff: ${sharedReason}`
+            : undefined;
+    const summary =
+        settled && overview.materialOutcome
+            ? [
+                  `${plural(overview.organize.retained, ["document", "documents"])} retained across ${needs}.`,
+                  gaps
+                      ? `${plural(gaps, ["need", "needs"])} found no usable public document.`
+                      : undefined,
+                  unfinished
+                      ? `${plural(unfinished, ["need", "needs"])} ${unfinished === 1 ? "has" : "have"} unfinished work.`
+                      : undefined,
+              ]
+                  .filter(Boolean)
+                  .join(" ")
+            : presentation.detail;
+    const rowsById = new Map(rows.map((row) => [row.sourceId as string, row]));
+    const coverage = overview.coverage;
+    const coveragePreset =
+        coverage &&
+        coveragePresetOptions.find(
+            ({ value }) => value === coverage.policy.preset,
+        );
+    const focusLabels = {
+        mixed: "Official and independent",
+        official: "Official",
+        independent: "Independent challenge",
+    };
+    const families = new Set<SourcesRow["family"]>();
+    for (const row of rows) {
+        families.add(row.family);
+        if (row.analystSupplied) families.add("analyst_supplied");
+    }
     return {
-        eyebrow: "Initial preparation",
-        title: presentation.title,
         summary,
-        outcome: { label: presentation.outcome, settled },
+        ...(stop ? { stop } : {}),
+        ...(handoffNote ? { handoffNote } : {}),
+        ...(coverage && coveragePreset
+            ? {
+                  coverage: {
+                      label: coveragePreset.label,
+                      description: coveragePreset.description,
+                      searches: coverage.searches.map((search) => ({
+                          id: search.requestId,
+                          focus: search.focus
+                              ? focusLabels[search.focus]
+                              : "Documentary context",
+                          status:
+                              search.outcome === "performed"
+                                  ? "Completed"
+                                  : "Unfinished",
+                      })),
+                      assessments: coverage.assessments.map((assessment) => ({
+                          needId: assessment.needId,
+                          statement: `Sources assessment: ${assessment.statement}`,
+                          sources: [
+                              ...new Set(
+                                  assessment.readings.map(
+                                      ({ sourceId }) => sourceId,
+                                  ),
+                              ),
+                          ].map((sourceId) => ({
+                              sourceId,
+                              label:
+                                  rowsById.get(sourceId)?.title ??
+                                  "Read source",
+                          })),
+                      })),
+                  },
+              }
+            : {}),
         collect: {
             candidates: overview.collect.candidates,
             families: familyOrder
@@ -539,39 +727,40 @@ export function sourcesPreparationView(
                 .map((family) => ({
                     id: family,
                     label: familyLabels[family],
-                    outcome: families.get(family) ?? "found",
+                    outcome: "found" as const,
                 })),
-            note:
-                overview.collect.searches || overview.collect.acquisitions
-                    ? [
-                          overview.collect.searches
-                              ? plural(overview.collect.searches, [
-                                    "targeted search",
-                                    "targeted searches",
-                                ])
-                              : undefined,
-                          overview.collect.acquisitions
-                              ? plural(overview.collect.acquisitions, [
-                                    "linked document acquired",
-                                    "linked documents acquired",
-                                ])
-                              : undefined,
-                      ]
-                          .filter(Boolean)
-                          .join(" · ")
-                    : undefined,
+            description:
+                [
+                    overview.collect.searches
+                        ? plural(overview.collect.searches, [
+                              "targeted search",
+                              "targeted searches",
+                          ])
+                        : undefined,
+                    overview.collect.acquisitions
+                        ? plural(overview.collect.acquisitions, [
+                              "document acquired",
+                              "documents acquired",
+                          ])
+                        : undefined,
+                ]
+                    .filter(Boolean)
+                    .join(" · ") || undefined,
         },
         reading: {
             captured: overview.reading.captured,
             full: overview.reading.full,
             partial: overview.reading.partial,
+            unknown: overview.reading.unknown,
             unavailable: overview.reading.unavailable,
-            controls: {
-                supported: overview.contributions.supported,
-                conflict: overview.contributions.conflict,
-                notEstablished: overview.contributions.notEstablished,
-                unfinished: overview.contributions.unchecked,
-            },
+            notCaptured: overview.reading.notCaptured,
+            // After handoff, controls describe the retained material; before it, everything checked so far.
+            controlScope: overview.materialOutcome ? "retained" : "checked",
+            controls: controlCounts(
+                overview.materialOutcome
+                    ? overview.retainedContributions
+                    : overview.contributions,
+            ),
             note: overview.reading.capturing
                 ? `${plural(overview.reading.capturing, ["capture", "captures"])} under way`
                 : undefined,
@@ -587,30 +776,39 @@ export function sourcesPreparationView(
                         ? `${plural(overview.organize.retained - overview.organize.contextOnly, ["document", "documents"])} with usable contributions`
                         : "Retention settles at handoff",
                 },
-                ...(overview.contributions.conflict
+                ...(overview.retainedContributions.conflict
                     ? [
                           {
-                              id: "opposing",
-                              role: "opposing" as const,
-                              text: `${plural(overview.contributions.conflict, ["contribution", "contributions"])} in documentary conflict`,
+                              id: "conflict",
+                              role: "conflict" as const,
+                              text: `${plural(overview.retainedContributions.conflict, ["contribution", "contributions"])} in documentary conflict`,
                           },
                       ]
                     : []),
-                ...(overview.organize.notRetained || overview.organize.excluded
+                ...(overview.organize.notRetainedCaptured
+                    ? [
+                          {
+                              id: "unused",
+                              role: "unused" as const,
+                              text: `${overview.organize.notRetainedCaptured} captured, not retained`,
+                          },
+                      ]
+                    : []),
+                ...(overview.organize.notRetainedWithoutAvailableCapture
+                    ? [
+                          {
+                              id: "lead",
+                              role: "lead" as const,
+                              text: `${plural(overview.organize.notRetainedWithoutAvailableCapture, ["candidate", "candidates"])} without an available capture`,
+                          },
+                      ]
+                    : []),
+                ...(overview.organize.excluded
                     ? [
                           {
                               id: "excluded",
                               role: "excluded" as const,
-                              text: [
-                                  overview.organize.notRetained
-                                      ? `${overview.organize.notRetained} not retained`
-                                      : undefined,
-                                  overview.organize.excluded
-                                      ? `${overview.organize.excluded} excluded by you`
-                                      : undefined,
-                              ]
-                                  .filter(Boolean)
-                                  .join(" · "),
+                              text: `${overview.organize.excluded} excluded by you`,
                           },
                       ]
                     : []),
@@ -620,10 +818,9 @@ export function sourcesPreparationView(
                       overview.organize.restricted
                           ? `${plural(overview.organize.restricted, ["contribution", "contributions"])} restricted`
                           : undefined,
-                      "Investigation is not available yet",
                   ]
                       .filter(Boolean)
-                      .join(" · ")
+                      .join(" · ") || undefined
                 : undefined,
         },
         questions: overview.questions.map((question, index) => {
@@ -643,6 +840,12 @@ export function sourcesPreparationView(
                         : question.text,
             };
         }),
+        // Later dossier failures stay visible; a pause or the Sources stop is already stated by the stage.
+        researchNotice: ["failed", "cancelled"].includes(
+            overview.research.status,
+        )
+            ? `Dossier status: ${overview.researchSummary}`
+            : undefined,
         needs: overview.needs.map(
             (need): DocumentaryNeed => ({
                 id: need.id,
@@ -664,13 +867,33 @@ export function sourcesPreparationView(
                           ),
                       }
                     : {}),
-                ...(need.gap || need.unfinished.length
+                ...(needReason(need) &&
+                needReason(need) !== stop &&
+                needReason(need) !== sharedReason
                     ? {
-                          detail: [need.gap, ...need.unfinished]
-                              .filter(Boolean)
-                              .join(" "),
+                          detail: overview.materialOutcome
+                              ? `Recorded at handoff: ${needReason(need)}`
+                              : needReason(need),
                       }
                     : {}),
+                sources: need.sourceIds.flatMap((sourceId) => {
+                    const row = rowsById.get(sourceId);
+                    return row
+                        ? [
+                              {
+                                  id: row.sourceId,
+                                  title: row.title,
+                                  meta: row.contributions
+                                      ? plural(row.contributions.total, [
+                                            "contribution",
+                                            "contributions",
+                                        ])
+                                      : readingLabels[row.reading],
+                                  reading: readingState(row.reading),
+                              },
+                          ]
+                        : [];
+                }),
             }),
         ),
     };
@@ -701,15 +924,42 @@ const conclusionBadges = {
     not_established: <Badge tone="unknown">Not established</Badge>,
 };
 
+/** Model-authored commentary is not a source quotation: withhold internal diagnostics without rewriting retained evidence. */
+function documentaryCommentary(
+    text: string | null | undefined,
+): string | undefined {
+    const normalized = text?.replace(/\s+/g, " ").trim();
+    if (!normalized) return undefined;
+    const internalDetails =
+        /\b(?:possible_conflict|no_conflict_observed|source_comparison|source_qualification|documentary_conflict|not_established|asserted_fact|attributed_argument|attributed_argument_only|context_only|provider_unavailable|invalid_output|not_run|paid_work_disabled|source_preparation|execution_interrupted|attempt_outcome_unknown|operation_outcome_unknown|aiTaskResults|sourceCaptures)\b/i.test(
+            normalized,
+        ) ||
+        // Our own deployment configuration, never a documentary fact.
+        /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,}\b/.test(normalized) ||
+        /\bapi[_-]key\b|\brequest[_-]id\b/i.test(normalized) ||
+        // Labelled diagnostics and credential shapes stay internal even when separated by a space.
+        /\b(?:api[ _-]?key|request[ _-]?id)\s*[:=#]/i.test(normalized) ||
+        /\bsk\.[a-z0-9._-]+/i.test(normalized) ||
+        /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(
+            normalized,
+        ) ||
+        /\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|AbortError|TimeoutError)\b/.test(
+            normalized,
+        ) ||
+        // Internal record references keep their machine separator; "passage 12" in prose stays readable.
+        /\b(?:target|primary|passage|finding)[-_]\d+\b/i.test(normalized) ||
+        // Opaque identifiers are unseparated and digit-bearing; plain long words are not ids.
+        /\b(?=[a-z0-9]*\d)[a-z0-9]{24,}\b/i.test(normalized);
+    return internalDetails ? undefined : normalized;
+}
+
 /** Reader document: cited excerpts with their neighbours, never invented pages, and contributions in documentary terms. */
 export function sourcesReaderDocument(
     reading: Reading,
     overview: Overview | null | undefined,
 ) {
     const labels = questionLabels(overview);
-    const needQuestions = new Map(
-        overview?.needs.map((need) => [need.id, need.questionIds]) ?? [],
-    );
+    const needs = new Map(overview?.needs.map((need) => [need.id, need]));
     const citing = new Map<number, Reading["contributions"][number]>();
     for (const contribution of reading.contributions)
         for (const order of contribution.passageOrders)
@@ -748,20 +998,186 @@ export function sourcesReaderDocument(
             page.passages.map((passage) => [passage.id, page.id] as const),
         ),
     );
+    const needScope = (id: string | null) => {
+        if (!id) return "the passage";
+        const need = needs.get(id);
+        const linked =
+            need?.questionIds.flatMap((q) => labels.get(q) ?? []) ?? [];
+        return (
+            [...linked, documentaryCommentary(need?.information)]
+                .filter(Boolean)
+                .join(" — ") || "Linked research need"
+        );
+    };
+    const checkReasonCopy = (
+        checks: Reading["contributions"][number]["checkReasons"],
+        label: "Check reason" | "Earlier check reason",
+    ) => {
+        const lines = (checks ?? []).map(({ needId, reason }) => {
+            const scope = needId ? ` (${needScope(needId)})` : "";
+            const copy = documentaryCommentary(documentaryExplanation(reason));
+            return `${label}${scope}: ${copy ?? "No readable explanation was recorded for this check."}`;
+        });
+        return [...new Set(lines)];
+    };
+    const wording = (text: string | null | undefined) =>
+        documentaryCommentary(documentaryExplanation(text));
+    const priorCopy = (
+        prior: NonNullable<Reading["contributions"][number]["earlierDecision"]>,
+        current: Reading["contributions"][number],
+    ): ReaderPriorDecision => {
+        const reason = documentaryCommentary(
+            documentaryExplanation(prior.reason),
+        );
+        const use =
+            prior.useBasis === "unavailable"
+                ? "Earlier use unavailable"
+                : prior.useBasis === "reported"
+                  ? prior.reportedUse
+                      ? `Reported earlier use · ${useLabels[prior.reportedUse]}`
+                      : "Reported earlier use unavailable"
+                  : `Earlier use · ${useLabels[prior.permittedUse]}`;
+        const reasons =
+            prior.useBasis === "effective"
+                ? Object.entries(prior.needs).flatMap(([id, earlier]) => {
+                      const now = current.needs[id];
+                      return now && now !== earlier
+                          ? [
+                                `${needScope(id)} · Earlier use: ${useLabels[earlier]} · Current use: ${useLabels[now]}`,
+                            ]
+                          : [];
+                  })
+                : [];
+        if (prior.useBasis !== "unavailable") {
+            reasons.push(
+                reason
+                    ? `Earlier review reason: ${reason}`
+                    : "No readable explanation was recorded for this earlier decision.",
+            );
+            reasons.push(
+                ...checkReasonCopy(prior.checkReasons, "Earlier check reason"),
+            );
+        }
+        const objection = prior.objections.find((item) =>
+            wording(item.diagnostic),
+        );
+        const objectionText = objection
+            ? wording(objection.diagnostic)
+            : undefined;
+        const objectionNeed = objection?.needIds.find((id) => id !== null);
+        const statement = wording(prior.statement);
+        const revised = wording(current.statement);
+        // A citation link needs the passage's own capture and a current, visible
+        // citation: a same-numbered passage from another capture is not that evidence.
+        const citedEvidence = prior.evidence.find(
+            (item) =>
+                item.captureId === reading.capture?.captureId &&
+                citing.has(item.passageOrder) &&
+                pageOf.has(`p${item.passageOrder}`),
+        );
+        const passageId = citedEvidence
+            ? `p${citedEvidence.passageOrder}`
+            : undefined;
+        const pageId = passageId ? pageOf.get(passageId) : undefined;
+        const cited =
+            pageId && passageId
+                ? {
+                      label: "cited passage",
+                      target: { pageId, passageId },
+                  }
+                : undefined;
+        return {
+            key: [
+                prior.reference,
+                prior.sequence,
+                prior.version,
+                prior.comparison ?? "none",
+                prior.useBasis,
+                prior.permittedUse,
+                JSON.stringify(prior.checkReasons ?? []),
+                prior.statement,
+                current.currentDecisionId ?? "none",
+                current.permittedUse,
+                JSON.stringify(current.checkReasons ?? []),
+            ].join(":"),
+            summary:
+                prior.comparison === "amended_from"
+                    ? "Why the statement changed"
+                    : prior.comparison === "changed_from"
+                      ? "Why the use changed"
+                      : "Earlier decision",
+            use,
+            reasons,
+            ...(prior.comparison === "amended_from"
+                ? {
+                      earlierWording:
+                          statement ?? "Earlier wording unavailable.",
+                      earlierObjection: objectionText
+                          ? `${objectionNeed ? needScope(objectionNeed) : "the passage"}: ${objectionText}`
+                          : "Objection details unavailable.",
+                      revisedWording: revised ?? "Revised wording unavailable.",
+                  }
+                : {}),
+            ...(cited ? { citedPassage: cited } : {}),
+        };
+    };
     const contributions: ReaderContribution[] = reading.contributions.map(
         (contribution) => {
+            const statement = wording(contribution.statement);
+            const commentary = documentaryCommentary(
+                documentaryExplanation(contribution.diagnostic),
+            );
+            const diagnostic =
+                contribution.conclusion && !commentary
+                    ? "Explanation unavailable. Inspect the cited passage."
+                    : commentary;
+            const period = documentaryCommentary(contribution.period);
+            const attribution = documentaryCommentary(contribution.attribution);
+            const unavailableWording =
+                !statement ||
+                [
+                    [contribution.period, period],
+                    [contribution.attribution, attribution],
+                ].some(([raw, displayed]) => raw?.trim() && !displayed);
             const passageId = `p${contribution.passageOrders[0]}`;
             const pageId = pageOf.get(passageId);
             const questions = [
                 ...new Set(
                     contribution.needIds.flatMap((needId) =>
-                        (needQuestions.get(needId) ?? []).flatMap((id) => {
+                        (needs.get(needId)?.questionIds ?? []).flatMap((id) => {
                             const label = labels.get(id);
                             return label ? [label] : [];
                         }),
                     ),
                 ),
             ].sort();
+            const objectionText = (
+                objection: (typeof contribution.objections)[number],
+            ) => {
+                const preview = documentaryCommentary(
+                    documentaryExplanation(objection.diagnosticPreview),
+                );
+                if (!preview) return "Objection details unavailable.";
+                return objection.diagnosticComplete ? preview : `${preview}…`;
+            };
+            const scopedNotes = contribution.needIds.flatMap((id) => {
+                const use = contribution.needs[id];
+                const objections = contribution.objections.filter(
+                    (o) => o.needIds.includes(id) && !o.needIds.includes(null),
+                );
+                if (
+                    !use ||
+                    (use === contribution.permittedUse && !objections.length)
+                )
+                    return [];
+                const scope = needScope(id);
+                return [
+                    [
+                        `${scope}: ${useLabels[use]}`,
+                        ...objections.map(objectionText),
+                    ].join(". "),
+                ];
+            });
             const narrowed =
                 contribution.reportedUse &&
                 contribution.reportedUse !== contribution.permittedUse
@@ -774,9 +1190,7 @@ export function sourcesReaderDocument(
                         ? "counter"
                         : documentaryKinds[contribution.kind].tone,
                 label: documentaryKinds[contribution.kind].label,
-                meta: [contribution.period, contribution.attribution]
-                    .filter(Boolean)
-                    .join(" · "),
+                meta: [period, attribution].filter(Boolean).join(" · "),
                 status: (
                     <>
                         {contribution.conclusion ? (
@@ -786,18 +1200,38 @@ export function sourcesReaderDocument(
                         )}
                     </>
                 ),
-                text: contribution.statement,
+                text: statement ?? "Contribution wording unavailable.",
                 note: [
                     useLabels[contribution.permittedUse],
-                    contribution.diagnostic,
+                    diagnostic ? `Review reason: ${diagnostic}` : undefined,
+                    ...checkReasonCopy(
+                        contribution.checkReasons,
+                        "Check reason",
+                    ),
+                    unavailableWording
+                        ? "Some contribution wording is unavailable. Inspect the cited passage."
+                        : undefined,
                     narrowed,
+                    ...contribution.objections
+                        .filter((o) => o.needIds.includes(null))
+                        .map(objectionText),
+                    ...scopedNotes,
                     contribution.restricted
                         ? "A later control narrowed this use."
                         : undefined,
                 ]
                     .filter(Boolean)
                     .join(" · "),
+                ...(contribution.earlierDecision
+                    ? {
+                          priorDecision: priorCopy(
+                              contribution.earlierDecision,
+                              contribution,
+                          ),
+                      }
+                    : {}),
                 ...(pageId ? { target: { pageId, passageId } } : {}),
+                needIds: contribution.needIds,
                 ...(questions.length ? { questions } : {}),
             };
         },
@@ -826,7 +1260,7 @@ export function sourcesReaderDocument(
             .join(" · "),
         pages,
         contributionLabel: [
-            relationshipLabels[row.authorityTier],
+            relationshipLabel(row),
             sourceDocumentKindLabel(row.documentKind),
             dateLabel(row.publishedAt),
         ]
@@ -834,7 +1268,16 @@ export function sourcesReaderDocument(
             .join(" · "),
         contributions,
         observedLinks,
+        ...(reading.historyStatus === "unavailable"
+            ? { historyNotice: "Earlier decisions unavailable." }
+            : {}),
         originalHref: row.url,
+        questionTexts: Object.fromEntries(
+            (overview?.questions ?? []).flatMap((question) => {
+                const label = labels.get(question.id);
+                return label ? [[label, question.text]] : [];
+            }),
+        ),
     };
 }
 

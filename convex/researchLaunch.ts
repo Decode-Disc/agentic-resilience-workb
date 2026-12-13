@@ -1,28 +1,21 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { action, internalMutation } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
 import { manualSourceIntakeError } from "./domain/manualSourceIntake";
 import { assertSourceCandidateRequestFits } from "./domain/sourceCandidateCapacity";
-import { readPreparationConcurrency } from "./domain/sourcePreparationAuthority";
 import { coveragePresetValidator } from "./domain/validators";
-import {
-    sourceCandidateLimit,
-    sourcePreparationEnabled,
-} from "./resourceLimits";
+import { sourceCandidateLimit } from "./resourceLimits";
 import { MAX_ANALYSES_PER_VISITOR } from "./resourcePolicy";
-import { workspaceForVisitor } from "./runWorkspace";
+import { readWorkspace } from "./runWorkspace";
 import { insertPendingManualSource } from "./sources";
-import { workflow } from "./workflow";
 
-export const confirmAndStartReserved = internalMutation({
+export const createFramingDossier = internalMutation({
     args: {
         preflightId: v.id("companyPreflights"),
         idempotencyKey: v.string(),
         coveragePreset: coveragePresetValidator,
         researchAngle: v.optional(v.string()),
-        framingOnly: v.optional(v.boolean()),
         manualSourcePreparationIds: v.optional(
             v.array(v.id("manualSourcePreparations")),
         ),
@@ -32,21 +25,7 @@ export const confirmAndStartReserved = internalMutation({
         remainingAnalyses: v.number(),
     }),
     handler: async (ctx, args) => {
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) {
-            throw new Error("Not authenticated");
-        }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (query) =>
-                query.eq("authUserId", authUserId),
-            )
-            .unique();
-        if (visitor?.status !== "active") {
-            throw new Error("Unauthorized");
-        }
-
-        const workspace = await workspaceForVisitor(ctx, visitor);
+        const { visitor, workspace } = await readWorkspace(ctx);
         if (!workspace.canStartDossier)
             throw new Error("New research is unavailable for this workspace");
         const idempotencyKey = args.idempotencyKey.trim();
@@ -73,7 +52,7 @@ export const confirmAndStartReserved = internalMutation({
         if (existing) {
             if (
                 existing.companyPreflightId !== args.preflightId ||
-                (existing.startMode === "framed") !== !!args.framingOnly
+                existing.startMode !== "framed"
             ) {
                 throw new Error(
                     "Idempotency key belongs to another company preflight",
@@ -86,8 +65,6 @@ export const confirmAndStartReserved = internalMutation({
             };
         }
 
-        if (!args.framingOnly && sourcePreparationEnabled())
-            readPreparationConcurrency();
         const now = Date.now();
         const manualSources = new Map<
             string,
@@ -100,7 +77,10 @@ export const confirmAndStartReserved = internalMutation({
         >();
         for (const preparationId of args.manualSourcePreparationIds ?? []) {
             const preparation = await ctx.db.get(preparationId);
-            if (!preparation || preparation.ownerAuthUserId !== authUserId) {
+            if (
+                !preparation ||
+                preparation.ownerAuthUserId !== visitor.authUserId
+            ) {
                 throw new ConvexError(
                     manualSourceIntakeError("not_authorized", {
                         preparationId,
@@ -122,28 +102,10 @@ export const confirmAndStartReserved = internalMutation({
             });
         }
 
-        const running = await ctx.db
-            .query("researchRuns")
-            .withIndex("by_owner_and_execution_status", (query) =>
-                query
-                    .eq("ownerVisitorId", visitor._id)
-                    .eq("executionStatus", "running"),
-            )
-            .first();
-        if (running && !args.framingOnly) {
-            throw new Error("A research workflow is already running");
-        }
-        if (
-            !args.framingOnly &&
-            visitor.analysesReserved >= MAX_ANALYSES_PER_VISITOR
-        ) {
-            throw new Error("Analysis limit reached");
-        }
-
         const preflight = await ctx.db.get(args.preflightId);
         const preflightBelongsToSession =
             preflight?.ownerAuthUserId !== undefined
-                ? preflight.ownerAuthUserId === authUserId
+                ? preflight.ownerAuthUserId === visitor.authUserId
                 : preflight?.ownerVisitorId === visitor._id;
         if (
             !preflight ||
@@ -171,17 +133,17 @@ export const confirmAndStartReserved = internalMutation({
 
         const runId = await ctx.db.insert("researchRuns", {
             purpose: "research",
+            framingSecReads: "within_mission",
             ownerVisitorId: visitor._id,
             reservationKey: idempotencyKey,
-            reservationStatus: args.framingOnly ? undefined : "consumed",
-            startMode: args.framingOnly ? "framed" : undefined,
+            startMode: "framed",
             companyId: company._id,
             companySnapshot,
             companyPreflightId: preflight._id,
             coveragePreset: args.coveragePreset,
             researchAngle: researchAngle || undefined,
-            lifecycleState: args.framingOnly ? "framing" : "draft",
-            executionStatus: args.framingOnly ? "idle" : "running",
+            lifecycleState: "framing",
+            executionStatus: "idle",
             executionGeneration: 1,
             nextEventSequence: 2,
             workflowVersion: 2,
@@ -209,88 +171,34 @@ export const confirmAndStartReserved = internalMutation({
                 consumedAt: now,
             });
         }
-        if (args.framingOnly) {
-            await ctx.db.patch(runId, {
-                activeCorpusRevisionId: corpusRevisionId,
-            });
-            await ctx.db.patch(preflight._id, {
-                ownerVisitorId: visitor._id,
-                status: "consumed",
-            });
-            await ctx.db.insert("runEvents", {
-                runId,
-                sequence: 1,
-                type: "run_created",
-                lifecycleState: "framing",
-                executionStatus: "idle",
-                occurredAt: now,
-            });
-            await ctx.db.insert("runEvents", {
-                runId,
-                sequence: 2,
-                type: "company_confirmed",
-                lifecycleState: "framing",
-                executionStatus: "idle",
-                occurredAt: now,
-            });
-            await ctx.db.insert("auditEvents", {
-                actor: { type: "visitor", visitorId: visitor._id },
-                action: "company_confirmed",
-                targetType: "research_run",
-                targetId: runId,
-                occurredAt: now,
-            });
-            return {
-                runId,
-                remainingAnalyses:
-                    MAX_ANALYSES_PER_VISITOR - visitor.analysesReserved,
-            };
-        }
-        const workflowId = await workflow.start(
-            ctx,
-            internal.researchWorkflow.run,
-            {
-                runId,
-                executionGeneration: 1,
-                prepareSources: sourcePreparationEnabled(),
-            },
-            {
-                onComplete: internal.researchWorkflow.onComplete,
-                context: { runId },
-            },
-        );
         await ctx.db.patch(runId, {
             activeCorpusRevisionId: corpusRevisionId,
-            workflowId,
         });
         await ctx.db.patch(preflight._id, {
             ownerVisitorId: visitor._id,
             status: "consumed",
         });
-        await ctx.db.patch(visitor._id, {
-            analysesReserved: visitor.analysesReserved + 1,
-        });
+        if (preflight.filingIndexDeferred) {
+            await ctx.scheduler.runAfter(
+                0,
+                internal.secFilingIndexActions.refreshAfterDossierCreation,
+                { runId, cik: companySnapshot.cik },
+            );
+        }
         await ctx.db.insert("runEvents", {
             runId,
             sequence: 1,
             type: "run_created",
-            lifecycleState: "draft",
-            executionStatus: "running",
+            lifecycleState: "framing",
+            executionStatus: "idle",
             occurredAt: now,
         });
         await ctx.db.insert("runEvents", {
             runId,
             sequence: 2,
             type: "company_confirmed",
-            lifecycleState: "draft",
-            executionStatus: "running",
-            occurredAt: now,
-        });
-        await ctx.db.insert("auditEvents", {
-            actor: { type: "visitor", visitorId: visitor._id },
-            action: "analysis_reserved",
-            targetType: "research_run",
-            targetId: runId,
+            lifecycleState: "framing",
+            executionStatus: "idle",
             occurredAt: now,
         });
         await ctx.db.insert("auditEvents", {
@@ -303,45 +211,7 @@ export const confirmAndStartReserved = internalMutation({
         return {
             runId,
             remainingAnalyses:
-                MAX_ANALYSES_PER_VISITOR - (visitor.analysesReserved + 1),
+                MAX_ANALYSES_PER_VISITOR - visitor.analysesReserved,
         };
-    },
-});
-
-export const confirmAndStart = action({
-    args: {
-        preflightId: v.id("companyPreflights"),
-        idempotencyKey: v.string(),
-        coveragePreset: coveragePresetValidator,
-        researchAngle: v.optional(v.string()),
-        manualSourcePreparationIds: v.optional(
-            v.array(v.id("manualSourcePreparations")),
-        ),
-    },
-    returns: v.object({
-        runId: v.id("researchRuns"),
-        remainingAnalyses: v.number(),
-    }),
-    handler: async (
-        ctx,
-        args,
-    ): Promise<{
-        runId: Id<"researchRuns">;
-        remainingAnalyses: number;
-    }> => {
-        assertSourceCandidateRequestFits(
-            args.manualSourcePreparationIds?.length ?? 0,
-            sourceCandidateLimit(),
-        );
-        return ctx.runMutation(
-            internal.researchLaunch.confirmAndStartReserved,
-            {
-                preflightId: args.preflightId,
-                idempotencyKey: args.idempotencyKey,
-                coveragePreset: args.coveragePreset,
-                researchAngle: args.researchAngle,
-                manualSourcePreparationIds: args.manualSourcePreparationIds,
-            },
-        );
     },
 });

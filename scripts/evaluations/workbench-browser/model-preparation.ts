@@ -4,13 +4,14 @@ import { ConvexHttpClient } from "convex/browser";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../convex/_generated/api.js";
 import { QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY } from "../../../convex/resourcePolicy.ts";
+import { QualificationFailure } from "./qualification.ts";
 
 type ModelChoice = Pick<
     FunctionReturnType<typeof api.modelConfiguration.list>["models"][number],
     "model" | "provider"
 >;
 
-/** Repairs only stale input profiles through their authenticated owner, preserving the selected model and revision. */
+/** Ensures current and retained native profiles through their owner, preserving the selected model and revision. */
 export async function prepareQualificationModel(
     client: Pick<ConvexHttpClient, "query" | "action">,
     selection: "workbench" | "sources" | ModelChoice = "workbench",
@@ -25,40 +26,39 @@ export async function prepareQualificationModel(
             ? m._id === assignment?.catalogId
             : m.model === selection.model && m.provider === selection.provider,
     );
-    assert(
-        selected?.enabled &&
-            selected.status === "ready" &&
-            selected.currentRevisionId,
-        "Selected qualification model is not available",
-    );
+    if (
+        !selected?.enabled ||
+        selected.status !== "ready" ||
+        !selected.currentRevisionId
+    )
+        throw new QualificationFailure("model_unavailable");
     let pages = 0;
-    let complete = selected.compatible;
-    if (!selected.compatible) {
-        // Descending history is bounded by the initial catalogue revision, plus a possible empty terminal page.
-        const maximumPages = selected.revision + 1;
-        assert(
-            Number.isSafeInteger(maximumPages) && maximumPages >= 2,
-            "Profile refresh revision bound unavailable",
-        );
-        let cursor: string | null = null;
-        for (; pages < maximumPages; ) {
-            const refreshed: FunctionReturnType<
-                typeof api.modelConfigurationActions.refreshProfiles
-            > = await client.action(
-                api.modelConfigurationActions.refreshProfiles,
-                { catalogId: selected._id, cursor },
-            );
-            pages++;
-            if (refreshed.isDone) {
-                complete = true;
-                break;
-            }
-            assert(
-                refreshed.continueCursor && refreshed.continueCursor !== cursor,
-                "Profile refresh did not advance",
-            );
-            cursor = refreshed.continueCursor;
+    let complete = false;
+    // Catalogue compatibility can survive added bindings; ensure their exact keys too.
+    // Descending history is bounded by the initial catalogue revision, plus a possible empty terminal page.
+    const maximumPages = selected.revision + 1;
+    assert(
+        Number.isSafeInteger(maximumPages) && maximumPages >= 2,
+        "Profile refresh revision bound unavailable",
+    );
+    let cursor: string | null = null;
+    for (; pages < maximumPages; ) {
+        const refreshed: FunctionReturnType<
+            typeof api.modelConfigurationActions.refreshProfiles
+        > = await client.action(api.modelConfigurationActions.refreshProfiles, {
+            catalogId: selected._id,
+            cursor,
+        });
+        pages++;
+        if (refreshed.isDone) {
+            complete = true;
+            break;
         }
+        assert(
+            refreshed.continueCursor && refreshed.continueCursor !== cursor,
+            "Profile refresh did not advance",
+        );
+        cursor = refreshed.continueCursor;
     }
     assert(complete, "Profile refresh continuation bound exceeded");
     const after = await client.query(api.modelConfiguration.list, {});
@@ -87,14 +87,14 @@ export async function prepareQualificationModel(
     };
 }
 
-/** Opens a genuine local anonymous session; invitation authority is acquired only through the public claim action. */
-export async function openQualificationSession(convex: string, code: string) {
+/** Pins qualification RPCs to the verified local origin and caps each transport request. */
+function qualificationFetch(convex: string): typeof fetch {
     const origin = new URL(convex);
     assert(
         ["127.0.0.1", "localhost"].includes(origin.hostname),
         "Local qualification session required",
     );
-    const boundedFetch: typeof fetch = (input, init) => {
+    return (input, init) => {
         const url = new URL(
             input instanceof Request ? input.url : String(input),
         );
@@ -116,6 +116,18 @@ export async function openQualificationSession(convex: string, code: string) {
                 : AbortSignal.timeout(TOOLING_POLICY.backendRequestTimeoutMs),
         });
     };
+}
+
+export function qualificationClient(convex: string) {
+    return new ConvexHttpClient(convex, {
+        logger: false,
+        fetch: qualificationFetch(convex),
+    });
+}
+
+/** Opens a genuine local anonymous session; invitation authority is acquired only through the public claim action. */
+export async function openQualificationSession(convex: string, code: string) {
+    const boundedFetch = qualificationFetch(convex);
     const authentication = new ConvexHttpClient(convex, {
         logger: false,
         fetch: boundedFetch,
@@ -213,7 +225,7 @@ export async function withQualificationAdministrator<T>(
             return localStorage.getItem(keys[0] ?? "");
         });
         assert(token, "Admitted administrator authentication unavailable");
-        const client = new ConvexHttpClient(origins.convex, { logger: false });
+        const client = qualificationClient(origins.convex);
         client.setAuth(token);
         return await use(client);
     } finally {

@@ -1,6 +1,8 @@
 import { internal } from "@convex/_generated/api";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     assertOperationContract,
+    getAgentDefinition,
     registeredAgentDefinitions,
 } from "@convex/execution/agentCatalog";
 import { commonOperations } from "@convex/execution/commonOperations";
@@ -10,8 +12,9 @@ import {
 } from "@convex/execution/executionProtocol";
 import { commonOperationSuccessValidator } from "@convex/execution/operationContracts";
 import { validate } from "convex-helpers/validators";
-import { afterEach, expect, expectTypeOf, test, vi } from "vitest";
+import { afterEach, assert, expect, expectTypeOf, test, vi } from "vitest";
 import { seedHistoryMission } from "@/__tests__/setup/execution-history";
+import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -58,12 +61,96 @@ test("only_delegation_declares_a_child_mission", () => {
     );
 });
 
+test("scheduled effects require one valid server-owned action target", () => {
+    const scheduled = registeredAgentDefinitions().find(
+        (binding) => binding.id === "sources_v1",
+    )?.operations.submit_documentary_qualification;
+    expect(scheduled?.scheduledAction).toBeDefined();
+    for (const invalid of [
+        { ...scheduled, scheduledAction: {} },
+        { ...scheduled, execute: commonOperations.consult_run_state.execute },
+        {
+            ...scheduled,
+            executeInTransaction: commonOperations.consult_run_state.execute,
+        },
+        { ...commonOperations.consult_run_state, executeInTransaction: true },
+        {
+            ...commonOperations.consult_run_state,
+            scheduledAction: scheduled?.scheduledAction,
+        },
+    ]) {
+        expect(() =>
+            Reflect.apply(assertOperationContract, undefined, [
+                "invalid-target",
+                invalid,
+            ]),
+        ).toThrow("operation_contract_invalid");
+    }
+});
+
+test("a scheduled operation settles the result its process may lose", () => {
+    const { operations } = getAgentDefinition(
+        "sources_v1",
+        currentVersions.sources_v1,
+    );
+    for (const name of [
+        "submit_documentary_qualification",
+        "discover_sources_for_need",
+    ]) {
+        const operation = operations[name];
+        assert(operation?.scheduledAction);
+        expect(() => assertOperationContract(name, operation)).not.toThrow();
+        const {
+            scheduledRecovery: _scheduledRecovery,
+            recoverScheduledResult: _recoverScheduledResult,
+            unknownOutcome: _unknownOutcome,
+            ...silent
+        } = operation;
+        expect(() =>
+            Reflect.apply(assertOperationContract, undefined, [name, silent]),
+        ).toThrow("operation_contract_invalid");
+    }
+});
+
+test("an operation that pays for a model call cannot ask for it again on its own", () => {
+    const scheduled = registeredAgentDefinitions()
+        .flatMap(({ operations }) => Object.values(operations))
+        .flatMap((operation) =>
+            "scheduledRecovery" in operation && operation.scheduledRecovery
+                ? [operation]
+                : [],
+        );
+    expect(scheduled).not.toEqual([]);
+    for (const operation of scheduled) {
+        const retryUnavailable = async () => null;
+        // @ts-expect-error The system never pays for the same model call again on its own.
+        const retried: AgentOperationDefinition = {
+            ...operation,
+            retryUnavailable,
+        };
+        expect(() => assertOperationContract("paid", retried)).toThrow(
+            "operation_contract_invalid",
+        );
+    }
+    expect(() =>
+        Reflect.apply(assertOperationContract, undefined, [
+            "local-read",
+            {
+                ...commonOperations.consult_run_state,
+                retryUnavailable: async () => null,
+            },
+        ]),
+    ).toThrow("operation_contract_invalid");
+});
+
 test("read_cannot_wait_or_receive_mutation_capabilities", async () => {
     const operation = commonOperations.consult_run_state;
     type Read = typeof operation;
-    expectTypeOf<Parameters<Read["execute"]>[0]>().not.toHaveProperty(
-        "runMutation",
-    );
+    type LocalRead = NonNullable<Read["executeInTransaction"]>;
+    expectTypeOf<Parameters<LocalRead>[0]>().toEqualTypeOf<
+        Parameters<Read["execute"]>[0]
+    >();
+    expectTypeOf<Parameters<LocalRead>[0]>().not.toHaveProperty("runMutation");
     expectTypeOf<
         Extract<
             Awaited<ReturnType<Read["execute"]>>["outcome"],
@@ -96,7 +183,7 @@ test("read_cannot_wait_or_receive_mutation_capabilities", async () => {
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(f.t, {
             requestId,
             expectedGeneration: 1,
         }),
@@ -117,4 +204,22 @@ test("common_success_does_not_depend_on_inspection_metadata", () => {
             captureId: "made-up",
         }),
     ).toBe(false);
+});
+
+test("calibration rejects an authority catalogue with a divergent current version", () => {
+    const current = currentVersions.workbench_v1;
+    Reflect.set(currentVersions, "workbench_v1", current + 1);
+    try {
+        expect(() => registeredAgentDefinitions()).toThrow(
+            "definition_version_conflict",
+        );
+    } finally {
+        Reflect.set(currentVersions, "workbench_v1", current);
+    }
+    expect(registeredAgentDefinitions()).toContainEqual(
+        expect.objectContaining({
+            id: "workbench_v1",
+            version: current,
+        }),
+    );
 });

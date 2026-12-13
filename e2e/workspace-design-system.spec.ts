@@ -1,3 +1,4 @@
+import { collectPageErrors, documentFitsViewport } from "@/__tests__/helpers/browser-observations";
 import { expect } from "@playwright/test";
 import { test } from "./support/browser-workspace";
 import {
@@ -14,11 +15,7 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
     page,
 }, info) => {
     test.setTimeout(300_000);
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    page.on("console", (message) => {
-        if (message.type() === "error") errors.push(message.text());
-    });
+    const errors = collectPageErrors(page, "console");
     await admitAnalyst(page);
     const key = "design-system-layout";
     const seeded = await seedEvidenceMatrix(key, "showcase");
@@ -39,7 +36,7 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
             name: "Research workspace sections",
         });
         await expect(
-            navigation.getByRole("link", { name: "Research", exact: true }),
+            navigation.getByRole("link", { name: "Overview", exact: true }),
         ).toHaveAttribute("aria-current", "page");
         for (const name of ["Investigation", "Synthesis"])
             await expect(
@@ -77,7 +74,7 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
         ).toHaveAttribute("aria-pressed", "true");
         await inventory.getByRole("button", { name: "All", exact: true }).click();
         await expect(inventory.getByRole("button", { name: /^Open Fact claim:/ })).toHaveCount(2);
-        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await expect.poll(() => page.evaluate(documentFitsViewport)).toBe(true);
         await page.screenshot({
             path: info.outputPath(`inventory-${width}.png`),
             fullPage: true,
@@ -91,7 +88,7 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
             .getByRole("button", { name: "Close", exact: true })
             .click();
         await expect(inventory).toBeHidden();
-        await expect(page).toHaveURL(/section=progress/);
+        await expect(page).toHaveURL(/section=overview/);
         await page.goto(`/workspace/${seeded.runId}?section=assessment`);
         await expect(
             page.getByRole("heading", {

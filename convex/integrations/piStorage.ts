@@ -15,6 +15,7 @@ import {
 } from "@convex/resourcePolicy";
 import type { Context } from "@earendil-works/chord/context";
 import {
+    type CommitResult,
     type Id,
     MemoryStorage,
     type Seq,
@@ -254,12 +255,41 @@ export class PiConvexStorage extends MemoryStorage {
     }
 
     override async commit(
-        writes: readonly StorageWrite[],
+        batches: readonly (readonly StorageWrite[])[],
+        receive: (index: number, seq: Seq) => void,
+        context: Context,
+    ): Promise<CommitResult> {
+        if (this.ended) throw new Error("pi_storage_closed");
+        const sequences: Seq[] = [];
+        try {
+            for (const writes of batches) {
+                context.abortSignal?.throwIfAborted();
+                let prepared: ReturnType<MemoryStorage["prepareCommit"]>;
+                try {
+                    prepared = this.prepareCommit(
+                        writes,
+                        (this.sequence + 1) as Seq,
+                    );
+                } catch (refused) {
+                    return {
+                        kind: "refused",
+                        stored: sequences.length,
+                        refused,
+                    };
+                }
+                sequences.push(await this.persistCommit(prepared, context));
+            }
+            return { kind: "stored", stored: sequences.length };
+        } finally {
+            for (const [index, sequence] of sequences.entries())
+                receive(index, sequence);
+        }
+    }
+
+    private async persistCommit(
+        prepared: ReturnType<MemoryStorage["prepareCommit"]>,
         context: Context,
     ): Promise<Seq> {
-        if (this.ended) throw new Error("pi_storage_closed");
-        context.abortSignal?.throwIfAborted();
-        const prepared = this.prepareCommit(writes, (this.sequence + 1) as Seq);
         const commit = {
             sequence: this.sequence + 1,
             key: crypto.randomUUID(),

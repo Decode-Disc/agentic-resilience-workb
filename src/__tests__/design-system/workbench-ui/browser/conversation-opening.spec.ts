@@ -12,41 +12,48 @@ for (const width of [390, 1440]) {
         });
         if ((await trigger.getAttribute("aria-expanded")) !== "true")
             await trigger.click();
-        const context = page.locator(".chat-context-card");
+        const context = page.getByRole("dialog", {
+            name: "CCCS · Research",
+            exact: true,
+        });
         await expect(context).toBeVisible();
         await expect(
             context.getByRole("region", { name: "Outputs", exact: true }),
         ).toHaveCount(0);
-        const program = context.getByRole("button", {
-            name: "Research program",
-            exact: true,
-        });
-        await program.click();
         await expect(
-            context.getByRole("combobox", {
-                name: "Research question",
+            context.getByRole("region", {
+                name: "Research program",
                 exact: true,
             }),
         ).toBeVisible();
-        await context
-            .getByRole("button", { name: "Back to research context" })
-            .click();
-        await expect(program).toBeFocused();
-        await context
-            .getByRole("button", { name: "Sources", exact: true })
-            .click();
+        const showSources = context.getByRole("button", {
+            name: "Show sources",
+            exact: true,
+        });
+        await showSources.click();
+        await expect(showSources).toHaveAttribute("aria-expanded", "true");
         await expect(
             context.getByRole("button", { name: /^Inspect reference:/ }),
         ).toBeVisible();
-        await context
-            .getByRole("button", { name: "Back to research context" })
-            .click();
-        const box = await context.boundingBox();
-        expect(box).not.toBeNull();
-        if (box) expect(box.height).toBeLessThan(600);
-        await context
-            .getByRole("button", { name: "Close research context" })
-            .click();
+        await expect(
+            context.getByRole("region", {
+                name: "Research program",
+                exact: true,
+            }),
+        ).toContainText("4 questions");
+        await expect(context).toBeInViewport({ ratio: 1 });
+        const reference = context.getByRole("button", {
+            name: /^Inspect reference:/,
+        });
+        await reference.scrollIntoViewIfNeeded();
+        await expect(reference).toBeInViewport({ ratio: 1 });
+        await reference.click({ trial: true });
+        const close = context.getByRole("button", {
+            name: "Close research context",
+        });
+        await close.scrollIntoViewIfNeeded();
+        await expect(close).toBeInViewport({ ratio: 1 });
+        await close.click();
         await expect(trigger).toBeFocused();
         await expect(context).toBeHidden();
     });

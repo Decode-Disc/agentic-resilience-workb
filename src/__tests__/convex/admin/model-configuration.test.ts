@@ -6,32 +6,17 @@ import {
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
+import {
+    admittedModelAdmin,
+    fixtureModelDescriptor,
+    installModel,
+} from "@/__tests__/setup/model-configuration";
 
 afterEach(() => vi.unstubAllGlobals());
 
 async function setup() {
     const t = convexTest(schema, import.meta.glob("/convex/**/*.ts"));
-    const userId = await t.run(async (ctx) => {
-        const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "admin",
-            role: "admin",
-            codeDigest: "model-admin",
-            status: "claimed",
-            createdAt: 1,
-        });
-        const visitorId = await ctx.db.insert("visitors", {
-            authUserId: userId,
-            invitationId,
-            role: "admin",
-            status: "active",
-            analysesReserved: 0,
-            admittedAt: 1,
-        });
-        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
-        return userId;
-    });
-    return { t, admin: t.withIdentity({ subject: userId }) };
+    return { t, admin: await admittedModelAdmin(t) };
 }
 
 test("only an admitted administrator can inspect the model catalogue", async () => {
@@ -158,8 +143,50 @@ test("a lost preparation acknowledgement can be replayed without duplicating its
 });
 
 test.each([
-    4096, 8192,
-])("administrative import prepares a model absent from Pi's bundled catalogue with %i declared output tokens and no inference", async (maxTokens) => {
+    {
+        maxTokens: 4096,
+        endpoints: [
+            { status: 0, context_length: 32768, max_completion_tokens: 2048 },
+            { status: 1, context_length: 262144 },
+        ],
+        verified: 4096,
+    },
+    {
+        maxTokens: 8192,
+        endpoints: [
+            { status: 0, context_length: 65536, max_completion_tokens: 50000 },
+            { status: 0, context_length: 131072, max_completion_tokens: null },
+        ],
+        verified: 131072,
+    },
+    {
+        maxTokens: 8192,
+        endpoints: [
+            { status: 0, context_length: 32768, max_completion_tokens: 65536 },
+        ],
+        verified: 32768,
+    },
+    {
+        maxTokens: 8192,
+        endpoints: [
+            { status: 0, context_length: 32768, max_completion_tokens: 8192 },
+            { status: 0, context_length: null },
+        ],
+        verified: undefined,
+    },
+    { maxTokens: 8192, endpoints: [], verified: undefined },
+    {
+        maxTokens: 8192,
+        endpoints: [
+            { status: 0, context_length: 65536, max_completion_tokens: 1.5 },
+        ],
+        verified: undefined,
+    },
+])("administrative import prepares a model absent from Pi's bundled catalogue with verified endpoint envelope $verified and no inference", async ({
+    maxTokens,
+    endpoints,
+    verified,
+}) => {
     const { t, admin } = await setup();
     const model = "example/new-runtime-model";
     const fetch = vi.fn(async (input: string | URL | Request) => {
@@ -190,6 +217,8 @@ test.each([
                     },
                 ],
             });
+        if (url === `https://openrouter.ai/api/v1/models/${model}/endpoints`)
+            return Response.json({ data: { id: model, endpoints } });
         throw new Error(
             "Inference and unapproved metadata requests are forbidden",
         );
@@ -205,13 +234,16 @@ test.each([
     expect(config.models).toMatchObject([
         { model, enabled: false, status: "ready" },
     ]);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(config.models[0]).not.toHaveProperty("provider");
     expect(
         await t.run((ctx) => ctx.db.query("modelRevisions").first()),
     ).toMatchObject({
         descriptor: {
             maxTokens,
+            ...(verified === undefined
+                ? {}
+                : { verifiedRouteMaxOutputTokens: verified }),
             reasoningEfforts: ["low", "high", "max"],
             reasoningMandatory: true,
             supportedParameters: [
@@ -223,6 +255,10 @@ test.each([
         },
         reasoningEffort: "high",
     });
+    const revision = await t.run((ctx) =>
+        ctx.db.query("modelRevisions").first(),
+    );
+    expect(revision?.descriptor.verifiedRouteMaxOutputTokens).toBe(verified);
 });
 
 test.each([
@@ -790,18 +826,43 @@ test("response coherence policy has central defaults and administrator-versioned
     ).rejects.toThrow("response_control_policy_invalid");
 });
 
+import type { ModelRoute } from "@convex/integrations/modelRouting";
 import { assert } from "vitest";
-import { installModel } from "@/__tests__/setup/model-configuration";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 
-test("an administrator changes reasoning through immutable revisions while explicit low remains selectable", async () => {
-    const { t } = await setup();
-    const { admin, catalogId } = await installModel(
-        t,
-        { ...nativePiFixtureRoute, reasoningEffort: "low" },
-        "workbench",
-        { reasoningEfforts: ["none", "low", "medium", "high"] },
+async function setupReasoningPreference(
+    reasoningEfforts: NonNullable<ModelRoute["reasoningEffort"]>[],
+) {
+    const { t, admin } = await setup();
+    const { catalogId, revision } = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model: nativePiFixtureRoute.model,
+            label: "Reasoning preference",
+            requestKey: "prepare-preference",
+        },
     );
+    await admin.mutation(internal.modelConfiguration.finishPreparation, {
+        catalogId,
+        revision,
+        descriptor: {
+            ...fixtureModelDescriptor,
+            reasoning: true,
+            reasoningEfforts,
+        },
+        profileCatalog: NATIVE_PROFILE_CATALOG,
+        profiles: [{ key: "preference-profile", bytes: 1000 }],
+    });
+    return { t, admin, catalogId };
+}
+
+test("an administrator changes reasoning through immutable revisions while explicit low remains selectable", async () => {
+    const { t, admin, catalogId } = await setupReasoningPreference([
+        "none",
+        "low",
+        "medium",
+        "high",
+    ]);
     const before = await admin.query(api.modelConfiguration.list, {});
     const catalog = before.models.find((m) => m._id === catalogId);
     assert(catalog?.currentRevisionId);
@@ -850,13 +911,10 @@ test("an administrator changes reasoning through immutable revisions while expli
 });
 
 test("a failed preparation can change its preference before reprepare without enabling inference", async () => {
-    const { t } = await setup();
-    const { admin, catalogId } = await installModel(
-        t,
-        { ...nativePiFixtureRoute, reasoningEffort: "low" },
-        "workbench",
-        { reasoningEfforts: ["low", "medium"] },
-    );
+    const { t, admin, catalogId } = await setupReasoningPreference([
+        "low",
+        "medium",
+    ]);
     const before = (
         await admin.query(api.modelConfiguration.list, {})
     ).models.find((model) => model._id === catalogId);
@@ -918,7 +976,9 @@ test("loopback browser metadata initializes real model settings without external
     } finally {
         vi.unstubAllEnvs();
     }
-});
+    // A cold catalogue is initialized in full here (measured ~17 s), so this case
+    // cannot share the suite default; the assertions are unchanged.
+}, 60_000);
 
 test.each([
     { fixtures: "false", origin: "http://127.0.0.1:3210" },
@@ -948,4 +1008,295 @@ test.each([
     } finally {
         vi.unstubAllEnvs();
     }
+});
+
+test.each([
+    { mode: "unchanged_additive_catalog" as const },
+    { mode: "changed_catalog_revision" as const },
+])("configured route refuses missing DB profile before refresh and succeeds after refresh without altering model, effort or admitted pins ($mode)", async ({
+    mode,
+}) => {
+    const { getAgentDefinition } = await import(
+        "@convex/execution/agentCatalog"
+    );
+    const { agentToolSchemas } = await import(
+        "@convex/execution/agentDefinition"
+    );
+    const { piInputProfileKey } = await import(
+        "@convex/integrations/modelInput"
+    );
+    const { revisionRoute } = await import("@convex/modelConfiguration");
+    const { seedInspectedEvidence } = await import(
+        "@/__tests__/setup/source-preparation"
+    );
+
+    const f = await seedInspectedEvidence();
+    const { admin, catalogId } = await installModel(
+        f.t,
+        { ...nativePiFixtureRoute, reasoningEffort: "low" },
+        "saved_material_inspection",
+        { reasoningEfforts: ["low", "medium"], reasoningDefault: "medium" },
+    );
+
+    const beforeCatalog = await f.t.run((ctx) => ctx.db.get(catalogId));
+    const revisionId = beforeCatalog?.currentRevisionId;
+    assert(revisionId);
+    const revisionBefore = await f.t.run((ctx) => ctx.db.get(revisionId));
+    assert(revisionBefore);
+    const route = revisionRoute(revisionBefore);
+
+    // Start an already-admitted historical v3 mission and a new default v5 mission.
+    const v3MissionId = await f.t.mutation(internal.execution.missions.start, {
+        runId: f.args.runId,
+        corpusRevisionId: f.args.corpusRevisionId,
+        definitionId: "saved_material_inspection_v1",
+        requestKey: `profile-refresh-v3-${mode}`,
+        expectedGeneration: 4,
+    });
+    await f.t.run((ctx) =>
+        ctx.db.patch(v3MissionId, {
+            definitionVersion: 3,
+            objectiveKey: `saved-material-historical:${f.args.corpusRevisionId}`,
+            modelRevisionId: revisionBefore._id,
+            reasoningEffort: "low",
+        }),
+    );
+    const v5MissionId = await f.t.mutation(internal.execution.missions.start, {
+        runId: f.args.runId,
+        corpusRevisionId: f.args.corpusRevisionId,
+        definitionId: "saved_material_inspection_v1",
+        requestKey: `profile-refresh-v5-${mode}`,
+        expectedGeneration: 4,
+    });
+    expect(v5MissionId).not.toBe(v3MissionId);
+    await f.t.run((ctx) =>
+        ctx.db.patch(v5MissionId, {
+            modelRevisionId: revisionBefore._id,
+            reasoningEffort: "low",
+        }),
+    );
+
+    // Simulate a database provisioned before v5 existed: remove the v5 profile key from DB.
+    const v5Def = getAgentDefinition("saved_material_inspection_v1", 5);
+    const v5Key = await piInputProfileKey({
+        instructions: v5Def.instructions,
+        operations: agentToolSchemas(v5Def),
+        prompt: "",
+        definitionVersion: v5Def.version,
+        nativeConversation: v5Def.nativeConversation,
+        contextRendering: v5Def.contextRendering,
+        completionTransport: v5Def.completionTransport,
+        nativeRoute: { ...route, reasoningEffort: "low" },
+    });
+    await f.t.run(async (ctx) => {
+        const row = await ctx.db
+            .query("nativeInputProfiles")
+            .withIndex("by_key", (q) => q.eq("key", v5Key))
+            .unique();
+        if (row) await ctx.db.delete(row._id);
+        if (mode === "changed_catalog_revision") {
+            await ctx.db.patch(catalogId, {
+                preparedProfileCatalog: "stale-previous-catalog-revision",
+            });
+        }
+    });
+
+    const { modelPrepared } = await import("@convex/modelConfiguration");
+    const catalogBeforeRefresh = await f.t.run((ctx) => ctx.db.get(catalogId));
+    assert(catalogBeforeRefresh);
+    expect(modelPrepared(catalogBeforeRefresh)).toBe(
+        mode === "unchanged_additive_catalog",
+    );
+    expect(
+        (await admin.query(api.modelConfiguration.list, {})).models.find(
+            (model) => model._id === catalogId,
+        )?.compatible,
+    ).toBe(mode === "unchanged_additive_catalog");
+
+    // Historical v3 continues working with its retained DB profile, while v5 explicitly blocks before refresh.
+    const v3Before = await f.t.query(internal.execution.context.build, {
+        missionId: v3MissionId,
+        expectedGeneration: 4,
+    });
+    expect(v3Before.kind).toBe("ready");
+    await expect(
+        f.t.query(internal.execution.context.build, {
+            missionId: v5MissionId,
+            expectedGeneration: 4,
+        }),
+    ).rejects.toThrow("model_input_profile_unavailable");
+
+    // Explicit offline refresh supplies the missing DB profile without network I/O or changing model/effort/pins.
+    const external = vi.fn(() => {
+        throw new Error("External network forbidden during profile refresh");
+    });
+    vi.stubGlobal("fetch", external);
+    let cursor: string | null = null;
+    do {
+        const page: { isDone: boolean; continueCursor: string | null } =
+            await admin.action(api.modelConfigurationActions.refreshProfiles, {
+                catalogId,
+                cursor,
+            });
+        cursor = page.isDone ? null : page.continueCursor;
+    } while (cursor !== null);
+    expect(external).not.toHaveBeenCalled();
+
+    const afterCatalog = await f.t.run((ctx) => ctx.db.get(catalogId));
+    expect(afterCatalog?.currentRevisionId).toBe(
+        beforeCatalog.currentRevisionId,
+    );
+    expect(afterCatalog?.model).toBe(beforeCatalog.model);
+    expect(afterCatalog?.provider).toBe(beforeCatalog.provider);
+    assert(afterCatalog);
+    expect(modelPrepared(afterCatalog)).toBe(true);
+    const afterRevision = await f.t.run((ctx) => ctx.db.get(revisionId));
+    expect(afterRevision?.reasoningPreference).toBe(
+        revisionBefore.reasoningPreference,
+    );
+    expect(afterRevision?.reasoningEffort).toBe(revisionBefore.reasoningEffort);
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(v3MissionId)))?.modelRevisionId,
+    ).toBe(revisionBefore._id);
+
+    // After refresh, both v3 and v5 resolve their DB profiles cleanly.
+    const v3After = await f.t.query(internal.execution.context.build, {
+        missionId: v3MissionId,
+        expectedGeneration: 4,
+    });
+    const v5After = await f.t.query(internal.execution.context.build, {
+        missionId: v5MissionId,
+        expectedGeneration: 4,
+    });
+    expect(v3After.kind).toBe("ready");
+    expect(v5After.kind).toBe("ready");
+}, 30000);
+
+test("profile reads reject a transaction exceeding 256 keys", async () => {
+    const { admin } = await setup();
+    await expect(
+        admin.query(internal.modelConfiguration.profiles, {
+            keys: Array.from({ length: 257 }, (_, i) => `missing:${i}`),
+        }),
+    ).rejects.toThrow("model_not_compatible");
+});
+
+test("staged profile chunks do not publish preparation readiness before the final batch", async () => {
+    const { admin, t } = await setup();
+    const pending = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model: "fixture/batched",
+            label: "Batched",
+            requestKey: "batched",
+        },
+    );
+    const profiles = Array.from({ length: 256 }, (_, i) => ({
+        key: `batch:${i}`,
+        bytes: 100,
+    }));
+    await admin.mutation(internal.modelConfiguration.retainNativeProfileBatch, {
+        profileCatalog: NATIVE_PROFILE_CATALOG,
+        profiles,
+    });
+    const staged = await t.run((ctx) => ctx.db.get(pending.catalogId));
+    expect(staged?.status).toBe("preparing");
+    expect(staged?.preparedProfileCatalog).toBeUndefined();
+    expect(
+        await admin.query(internal.modelConfiguration.profiles, {
+            keys: ["batch:0", "batch:255"],
+        }),
+    ).toEqual([profiles[0], profiles[255]]);
+    await expect(
+        admin.mutation(internal.modelConfiguration.retainNativeProfileBatch, {
+            profileCatalog: NATIVE_PROFILE_CATALOG,
+            profiles: [...profiles, { key: "overflow", bytes: 100 }],
+        }),
+    ).rejects.toThrow("model_not_compatible");
+    expect(
+        await admin.query(internal.modelConfiguration.profiles, {
+            keys: ["overflow"],
+        }),
+    ).toEqual([]);
+    await expect(
+        admin.mutation(internal.modelConfiguration.retainNativeProfileBatch, {
+            profileCatalog: "stale",
+            profiles: [{ key: "stale", bytes: 100 }],
+        }),
+    ).rejects.toThrow("model_profile_version_conflict");
+});
+
+test.each([
+    { provider: undefined, bound: 0 },
+    { provider: undefined, bound: 1.5 },
+    { provider: "pinned", bound: 8192 },
+])("preparation refuses an invalid verified route envelope at persistence: %j", async ({
+    provider,
+    bound,
+}) => {
+    const { t, admin } = await setup();
+    const pending = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model: "fixture/invalid-envelope",
+            provider,
+            label: "Invalid envelope",
+            requestKey: "invalid-envelope",
+        },
+    );
+    await expect(
+        admin.mutation(internal.modelConfiguration.finishPreparation, {
+            catalogId: pending.catalogId,
+            revision: pending.revision,
+            descriptor: {
+                ...fixtureModelDescriptor,
+                verifiedRouteMaxOutputTokens: bound,
+            },
+            profileCatalog: NATIVE_PROFILE_CATALOG,
+            profiles: [],
+        }),
+    ).rejects.toThrow("model_not_compatible");
+    expect(
+        await t.run((ctx) => ctx.db.query("modelRevisions").collect()),
+    ).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.get(pending.catalogId))).toMatchObject({
+        status: "preparing",
+    });
+});
+
+test("failed endpoint metadata settles preparation without publishing a partial verified revision", async () => {
+    const { t, admin } = await setup();
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (url) => {
+            if (String(url).endsWith("/endpoints"))
+                throw new Error("metadata unavailable");
+            return Response.json({
+                data: [
+                    {
+                        id: "fixture/failed-envelope",
+                        context_length: 131072,
+                        top_provider: { max_completion_tokens: 8192 },
+                        supported_parameters: ["tools", "max_tokens"],
+                        pricing: {
+                            prompt: "0.00000003",
+                            completion: "0.0000001",
+                        },
+                    },
+                ],
+            });
+        }),
+    );
+    const prepared = await admin.action(api.modelConfigurationActions.prepare, {
+        model: "fixture/failed-envelope",
+        label: "Failed envelope",
+        requestKey: "failed-envelope",
+    });
+    expect(prepared.ready).toBe(false);
+    expect(
+        await t.run((ctx) => ctx.db.query("modelRevisions").collect()),
+    ).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.get(prepared.catalogId))).toMatchObject({
+        status: "failed",
+    });
 });

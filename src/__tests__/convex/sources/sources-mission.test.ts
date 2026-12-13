@@ -1,17 +1,20 @@
-import { registeredAgentDefinitions } from "@convex/execution/agentCatalog";
+import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
+import { assertSourcesCompletionCapacity } from "@convex/domain/sources";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
+import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
 import { expect, test } from "vitest";
+import {
+    claimFixtureOperation,
+    dispatchFixtureOperation,
+} from "@/__tests__/setup/pi-mission";
+import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 test("Sources is a research binding using canonical shared reading operations", () => {
-    const definitions = registeredAgentDefinitions();
-    const sources = definitions.find(
-        (definition) => definition.id === "sources_v1",
-    );
+    const sources = getAgentDefinition("sources_v1");
     expect(sources).toBeDefined();
     expect(sources?.executionScope).toBe("research");
     expect(sources?.nativeConversation).toBeUndefined();
-    const inspection = definitions.find(
-        (definition) => definition.id === "saved_material_inspection_v1",
-    );
+    const inspection = getAgentDefinition("saved_material_inspection_v1");
     expect(sources?.operations.read_in_context).toBe(
         inspection?.operations.read_in_context,
     );
@@ -21,11 +24,15 @@ test("Sources is a research binding using canonical shared reading operations", 
             "discover_sources_for_need",
             "search_available_material",
             "read_in_context",
-            "make_source_consultable",
+            "acquire_document",
             "submit_documentary_qualification",
             "request_documentary_check",
         ]),
     );
+    expect(inspection.operations.acquire_document).toBeUndefined();
+    expect(
+        getAgentDefinition("sources_v1", 5).operations.make_source_consultable,
+    ).toBeDefined();
 });
 
 import { internal } from "@convex/_generated/api";
@@ -100,6 +107,7 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
         scope: { kind: "sources_v1", preparationId },
         requestKey: "sources-read",
     });
+    await f.t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 5 }));
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -113,7 +121,7 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
             },
         },
     );
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -131,7 +139,7 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
             },
         },
     );
-    const native = await f.t.action(internal.execution.operations.dispatch, {
+    const native = await dispatchFixtureOperation(f.t, {
         requestId: nativeId,
         expectedGeneration: 4,
     });
@@ -149,7 +157,7 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
     ).toMatchObject({ status: "draft" });
 });
 
-import { controlledDocumentaryUse } from "@convex/domain/sourceSelectionPolicy";
+import { controlledDocumentaryUse } from "@convex/domain/documentaryUsePolicy";
 
 test("a coherence objection restricts affected contributions without erasing independently controlled context", () => {
     const contribution = {
@@ -165,118 +173,29 @@ test("a coherence objection restricts affected contributions without erasing ind
     };
     expect(
         controlledDocumentaryUse(contribution, {
-            coherence: false,
-            limitations: ["A different contribution contradicts itself"],
-            findings: [
+            objections: [
                 {
-                    contributionId: "context",
-                    conclusion: "supported",
-                    permittedUse: "context_only",
-                    diagnostic: "Independent context remains supported",
+                    targets: [
+                        { contributionId: "other-contribution", needId: null },
+                    ],
+                    maximumUse: "blocked",
+                    diagnostic: "A different contribution contradicts itself",
                 },
             ],
+            findings: {
+                context: {
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    needs: {},
+                    diagnostic: "Independent context remains supported",
+                },
+            },
         }),
     ).toBe("context_only");
 });
 
-import { reconstructQualification } from "@convex/domain/sources";
-import { assert } from "vitest";
-
-test("a byte-identical correction preserves contribution versions instead of inventing progress", async () => {
-    const f = await seedSourcePreparation();
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.runId, { sourcesProtocol: "sources_mission_v1" }),
-    );
-    const preparationId = await f.t.mutation(internal.sourcesMission.claim, {
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        expectedGeneration: 3,
-        envelope,
-    });
-    const data = (await f.t.run((ctx) => ctx.db.get(preparationId)))
-        ?.sourcesMission;
-    assert(data);
-    const captureId = await f.t.run((ctx) =>
-        ctx.db.insert("sourceCaptures", {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            sourceId: f.sourceId,
-            preparationId,
-            executionGeneration: 3,
-            captureKey: "identity",
-            requestInputHash: "hash",
-            requestedUrl: "https://example.com/",
-            normalizerVersion: "fixture",
-            status: "reserved",
-            createdAt: 1,
-            updatedAt: 1,
-        }),
-    );
-    const contribution = {
-        id: "stable",
-        version: 3,
-        needIds: ["common-context"],
-        statement: "Attributed context",
-        period: "2026",
-        modality: "observed",
-        attribution: "publisher",
-        kind: "context" as const,
-        evidence: [
-            { captureId, passageOrder: 0, quotation: "Literal evidence" },
-        ],
-    };
-    const controlTaskId = await f.t.run((ctx) =>
-        ctx.db.insert("aiTaskResults", {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            taskType: "documentary_control",
-            executionMode: "showcase",
-            fixtureId: "identity",
-            schemaVersion: "documentary-control-v1",
-            adapterVersion: "fixture",
-            inputHash: "identity",
-            output: {
-                kind: "documentary_control",
-                preparationId,
-                evidence: contribution.evidence,
-                inputHash: "identity",
-                control: { findings: [], coherence: true, limitations: [] },
-            },
-            createdAt: 1,
-        }),
-    );
-    const previous = {
-        kind: "documentary_qualification" as const,
-        preparationId,
-        captureId,
-        contentHash: "hash",
-        version: 2,
-        controlTaskId,
-        contributions: [contribution],
-    };
-    const { id: _id, version: _version, ...content } = contribution;
-    expect(
-        reconstructQualification(
-            {
-                sourceId: f.sourceId,
-                captureId,
-                expectedTaskId: null,
-                changes: [
-                    {
-                        contributionId: "stable",
-                        expectedVersion: 3,
-                        contribution: content,
-                    },
-                ],
-            },
-            previous,
-            data,
-            "retry",
-        ),
-    ).toEqual([contribution]);
-});
-
 import { completeSources } from "@convex/domain/sources";
+import { assert } from "vitest";
 
 test("a need cannot be completed by a successful search that neither supplies material nor records a gap", async () => {
     const f = await seedSourcePreparation();
@@ -367,16 +286,15 @@ test("a later adverse check restricts an exact contribution version while indepe
         evidence: [],
     };
     const control = {
-        coherence: true,
-        limitations: [],
-        findings: [
-            {
-                contributionId: "claim",
+        objections: [],
+        findings: {
+            claim: {
                 conclusion: "supported" as const,
                 permittedUse: "documentary" as const,
+                needs: {},
                 diagnostic: "Supported in scope",
             },
-        ],
+        },
     };
     expect(
         controlledDocumentaryUse(c, control, [
@@ -417,14 +335,19 @@ test("distinct need-bound queries retain distinct provider identities within the
             },
         );
         expect(
-            await f.t.mutation(internal.execution.operations.claim, {
+            await claimFixtureOperation(f.t, {
                 requestId,
                 expectedGeneration: 3,
             }),
-        ).toMatchObject({ kind: "execute" });
+        ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
+        await f.t.mutation(
+            internal.execution.operations.beginScheduledExecution,
+            { epoch: 1, requestId, expectedGeneration: 3 },
+        );
         hashes.push(
             (
                 await f.t.mutation(internal.sourcesMission.reserve, {
+                    epoch: 1,
                     requestId,
                     expectedGeneration: 3,
                 })
@@ -435,6 +358,82 @@ test("distinct need-bound queries retain distinct provider identities within the
     expect(
         (await f.t.run((ctx) => ctx.db.get(preparationId)))?.sourcesMission,
     ).toMatchObject({ searches: 2, phase: "initial" });
+});
+
+test("the coverage preset orients the reserved query without adding searches", async () => {
+    const results = [];
+    const query = "workflow documentation";
+    for (const preset of [
+        "balanced",
+        "first_party_depth",
+        "independent_scrutiny",
+        undefined,
+    ] as const) {
+        const f = await seedSourcePreparation();
+        await f.t.run((ctx) =>
+            ctx.db.patch(f.runId, {
+                sourcesProtocol: "sources_mission_v1",
+                coveragePreset: preset ?? "independent_scrutiny",
+                sourcesCoveragePolicyVersion: preset
+                    ? "sources_coverage_v1"
+                    : undefined,
+            }),
+        );
+        const preparationId = await f.t.mutation(
+            internal.sourcesMission.claim,
+            {
+                runId: f.runId,
+                corpusRevisionId: f.corpusRevisionId,
+                expectedGeneration: 3,
+                envelope,
+            },
+        );
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueueNative,
+            {
+                runId: f.runId,
+                expectedGeneration: 3,
+                cause: "search",
+                input: {
+                    kind: "discover_sources_for_need",
+                    needId: "common-context",
+                    query,
+                },
+            },
+        );
+        await claimFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 3,
+        });
+        await f.t.mutation(
+            internal.execution.operations.beginScheduledExecution,
+            { epoch: 1, requestId, expectedGeneration: 3 },
+        );
+        const reservation = await f.t.mutation(
+            internal.sourcesMission.reserve,
+            { epoch: 1, requestId, expectedGeneration: 3 },
+        );
+        const preparation = await f.t.run((ctx) => ctx.db.get(preparationId));
+        expect(preparation?.sourcesMission?.searches).toBe(1);
+        expect(preparation?.sourcesMission?.coveragePolicy).toEqual(
+            preset ? { version: "sources_coverage_v1", preset } : undefined,
+        );
+        expect(preparation?.sourcesMission?.work[0]?.discovery).toEqual(
+            reservation.discovery,
+        );
+        results.push(reservation.discovery);
+    }
+    expect(results.map((result) => result?.focus)).toEqual([
+        "mixed",
+        "official",
+        "independent",
+        undefined,
+    ]);
+    expect(new Set(results.map((result) => result?.query)).size).toBe(4);
+    expect(results.every((result) => result?.query.startsWith(query))).toBe(
+        true,
+    );
+    expect(results[3]?.query).toBe(query);
 });
 
 test("Sources receives the confirmed company and fixed framing even without initial candidates", async () => {
@@ -482,4 +481,52 @@ test("Sources receives the confirmed company and fixed framing even without init
         fixed: true,
     });
     expect(context.activeWork.candidates).toEqual([]);
+});
+
+test("admission reserves the space for attributed coverage readings at handoff", async () => {
+    const f = await seedCapturedSources();
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation?.sourcesMission);
+        const data = {
+            ...preparation.sourcesMission,
+            needs: Array.from({ length: 100 }, (_, index) => ({
+                id: `need-${index}`,
+                version: 1,
+                information: "x".repeat(9090),
+                questionIds: [],
+                commonContext: index === 0,
+            })),
+            envelope: { ...preparation.sourcesMission.envelope, maxNeeds: 100 },
+        };
+        const reads = new SourceReviewReads(
+            ctx.db,
+            f.runId,
+            SOURCES_HANDOFF_READ_CAPACITY,
+        );
+        await expect(
+            assertSourcesCompletionCapacity(
+                reads,
+                preparation,
+                data,
+                null,
+                f.readRequestId,
+            ),
+        ).resolves.toBeUndefined();
+        await expect(
+            assertSourcesCompletionCapacity(
+                reads,
+                preparation,
+                {
+                    ...data,
+                    coveragePolicy: {
+                        version: "sources_coverage_v1",
+                        preset: "balanced",
+                    },
+                },
+                null,
+                f.readRequestId,
+            ),
+        ).rejects.toThrow("sources_result_capacity");
+    });
 });

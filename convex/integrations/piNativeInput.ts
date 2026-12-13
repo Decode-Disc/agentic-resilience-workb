@@ -2,6 +2,7 @@ import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { executionError } from "@convex/execution/errors";
+import { verifyRetainedText } from "@convex/execution/retainedText";
 import { PERSISTENCE_PAGE_SIZE } from "@convex/resourcePolicy";
 import type { Context } from "@earendil-works/chord/context";
 import type {
@@ -23,8 +24,10 @@ type NativeInput = FunctionReturnType<
 type ControlInput = FunctionReturnType<
     typeof internal.execution.piStore.pendingControlInputs
 >["entries"][number];
-/** False defers later records until an earlier analyst input has a native entry. */
-type Delivery = { sequence: number; deliver(): Promise<boolean> };
+/** A deferred steering input must enter the transcript before later records can be delivered. */
+type DeliveryStatus = "done" | "queued" | "deferred";
+type Delivery = { sequence: number; deliver(): Promise<DeliveryStatus> };
+type DeliveryResult = { hadQueued: boolean };
 
 /** Merges admitted messages and confirmed observations under the existing durable writer lease. */
 export function createNativeInputDelivery(
@@ -32,12 +35,39 @@ export function createNativeInputDelivery(
     args: { missionId: Id<"agentMissions">; expectedGeneration: number },
     storage: PiConvexStorage,
 ) {
-    let syncingInputs: Promise<void> | undefined;
+    let syncingInputs: Promise<DeliveryResult> | undefined;
     let nativeInputs: NativeInput[] = [];
     const lease = () => {
         if (!storage.lease) throw executionError("pi_writer_fenced");
         return storage.lease;
     };
+    async function inputBodyText(
+        message: NativeInput["messages"][number],
+        context: Context,
+        controlMessageId?: Id<"agentMessageDeliveries">,
+    ) {
+        if ("text" in message) return message.text;
+        const scope = { ...lease(), ...message };
+        const read = (index: number) => {
+            context.abortSignal?.throwIfAborted();
+            return ctx.runQuery(
+                internal.execution.piStore.nativeInputFragment,
+                {
+                    ...scope,
+                    controlMessageId,
+                    index,
+                },
+            );
+        };
+        const first = await read(0);
+        const parts = [first.content];
+        for (let index = 1; index < first.fragmentCount; index++)
+            parts.push((await read(index)).content);
+        return verifyRetainedText(
+            { ...first, contentHash: message.contentHash },
+            parts.join(""),
+        );
+    }
     async function controls(throughCreationTime: number) {
         const result: ControlInput[] = [];
         let cursor: string | null = null;
@@ -65,9 +95,25 @@ export function createNativeInputDelivery(
         context: Context,
         exchange: ControlInput,
     ) {
+        const command = await inputBodyText(
+            exchange.command,
+            context,
+            exchange.messageId,
+        );
+        if (
+            exchange.expectedCommand
+                ? command !== exchange.expectedCommand
+                : !command.trim()
+        )
+            throw executionError("native_control_unavailable");
+        const text = await inputBodyText(
+            exchange.confirmation,
+            context,
+            exchange.messageId,
+        );
         const confirmation: AssistantMessage = {
             role: "assistant",
-            content: [{ type: "text", text: exchange.text }],
+            content: [{ type: "text", text }],
             api: "application-control",
             provider: "application",
             model: "deterministic-control",
@@ -101,7 +147,7 @@ export function createNativeInputDelivery(
                     model: [
                         {
                             role: "user",
-                            content: exchange.command,
+                            content: command,
                             timestamp: exchange.createdAt,
                         },
                         confirmation,
@@ -111,14 +157,14 @@ export function createNativeInputDelivery(
             context,
         );
         const result = await submission.status(context);
-        if (result.status === "queued") return true;
+        if (result.status === "queued") return "queued" as const;
         if (result.status !== "done")
             throw executionError("native_control_unavailable");
         await ctx.runMutation(internal.execution.piStore.recordControlInputs, {
             ...lease(),
             messageIds: [exchange.messageId],
         });
-        return true;
+        return "done" as const;
     }
     async function synchronizeControls(root: Conversation, context: Context) {
         const snapshot = await ctx.runMutation(
@@ -160,7 +206,7 @@ export function createNativeInputDelivery(
             context,
         );
         const result = await submission.status(context);
-        if (result.status === "queued") return true;
+        if (result.status === "queued") return "queued" as const;
         if (result.status !== "done")
             throw executionError("native_observation_unavailable");
         const retained = await storage.submissionByRequest(
@@ -183,7 +229,7 @@ export function createNativeInputDelivery(
             internal.execution.piStore.recordObservationInput,
             { ...lease(), sequence: data.sequence, entryId: retained.entry },
         );
-        return true;
+        return "done" as const;
     }
     async function* observations(
         root: Conversation,
@@ -218,14 +264,42 @@ export function createNativeInputDelivery(
             if (!event) throw executionError("native_observation_gap");
             yield {
                 sequence: event.sequence,
-                deliver: () =>
-                    writeObservation(root, context, {
+                deliver: async () => {
+                    const parts: string[] = [];
+                    for (let index = 0; index < event.fragmentCount; index++) {
+                        context.abortSignal?.throwIfAborted();
+                        parts.push(
+                            await ctx.runQuery(
+                                internal.execution.piStore
+                                    .readObservationFragment,
+                                {
+                                    ...lease(),
+                                    eventId: event.eventId,
+                                    expectedHash: event.contentHash,
+                                    index,
+                                },
+                            ),
+                        );
+                    }
+                    const value: unknown = JSON.parse(
+                        verifyRetainedText(event, parts.join("")),
+                    );
+                    return writeObservation(root, context, {
                         requestId: `observation:${event.eventId}`,
                         kind: "application.observation",
                         sequence: event.sequence,
-                        json: event.json,
+                        json: JSON.stringify({
+                            version: 1,
+                            topic: event.topic,
+                            sequence: event.sequence,
+                            historyReference: event.eventId,
+                            actor: event.actor,
+                            occurredAt: event.occurredAt,
+                            value,
+                        }),
                         timestamp: event.occurredAt,
-                    }),
+                    });
+                },
             };
             after = event.sequence;
         }
@@ -239,7 +313,9 @@ export function createNativeInputDelivery(
             lease(),
         );
         for await (const observation of observations(root, context, snapshot))
-            await observation.deliver();
+            if ((await observation.deliver()) === "queued")
+                return { hadQueued: true };
+        return { hadQueued: false };
     }
     async function synchronize(root: Conversation, context: Context) {
         if (syncingInputs) return syncingInputs;
@@ -252,12 +328,17 @@ export function createNativeInputDelivery(
             const deliveries: Delivery[] = nativeInputs.map((input) => ({
                 sequence: input.nativeInputSequence,
                 deliver: async () => {
+                    const messages = [];
+                    for (const message of input.messages)
+                        messages.push({
+                            text: await inputBodyText(message, context),
+                        });
                     const submission = await root.submit(
                         {
                             type: "input",
                             requestId: input.requestId,
                             whenBusy: "steer",
-                            content: nativeAnalystInput(input.messages),
+                            content: nativeAnalystInput(messages),
                             entry: {
                                 kind: "workbench.analyst-input",
                                 data: {
@@ -272,9 +353,10 @@ export function createNativeInputDelivery(
                         },
                         context,
                     );
-                    return (
-                        (await submission.status(context)).status !== "queued"
-                    );
+                    return (await submission.status(context)).status ===
+                        "queued"
+                        ? "deferred"
+                        : "done";
                 },
             }));
             for (const exchange of await controls(
@@ -286,6 +368,7 @@ export function createNativeInputDelivery(
                 });
             deliveries.sort((a, b) => a.sequence - b.sequence);
             let index = 0;
+            let hadQueued = false;
             for await (const observation of observations(
                 root,
                 context,
@@ -294,18 +377,24 @@ export function createNativeInputDelivery(
                 let next = deliveries[index];
                 while (next && next.sequence < observation.sequence) {
                     context.abortSignal?.throwIfAborted();
-                    if ((await next.deliver()) === false) return;
+                    const status = await next.deliver();
+                    if (status === "deferred") return { hadQueued: true };
+                    if (status === "queued") hadQueued = true;
                     next = deliveries[++index];
                 }
-                await observation.deliver();
+                if ((await observation.deliver()) === "queued")
+                    return { hadQueued: true };
             }
             for (const delivery of deliveries.slice(index)) {
                 context.abortSignal?.throwIfAborted();
-                if ((await delivery.deliver()) === false) return;
+                const status = await delivery.deliver();
+                if (status === "deferred") return { hadQueued: true };
+                if (status === "queued") hadQueued = true;
             }
+            return { hadQueued };
         })();
         try {
-            await syncingInputs;
+            return await syncingInputs;
         } finally {
             syncingInputs = undefined;
         }

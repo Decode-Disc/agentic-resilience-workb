@@ -1,26 +1,36 @@
 import { internal } from "@convex/_generated/api";
-import type { Doc } from "@convex/_generated/dataModel";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
+import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
-import { readApprovalFacts } from "@convex/execution/approvals";
-import { executionFailureCode } from "@convex/execution/errors";
+import { executionError, executionFailureCode } from "@convex/execution/errors";
+import { turnFramingCitationPolicy } from "@convex/framingCitationPolicyCore";
+import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
+import { requireSavedMaterialScope } from "./documentaryAccess";
+import { isUnresolvedEvent } from "./framingCondition";
+import { researchQuestionCapacity } from "./framingEditAuthority";
 import {
-    readResearchControlReadiness,
-    researchStateSummary,
-} from "@convex/execution/researchControl";
-import {
-    researchQuestionCapacity,
-    researchStartBlock,
-} from "./framingEditAuthority";
-import { requireSavedMaterialScope } from "./savedMaterialInspection";
+    framingConditionalReferences,
+    framingPublicReferences,
+    savedFramingReceipt,
+} from "./framingProvenance";
+import { formatResearchSummary, readResearchState } from "./researchState";
+import { documentaryInventory as documentaryInventoryForMission } from "./savedMaterial";
+import { savedMaterialBinding } from "./savedMaterialOperations";
 import { sha256Hex, stableStringify } from "./sourcePassages";
-import { sourceDocumentMetadata } from "./sourceRetrievalPolicy";
+import {
+    documentMetadata,
+    modelSourceDocumentMetadata,
+} from "./sourceRetrievalPolicy";
+import { SourceReviewReads } from "./sourceReviewReads";
 import {
     controlledSourcesContributions,
-    readSourcesMission,
+    coveragePresetGuidance,
+    projectSourceDocumentState,
+    readSourcesCoverage,
     summarizeSourcesPreparation,
 } from "./sources";
-import { supportsResearchControl } from "./transitions";
+import { supportsFramingWriteReceipt } from "./workbenchContracts";
 import {
     projectWorkbenchInstructions,
     readWorkbenchInstructions,
@@ -30,19 +40,54 @@ export async function readWorkbenchFacts(
     ctx: QueryCtx,
     run: Doc<"researchRuns">,
     mission?: Doc<"agentMissions">,
-): ReturnType<AgentDefinition["context"]> {
+    instructionTexts?: Map<Id<"agentMessageDeliveries">, string>,
+    preparedWording?: AnalystTurnWording,
+    options?: { phaseCleanModelResearch?: boolean },
+): Promise<
+    Awaited<ReturnType<AgentDefinition["context"]>> & {
+        factsRevisionTemplate?: string;
+    }
+> {
     const framing = run.currentFramingRevisionId
         ? await ctx.db.get(run.currentFramingRevisionId)
         : null;
-    const sources = await ctx.db
-        .query("sources")
-        .withIndex("by_run_and_url", (q) => q.eq("runId", run._id))
-        .take(61);
+    const preparation =
+        run.sourcesProtocol === "sources_mission_v1" && run.sourcePreparationId
+            ? await ctx.db.get(run.sourcePreparationId)
+            : null;
+    if (preparation && preparation.runId !== run._id)
+        throw executionError("not_authorized");
+    const reads = preparation?.sourcesMission
+        ? new SourceReviewReads(ctx.db, run._id, SOURCES_HANDOFF_READ_CAPACITY)
+        : undefined;
+    const documentaryInventory =
+        mission &&
+        savedMaterialBinding(
+            mission.definitionId,
+            mission.definitionVersion,
+        ) === "referenced"
+            ? await documentaryInventoryForMission(
+                  ctx,
+                  mission,
+                  reads,
+                  instructionTexts,
+                  preparedWording,
+              )
+            : null;
+    const framingCitationPolicy = mission
+        ? await turnFramingCitationPolicy(ctx, mission)
+        : undefined;
+    const sources = documentaryInventory
+        ? []
+        : await ctx.db
+              .query("sources")
+              .withIndex("by_run_and_url", (q) => q.eq("runId", run._id))
+              .take(61);
     if (sources.length > 60)
         return { kind: "blocked", code: "context_capacity" };
     let availableMaterials = sources.map((s) => ({
         sourceId: s._id,
-        ...sourceDocumentMetadata(s),
+        ...modelSourceDocumentMetadata(documentMetadata(s)),
         url: s.canonicalUrl,
     }));
     let captureMetadata: Awaited<
@@ -52,7 +97,7 @@ export async function readWorkbenchFacts(
             >
         >
     > = [];
-    if (mission) {
+    if (mission && !documentaryInventory) {
         try {
             await requireSavedMaterialScope(ctx, mission, run);
             captureMetadata = await ctx.runQuery(
@@ -75,121 +120,201 @@ export async function readWorkbenchFacts(
             availableMaterials = [];
         }
     }
-    const visitor = run.ownerVisitorId
-        ? await ctx.db.get(run.ownerVisitorId)
-        : null;
-    const startBlock = visitor
-        ? await researchStartBlock(ctx, run, framing, visitor)
-        : "not_authorized";
-    const { block: pauseBlock } = await readResearchControlReadiness(
-        ctx,
-        run,
-        "pause",
-    );
-    const { block: resumeBlock } = await readResearchControlReadiness(
-        ctx,
-        run,
-        "resume",
-    );
-    const actions = {
-        start: {
-            actor: "analyst_only",
-            applicable: startBlock === null,
-            reason: startBlock,
-        },
-        pause: {
-            actor: "analyst_or_authorized_workbench",
-            applicable: pauseBlock === null,
-            reason: pauseBlock,
-        },
-        resume: {
-            actor: "analyst_or_authorized_workbench",
-            applicable: resumeBlock === null,
-            reason: resumeBlock,
-        },
-    };
     const instructions = await readWorkbenchInstructions(ctx, run._id);
-    const preparation =
-        run.sourcesProtocol === "sources_mission_v1" && run.sourcePreparationId
-            ? await ctx.db.get(run.sourcePreparationId)
-            : null;
-    const sourcesMission = preparation
-        ? await readSourcesMission(ctx, run)
-        : null;
+    const controlled =
+        preparation?.sourcesMission && reads
+            ? await controlledSourcesContributions(ctx, preparation, reads)
+            : [];
+    const research = await readResearchState(ctx, run, {
+        framing,
+        preparation,
+        reads,
+        controlled,
+    });
+    const eventBasis = framing?.eventBasis;
+    const eventReferences =
+        eventBasis?.kind === "public"
+            ? await framingPublicReferences(ctx, eventBasis)
+            : undefined;
+    const conditionReferences = isUnresolvedEvent(eventBasis)
+        ? await framingConditionalReferences(ctx, eventBasis)
+        : undefined;
+    function documentaryState(
+        sourceId: Id<"sources">,
+        capture: {
+            captureId: Id<"sourceCaptures">;
+            contentHash: string | null;
+        } | null,
+    ) {
+        if (!preparation?.sourcesMission) return null;
+        return projectSourceDocumentState({
+            preparationId: preparation._id,
+            sourceId,
+            capture,
+            result: preparation.sourcesMission.result,
+            decision:
+                controlled.find((item) => item.sourceId === sourceId)
+                    ?.sourceDecision ?? null,
+            qualifications: controlled,
+        });
+    }
+    const wordingReferences = preparedWording
+        ? new Map(
+              [
+                  ...preparedWording.messages,
+                  ...preparedWording.transmitted,
+              ].flatMap((message) =>
+                  message.text === undefined
+                      ? [[message.messageId, message.contentHash] as const]
+                      : [],
+              ),
+          )
+        : undefined;
     const context = {
         company: run.companySnapshot ?? null,
         originalRequest: run.researchAngle ?? null,
+        coveragePreset: run.coveragePreset ?? null,
+        coverageGuidance: coveragePresetGuidance(run.coveragePreset),
+        ...(framingCitationPolicy ? { framingCitationPolicy } : {}),
+        ...(options?.phaseCleanModelResearch
+            ? {}
+            : { modernSources: run.sourcesProtocol === "sources_mission_v1" }),
         framing: framing
             ? {
                   revision: framing.revision,
                   ...framing.content,
+                  ...(supportsFramingWriteReceipt(mission?.definitionVersion)
+                      ? {
+                            publicCitations:
+                                savedFramingReceipt(framing).publicCitations,
+                        }
+                      : {}),
+                  ...(eventBasis ? { eventBasis } : {}),
+                  ...(framing?.eventChoice
+                      ? { identifiedEvent: framing.eventChoice.label }
+                      : {}),
+                  ...(eventReferences ? { eventReferences } : {}),
+                  ...(conditionReferences ? { conditionReferences } : {}),
                   origin: framing.origin,
                   fixed: !!run.fixedFramingRevisionId,
                   questionCapacity: await researchQuestionCapacity(ctx, run),
               }
             : null,
         research: {
-            summary: researchStateSummary(run),
-            started: !!(
-                run.researchStartRequestKey ||
-                run.researchStartedAt ||
-                run.fixedFramingRevisionId
-            ),
-            actions,
-            approvals: await readApprovalFacts(ctx, run),
-            phase: run.lifecycleState,
-            controlAvailable: supportsResearchControl(run),
-            status: run.executionStatus,
-            pauseReason: run.pauseReason ?? null,
-            pauseRequested: run.researchPauseRequested ?? false,
+            ...(options?.phaseCleanModelResearch &&
+            !research.started &&
+            research.phase === "framing" &&
+            research.status === "idle"
+                ? {
+                      phase: research.phase,
+                      status: research.status,
+                      executionGeneration: research.executionGeneration,
+                      started: research.started,
+                      actions: { start: research.actions.start },
+                  }
+                : research),
+            summary: formatResearchSummary(research),
         },
-        availableMaterials: availableMaterials.map((material) => ({
-            ...material,
-            capture:
-                captureMetadata.find(
-                    (capture) => capture.sourceId === material.sourceId,
-                ) ?? null,
-        })),
-        analystRequests: await projectWorkbenchInstructions(ctx, instructions),
+        ...(documentaryInventory
+            ? { analystDocumentReferences: documentaryInventory.analystUrls }
+            : {}),
+        ...(documentaryInventory?.unavailableMaterials.length
+            ? {
+                  unavailableDocumentaryMaterials:
+                      documentaryInventory.unavailableMaterials,
+              }
+            : {}),
+        availableMaterials:
+            documentaryInventory?.materials.map((material) => ({
+                ...material,
+                documentaryState:
+                    material.captureId && material.sourceId
+                        ? documentaryState(material.sourceId, {
+                              captureId: material.captureId,
+                              contentHash: material.contentHash,
+                          })
+                        : null,
+            })) ??
+            availableMaterials.map((material) => {
+                const capture =
+                    captureMetadata.find(
+                        (item) => item.sourceId === material.sourceId,
+                    ) ?? null;
+                return {
+                    ...material,
+                    capture,
+                    documentaryState: documentaryState(
+                        material.sourceId,
+                        capture
+                            ? {
+                                  captureId: capture.captureId,
+                                  contentHash: capture.contentHash ?? null,
+                              }
+                            : null,
+                    ),
+                };
+            }),
+        analystRequests: await projectWorkbenchInstructions(
+            ctx,
+            instructions,
+            instructionTexts,
+            wordingReferences,
+        ),
         ...(preparation?.sourcesMission
             ? {
                   documentaryPreparation: {
                       ...summarizeSourcesPreparation(
                           preparation,
-                          sourcesMission?.status,
+                          research.sources,
                       ),
-                      controlledContributions:
-                          await controlledSourcesContributions(
-                              ctx,
-                              preparation,
-                          ),
+                      coverage: await readSourcesCoverage(
+                          ctx,
+                          preparation,
+                          reads,
+                      ),
+                      controlledContributions: controlled,
                   },
               }
             : {}),
         activeWork: {},
     };
+    const revision = stableStringify({
+        company: context.company,
+        originalRequest: context.originalRequest,
+        coveragePreset: context.coveragePreset,
+        analystRequests: context.analystRequests,
+        framing: context.framing,
+        research: context.research,
+        materials: context.availableMaterials,
+        ...(context.unavailableDocumentaryMaterials
+            ? {
+                  unavailableDocumentaryMaterials:
+                      context.unavailableDocumentaryMaterials,
+              }
+            : {}),
+        preparation: context.documentaryPreparation ?? null,
+        corpusRevisionId: run.activeCorpusRevisionId ?? null,
+        captureIds: preparation?.sourcesMission?.captureIds ?? [],
+        qualifications: preparation?.sourcesMission?.qualifications ?? [],
+        restrictions:
+            preparation?.sourcesMission?.restrictedContributions ?? [],
+    });
     return {
         kind: "ready",
-        context: {
-            ...context,
-            factsRevisionHash: sha256Hex(
-                stableStringify({
-                    company: context.company,
-                    originalRequest: context.originalRequest,
-                    analystRequests: context.analystRequests,
-                    framing: context.framing,
-                    research: context.research,
-                    materials: context.availableMaterials,
-                    preparation: context.documentaryPreparation ?? null,
-                    corpusRevisionId: run.activeCorpusRevisionId ?? null,
-                    captureIds: preparation?.sourcesMission?.captureIds ?? [],
-                    qualifications:
-                        preparation?.sourcesMission?.qualifications ?? [],
-                    restrictions:
-                        preparation?.sourcesMission?.restrictedContributions ??
-                        [],
-                }),
-            ),
-        },
+        context: { ...context, factsRevisionHash: sha256Hex(revision) },
+        ...(options?.phaseCleanModelResearch
+            ? {
+                  admissionFacts: {
+                      modernSources:
+                          run.sourcesProtocol === "sources_mission_v1",
+                      research: { controlAvailable: research.controlAvailable },
+                  },
+              }
+            : {}),
+        ...(context.analystRequests.some(
+            (request) => "originalTextHash" in request,
+        )
+            ? { factsRevisionTemplate: revision }
+            : {}),
     };
 }

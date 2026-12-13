@@ -11,7 +11,7 @@
 .fill {
     @apply absolute;
     left: calc(26px + 10%);
-    @apply top-[33px] h-[3px] rounded-[2px];
+    @apply top-[33px] h-[3px] radius-2;
 }
 .track {
     right: calc(26px + 10%);
@@ -60,7 +60,7 @@
     @apply shrink-0 w-[34px] h-[34px] rounded-(--radius-tile) inline-flex items-center justify-center font-mono text-[12px] font-medium;
 }
 .balance {
-    @apply flex h-[5px] w-[min(240px,_100%)] rounded-[3px] overflow-hidden gap-[2px];
+    @apply flex h-[5px] w-[min(240px,_100%)] radius-3 overflow-hidden gap-[2px];
 }
 
 .currentLabel {
@@ -133,7 +133,7 @@
     }
     .step:not(:last-child)::after {
         content: "";
-        @apply absolute left-[15px] top-[36px] bottom-[2px] w-[2px] rounded-[1px] bg-foreground/12 bg-none;
+        @apply absolute left-[15px] top-[36px] bottom-[2px] w-[2px] radius-1 bg-foreground/12 bg-none;
     }
     .step[data-state="done"]::after {
         @apply bg-foreground bg-none;

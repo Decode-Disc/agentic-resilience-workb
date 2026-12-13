@@ -33,13 +33,18 @@ function GalleryThemeLocation() {
     return null;
 }
 
-/** Keeps explicit preview URLs authoritative without sharing application theme storage. */
+/**
+ * Keeps explicit preview URLs authoritative without sharing application theme storage.
+ * The gallery renders only on the client, where next-themes' pre-paint script never runs and its
+ * effect applies the theme. Marking that script as inert data avoids React 19.3's client script warning.
+ */
 export function GalleryTheme({ children }: { children: ReactNode }) {
     return (
         <ThemeProvider
             attribute="class"
             defaultTheme="light"
             enableSystem={false}
+            scriptProps={{ type: "text/plain" }}
             storageKey="workbench-ui-theme">
             <GalleryThemeLocation />
             {children}

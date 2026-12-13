@@ -1,25 +1,24 @@
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
 import { api, internal } from "@convex/_generated/api";
 import schema from "@convex/schema";
-import agentTest from "@convex-dev/agent/test";
 import { convexTest } from "convex-test";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
+import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
-import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
+import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "./workflow-test-register.js";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 test("the durable framed workflow drains SEC revalidation, waits for Resume, then continues into Sources preparation", async () => {
     vi.useFakeTimers();
     vi.stubEnv("SEC_USER_AGENT", "Workbench test@example.com");
     activateSourcesMission();
     const t = convexTest(schema, modules);
-    agentTest.register(t);
+
     workflowTest.register(t);
     rateLimiterTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t),
@@ -56,18 +55,25 @@ test("the durable framed workflow drains SEC revalidation, waits for Resume, the
                 name: "CCC Intelligent Solutions Holdings Inc.",
                 tickers: ["CCCS"],
                 exchanges: ["Nasdaq"],
-                filings: { recent: { accessionNumber: [] } },
+                filings: {
+                    recent: {
+                        accessionNumber: [],
+                        form: [],
+                        filingDate: [],
+                        primaryDocument: [],
+                    },
+                },
             }),
-            { status: 200 },
+            { headers: { "content-type": "application/json" } },
         );
     });
-    vi.stubGlobal("fetch", request);
+    simulatePublisher(request);
     await client.mutation(api.framing.startResearch, {
         runId,
         expectedRevision: 2,
         requestKey: "start",
     });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(100));
     expect(await t.run((ctx) => ctx.db.get(runId))).toMatchObject({
         executionStatus: "paused",
         pauseReason: "analyst",

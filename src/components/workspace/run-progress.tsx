@@ -2,19 +2,14 @@ import type { api } from "@convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 
 import { DossierStatusBadge } from "@/components/dossier-status-badge";
+import { RunHistory } from "@/components/workspace/run-history";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-    Empty,
-    EmptyDescription,
-    EmptyHeader,
-    EmptyTitle,
-} from "@/components/ui/empty";
-import {
-    eventLabel,
     evidenceStatusCopy,
     lifecycleLabel,
 } from "@/lib/presentation/research-copy";
+import { sourcesPhasePresentation } from "@/lib/presentation/sources";
 import { cn } from "@/lib/utils";
 
 type RunProjection = FunctionReturnType<typeof api.researchRuns.getMine>;
@@ -30,6 +25,9 @@ export function RunProgress({
     events: RunEvents;
     onOpenSources?: () => void;
 }) {
+    const sources = run.sourcesProtocol
+        ? sourcesPhasePresentation(run.sourcesPhase)
+        : null;
     const canAddManualSource = [
         "awaiting_evidence_sufficiency_review",
         "awaiting_source_review",
@@ -59,24 +57,20 @@ export function RunProgress({
                         <h2 className="text-micro">Sources</h2>
                         <Badge
                             tone={
-                                run.executionStatus === "running" &&
-                                run.lifecycleState === "discovering_sources"
+                                sources?.workState === "running"
                                     ? "inference"
                                     : "ink"
                             }>
-                            {run.executionStatus === "running" &&
-                            run.lifecycleState === "discovering_sources"
-                                ? "Running"
-                                : "Documentary material"}
+                            {sources?.label ?? "Documentary material"}
                         </Badge>
                     </div>
                     <div
                         aria-hidden="true"
                         className="my-5 flex h-20 items-center justify-center">
                         <div className="h-16 w-24 -rotate-6 rounded-lg bg-card p-3 shadow-raised">
-                            <div className="mb-2 h-1.5 w-12 rounded bg-foreground/15" />
-                            <div className="mb-2 h-1 w-full rounded bg-foreground/10" />
-                            <div className="h-1 w-14 rounded bg-brand-purple/30" />
+                            <div className="mb-2 h-1.5 w-12 radius-4 bg-foreground/15" />
+                            <div className="mb-2 h-1 w-full radius-4 bg-foreground/10" />
+                            <div className="h-1 w-14 radius-4 bg-brand-purple/30" />
                         </div>
                     </div>
                     <p className="text-sm leading-6 text-muted-foreground">
@@ -117,11 +111,18 @@ export function RunProgress({
                         Current state
                     </p>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <Badge variant="secondary">
-                            {lifecycleLabel(run.lifecycleState)}
-                        </Badge>
+                        {run.lifecycleState !== "sources_prepared" && (
+                            <Badge variant="secondary">
+                                {lifecycleLabel(run.lifecycleState)}
+                            </Badge>
+                        )}
                         <DossierStatusBadge run={run} />
                     </div>
+                    {run.lifecycleState === "sources_prepared" && (
+                        <p className="mt-4 text-sm text-muted-foreground">
+                            Investigation is not available yet.
+                        </p>
+                    )}
                     {run.lifecycleState === "corpus_approved" ? (
                         <p className="mt-4 text-sm text-muted-foreground">
                             Source set approved. These sources are ready for
@@ -165,32 +166,7 @@ export function RunProgress({
                         </p>
                     </div>
                 ) : null}
-                {events.length === 0 ? (
-                    <Empty className="surface-panel min-h-40 p-6">
-                        <EmptyHeader>
-                            <EmptyTitle>No progress events yet</EmptyTitle>
-                            <EmptyDescription>
-                                Updates will appear here after the research run
-                                starts.
-                            </EmptyDescription>
-                        </EmptyHeader>
-                    </Empty>
-                ) : (
-                    <ol className="space-y-2">
-                        {events.map((event) => (
-                            <li
-                                key={event._id}
-                                className="border-l border-border/70 py-1 pl-4 text-sm">
-                                <span className="font-medium">
-                                    {lifecycleLabel(event.lifecycleState)}
-                                </span>
-                                <span className="ml-2 text-xs text-muted-foreground">
-                                    {eventLabel(event.type)}
-                                </span>
-                            </li>
-                        ))}
-                    </ol>
-                )}
+                <RunHistory events={events} />
             </div>
             <aside className="rounded-2xl border-[1.5px] border-dashed border-edge-dashed p-5">
                 <div className="flex items-center justify-between gap-3">

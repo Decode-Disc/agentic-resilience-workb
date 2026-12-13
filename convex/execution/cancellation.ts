@@ -40,8 +40,9 @@ export const continueRunCancellation = internalMutation({
             // Jobs queued by the previous deployment have no generation; only the unchanged cancellation can identify it.
             const run = await ctx.db.get(args.runId);
             if (
-                run?.executionStatus !== "cancelled" ||
-                run.updatedAt !== args.cancelledAt
+                run?.withdrawnAt !== args.cancelledAt &&
+                (run?.executionStatus !== "cancelled" ||
+                    run.updatedAt !== args.cancelledAt)
             )
                 return null;
             cancelledGeneration = run.executionGeneration - 1;
@@ -78,8 +79,9 @@ async function cancelMissionPage(
         if (mission.executionScope === "conversation") {
             const run = await ctx.db.get(args.runId);
             if (
-                run?.executionStatus !== "cancelled" ||
-                run.updatedAt !== args.cancelledAt
+                run?.withdrawnAt !== args.cancelledAt &&
+                (run?.executionStatus !== "cancelled" ||
+                    run.updatedAt !== args.cancelledAt)
             )
                 continue;
         } else if (mission.generation > args.cancelledGeneration) continue;
@@ -149,6 +151,15 @@ async function cancelMission(
     const requestsToRefuse = outstanding.slice(0, CANCELLATION_REQUEST_BATCH);
     const cancelling =
         mission.status !== "completed" && mission.status !== "cancelled";
+    if (mission.status === "blocked") {
+        // Cleanup replaces the mutable block; retain its factual cause before that transition.
+        await recordMissionEvent(ctx, mission, {
+            kind: "mission_stop_retained",
+            cause: "run_cancellation",
+            code: mission.blockCode,
+            invocationId: mission.lastInvocationId,
+        });
+    }
     if (cancelling || mission.workflowId) {
         await ctx.db.patch(mission._id, {
             ...(cancelling
@@ -167,6 +178,15 @@ async function cancelMission(
     }
 
     for (const request of requestsToRefuse) {
+        const scheduled = request.scheduledExecution;
+        if (scheduled?.phase === "queued")
+            await ctx.scheduler.cancel(scheduled.jobId);
+        if (
+            (scheduled?.phase === "waiting_provider" ||
+                scheduled?.phase === "running") &&
+            scheduled.wakeId
+        )
+            await ctx.scheduler.cancel(scheduled.wakeId);
         if (request.expiryJobId)
             await ctx.scheduler.cancel(request.expiryJobId);
         await ctx.db.patch(

@@ -1,5 +1,7 @@
 # Resource Policy Inventory — 2026-11-10
 
+Status update — 2026-11-24: the aggregate 64 KiB generated-response refusal described below is superseded by fragmented response retention and complete logical conversation publication. Page/tool-result bounds remain separate. The current contract is in [TECH](../../context/TECH.md#shared-execution-structure); this report and its original execution evidence remain historical. Local publication/runtime verification of the replacement is pending.
+
 ## Result and evidence boundary
 
 The project has an existing resource-limits module, but effective policy is distributed across domain constants, environment resolvers, schemas, SDK settings, provider receipts, qualification relays, browser-service configuration and tooling. Moving their numbers into one file would not, by itself, correct premature termination. The first correction must distinguish actual authority and capacity from conservative proxies and caller-local cutoffs, then preserve those distinctions through transport, persistence and recovery.
@@ -115,6 +117,8 @@ KiB and MiB denote binary byte quantities. Character limits generally follow the
 | Rejected-output diagnostics, `convex/resourceLimits.ts:179` | 64 KiB retained diagnostic slice | UTF-8-aware truncation declares incompleteness; original output retention has a different owner. | KEEP honest diagnostics; verify that no evidence is lost solely because this view is small. |
 | Claims, `convex/resourceLimits.ts:151` | 128/run; 32 evidence/claim; 10 dimension links; statement 1,000 chars; rationale 2,000 chars; input passages 4,096 | Claim generation/persistence and matrix consumers reject or bound their relevant records. | INVESTIGATE analytical adequacy; keep provenance/validation boundaries. |
 | Evidence-policy fields, `convex/domain/evidenceLimits.ts:8` | Identity/category/hash fields 64–256 chars; verifier statement 1,000 chars; verifier references 32 | Policy evaluation and verifier adapters share these definitions. | KEEP existing shared ownership; distinguish identifiers from unrestricted analyst prose. |
+
+> **Supersession note (2026-12-08):** The SEC acquisition row above no longer describes the current mechanism. `SEC_TIMEOUT_MS` was removed: `DEFAULT_SEC_TIMEOUT_MS` in `convex/resourcePolicy.ts` is the only owner of the SEC attempt timeout, every SEC request goes through the pinned SEC request, and a second attempt requires a persisted HTTP 408, 429, 500, 502, 503 or 504 response and its cooldown; see [SEC retry admission](../../context/TECH.md#sec-retry-admission).
 
 ## Application, admission and preview-service inventory
 

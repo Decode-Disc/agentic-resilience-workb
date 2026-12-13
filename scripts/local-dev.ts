@@ -6,9 +6,11 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { LOCAL_RUNTIME_POLICY } from "../convex/resourcePolicy.ts";
+import { expandRoundRobinShardArgs } from "./e2e-shards.ts";
 import { LocalProcessError } from "./local-processes.ts";
 import {
     assertRuntimeStartupLock,
+    formatLocalRuntimeStatus,
     getLocalRuntimeIdentity,
     getLocalRuntimePorts,
     getRuntimeStartupLockPath,
@@ -19,8 +21,10 @@ import {
     type LocalRuntimeRole,
     publishRuntimeOrigin,
     publishRuntimeProcess,
+    readLocalRuntimePorts,
     readNativeLocalDeployment,
     releaseRuntimeStartupLock,
+    repairLocalRuntimePorts,
     resolveLocalRuntime,
     stopLocalRuntime,
     stopLocalRuntimeInvocation,
@@ -39,6 +43,10 @@ const STARTUP_TIMEOUT_MS = positiveInteger(
     process.env.LOCAL_RUNTIME_STARTUP_TIMEOUT_MS,
     LOCAL_RUNTIME_POLICY.maxStartupTimeoutMs,
 );
+const E2E_WEB_STARTUP_TIMEOUT_MS = positiveInteger(
+    process.env.LOCAL_RUNTIME_STARTUP_TIMEOUT_MS,
+    LOCAL_RUNTIME_POLICY.e2eWebStartupTimeoutMs,
+);
 
 async function main(): Promise<number> {
     const args = process.argv.slice(2);
@@ -56,15 +64,15 @@ async function main(): Promise<number> {
     const forwardedArgs = args.slice(1);
     const root = process.cwd();
     if (mode === "dev:status") {
-        const status = inspectLocalRuntime(root);
+        const status = inspectLocalRuntime(root, readLocalRuntimePorts(root));
         if (forwardedArgs.includes("--json"))
             console.log(JSON.stringify(status, null, 2));
-        else printRuntimeStatus(status);
+        else console.log(formatLocalRuntimeStatus(status));
         return 0;
     }
     if (!mode)
         throw new LocalDevError(
-            "Choose dev, dev:web, convex:dev, dev:browser, dev:all, or test:e2e.",
+            "Choose dev, dev:web, convex:dev, dev:browser, dev:repair, dev:all, or test:e2e.",
         );
     if (
         [
@@ -75,6 +83,7 @@ async function main(): Promise<number> {
             "dev:restart",
             "dev:web",
             "dev:browser",
+            "dev:repair",
         ].includes(mode)
     )
         return runWithStartupLock(root, mode, forwardedArgs);
@@ -131,14 +140,30 @@ async function runLockedMode(
 ): Promise<number> {
     if (mode === "dev:web") return runWeb(root, args);
     if (mode === "dev:browser") return runPreview(root, args);
+    if (mode === "dev:repair") {
+        const ports = await repairLocalRuntimePorts(root);
+        console.log(
+            `Adopted the configured native Convex ports ${ports.convex}/${ports.site} into this worktree's fixed reservation.\n`,
+        );
+        return 0;
+    }
     if (mode === "dev:restart") {
         await stopLocalRuntime(root, ["web", "convex"]);
         return runNativeWatcher(root, true, false, args);
     }
     if (mode === "dev:stop") {
         const seen = new Set<string>();
+        let jsonOutput = false;
         for (let index = 0; index < args.length; index++) {
             const argument = args[index] ?? "";
+            if (argument === "--json") {
+                if (jsonOutput)
+                    throw new LocalDevError(
+                        "Unknown stop option or repeated selection: --json",
+                    );
+                jsonOutput = true;
+                continue;
+            }
             const name = argument.split("=")[0] ?? "";
             if (!["--port", "--pid"].includes(name) || seen.has(name))
                 throw new LocalDevError(
@@ -162,16 +187,40 @@ async function runLockedMode(
                     "The selected port is not assigned to this worktree.",
                 );
             await stopLocalRuntimeListener(root, selected, pid);
-            console.log(
-                `Stopped the selected owner of port ${port}. Port reservations are preserved.`,
-            );
+            const status = inspectLocalRuntime(root);
+            if (jsonOutput) {
+                console.log(
+                    JSON.stringify(
+                        {
+                            action: "stopped-listener",
+                            port,
+                            pid,
+                            ...status,
+                        },
+                        null,
+                        2,
+                    ),
+                );
+            } else {
+                console.log(
+                    `Stopped the selected owner of port ${port} (PID ${pid}). Port reservations are preserved.\n`,
+                );
+                console.log(formatLocalRuntimeStatus(status));
+            }
             return 0;
         }
         await stopLocalRuntime(root);
-        console.log(
-            "Verified runtime processes have stopped. Unmanaged listeners and port reservations are preserved.",
-        );
-        printRuntimeStatus(inspectLocalRuntime(root));
+        const status = inspectLocalRuntime(root);
+        if (jsonOutput) {
+            console.log(
+                JSON.stringify({ action: "stopped", ...status }, null, 2),
+            );
+        } else {
+            console.log(
+                "Verified runtime processes have stopped. Unmanaged listeners and port reservations are preserved.\n",
+            );
+            console.log(formatLocalRuntimeStatus(status));
+        }
         return 0;
     }
     if (mode === "dev" || mode === "convex:dev" || mode === "test:e2e")
@@ -182,20 +231,6 @@ async function runLockedMode(
             args,
         );
     throw new LocalDevError("Unknown locked local runtime command.");
-}
-
-function printRuntimeStatus(
-    status: ReturnType<typeof inspectLocalRuntime>,
-): void {
-    console.log(`Local runtime: ${status.identity.root}`);
-    for (const entry of status.ports) {
-        const owners = entry.listeners.flatMap(
-            (listener) => listener.processes,
-        );
-        console.log(
-            `${entry.role}: ${entry.port} — ${entry.listeners.length === 0 ? "free" : owners.length === 0 ? "in use (owner unavailable)" : owners.map((owner) => `${owner.command} (PID ${owner.pid}), ${owner.cwd ?? "directory unavailable"}`).join("; ")}`,
-        );
-    }
 }
 
 async function runNativeWatcher(
@@ -270,6 +305,7 @@ async function runNativeWatcher(
                 root,
                 [],
                 runE2e ? () => runE2eTests(root, args) : undefined,
+                runE2e ? E2E_WEB_STARTUP_TIMEOUT_MS : STARTUP_TIMEOUT_MS,
             );
         releaseRuntimeStartupLock();
         if (runE2e) return runE2eTests(root, args);
@@ -286,6 +322,7 @@ async function runNativeWatcher(
         [
             cli,
             "dev",
+            ...(runE2e ? ["--typecheck", "disable"] : []),
             ...backendVersionArgs,
             "--local-cloud-port",
             String(ports.convex),
@@ -323,7 +360,13 @@ async function runNativeWatcher(
     try {
         await waitForBackend(root, deploymentName, child, runId, exit);
         if (startWeb)
-            await waitForOrigin(root, "web", child, exit, STARTUP_TIMEOUT_MS);
+            await waitForOrigin(
+                root,
+                "web",
+                child,
+                exit,
+                runE2e ? E2E_WEB_STARTUP_TIMEOUT_MS : STARTUP_TIMEOUT_MS,
+            );
         releaseRuntimeStartupLock();
         if (!runE2e) return (await exit).code;
         return await runE2eTests(root, args);
@@ -343,12 +386,18 @@ async function runE2eTests(root: string, args: string[]): Promise<number> {
     const runtime = await resolveLocalRuntime(root, {
         requiredOrigins: ["convex", "web"],
     });
-    return runCommand("pnpm", ["exec", "playwright", "test", ...args], root, {
-        ...process.env,
-        PLAYWRIGHT_BASE_URL: runtime.origins.web,
-        LOCAL_RUNTIME_CONVEX_ORIGIN: runtime.origins.convex,
-        LOCAL_RUNTIME_WORKTREE_ID: runtime.identity.worktreeId,
-    });
+    const playwrightArgs = expandRoundRobinShardArgs(root, args);
+    return runCommand(
+        "pnpm",
+        ["exec", "playwright", "test", ...playwrightArgs],
+        root,
+        {
+            ...process.env,
+            PLAYWRIGHT_BASE_URL: runtime.origins.web,
+            LOCAL_RUNTIME_CONVEX_ORIGIN: runtime.origins.convex,
+            LOCAL_RUNTIME_WORKTREE_ID: runtime.identity.worktreeId,
+        },
+    );
 }
 
 async function prepareStartup(
@@ -488,6 +537,7 @@ async function runWeb(
     root: string,
     args: string[],
     onReady?: () => Promise<number>,
+    timeoutMs: number = STARTUP_TIMEOUT_MS,
 ): Promise<number> {
     const port = portArgument(args, "--port");
     const ports = getLocalRuntimePorts(
@@ -518,7 +568,7 @@ async function runWeb(
         "pnpm",
         ["exec", "vite", "dev", ...args],
         root,
-        STARTUP_TIMEOUT_MS,
+        timeoutMs,
         onReady,
     );
 }

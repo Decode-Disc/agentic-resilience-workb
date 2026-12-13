@@ -1,11 +1,15 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
 import { purgePreviewCacheForSource } from "./domain/previewCache";
 import { rateLimiter } from "./rateLimiter";
-import { runMatchesWorkspace, workspaceForVisitor } from "./runWorkspace";
+import {
+    findAdmittedVisitor,
+    runMatchesWorkspace,
+    workspaceForVisitor,
+} from "./runWorkspace";
 
 // ─── Internal query: validate source ownership and return decision ────────────
 
@@ -39,13 +43,8 @@ async function readSourceForPreview(
     },
 ) {
     const visitor = await ctx.db.get(args.visitorId);
-    if (visitor?.status !== "active") return null;
-    const invitation = await ctx.db.get(visitor.invitationId);
-    if (
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== visitor._id
-    )
-        return null;
+    const invitation = visitor ? await ctx.db.get(visitor.invitationId) : null;
+    if (!isAdmitted(visitor, invitation)) return null;
     const source = await ctx.db.get(args.sourceId);
     if (!source || (args.runId && source.runId !== args.runId)) return null;
     const run = await ctx.db.get(source.runId);
@@ -96,22 +95,8 @@ export const authorizeCompanyPreview = internalMutation({
         }),
     ),
     handler: async (ctx) => {
-        const authUserId = await getAuthUserId(ctx);
-        const visitor = authUserId
-            ? await ctx.db
-                  .query("visitors")
-                  .withIndex("by_auth_user_id", (q) =>
-                      q.eq("authUserId", authUserId),
-                  )
-                  .unique()
-            : null;
-        if (visitor?.status !== "active")
-            return { status: "unavailable", error: "unauthorized" } as const;
-        const invitation = await ctx.db.get(visitor.invitationId);
-        if (
-            invitation?.status !== "claimed" ||
-            invitation.claimedByVisitorId !== visitor._id
-        )
+        const visitor = await findAdmittedVisitor(ctx);
+        if (!visitor)
             return { status: "unavailable", error: "unauthorized" } as const;
         if ((await workspaceForVisitor(ctx, visitor)).isTestData)
             return { status: "unavailable", error: "test_data" } as const;
@@ -151,12 +136,7 @@ export const getPreview = query({
     args: { sourceId: v.id("sources") },
     returns: v.union(v.object({ dataUrl: v.string() }), v.null()),
     handler: async (ctx, args) => {
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) return null;
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (q) => q.eq("authUserId", authUserId))
-            .unique();
+        const visitor = await findAdmittedVisitor(ctx);
         if (!visitor) return null;
         const source = await readSourceForPreview(ctx, {
             sourceId: args.sourceId,

@@ -23,8 +23,10 @@ dist-ssr/
 *.local
 __unconfig*
 
+# .agents/artifacts
+.agents/artifacts/**/*.log
 .codex/
-.claude/
+# .claude/
 .pi/
 .factory/
 .vscode/
@@ -35,6 +37,7 @@ skills-lock.json
 
 .design-systems
 .extract-design-system/
+.implementation-plans
 inspirations/
 tmp/
 .impeccable/mocks/decision/*

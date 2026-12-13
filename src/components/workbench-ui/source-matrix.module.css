@@ -1,7 +1,7 @@
 @reference "../../styles.css";
 
 .panel {
-    @apply rounded-[26px] overflow-hidden;
+    @apply radius-26 overflow-hidden;
 }
 .scroll {
     @apply relative overflow-x-auto;
@@ -59,6 +59,26 @@
 .columns th {
     @apply pt-[10px] pb-[10px] text-[12.5px] font-normal text-muted-foreground;
 }
+/* Reading and Contribution carry the matrix: Reading in a faint band, Contribution a step stronger, so the two groups separate without a rule. */
+.group th:nth-child(2),
+.columns th:nth-child(2),
+.row td:nth-child(2) {
+    background: color-mix(in oklab, var(--brand-purple) 2.5%, transparent);
+}
+.group th:nth-child(3),
+.columns th:nth-child(3),
+.columns th:nth-child(4),
+.row td:nth-child(3),
+.row td:nth-child(4) {
+    background: color-mix(in oklab, var(--brand-purple) 6%, transparent);
+}
+.row:hover td:nth-child(2) {
+    background: color-mix(in oklab, var(--brand-purple) 5%, transparent);
+}
+.row:hover td:nth-child(3),
+.row:hover td:nth-child(4) {
+    background: color-mix(in oklab, var(--brand-purple) 9%, transparent);
+}
 .row {
     @apply cursor-pointer;
 }
@@ -114,7 +134,7 @@
 }
 .title:focus-visible {
     outline: 2px solid var(--ring);
-    @apply outline-offset-[2px] rounded-[2px];
+    @apply outline-offset-[2px] radius-2;
 }
 .row[data-quiet] .title {
     @apply text-muted-foreground;
@@ -162,7 +182,7 @@
 }
 .help {
     all: unset;
-    @apply inline-flex items-center justify-center w-[20px] h-[20px] rounded-[6px] text-muted-foreground/70;
+    @apply inline-flex items-center justify-center w-[20px] h-[20px] radius-6 text-muted-foreground/70;
     cursor: help;
 }
 .help:hover,
@@ -178,7 +198,7 @@
 }
 .barTrigger {
     all: unset;
-    @apply inline-flex py-[8px] px-0 rounded-[4px];
+    @apply inline-flex py-[8px] px-0 radius-4;
     cursor: help;
 }
 .barTrigger:focus-visible {

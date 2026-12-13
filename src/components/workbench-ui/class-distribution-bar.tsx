@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { themeRadius } from "@/lib/theme-radius";
 import { type ClaimTone, claimColors } from "./glyphs";
 
 export type DistributionSegmentKind = ClaimTone | "remaining";
@@ -32,7 +33,7 @@ export function ClassDistributionBar({
                 display: "flex",
                 height,
                 width,
-                borderRadius: radius,
+                borderRadius: themeRadius(radius),
                 overflow: "hidden",
                 gap: 2,
                 flexShrink: 0,

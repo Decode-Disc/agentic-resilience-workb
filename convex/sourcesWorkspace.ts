@@ -1,25 +1,59 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { type QueryCtx, query } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
-import { sourceCaptureState } from "@convex/domain/sourceCaptureState";
-import { SOURCE_RETRIEVAL_VERSION } from "@convex/domain/sourceRetrievalPolicy";
+import {
+    formatResearchSummary,
+    readResearchState,
+    sourcesCurrentStop,
+} from "@convex/domain/researchState";
+import { researchStateValidator } from "@convex/domain/researchStateContracts";
+import {
+    captureAvailability,
+    sourceCaptureAvailabilityValidator as readingValidator,
+    sourceCaptureState,
+} from "@convex/domain/sourceCaptureState";
+import { hasSourcesLibrary } from "@convex/domain/sourcePreparationAuthority";
+import {
+    findCaptureIndex,
+    sourceCaptureScopeKey,
+    sourcePublishedAt,
+} from "@convex/domain/sourceRetrievalPolicy";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
+    checkReasonFields,
+    checkReasonsValidator,
+    earlierDecisionValidator,
+    resolveSourceRevisionHistory,
+    revisionHistoryStatusValidator,
+} from "@convex/domain/sourceRevisionHistory";
+import {
     classifySourceCandidate,
+    hasAnalystSourceProvenance,
     sourceAuthorityTierValidator,
     sourceDocumentKindValidator,
     sourceFamilyValidator,
 } from "@convex/domain/sourceSelectionPolicy";
 import {
     controlledSourcesContributions,
+    latestSourceQualifications,
+    projectSourceDocumentState,
+    readSourcesCoverage,
     readSourcesMission,
     sourcesPreparationPhase,
+    tallyDocumentaryContributions,
 } from "@convex/domain/sources";
 import {
+    documentaryContributionTallyValidator as contributionTallyValidator,
+    type DocumentaryContributionTally,
     documentaryContributionValidator,
+    documentaryExaminationValidator,
     documentaryFindingValidator,
+    documentaryObjectionPreviewValidator,
+    sourceDocumentStateValidator,
+    sourcesCoverage,
 } from "@convex/domain/sourcesContracts";
 import { isResumableResearchPause } from "@convex/domain/transitions";
+import { executionError } from "@convex/execution/errors";
 import { missionStatusValidator } from "@convex/execution/executionProtocol";
 import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
 import {
@@ -27,9 +61,13 @@ import {
     SOURCES_READER_CONTEXT_PASSAGES,
     SOURCES_READER_OPENING_PASSAGES,
 } from "@convex/resourcePolicy";
-import { requireWorkspaceRun } from "@convex/runWorkspace";
+import {
+    requireBrowserFixtureContext,
+    requireBrowserTestOwner,
+    requireWorkspaceRun,
+} from "@convex/runWorkspace";
 import schema from "@convex/schema";
-import { type Infer, v } from "convex/values";
+import { v } from "convex/values";
 
 const preparationStatus =
     schema.tables.sourceSelectionProposalRebuilds.validator.fields.status;
@@ -45,41 +83,15 @@ export const needOutcomeValidator = v.union(
     v.literal("gap"),
     v.literal("unfinished"),
 );
-/** Inclusion is separate from reading and contribution: pending until Sources hands off. */
-const membershipValidator = v.union(
-    v.literal("pending"),
-    v.literal("retained"),
-    v.literal("not_retained"),
-    v.literal("excluded"),
-);
-const readingValidator = v.union(
-    v.literal("full"),
-    v.literal("partial"),
-    v.literal("capturing"),
-    v.literal("unavailable"),
-    v.literal("not_captured"),
-);
-const contributionTallyValidator = v.object({
-    total: v.number(),
-    kinds: v.object({
-        asserted_fact: v.number(),
-        attributed_argument: v.number(),
-        forecast: v.number(),
-        context: v.number(),
-    }),
-    supported: v.number(),
-    conflict: v.number(),
-    notEstablished: v.number(),
-    unchecked: v.number(),
-    restricted: v.number(),
-    inspectionOnly: v.number(),
-});
-type ContributionTally = Infer<typeof contributionTallyValidator>;
-
 const overviewValidator = v.object({
+    research: researchStateValidator,
+    researchSummary: v.string(),
+    /** The Sources mission's recorded stop in analyst wording, shared with the research summary. */
+    currentStop: v.union(v.string(), v.null()),
     preparationId: v.id("sourceSelectionProposalRebuilds"),
     preparationStatus,
     missionStatus: v.optional(missionStatusValidator),
+    coverage: v.optional(sourcesCoverage),
     materialOutcome: v.union(
         v.literal("complete"),
         v.literal("partial"),
@@ -87,7 +99,11 @@ const overviewValidator = v.object({
         v.null(),
     ),
     questions: v.array(
-        v.object({ id: v.string(), text: v.string(), shortLabel: v.string() }),
+        v.object({
+            id: v.string(),
+            text: v.string(),
+            shortLabel: v.string(),
+        }),
     ),
     needs: v.array(
         v.object({
@@ -98,15 +114,14 @@ const overviewValidator = v.object({
             gap: v.optional(v.string()),
             unfinished: v.array(v.string()),
             documents: v.number(),
+            /** The documents serving this need: the handed-off result, or served contributions before handoff. */
+            sourceIds: v.array(v.id("sources")),
             contributions: v.number(),
             conflicts: v.number(),
         }),
     ),
     collect: v.object({
         candidates: v.number(),
-        failedFamilies:
-            schema.tables.sourceSelectionProposalRebuilds.validator.fields
-                .failedDiscoveryFamilies,
         searches: v.number(),
         acquisitions: v.number(),
     }),
@@ -114,14 +129,24 @@ const overviewValidator = v.object({
         captured: v.number(),
         full: v.number(),
         partial: v.number(),
+        unknown: v.number(),
         unavailable: v.number(),
         capturing: v.number(),
+        /** Candidates that were never captured: open leads, not judged irrelevant. */
+        notCaptured: v.number(),
     }),
+    /** Every control performed, including documents later not retained. */
     contributions: contributionTallyValidator,
+    /** Controls on the documents retained in the handed-off material. */
+    retainedContributions: contributionTallyValidator,
     organize: v.object({
         retained: v.number(),
         contextOnly: v.number(),
         notRetained: v.number(),
+        /** A saved capture is available; qualification and usefulness remain separate facts. */
+        notRetainedCaptured: v.number(),
+        /** No committed capture is currently available, including failed or ongoing acquisition. */
+        notRetainedWithoutAvailableCapture: v.number(),
         excluded: v.number(),
         restricted: v.number(),
     }),
@@ -137,6 +162,7 @@ const sourceRowValidator = v.object({
         v.literal("exa"),
         v.literal("analyst_url"),
     ),
+    analystSupplied: v.boolean(),
     publishedAt: v.optional(v.number()),
     secForm: v.optional(v.string()),
     family: v.union(
@@ -147,13 +173,10 @@ const sourceRowValidator = v.object({
     documentKind: sourceDocumentKindValidator,
     authorityTier: sourceAuthorityTierValidator,
     reading: readingValidator,
-    membership: membershipValidator,
-    contextOnly: v.boolean(),
-    contributions: v.union(contributionTallyValidator, v.null()),
-    limitations: v.array(v.string()),
+    ...sourceDocumentStateValidator.fields,
 });
 
-const readerValidator = v.object({
+export const readerValidator = v.object({
     source: sourceRowValidator,
     capture: v.union(
         v.null(),
@@ -190,14 +213,26 @@ const readerValidator = v.object({
             passageOrders: v.array(v.number()),
             /** Effective use after controls, exclusions and restrictions. */
             permittedUse,
+            needs: v.record(v.string(), permittedUse),
+            objections: v.array(documentaryObjectionPreviewValidator),
             /** What the control reported; it never widens the effective use. */
             reportedUse: v.optional(permittedUse),
             conclusion: v.optional(conclusion),
-            diagnostic: v.optional(v.string()),
+            diagnostic: v.optional(v.union(v.string(), v.null())),
             restricted: v.boolean(),
+            /** Each applicable check retains its own scope and explanation. */
+            checkReasons: v.optional(checkReasonsValidator),
+            /** Identity of the decision that produced this contribution; resets the disclosure. */
+            currentDecisionId: v.optional(v.string()),
+            /** The last materially different decision for this contribution, kept one disclosure away. */
+            earlierDecision: v.optional(earlierDecisionValidator),
         }),
     ),
-    coherence: v.union(v.boolean(), v.null()),
+    /** Optional history degrades to unavailable; the current reader never depends on it. */
+    historyStatus: revisionHistoryStatusValidator,
+    historicalExamination: v.optional(
+        documentaryExaminationValidator.members[1],
+    ),
     observedLinks: v.array(
         v.object({
             index: v.number(),
@@ -208,24 +243,25 @@ const readerValidator = v.object({
     ),
 });
 
-type Controlled = Awaited<ReturnType<typeof controlledSourcesContributions>>;
-
 /** Authorizes the owner and loads the mission preparation; legacy dossiers return null. */
 async function missionContext(ctx: QueryCtx, runId: Id<"researchRuns">) {
     const { run } = await requireWorkspaceRun(ctx, runId);
+    return buildMissionContext(ctx, run);
+}
+
+async function buildMissionContext(
+    ctx: QueryCtx,
+    run: Doc<"researchRuns">,
+    capacity?: { bytes: number; ranges: number },
+) {
     const preparation = run.sourcePreparationId
         ? await ctx.db.get(run.sourcePreparationId)
         : null;
-    if (
-        run.sourcesProtocol !== "sources_mission_v1" ||
-        !preparation?.sourcesMission ||
-        preparation.runId !== run._id
-    )
-        return null;
+    if (!hasSourcesLibrary(run, preparation)) return null;
     const reads = new SourceReviewReads(
         ctx.db,
         run._id,
-        SOURCES_HANDOFF_READ_CAPACITY,
+        capacity ?? SOURCES_HANDOFF_READ_CAPACITY,
     );
     const controlled = await controlledSourcesContributions(
         ctx,
@@ -241,65 +277,27 @@ async function missionContext(ctx: QueryCtx, runId: Id<"researchRuns">) {
     };
 }
 
-/** The latest qualification per source; earlier versions stay with their owners. */
-function latestQualifications(controlled: Controlled) {
-    const bySource = new Map<Id<"sources">, Controlled[number]>();
-    for (const qualification of controlled) {
-        const current = bySource.get(qualification.sourceId);
-        if (!current || current.version < qualification.version)
-            bySource.set(qualification.sourceId, qualification);
-    }
-    return bySource;
-}
-
-function emptyTally(): ContributionTally {
-    return {
-        total: 0,
-        kinds: {
-            asserted_fact: 0,
-            attributed_argument: 0,
-            forecast: 0,
-            context: 0,
-        },
-        supported: 0,
-        conflict: 0,
-        notEstablished: 0,
-        unchecked: 0,
-        restricted: 0,
-        inspectionOnly: 0,
-    };
-}
-
-function tally(
-    contributions: Controlled[number]["contributions"],
-    into = emptyTally(),
+function addTally(
+    into: DocumentaryContributionTally,
+    from: DocumentaryContributionTally | null,
 ) {
-    for (const contribution of contributions) {
-        into.total++;
-        into.kinds[contribution.kind]++;
-        const found = contribution.finding?.conclusion;
-        if (found === "supported") into.supported++;
-        else if (found === "documentary_conflict") into.conflict++;
-        else if (found === "not_established") into.notEstablished++;
-        else into.unchecked++;
-        if (contribution.restrictions.length) into.restricted++;
-        if (contribution.useStatus === "inspection_only") into.inspectionOnly++;
-    }
+    if (!from) return into;
+    into.total += from.total;
+    for (const kind of Object.keys(
+        into.kinds,
+    ) as (keyof DocumentaryContributionTally["kinds"])[])
+        into.kinds[kind] += from.kinds[kind];
+    into.supported += from.supported;
+    into.conflict += from.conflict;
+    into.notEstablished += from.notEstablished;
+    into.unchecked += from.unchecked;
+    into.restricted += from.restricted;
+    into.inspectionOnly += from.inspectionOnly;
+    for (const use of Object.keys(
+        into.effectiveUses,
+    ) as (keyof DocumentaryContributionTally["effectiveUses"])[])
+        into.effectiveUses[use] += from.effectiveUses[use];
     return into;
-}
-
-function membership(
-    sourceId: Id<"sources">,
-    decision: Controlled[number]["sourceDecision"] | null,
-    result: NonNullable<
-        Doc<"sourceSelectionProposalRebuilds">["sourcesMission"]
-    >["result"],
-) {
-    if (decision === "rejected") return "excluded" as const;
-    if (!result) return "pending" as const;
-    return result.documents.some((document) => document.sourceId === sourceId)
-        ? ("retained" as const)
-        : ("not_retained" as const);
 }
 
 function hostOf(url: string) {
@@ -326,10 +324,10 @@ async function sourceRows(
         run.companySnapshot,
         run.companyId ? await ctx.db.get(run.companyId) : null,
     );
-    const qualifications = latestQualifications(controlled);
+    const qualifications = latestSourceQualifications(controlled);
     return Promise.all(
         records.map(async (source) => {
-            const capture = await sourceCaptureState(ctx, source._id);
+            const capture = await reads.captureState(source._id);
             const qualification = qualifications.get(source._id);
             const decision =
                 qualification?.sourceDecision ??
@@ -337,6 +335,7 @@ async function sourceRows(
                     preparation.corpusRevisionId,
                     source._id,
                 ));
+            const publishedAt = sourcePublishedAt(source);
             const classified = classifySourceCandidate(
                 {
                     sourceId: source._id,
@@ -344,7 +343,7 @@ async function sourceRows(
                     title: source.title,
                     origin: source.origin,
                     category: source.category,
-                    publishedAt: source.publishedAt,
+                    publishedAt,
                     providerReference: source.providerReference,
                     secForm: source.secForm,
                     secAccessionNumber: source.secAccessionNumber,
@@ -354,46 +353,34 @@ async function sourceRows(
                 },
                 company,
             );
-            const contributions = qualification
-                ? tally(qualification.contributions)
-                : null;
+
             return {
                 sourceId: source._id,
                 title: source.title,
                 url: source.canonicalUrl,
                 host: hostOf(source.canonicalUrl),
                 origin: source.origin,
-                ...(source.publishedAt !== undefined
-                    ? { publishedAt: source.publishedAt }
-                    : {}),
+                analystSupplied: hasAnalystSourceProvenance(source),
+                ...(publishedAt !== undefined ? { publishedAt } : {}),
                 ...(source.secForm ? { secForm: source.secForm } : {}),
                 family: classified.sourceFamily,
                 documentKind: classified.documentKind,
                 authorityTier: classified.authorityTier,
-                reading: capture.committed
-                    ? capture.committed.readingCompleteness === "partial" ||
-                      capture.committed.representationCompleteness === "partial"
-                        ? ("partial" as const)
-                        : ("full" as const)
-                    : capture.capturing
-                      ? ("capturing" as const)
-                      : capture.unavailable
-                        ? ("unavailable" as const)
-                        : ("not_captured" as const),
-                membership: membership(source._id, decision, data.result),
-                contextOnly:
-                    !!qualification?.contributions.length &&
-                    qualification.contributions.every(
-                        (contribution) =>
-                            contribution.permittedUse === "context_only" ||
-                            contribution.permittedUse === "blocked",
-                    ) &&
-                    qualification.contributions.some(
-                        (contribution) =>
-                            contribution.permittedUse === "context_only",
-                    ),
-                contributions,
-                limitations: qualification?.limitations ?? [],
+                reading: captureAvailability(capture),
+                ...projectSourceDocumentState({
+                    preparationId: preparation._id,
+                    sourceId: source._id,
+                    capture: capture.committed
+                        ? {
+                              captureId: capture.committed._id,
+                              contentHash:
+                                  capture.committed.contentHash ?? null,
+                          }
+                        : null,
+                    result: data.result,
+                    decision,
+                    qualifications: controlled,
+                }),
             };
         }),
     );
@@ -406,8 +393,14 @@ export const overview = query({
     handler: async (ctx, args) => {
         const context = await missionContext(ctx, args.runId);
         if (!context) return null;
-        const { run, preparation, data, controlled } = context;
+        const { run, preparation, data, reads, controlled } = context;
         const mission = await readSourcesMission(ctx, run);
+        const research = await readResearchState(ctx, run, {
+            preparation,
+            mission,
+            reads,
+            controlled,
+        });
         const phase = sourcesPreparationPhase(run, preparation, mission);
         // Needs without a handed-off result are on hold only while research can still resume.
         const unsettledOutcome =
@@ -424,6 +417,32 @@ export const overview = query({
             (qualification) => qualification.contributions,
         );
         const result = data.result;
+        const coverage = await readSourcesCoverage(ctx, preparation, reads);
+        const retainedStates = (result?.documents ?? [])
+            .map((document) => {
+                const qualification = controlled.find(
+                    (item) =>
+                        item.taskId === document.qualificationTaskId &&
+                        item.version === document.qualificationVersion &&
+                        item.sourceId === document.sourceId &&
+                        item.captureId === document.captureId &&
+                        item.contentHash === document.contentHash,
+                );
+                if (!qualification)
+                    throw executionError("qualification_invalid");
+                return projectSourceDocumentState({
+                    preparationId: preparation._id,
+                    sourceId: document.sourceId,
+                    capture: {
+                        captureId: document.captureId,
+                        contentHash: document.contentHash,
+                    },
+                    result,
+                    decision: qualification.sourceDecision,
+                    qualifications: [qualification],
+                });
+            })
+            .filter((state) => state.membership === "retained");
         const needs = data.needs.map((need) => {
             const served = contributions.filter((contribution) =>
                 contribution.needIds.includes(need.id),
@@ -439,6 +458,11 @@ export const overview = query({
             );
             const outcome = result?.needs.find(
                 (entry) => entry.needId === need.id,
+            );
+            const outcomeTasks = new Set(
+                outcome?.contributions.map(
+                    (entry) => entry.qualificationTaskId,
+                ),
             );
             return {
                 id: need.id,
@@ -460,6 +484,13 @@ export const overview = query({
                           ),
                       ).size
                     : sources.size,
+                sourceIds: outcome
+                    ? (result?.documents ?? [])
+                          .filter((document) =>
+                              outcomeTasks.has(document.qualificationTaskId),
+                          )
+                          .map((document) => document.sourceId)
+                    : [...sources],
                 contributions: outcome
                     ? outcome.contributions.length
                     : served.length,
@@ -473,40 +504,56 @@ export const overview = query({
         const count = (predicate: (row: (typeof rows)[number]) => boolean) =>
             rows.filter(predicate).length;
         return {
+            research,
+            researchSummary: formatResearchSummary(research),
+            currentStop: sourcesCurrentStop(research),
             preparationId: preparation._id,
             preparationStatus: preparation.status,
             ...(mission ? { missionStatus: mission.status } : {}),
             materialOutcome: result?.outcome ?? null,
-            questions:
-                framing?.content.questions.map(({ id, text, shortLabel }) => ({
+            ...(coverage ? { coverage } : {}),
+            questions: (framing?.content.questions ?? []).map(
+                ({ id, text, shortLabel }) => ({
                     id,
                     text,
                     shortLabel,
-                })) ?? [],
+                }),
+            ),
             needs,
             collect: {
                 candidates: rows.length,
-                failedFamilies: preparation.failedDiscoveryFamilies,
                 searches: data.searches,
                 acquisitions: data.acquisitions,
             },
             reading: {
-                captured: count(
-                    (row) =>
-                        row.reading === "full" || row.reading === "partial",
-                ),
+                captured: count((row) => row.capture !== null),
                 full: count((row) => row.reading === "full"),
                 partial: count((row) => row.reading === "partial"),
+                unknown: count((row) => row.reading === "unknown"),
                 unavailable: count((row) => row.reading === "unavailable"),
                 capturing: count((row) => row.reading === "capturing"),
+                notCaptured: count((row) => row.reading === "not_captured"),
             },
-            contributions: tally(contributions),
+            contributions: tallyDocumentaryContributions(contributions),
+            retainedContributions: retainedStates.reduce(
+                (into, state) => addTally(into, state.contributions),
+                tallyDocumentaryContributions([]),
+            ),
             organize: {
                 retained: count((row) => row.membership === "retained"),
-                contextOnly: count(
-                    (row) => row.membership === "retained" && row.contextOnly,
-                ),
+                contextOnly: retainedStates.filter((state) => state.contextOnly)
+                    .length,
                 notRetained: count((row) => row.membership === "not_retained"),
+                notRetainedCaptured: count(
+                    (row) =>
+                        row.membership === "not_retained" &&
+                        row.capture !== null,
+                ),
+                notRetainedWithoutAvailableCapture: count(
+                    (row) =>
+                        row.membership === "not_retained" &&
+                        row.capture === null,
+                ),
                 excluded: count((row) => row.membership === "excluded"),
                 restricted: data.restrictedContributions.length,
             },
@@ -530,160 +577,261 @@ export const getSource = query({
     returns: v.union(v.null(), readerValidator),
     handler: async (ctx, args) => {
         const context = await missionContext(ctx, args.runId);
-        if (!context) return null;
-        const row = (await sourceRows(ctx, context)).find(
-            (entry) => entry.sourceId === args.sourceId,
-        );
-        if (!row) return null;
-        const { run, preparation, controlled } = context;
-        const qualification = latestQualifications(controlled).get(
-            args.sourceId,
-        );
-        const state = await sourceCaptureState(ctx, args.sourceId);
-        const capture =
-            (qualification
-                ? await ctx.db.get(qualification.captureId)
-                : state.committed) ?? null;
-        const scopeKey = `${run._id}:${preparation.corpusRevisionId}:${SOURCE_RETRIEVAL_VERSION}`;
-        const cited = new Set(
-            qualification?.contributions.flatMap((contribution) =>
-                contribution.evidence.map((evidence) => evidence.passageOrder),
-            ) ?? [],
-        );
-        let passages: Doc<"sourceSearchPassages">[] = [];
-        if (capture && cited.size) {
-            const orders = new Set<number>();
-            for (const order of cited)
-                for (
-                    let offset = -SOURCES_READER_CONTEXT_PASSAGES;
-                    offset <= SOURCES_READER_CONTEXT_PASSAGES;
-                    offset++
-                )
-                    if (order + offset >= 0) orders.add(order + offset);
-            const sorted = [...orders].sort((a, b) => a - b);
-            const runs: [number, number][] = [];
-            for (const order of sorted) {
-                const last = runs.at(-1);
-                if (last && last[1] + 1 === order) last[1] = order;
-                else runs.push([order, order]);
-            }
-            for (const [first, last] of runs)
-                passages.push(
-                    ...(await ctx.db
-                        .query("sourceSearchPassages")
-                        .withIndex("by_scope_capture_order", (q) =>
-                            q
-                                .eq("scopeKey", scopeKey)
-                                .eq("captureId", capture._id)
-                                .gte("order", first)
-                                .lte("order", last),
-                        )
-                        .take(last - first + 1)),
-                );
-        } else if (capture)
-            passages = await ctx.db
-                .query("sourceSearchPassages")
-                .withIndex("by_scope_capture_order", (q) =>
-                    q.eq("scopeKey", scopeKey).eq("captureId", capture._id),
-                )
-                .take(SOURCES_READER_OPENING_PASSAGES);
-        // Contiguous passages form one excerpt; a gap in order starts the next.
-        const sections: {
-            id: string;
-            heading?: string;
-            passages: { order: number; quotation: string }[];
-        }[] = [];
-        let previous: number | undefined;
-        for (const passage of passages) {
-            const heading = passage.headingPath.at(-1);
-            const current = sections.at(-1);
-            if (
-                !current ||
-                previous === undefined ||
-                passage.order !== previous + 1
-            )
-                sections.push({
-                    id: `excerpt-${passage.order}`,
-                    ...(heading ? { heading } : {}),
-                    passages: [],
-                });
-            sections.at(-1)?.passages.push({
-                order: passage.order,
-                quotation: passage.quotation,
-            });
-            previous = passage.order;
-        }
-        const observedLinks = await Promise.all(
-            (capture?.observedDestinations ?? []).map(async (link, index) => {
-                const destination = await ctx.db
-                    .query("sources")
-                    .withIndex("by_run_and_url", (q) =>
-                        q.eq("runId", run._id).eq("canonicalUrl", link.url),
-                    )
-                    .first();
-                const captured = destination
-                    ? !!(await sourceCaptureState(ctx, destination._id))
-                          .committed
-                    : false;
-                return {
-                    index,
-                    url: link.url,
-                    originText: link.originText,
-                    captured,
-                };
-            }),
-        );
-        return {
-            source: row,
-            capture: capture
-                ? {
-                      captureId: capture._id,
-                      ...(capture.mediaType
-                          ? { mediaType: capture.mediaType }
-                          : {}),
-                      ...(capture.retrievedAt !== undefined
-                          ? { retrievedAt: capture.retrievedAt }
-                          : {}),
-                      ...(capture.omittedPassageCount !== undefined
-                          ? { omittedPassageCount: capture.omittedPassageCount }
-                          : {}),
-                  }
-                : null,
-            excerpts: !capture
-                ? ("none" as const)
-                : cited.size
-                  ? ("cited" as const)
-                  : ("opening" as const),
-            sections,
-            contributions:
-                qualification?.contributions.map((contribution) => ({
-                    id: contribution.id,
-                    version: contribution.version,
-                    kind: contribution.kind,
-                    statement: contribution.statement,
-                    period: contribution.period,
-                    attribution: contribution.attribution,
-                    needIds: contribution.needIds,
-                    passageOrders: contribution.evidence.map(
-                        (evidence) => evidence.passageOrder,
-                    ),
-                    permittedUse: contribution.permittedUse,
-                    ...(contribution.finding
-                        ? {
-                              conclusion: contribution.finding.conclusion,
-                              diagnostic: contribution.finding.diagnostic,
-                              ...("reportedUse" in contribution.finding
-                                  ? {
-                                        reportedUse:
-                                            contribution.finding.reportedUse,
-                                    }
-                                  : {}),
-                          }
-                        : {}),
-                    restricted: contribution.restrictions.length > 0,
-                })) ?? [],
-            coherence: qualification?.coherence ?? null,
-            observedLinks,
-        };
+        return context ? sourceReader(ctx, args, context) : null;
     },
 });
+
+/** Shared reader projection; E2E inspection calls it only after slot-derived ownership is proven. */
+async function sourceReader(
+    ctx: QueryCtx,
+    args: { runId: Id<"researchRuns">; sourceId: Id<"sources"> },
+    context: NonNullable<Awaited<ReturnType<typeof buildMissionContext>>>,
+) {
+    const row = (await sourceRows(ctx, context)).find(
+        (entry) => entry.sourceId === args.sourceId,
+    );
+    if (!row) return null;
+    const { run, preparation, controlled } = context;
+    const qualification = latestSourceQualifications(controlled).get(
+        args.sourceId,
+    );
+    const state = await sourceCaptureState(ctx, args.sourceId);
+    const capture =
+        (qualification
+            ? await ctx.db.get(qualification.captureId)
+            : state.committed) ?? null;
+    const index = capture
+        ? await findCaptureIndex(ctx.db, preparation, capture._id)
+        : null;
+    if (index && index.contentHash !== capture?.contentHash)
+        throw executionError("capture_identity_conflict");
+    const scopeKey = index?.scopeKey ?? sourceCaptureScopeKey(run._id);
+    const cited = new Set(
+        qualification?.contributions.flatMap((contribution) =>
+            contribution.evidence.map((evidence) => evidence.passageOrder),
+        ) ?? [],
+    );
+    let passages: Doc<"sourceSearchPassages">[] = [];
+    if (capture && cited.size) {
+        const orders = new Set<number>();
+        for (const order of cited)
+            for (
+                let offset = -SOURCES_READER_CONTEXT_PASSAGES;
+                offset <= SOURCES_READER_CONTEXT_PASSAGES;
+                offset++
+            )
+                if (order + offset >= 0) orders.add(order + offset);
+        const sorted = [...orders].sort((a, b) => a - b);
+        const runs: [number, number][] = [];
+        for (const order of sorted) {
+            const last = runs.at(-1);
+            if (last && last[1] + 1 === order) last[1] = order;
+            else runs.push([order, order]);
+        }
+        for (const [first, last] of runs)
+            passages.push(
+                ...(await ctx.db
+                    .query("sourceSearchPassages")
+                    .withIndex("by_scope_capture_order", (q) =>
+                        q
+                            .eq("scopeKey", scopeKey)
+                            .eq("captureId", capture._id)
+                            .gte("order", first)
+                            .lte("order", last),
+                    )
+                    .take(last - first + 1)),
+            );
+    } else if (capture)
+        passages = await ctx.db
+            .query("sourceSearchPassages")
+            .withIndex("by_scope_capture_order", (q) =>
+                q.eq("scopeKey", scopeKey).eq("captureId", capture._id),
+            )
+            .take(SOURCES_READER_OPENING_PASSAGES);
+    // Contiguous passages form one excerpt; a gap in order starts the next.
+    const sections: {
+        id: string;
+        heading?: string;
+        passages: { order: number; quotation: string }[];
+    }[] = [];
+    let previous: number | undefined;
+    for (const passage of passages) {
+        const heading = passage.headingPath.at(-1);
+        const current = sections.at(-1);
+        if (
+            !current ||
+            previous === undefined ||
+            passage.order !== previous + 1
+        )
+            sections.push({
+                id: `excerpt-${passage.order}`,
+                ...(heading ? { heading } : {}),
+                passages: [],
+            });
+        sections.at(-1)?.passages.push({
+            order: passage.order,
+            quotation: passage.quotation,
+        });
+        previous = passage.order;
+    }
+    const observedLinks = await Promise.all(
+        (capture?.observedDestinations ?? []).map(async (link, index) => {
+            const destination = await ctx.db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) =>
+                    q.eq("runId", run._id).eq("canonicalUrl", link.url),
+                )
+                .first();
+            const captured = destination
+                ? !!(await sourceCaptureState(ctx, destination._id)).committed
+                : false;
+            return {
+                index,
+                url: link.url,
+                originText: link.originText,
+                captured,
+            };
+        }),
+    );
+    const contributions =
+        qualification?.contributions.map((contribution) => ({
+            id: contribution.id,
+            version: contribution.version,
+            kind: contribution.kind,
+            statement: contribution.statement,
+            period: contribution.period,
+            attribution: contribution.attribution,
+            needIds: contribution.needIds,
+            passageOrders: contribution.evidence.map(
+                (evidence) => evidence.passageOrder,
+            ),
+            permittedUse: contribution.permittedUse,
+            needs: contribution.needs,
+            objections: contribution.objections,
+            ...(contribution.finding
+                ? {
+                      conclusion: contribution.finding.conclusion,
+                      diagnostic: contribution.finding.diagnostic,
+                      reportedUse: contribution.finding.reportedUse,
+                  }
+                : {}),
+            restricted: contribution.restrictions.some(
+                (restriction) => restriction.version === contribution.version,
+            ),
+        })) ?? [];
+    const history = await resolveSourceRevisionHistory(ctx, {
+        run,
+        preparation,
+        current: qualification
+            ? {
+                  taskId: qualification.taskId,
+                  sourceId: args.sourceId,
+                  captureId: qualification.captureId,
+                  contentHash: qualification.contentHash,
+                  contributions: qualification.contributions,
+              }
+            : null,
+        reads: context.reads,
+    });
+    return {
+        source: {
+            ...row,
+            reading: captureAvailability(
+                capture
+                    ? {
+                          committed: capture,
+                          capturing: false,
+                          unavailable: false,
+                      }
+                    : state,
+            ),
+            ...projectSourceDocumentState({
+                preparationId: preparation._id,
+                sourceId: args.sourceId,
+                capture: capture
+                    ? {
+                          captureId: capture._id,
+                          contentHash: capture.contentHash ?? null,
+                      }
+                    : null,
+                result: preparation.sourcesMission?.result,
+                decision:
+                    qualification?.sourceDecision ??
+                    (await context.reads.decision(
+                        preparation.corpusRevisionId,
+                        args.sourceId,
+                    )),
+                qualifications: controlled,
+            }),
+        },
+        capture: capture
+            ? {
+                  captureId: capture._id,
+                  ...(capture.mediaType
+                      ? { mediaType: capture.mediaType }
+                      : {}),
+                  ...(capture.retrievedAt !== undefined
+                      ? { retrievedAt: capture.retrievedAt }
+                      : {}),
+                  ...(capture.omittedPassageCount !== undefined
+                      ? { omittedPassageCount: capture.omittedPassageCount }
+                      : {}),
+              }
+            : null,
+        excerpts: !passages.length
+            ? ("none" as const)
+            : cited.size
+              ? ("cited" as const)
+              : ("opening" as const),
+        sections,
+        contributions: contributions.map((contribution) => {
+            const checks = history.currentChecks.get(contribution.id) ?? [];
+            return {
+                ...contribution,
+                ...checkReasonFields(checks),
+                ...(qualification
+                    ? {
+                          currentDecisionId: [
+                              qualification.taskId,
+                              ...checks.map((check) => check.decisionId),
+                          ].join(":"),
+                      }
+                    : {}),
+                ...(history.decisions.has(contribution.id)
+                    ? {
+                          earlierDecision: history.decisions.get(
+                              contribution.id,
+                          ),
+                      }
+                    : {}),
+            };
+        }),
+        historyStatus: history.status,
+        ...(qualification?.examination
+            ? { historicalExamination: qualification.examination }
+            : {}),
+        observedLinks,
+    };
+}
+
+/**
+ * E2E-only reader projection. Ownership comes from the claimed browser invitation slot,
+ * never from a caller-supplied identity, and the same projection serves the public query.
+ */
+export async function fixtureSourceReader(
+    ctx: QueryCtx,
+    args: {
+        runId: Id<"researchRuns">;
+        sourceId: Id<"sources">;
+        slotKey: string;
+        capacity?: { bytes: number; ranges: number };
+    },
+) {
+    const visitor = await requireBrowserTestOwner(ctx, args.slotKey);
+    const run = await ctx.db.get(args.runId);
+    if (!run || run.ownerVisitorId !== visitor._id) return null;
+    const contextId = await requireBrowserFixtureContext(ctx, visitor);
+    if (run.browserTestContextId !== contextId) return null;
+    const context = await buildMissionContext(ctx, run, args.capacity);
+    return context ? sourceReader(ctx, args, context) : null;
+}

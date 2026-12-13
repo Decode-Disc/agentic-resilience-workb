@@ -6,38 +6,58 @@ import {
     type MutationCtx,
     type QueryCtx,
 } from "@convex/_generated/server";
+import { preparedAnalystWording } from "@convex/domain/preparedAnalystWording";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
     assertPreparationComparisonFence,
     assertPreparationExecutionFence,
 } from "@convex/domain/sourcePreparationAuthority";
 import {
+    projectSourcesCompletionAdmission,
+    projectSourcesOperationAdmission,
+} from "@convex/domain/sourcesAgent";
+import { projectWorkbenchCompletionAdmission } from "@convex/domain/workbenchCompletionAdmission";
+import { workbenchInstructionMessageIds } from "@convex/domain/workbenchInstructions";
+import {
+    deliveryBodyHash,
+    retainedDeliveryBody,
+} from "@convex/execution/conversationBodies";
+import {
+    analystTurnDeliveries,
+    readPreparedTurnWording,
+    requireInstructionVersion,
+} from "@convex/execution/conversationCore";
+import {
+    missionModel,
+    pinMissionModel,
+} from "@convex/execution/modelConfigurationCore";
+import { pauseResearchAtBoundary } from "@convex/execution/researchControlCore";
+import {
     agentToolSetKey,
     piInstructionSection,
 } from "@convex/integrations/modelInput";
 import { NATIVE_MODEL_SERIALIZER } from "@convex/integrations/modelRouting";
-import { pinMissionModel } from "@convex/modelConfiguration";
+import { effectiveModelConfiguration } from "@convex/modelConfigurationSchema";
+import { readWorkbenchQualificationDeadline } from "@convex/qualificationAccess";
+import { patchQualificationReceipt } from "@convex/qualificationUsage";
 import {
-    providerAttemptValidator,
-    requireQualificationResultDeadline,
-    requireQualifiedBrowserMission,
-} from "@convex/providerCalls";
-import {
+    HISTORY_PAGE_SIZE,
     MAX_CONTEXT_BYTES,
-    MAX_NO_PROGRESS_TURNS,
     MAX_OBSERVABLE_OUTPUT_BYTES,
-    MAX_OPERATION_RESULT_BYTES,
-    MAX_WORKING_NOTES_BYTES,
     SOURCE_COMPARISON_MAX_OUTPUT_BYTES,
 } from "@convex/resourcePolicy";
-import { readWorkbenchQualificationDeadline } from "@convex/runWorkspace";
-import schema from "@convex/schema";
+import {
+    paginationOptsValidator,
+    paginationResultValidator,
+} from "convex/server";
 import { type Infer, v } from "convex/values";
-import { ValidationError, validate } from "convex-helpers/validators";
+import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
 import { agentToolSchemas } from "./agentDefinition";
+import { agentCompletionValidator, agentResultValidator } from "./agentSchemas";
 import {
     canAdoptRetainedResponse,
+    dossierAcceptsDiagnostics,
     executionError,
     executionFailureCode,
     recordInvocationEvent,
@@ -45,78 +65,149 @@ import {
     requireMissionAuthority,
     requireMissionObservationAuthority,
 } from "./authority";
-import { normalizeNativeHistoryInput } from "./commonOperations";
 import { buildMissionContext } from "./context";
 import {
-    conversationInstructions,
-    publishTurn,
-    requireInstructionVersion,
-} from "./conversations";
-import {
-    HISTORICAL_AGENT_BACKEND,
+    AI_SDK_BACKEND,
     invocationReplyValidator,
-    invocationResponseValidator,
-    invocationStructureError,
-    LEGACY_AGENT_BACKEND,
-    operationInputValidator,
+    isOneShotPreparationOperation,
+    ownsScheduledEpoch,
+    requireSupportedMissionBackend,
+    scheduledOperationArgs,
 } from "./executionProtocol";
 import {
+    preparedReplyKey,
+    preparedResultKey,
+    replyPreparationArgs,
+    replyPreparationBasis,
+} from "./invocationCompletionPreparation";
+import {
+    adoptInvocationResponse,
+    finishArgsValidator,
+    invocationFinishOutcomeValidator,
+    invocationProgressSettlement,
+} from "./invocationResponseAdoption";
+import {
+    admittedInputFragment,
     admittedInputHash,
     admittedInputJson,
+    admittedInputManifest,
     contextObservationSequence,
     hasKnownNonDispatch,
-    invocationEventObservation,
+    hasReceivedResponse,
+    invocationResponseManifest,
     latestNativeControl,
+    matchInvocationResponse,
+    receivedResponseDigest,
     retainInvocationPayload,
     retainInvocationRawOutput,
+    retainInvocationResponse,
 } from "./journal";
+import { RELINQUISHED_CALL } from "./journalReads";
+import { invocationScopeFields, missionScope } from "./missionData";
+import { hasOutstandingOperations } from "./operations";
 import {
-    domainDataPatch,
-    invocationScopeFields,
-    missionScope,
-    operationProgressKeys,
-} from "./missionData";
+    type PiDispatchLease,
+    piDispatchLeaseValidator,
+    requirePiDispatchLease,
+} from "./piSession";
 import {
-    completionFeedbackValidator,
-    operationInputFeedback,
-} from "./operationContracts";
-import { persistOperationRequest } from "./operations";
-import { pauseResearchAtBoundary } from "./researchControl";
+    requireQualificationResultDeadline,
+    requireQualifiedBrowserMission,
+} from "./providerCallReceipts";
+import { providerAttemptValidator } from "./providerReceiptValidators";
 import {
+    appendRetainedText,
+    finalizeRetainedTextStream,
+    retainedTextFragment,
     retainedTextParts,
     stageRetainedText,
     textFragmentValidator,
 } from "./retainedText";
+import { invocationDocument, missionDocument } from "./tableValidators";
 
-async function hasOutstandingOperations(
-    ctx: QueryCtx,
-    missionId: Id<"agentMissions">,
-) {
-    for (const status of [
-        "pending",
-        "running",
-        "waiting",
-        "observed",
-        "unknown",
-    ] as const) {
+export const appendVisibleOutput = internalMutation({
+    args: {
+        invocationId: v.id("agentInvocations"),
+        sequence: v.number(),
+        text: v.string(),
+    },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const invocation = await ctx.db.get(args.invocationId);
+        const receipt = invocation?.providerCallId
+            ? await ctx.db.get(invocation.providerCallId)
+            : null;
         if (
-            await ctx.db
-                .query("agentOperationRequests")
-                .withIndex("by_mission_and_status", (q) =>
-                    q.eq("missionId", missionId).eq("status", status),
-                )
-                .first()
+            !invocation ||
+            invocation.missionId ||
+            receipt?.invocationId !== invocation._id ||
+            invocation.status !== "started"
         )
-            return true;
-    }
-    return false;
-}
+            throw executionError("invocation_unavailable");
+        if (!(await dossierAcceptsDiagnostics(ctx, invocation.runId)))
+            throw executionError("not_authorized");
+        const textId = await appendRetainedText(
+            ctx,
+            `${invocation._id}:visible`,
+            args.sequence,
+            args.text,
+        );
+        if (!invocation.visibleOutput)
+            await ctx.db.patch(invocation._id, {
+                visibleOutput: { textId, complete: false },
+            });
+        return null;
+    },
+});
+
+export const sealVisibleOutput = internalMutation({
+    args: {
+        invocationId: v.id("agentInvocations"),
+        complete: v.boolean(),
+        terminalReason: v.optional(v.string()),
+    },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const invocation = await ctx.db.get(args.invocationId);
+        if (!invocation || invocation.missionId)
+            throw executionError("invocation_unavailable");
+        if (!(await dossierAcceptsDiagnostics(ctx, invocation.runId)))
+            throw executionError("not_authorized");
+        if (!invocation.visibleOutput) return null;
+        if (
+            invocation.visibleOutput.contentHash === undefined &&
+            invocation.status !== "started"
+        )
+            throw executionError("invocation_unavailable");
+        const text = await finalizeRetainedTextStream(
+            ctx,
+            invocation.visibleOutput.textId,
+        );
+        if (
+            invocation.visibleOutput.contentHash !== undefined &&
+            (invocation.visibleOutput.complete !== args.complete ||
+                invocation.visibleOutput.terminalReason !== args.terminalReason)
+        )
+            throw executionError("invocation_result_conflict");
+        await ctx.db.patch(invocation._id, {
+            visibleOutput: {
+                ...invocation.visibleOutput,
+                complete: args.complete,
+                terminalReason: args.terminalReason,
+                contentHash: text.contentHash,
+                sizeBytes: text.sizeBytes,
+            },
+        });
+        return null;
+    },
+});
 
 async function settleReceiptObservation(
     ctx: MutationCtx,
     invocation: Doc<"agentInvocations">,
     attempt: Infer<typeof providerAttemptValidator>,
     observableReplyJson?: string,
+    observableReplyTextId?: Id<"retainedTexts">,
 ) {
     if (
         attempt.status === "started" ||
@@ -130,6 +221,7 @@ async function settleReceiptObservation(
     );
     if (settled.providerCallId !== invocation.providerCallId)
         throw executionError("invocation_receipt_invalid");
+    if (!(await dossierAcceptsDiagnostics(ctx, invocation.runId))) return;
     if (attempt.dispatchOutcome === "not_dispatched") {
         const request = await ctx.db
             .query("agentInvocationPayloads")
@@ -156,6 +248,7 @@ async function settleReceiptObservation(
             : attempt.dispatchOutcome === "not_dispatched"
               ? "not_dispatched"
               : "observable_reply_unavailable",
+        { textId: observableReplyTextId },
     );
 }
 
@@ -163,6 +256,7 @@ async function requireDispatchAuthority(
     ctx: QueryCtx,
     invocationId: Doc<"agentInvocations">["_id"],
     expectedGeneration: number,
+    piLease?: PiDispatchLease,
 ) {
     const invocation = await ctx.db.get(invocationId);
     if (
@@ -177,6 +271,7 @@ async function requireDispatchAuthority(
             invocation.missionId,
             expectedGeneration,
         );
+        await requirePiDispatchLease(ctx, mission, expectedGeneration, piLease);
         if (invocation.provenance === "live")
             await requireQualifiedBrowserMission(ctx, run, mission);
         await requireInstructionVersion(
@@ -226,6 +321,7 @@ export const authorizeDispatch = internalQuery({
     args: {
         invocationId: v.id("agentInvocations"),
         expectedGeneration: v.number(),
+        piLease: v.optional(piDispatchLeaseValidator),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
@@ -233,6 +329,7 @@ export const authorizeDispatch = internalQuery({
             ctx,
             args.invocationId,
             args.expectedGeneration,
+            args.piLease,
         );
         const request = await ctx.db
             .query("agentInvocationPayloads")
@@ -278,17 +375,13 @@ export const authorizeDispatch = internalQuery({
                 preparation.serializer !== NATIVE_MODEL_SERIALIZER ||
                 preparation.instructionsHash !==
                     sha256Hex(piInstructionSection(definition.instructions)) ||
-                preparation.toolSetKey !==
-                    (await agentToolSetKey(
-                        agentToolSchemas(
-                            definition,
-                            JSON.parse(
-                                await admittedInputJson(ctx, invocation),
-                            ),
-                        ),
-                    ))
+                (!invocation.inputTextId &&
+                    sha256Hex(invocation.inputJson) !== preparation.inputHash)
             )
                 throw executionError("native_input_changed");
+            // Admission already verified the tool schemas against this exact input digest.
+            if (invocation.inputTextId)
+                await admittedInputManifest(ctx, invocation);
         }
         return null;
     },
@@ -298,6 +391,7 @@ export const stageRequest = internalMutation({
     args: {
         invocationId: v.id("agentInvocations"),
         expectedGeneration: v.number(),
+        piLease: v.optional(piDispatchLeaseValidator),
         fragment: textFragmentValidator,
     },
     returns: v.id("retainedTexts"),
@@ -306,6 +400,7 @@ export const stageRequest = internalMutation({
             ctx,
             args.invocationId,
             args.expectedGeneration,
+            args.piLease,
         );
         return stageRetainedText(
             ctx,
@@ -319,6 +414,7 @@ export const retainRequest = internalMutation({
     args: {
         invocationId: v.id("agentInvocations"),
         expectedGeneration: v.number(),
+        piLease: v.optional(piDispatchLeaseValidator),
         requestJson: v.optional(v.string()),
         textId: v.optional(v.id("retainedTexts")),
         effectiveMaxOutputTokens: v.optional(v.number()),
@@ -332,6 +428,7 @@ export const retainRequest = internalMutation({
             ctx,
             args.invocationId,
             args.expectedGeneration,
+            args.piLease,
         );
         const payload = await retainInvocationPayload(
             ctx,
@@ -353,11 +450,44 @@ export const retainRequest = internalMutation({
     },
 });
 
+/** An explicit resume moves past calls that may have reached the provider without a known result, so the mission can go on without repeating them. */
+export async function relinquishUnknownCalls(
+    ctx: MutationCtx,
+    mission: Doc<"agentMissions">,
+) {
+    const started = await ctx.db
+        .query("agentInvocations")
+        .withIndex("by_mission_and_status", (q) =>
+            q.eq("missionId", mission._id).eq("status", "started"),
+        )
+        .collect();
+    for (const invocation of started) {
+        if (!invocation.providerCallId || hasReceivedResponse(invocation))
+            continue;
+        const call = await ctx.db.get(invocation.providerCallId);
+        if (call?.dispatchOutcome === "not_dispatched") continue;
+        await ctx.db.patch(invocation._id, {
+            status: "blocked",
+            blockCode: RELINQUISHED_CALL,
+        });
+        await recordMissionEvent(ctx, mission, {
+            kind: "invocation_relinquished",
+            cause: "research_resume",
+            invocationId: invocation._id,
+            actor: { type: "system" },
+        });
+        if (mission.lastInvocationId === invocation._id)
+            await ctx.db.patch(mission._id, { lastInvocationId: undefined });
+    }
+}
+
 export const begin = internalMutation({
     args: {
         missionId: v.id("agentMissions"),
         expectedGeneration: v.number(),
         taskKey: v.string(),
+        returnInputReference: v.optional(v.literal(true)),
+        piLease: v.optional(piDispatchLeaseValidator),
         piSessionId: v.optional(v.id("piSessions")),
         preparedInputHash: v.optional(v.string()),
         preparedObservationSequence: v.optional(v.number()),
@@ -380,6 +510,11 @@ export const begin = internalMutation({
             invocationId: v.id("agentInvocations"),
             inputJson: v.string(),
         }),
+        v.object({
+            kind: v.literal("ready_reference"),
+            invocationId: v.id("agentInvocations"),
+            inputHash: v.string(),
+        }),
         v.object({ kind: v.literal("blocked"), code: v.string() }),
     ),
     handler: async (ctx, args) => {
@@ -388,6 +523,13 @@ export const begin = internalMutation({
             args.missionId,
             args.expectedGeneration,
         );
+        await requirePiDispatchLease(
+            ctx,
+            mission,
+            args.expectedGeneration,
+            args.piLease,
+        );
+        const generationBackend = requireSupportedMissionBackend(mission);
         if (mission.provenance && mission.provenance !== args.provenance)
             throw executionError("invocation_identity_conflict");
         if (!/^[a-zA-Z0-9._:-]{1,160}$/.test(args.taskKey))
@@ -400,13 +542,22 @@ export const begin = internalMutation({
             )
                 throw executionError("pi_writer_fenced");
         }
-        const taskKey = `${args.piSessionId ?? mission._id}:${args.taskKey}`;
-        const existing = await ctx.db
-            .query("agentInvocations")
-            .withIndex("by_run_and_task_key", (q) =>
-                q.eq("runId", mission.runId).eq("taskKey", taskKey),
-            )
-            .unique();
+        let taskKey = `${args.piSessionId ?? mission._id}:${args.taskKey}`;
+        const retainedInvocation = () =>
+            ctx.db
+                .query("agentInvocations")
+                .withIndex("by_run_and_task_key", (q) =>
+                    q.eq("runId", mission.runId).eq("taskKey", taskKey),
+                )
+                .unique();
+        let existing = await retainedInvocation();
+        if (existing?.blockCode === RELINQUISHED_CALL) {
+            if (!args.purpose)
+                return { kind: "blocked" as const, code: RELINQUISHED_CALL };
+            // A turn can move past its relinquished call; a history summary is still needed, so it becomes a distinct call.
+            taskKey = `${taskKey}:generation:${args.expectedGeneration}`;
+            existing = await retainedInvocation();
+        }
         if (existing) {
             if (
                 existing.provenance !== args.provenance ||
@@ -419,7 +570,7 @@ export const begin = internalMutation({
             ) {
                 if (
                     mission.executionRuntime !== "pi-durable" ||
-                    !existing.receivedOutputJson ||
+                    !hasReceivedResponse(existing) ||
                     !canAdoptRetainedResponse(mission, existing)
                 )
                     throw executionError("invocation_identity_conflict");
@@ -427,10 +578,16 @@ export const begin = internalMutation({
                     adoptionGeneration: args.expectedGeneration,
                 });
             }
+            if (args.returnInputReference || existing.inputTextId)
+                return {
+                    kind: "ready_reference" as const,
+                    invocationId: existing._id,
+                    inputHash: admittedInputHash(existing),
+                };
             return {
                 kind: "ready" as const,
                 invocationId: existing._id,
-                inputJson: await admittedInputJson(ctx, existing),
+                inputJson: admittedInputJson(existing),
             };
         }
         if (await pauseResearchAtBoundary(ctx, mission.runId, mission))
@@ -447,6 +604,7 @@ export const begin = internalMutation({
             ctx,
             mission._id,
             args.expectedGeneration,
+            args.returnInputReference,
         );
         if (context.kind === "blocked") {
             await ctx.db.patch(mission._id, {
@@ -460,18 +618,20 @@ export const begin = internalMutation({
             });
             return context;
         }
+        const snapshot = JSON.parse(context.inputJson);
+        const inputHash = sha256Hex(context.inputJson);
         const preparedDefinition = getAgentDefinition(
             mission.definitionId,
             mission.definitionVersion,
         );
         if (
             args.preparedInputHash &&
-            (args.preparedInputHash !== sha256Hex(context.inputJson) ||
+            (args.preparedInputHash !== inputHash ||
                 args.preparedToolSetKey !==
                     (await agentToolSetKey(
                         agentToolSchemas(
                             preparedDefinition,
-                            JSON.parse(context.inputJson),
+                            context.workbenchOperationAdmission ?? snapshot,
                         ),
                     )) ||
                 args.preparedInstructionsHash !==
@@ -492,32 +652,26 @@ export const begin = internalMutation({
             args.preparedInputHash &&
             !args.purpose &&
             (args.preparedObservationSequence ?? 0) !==
-                (JSON.parse(context.inputJson).nativeObservations
-                    ?.throughSequence ?? 0)
+                (snapshot.nativeObservations?.throughSequence ?? 0)
         )
             return { kind: "blocked" as const, code: "native_input_changed" };
         if (definition.nativeConversation && !args.purpose) {
             // Delivery proves native messages and tools; the fresh context returned
             // by begin supplies business state, fenced by the invocation's version.
-            const instructions = await conversationInstructions(ctx, mission);
+            const messageIds = context.nativeMessageIds;
             const native = args.nativeInput;
             if (
                 !native ||
                 (native.controlSequence ?? 0) !==
-                    (JSON.parse(context.inputJson).nativeObservations
-                        ?.controlSequence ?? 0) ||
-                !instructions ||
+                    (snapshot.nativeObservations?.controlSequence ?? 0) ||
+                !messageIds ||
                 stableStringify([...native.messageIds].sort()) !==
-                    stableStringify(
-                        instructions.messages
-                            .map((message) => message.messageId)
-                            .sort(),
-                    ) ||
+                    stableStringify([...messageIds].sort()) ||
                 native.toolSetKey !==
                     (await agentToolSetKey(
                         agentToolSchemas(
                             definition,
-                            JSON.parse(context.inputJson),
+                            context.workbenchOperationAdmission ?? snapshot,
                         ),
                     ))
             )
@@ -533,8 +687,7 @@ export const begin = internalMutation({
             purpose: args.purpose,
             conversationTurnId: mission.conversationTurnId,
             instructionVersion: turn?.instructionVersion,
-            generationBackend:
-                mission.generationBackend ?? HISTORICAL_AGENT_BACKEND,
+            generationBackend,
             journalVersion: 1,
             missionId: mission._id,
             runId: mission.runId,
@@ -546,7 +699,24 @@ export const begin = internalMutation({
             provenance: args.provenance,
             status: "started",
             inputJson: fragmentInput ? "" : context.inputJson,
-            inputContentHash: sha256Hex(context.inputJson),
+            inputContentHash: inputHash,
+            ...(definition.id === "workbench_v1" && !args.purpose
+                ? {
+                      workbenchOperationAdmission:
+                          context.workbenchOperationAdmission,
+
+                      workbenchCompletionAdmission:
+                          projectWorkbenchCompletionAdmission(snapshot),
+                  }
+                : {}),
+            ...(definition.id === "sources_v1" && !args.purpose
+                ? {
+                      sourcesCompletionAdmission:
+                          projectSourcesCompletionAdmission(snapshot),
+                      sourcesOperationAdmission:
+                          projectSourcesOperationAdmission(snapshot),
+                  }
+                : {}),
             ...(args.preparedInputHash &&
             args.preparedToolSetKey &&
             args.preparedInstructionsHash &&
@@ -597,6 +767,12 @@ export const begin = internalMutation({
             cause: args.taskKey,
             invocationId,
         });
+        if (args.returnInputReference)
+            return {
+                kind: "ready_reference" as const,
+                invocationId,
+                inputHash,
+            };
         return {
             kind: "ready" as const,
             invocationId,
@@ -605,50 +781,132 @@ export const begin = internalMutation({
     },
 });
 
+async function executionInvocation(
+    ctx: QueryCtx,
+    args: { invocationId: Id<"agentInvocations">; expectedGeneration: number },
+) {
+    const invocation = await ctx.db.get(args.invocationId);
+    if (
+        !invocation?.missionId ||
+        invocation.generation !== args.expectedGeneration ||
+        invocation.status !== "started"
+    )
+        throw executionError("invocation_unavailable");
+    const { mission, run } = await requireMissionAuthority(
+        ctx,
+        invocation.missionId,
+        args.expectedGeneration,
+    );
+    return { invocation, mission, run };
+}
+
+const executionInvocationArgs = v.object({
+    invocationId: v.id("agentInvocations"),
+    expectedGeneration: v.number(),
+});
+const executionGrant = v.object({
+    invocation: invocationDocument,
+    mission: missionDocument,
+    authority: v.object({
+        resourcePolicy: v.optional(v.string()),
+        deadlineAt: v.number(),
+    }),
+});
+const executionFragment = v.object({
+    content: v.string(),
+    contentHash: v.string(),
+    sizeBytes: v.number(),
+    characters: v.number(),
+    fragmentCount: v.number(),
+});
+
+async function readExecutionGrant(
+    ctx: QueryCtx,
+    args: Infer<typeof executionInvocationArgs> & { inputHash?: string },
+) {
+    const { invocation, mission, run } = await executionInvocation(ctx, args);
+    if (
+        args.inputHash !== undefined &&
+        args.inputHash !== admittedInputHash(invocation)
+    )
+        throw executionError("invocation_input_invalid");
+    const qualificationDeadline =
+        invocation.provenance === "live"
+            ? await readWorkbenchQualificationDeadline(ctx, run)
+            : undefined;
+    return {
+        invocation,
+        mission,
+        authority: {
+            resourcePolicy: mission.resourcePolicy,
+            deadlineAt: Math.min(
+                mission.deadlineAt,
+                qualificationDeadline ?? Infinity,
+            ),
+        },
+    };
+}
+
 export const forExecution = internalQuery({
     args: {
-        invocationId: v.id("agentInvocations"),
-        expectedGeneration: v.number(),
+        ...executionInvocationArgs.fields,
+        inputHash: v.optional(v.string()),
     },
-    returns: v.object({
-        invocation: schema.doc("agentInvocations"),
-        mission: schema.doc("agentMissions"),
-        authority: v.object({
-            resourcePolicy: v.optional(v.string()),
-            deadlineAt: v.number(),
-        }),
+    returns: executionGrant,
+    handler: readExecutionGrant,
+});
+
+export const forExecutionBundle = internalQuery({
+    args: executionInvocationArgs.fields,
+    returns: executionGrant.extend({
+        configuredModel: v.union(effectiveModelConfiguration, v.null()),
+        firstFragment: v.union(
+            v.object({ kind: v.literal("ready"), fragment: executionFragment }),
+            v.object({ kind: v.literal("error"), code: v.string() }),
+        ),
     }),
     handler: async (ctx, args) => {
-        const invocation = await ctx.db.get(args.invocationId);
-        if (
-            !invocation?.missionId ||
-            invocation.generation !== args.expectedGeneration ||
-            invocation.status !== "started"
-        )
-            throw executionError("invocation_unavailable");
-        const { mission, run } = await requireMissionAuthority(
+        const grant = await readExecutionGrant(ctx, args);
+        const { invocation, mission } = grant;
+        const configuredModel =
+            invocation.provenance === "simulation"
+                ? null
+                : ((await missionModel(ctx, mission)) ?? null);
+        let firstFragment:
+            | { kind: "ready"; fragment: Infer<typeof executionFragment> }
+            | { kind: "error"; code: string };
+        try {
+            const fragment = await admittedInputFragment(
+                ctx,
+                invocation,
+                0,
+                admittedInputHash(invocation),
+            );
+            firstFragment = { kind: "ready", fragment };
+        } catch (error) {
+            const code = executionFailureCode(error);
+            if (!code) throw error;
+            firstFragment = { kind: "error", code };
+        }
+        return { ...grant, configuredModel, firstFragment };
+    },
+});
+
+export const executionInputFragment = internalQuery({
+    args: {
+        ...executionInvocationArgs.fields,
+        index: v.number(),
+        inputHash: v.string(),
+    },
+    returns: executionFragment,
+    handler: async (ctx, args) => {
+        const { invocation } = await executionInvocation(ctx, args);
+        return admittedInputFragment(
             ctx,
-            invocation.missionId,
-            args.expectedGeneration,
+            invocation,
+            args.index,
+            args.inputHash,
         );
-        const qualificationDeadline =
-            invocation.provenance === "live"
-                ? await readWorkbenchQualificationDeadline(ctx, run)
-                : undefined;
-        return {
-            invocation: {
-                ...invocation,
-                inputJson: await admittedInputJson(ctx, invocation),
-            },
-            mission,
-            authority: {
-                resourcePolicy: mission.resourcePolicy,
-                deadlineAt: Math.min(
-                    mission.deadlineAt,
-                    qualificationDeadline ?? Infinity,
-                ),
-            },
-        };
     },
 });
 
@@ -670,33 +928,160 @@ export const noteBackendInterruption = internalMutation({
     },
 });
 
+const observedReplyPart = v.union(
+    v.literal("reasoning"),
+    v.literal("response"),
+    v.literal("raw"),
+    v.literal("reply"),
+);
+
+export const stageObservedReply = internalMutation({
+    args: {
+        invocationId: v.id("agentInvocations"),
+        expectedGeneration: v.number(),
+        part: observedReplyPart,
+        fragment: textFragmentValidator,
+    },
+    returns: v.id("retainedTexts"),
+    handler: async (ctx, args) => {
+        const invocation = await ctx.db.get(args.invocationId);
+        if (
+            !invocation ||
+            invocation.generation !== args.expectedGeneration ||
+            (invocation.generationBackend?.id !== "pi-durable" &&
+                (invocation.missionId !== undefined || args.part === "raw"))
+        )
+            throw executionError("invocation_unavailable");
+        if (!(await dossierAcceptsDiagnostics(ctx, invocation.runId)))
+            throw executionError("not_authorized");
+        if (invocation.providerCallId) {
+            const receipt = await ctx.db.get(invocation.providerCallId);
+            if (
+                receipt?.invocationId !== invocation._id ||
+                receipt.executionGeneration !== invocation.generation ||
+                (!invocation.missionId && !receipt.preparationId)
+            )
+                throw executionError("invocation_receipt_invalid");
+        } else if (
+            invocation.provenance !== "simulation" ||
+            !invocation.missionId
+        ) {
+            throw executionError("invocation_unavailable");
+        }
+        if (args.part === "reasoning") {
+            if (invocation.status !== "started")
+                throw executionError("invocation_unavailable");
+            const id = await stageRetainedText(
+                ctx,
+                `${invocation._id}:reasoning`,
+                args.fragment,
+            );
+            if (!invocation.reasoningTextId)
+                await ctx.db.patch(invocation._id, { reasoningTextId: id });
+            return id;
+        }
+        const key =
+            args.part === "response"
+                ? `${invocation._id}:response:${args.fragment.contentHash}`
+                : `${invocation._id}:${args.part === "raw" ? "raw_output" : "reply"}`;
+        return stageRetainedText(ctx, key, args.fragment);
+    },
+});
+
+const receivedOutputArgs = {
+    responseJson: v.optional(v.string()),
+    responseTextId: v.optional(v.id("retainedTexts")),
+    rawOutputJson: v.optional(v.string()),
+    rawOutputTextId: v.optional(v.id("retainedTexts")),
+};
+
 export const retainOutput = internalMutation({
     args: {
         invocationId: v.id("agentInvocations"),
         expectedGeneration: v.number(),
-        responseJson: v.string(),
-        rawOutputJson: v.optional(v.string()),
+        ...receivedOutputArgs,
+        piLease: v.optional(piDispatchLeaseValidator),
         observableReplyJson: v.optional(v.string()),
+        observableReplyTextId: v.optional(v.id("retainedTexts")),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
         const invocation = await ctx.db.get(args.invocationId);
         if (!invocation || invocation.generation !== args.expectedGeneration)
             throw executionError("invocation_unavailable");
+        if (!(await dossierAcceptsDiagnostics(ctx, invocation.runId)))
+            throw executionError("not_authorized");
         if (
-            new TextEncoder().encode(args.responseJson).length >
-                MAX_OPERATION_RESULT_BYTES ||
-            (invocation.generationBackend?.id !== "pi-durable" &&
-                new TextEncoder().encode(args.rawOutputJson ?? "").length >
-                    MAX_OBSERVABLE_OUTPUT_BYTES)
+            invocation.generationBackend?.id !== "pi-durable" &&
+            new TextEncoder().encode(args.rawOutputJson ?? "").length >
+                MAX_OBSERVABLE_OUTPUT_BYTES
         )
             throw executionError("response_capacity");
-        const receivedOutputJson = stableStringify(
-            JSON.parse(args.responseJson),
-        );
         if (
-            invocation.receivedOutputJson &&
-            invocation.receivedOutputJson !== receivedOutputJson
+            (args.responseJson === undefined) ===
+                (args.responseTextId === undefined) ||
+            (args.rawOutputJson !== undefined &&
+                args.rawOutputTextId !== undefined)
+        )
+            throw executionError("invocation_result_invalid");
+        const response =
+            args.responseJson === undefined
+                ? undefined
+                : JSON.parse(args.responseJson);
+        if (
+            response?.kind === "blocked" &&
+            response.code === "pi_writer_fenced"
+        )
+            throw executionError("pi_writer_fenced");
+        const mission = invocation.missionId
+            ? await ctx.db.get(invocation.missionId)
+            : null;
+        if (mission && (!invocation.providerCallId || args.piLease))
+            await requirePiDispatchLease(
+                ctx,
+                mission,
+                args.expectedGeneration,
+                args.piLease,
+            );
+        const receivedOutputJson =
+            args.responseJson === undefined
+                ? undefined
+                : stableStringify(response);
+        const responseText = args.responseTextId
+            ? await invocationResponseManifest(
+                  ctx,
+                  invocation,
+                  args.responseTextId,
+                  "response",
+              )
+            : undefined;
+        const expected = responseText
+            ? { responseHash: responseText.contentHash }
+            : receivedOutputJson;
+        if (expected === undefined)
+            throw executionError("invocation_result_invalid");
+        const previous = await matchInvocationResponse(
+            ctx,
+            invocation,
+            "received",
+            expected,
+        );
+        const rawText = args.rawOutputTextId
+            ? await invocationResponseManifest(
+                  ctx,
+                  invocation,
+                  args.rawOutputTextId,
+                  "raw",
+              )
+            : undefined;
+        if (
+            rawText &&
+            (invocation.generationBackend?.id !== "pi-durable" ||
+                (invocation.rawOutputTextId &&
+                    invocation.rawOutputTextId !== rawText._id) ||
+                (invocation.rawOutputJson !== undefined &&
+                    sha256Hex(invocation.rawOutputJson) !==
+                        rawText.contentHash))
         )
             throw executionError("invocation_result_conflict");
         const receipt = invocation.providerCallId
@@ -708,19 +1093,40 @@ export const retainOutput = internalMutation({
                 receipt.status === "started")
         )
             throw executionError("provider_receipt_required");
-        if (invocation.provenance === "simulation")
+        if (invocation.provenance === "simulation") {
+            if (
+                args.observableReplyTextId &&
+                args.observableReplyJson !== undefined
+            )
+                throw executionError("journal_payload_conflict");
+            const envelope =
+                args.observableReplyJson ??
+                (args.observableReplyTextId
+                    ? undefined
+                    : receivedOutputJson !== undefined
+                      ? JSON.stringify({
+                            version: 1,
+                            provenance: "simulation",
+                            response: JSON.parse(receivedOutputJson),
+                        })
+                      : undefined);
+            if (envelope === undefined && !args.observableReplyTextId)
+                throw executionError("journal_payload_unavailable");
             await retainInvocationPayload(
                 ctx,
                 invocation,
                 "reply",
-                args.observableReplyJson ??
-                    JSON.stringify({
-                        version: 1,
-                        provenance: "simulation",
-                        response: JSON.parse(args.responseJson),
-                    }),
+                envelope,
+                "observable_reply_unavailable",
+                { textId: args.observableReplyTextId },
             );
-        else if (hasKnownNonDispatch({ ...invocation, receivedOutputJson })) {
+        } else if (
+            hasKnownNonDispatch({
+                ...invocation,
+                receivedOutputJson,
+                receivedOutputTextId: responseText?._id,
+            })
+        ) {
             for (const part of ["request", "reply"] as const) {
                 const existing = await ctx.db
                     .query("agentInvocationPayloads")
@@ -739,7 +1145,7 @@ export const retainOutput = internalMutation({
             }
         }
         let receivedWhileAuthorized = invocation.receivedWhileAuthorized;
-        if (!invocation.receivedOutputJson && invocation.missionId) {
+        if (!hasReceivedResponse(invocation) && invocation.missionId) {
             try {
                 await requireMissionObservationAuthority(
                     ctx,
@@ -754,26 +1160,39 @@ export const retainOutput = internalMutation({
                 receivedWhileAuthorized = false;
             }
         }
+        const retainedResponse =
+            previous ??
+            (responseText
+                ? { json: undefined, textId: responseText._id }
+                : receivedOutputJson !== undefined
+                  ? await retainInvocationResponse(
+                        ctx,
+                        invocation,
+                        receivedOutputJson,
+                    )
+                  : null);
+        if (!retainedResponse)
+            throw executionError("invocation_result_invalid");
         await ctx.db.patch(invocation._id, {
-            receivedOutputJson,
+            receivedOutputJson: retainedResponse.json,
+            receivedOutputTextId: retainedResponse.textId,
             ...(receivedWhileAuthorized !== undefined
                 ? { receivedWhileAuthorized }
                 : {}),
-            ...(await retainInvocationRawOutput(
-                ctx,
-                invocation,
-                args.rawOutputJson,
-            )),
+            ...(rawText
+                ? { rawOutputTextId: rawText._id, rawOutputJson: undefined }
+                : await retainInvocationRawOutput(
+                      ctx,
+                      invocation,
+                      args.rawOutputJson,
+                  )),
         });
-        if (invocation.missionId) {
-            const mission = await ctx.db.get(invocation.missionId);
-            if (mission && !invocation.receivedOutputJson)
-                await recordMissionEvent(ctx, mission, {
-                    kind: "invocation_output_observed",
-                    cause: invocation.taskKey,
-                    invocationId: invocation._id,
-                });
-        }
+        if (mission && !hasReceivedResponse(invocation))
+            await recordMissionEvent(ctx, mission, {
+                kind: "invocation_output_observed",
+                cause: invocation.taskKey,
+                invocationId: invocation._id,
+            });
         return null;
     },
 });
@@ -782,19 +1201,30 @@ export const retainOutput = internalMutation({
 export const recordModelReply = internalMutation({
     args: {
         attempt: providerAttemptValidator,
-        reply: invocationReplyValidator,
+        reply: v.optional(invocationReplyValidator),
+        prepared: v.optional(v.object(receivedOutputArgs)),
+        observableReplyTextId: v.optional(v.id("retainedTexts")),
         observableReplyJson: v.optional(v.string()),
     },
     returns: v.null(),
     handler: async (
         ctx,
-        { attempt, reply, observableReplyJson },
+        {
+            attempt,
+            reply,
+            prepared,
+            observableReplyJson,
+            observableReplyTextId,
+        },
     ): Promise<null> => {
         if (
             !attempt.missionId ||
             !attempt.invocationId ||
             attempt.executionGeneration === undefined ||
-            attempt.status === "started"
+            attempt.status === "started" ||
+            Boolean(reply) === Boolean(prepared) ||
+            (observableReplyJson !== undefined &&
+                observableReplyTextId !== undefined)
         )
             throw executionError("invocation_receipt_invalid");
         const invocation = await ctx.db.get(attempt.invocationId);
@@ -804,16 +1234,20 @@ export const recordModelReply = internalMutation({
             invocation,
             attempt,
             observableReplyJson,
+            observableReplyTextId,
         );
         await ctx.runMutation(
             internal.execution.invocationLifecycle.retainOutput,
             {
                 invocationId: attempt.invocationId,
                 expectedGeneration: attempt.executionGeneration,
-                responseJson: JSON.stringify(reply.response),
-                ...(reply.rawOutputJson !== undefined
-                    ? { rawOutputJson: reply.rawOutputJson }
-                    : {}),
+                ...(prepared ??
+                    (reply
+                        ? {
+                              responseJson: JSON.stringify(reply.response),
+                              rawOutputJson: reply.rawOutputJson,
+                          }
+                        : {})),
             },
         );
         return null;
@@ -832,11 +1266,7 @@ export const beginOneShot = internalMutation({
             !receipt.corpusRevisionId ||
             receipt.executionGeneration === undefined ||
             receipt.status !== "started" ||
-            ![
-                "source_qualification",
-                "source_comparison",
-                "source_documentary_control",
-            ].includes(receipt.operation)
+            !isOneShotPreparationOperation(receipt.operation)
         )
             throw executionError("one_shot_not_authorized");
         if (receipt.operation === "source_comparison" && receipt.sourceId)
@@ -869,7 +1299,7 @@ export const beginOneShot = internalMutation({
             return existing._id;
         }
         const id = await ctx.db.insert("agentInvocations", {
-            generationBackend: LEGACY_AGENT_BACKEND,
+            generationBackend: AI_SDK_BACKEND,
             journalVersion: 1,
             runId: receipt.runId,
             corpusRevisionId: receipt.corpusRevisionId,
@@ -881,6 +1311,7 @@ export const beginOneShot = internalMutation({
             inputJson: args.inputJson,
             inputContentHash: sha256Hex(args.inputJson),
             preparationInputHash: receipt.inputHash,
+            structuredOutputPolicy: receipt.structuredOutputPolicy,
             providerCallId: receipt._id,
             createdAt: Date.now(),
         });
@@ -894,24 +1325,143 @@ export const beginOneShot = internalMutation({
     },
 });
 
+/** Settles a started receipt only after its local worker was fenced and provider termination proved. */
+export const closeAbandonedStructuredAttempt = internalMutation({
+    args: scheduledOperationArgs,
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const request = await ctx.db.get(args.requestId);
+        const execution = request?.scheduledExecution;
+        if (
+            !request ||
+            execution?.phase !== "waiting_provider" ||
+            !ownsScheduledEpoch(request, args.expectedGeneration, args.epoch)
+        )
+            return null;
+        const call = await ctx.db.get(execution.callId);
+        if (
+            !call?.invocationId ||
+            call.status !== "started" ||
+            !call.providerObservation?.termination ||
+            call.operationRequestId !== request._id ||
+            call.operationEpoch !== args.epoch ||
+            call.executionGeneration !== args.expectedGeneration
+        )
+            return null;
+        const invocation = await ctx.db.get(call.invocationId);
+        if (
+            invocation?.status !== "started" ||
+            invocation.providerCallId !== call._id ||
+            invocation.preparationInputHash !== call.inputHash ||
+            invocation.generation !== call.executionGeneration
+        )
+            return null;
+        await patchQualificationReceipt(ctx, call, {
+            status: "failed",
+            errorCode: "structured_result_unavailable",
+            dispatchOutcome: "response_received",
+            completedAt: Date.now(),
+        });
+        await ctx.db.patch(invocation._id, {
+            status: "blocked",
+            blockCode: "structured_result_unavailable",
+            completedAt: Date.now(),
+        });
+        return null;
+    },
+});
+
 export const finishOneShot = internalMutation({
     args: {
         invocationId: v.id("agentInvocations"),
-        outputJson: v.string(),
+        captureFailure: v.optional(v.string()),
+        outputJson: v.optional(v.string()),
+        outputTextId: v.optional(v.id("retainedTexts")),
         attempt: v.optional(providerAttemptValidator),
         observableReplyJson: v.optional(v.string()),
+        observableReplyTextId: v.optional(v.id("retainedTexts")),
     },
-    returns: v.null(),
+    returns: v.union(v.null(), v.string()),
     handler: async (ctx, args) => {
         const invocation = await ctx.db.get(args.invocationId);
         if (!invocation || invocation.missionId)
             throw executionError("invocation_unavailable");
+        const withdrawn = !(await dossierAcceptsDiagnostics(
+            ctx,
+            invocation.runId,
+        ));
+        const captureFailure = withdrawn
+            ? "not_authorized"
+            : args.captureFailure;
+        if (captureFailure !== undefined) {
+            if (withdrawn && invocation.status === "returned")
+                return captureFailure;
+            if (
+                !args.attempt ||
+                (args.captureFailure !== undefined &&
+                    (args.outputJson !== undefined ||
+                        args.outputTextId !== undefined ||
+                        args.observableReplyJson !== undefined ||
+                        args.observableReplyTextId !== undefined)) ||
+                (invocation.status !== "started" &&
+                    invocation.status !== "blocked")
+            )
+                throw executionError("invocation_result_invalid");
+            await settleReceiptObservation(ctx, invocation, args.attempt);
+            if (invocation.status === "started")
+                await ctx.db.patch(invocation._id, {
+                    status: "blocked",
+                    blockCode: captureFailure,
+                    completedAt: Date.now(),
+                });
+            await ctx.runMutation(
+                internal.execution.providerCallReceipts.requestBilling,
+                {
+                    invocationId: invocation._id,
+                },
+            );
+            return invocation.blockCode ?? captureFailure;
+        }
+        if (invocation.status === "blocked")
+            throw executionError("invocation_result_invalid");
+        if (
+            (args.outputJson === undefined) ===
+                (args.outputTextId === undefined) ||
+            (args.observableReplyJson !== undefined &&
+                args.observableReplyTextId !== undefined)
+        )
+            throw executionError("invocation_result_invalid");
+        const output = args.outputTextId
+            ? await invocationResponseManifest(
+                  ctx,
+                  invocation,
+                  args.outputTextId,
+                  "response",
+              )
+            : undefined;
+        const outputBytes =
+            output?.sizeBytes ??
+            new TextEncoder().encode(args.outputJson ?? "").length;
+        if (outputBytes > SOURCE_COMPARISON_MAX_OUTPUT_BYTES + 1024)
+            throw executionError("response_capacity");
+        const expected = output
+            ? { responseHash: output.contentHash }
+            : args.outputJson;
+        if (expected === undefined)
+            throw executionError("invocation_result_invalid");
+        const previous = await matchInvocationResponse(
+            ctx,
+            invocation,
+            "adopted",
+            expected,
+        );
         if (args.attempt)
             await settleReceiptObservation(
                 ctx,
                 invocation,
                 args.attempt,
                 args.observableReplyJson,
+                args.observableReplyTextId,
             );
         const receipt = invocation?.providerCallId
             ? await ctx.db.get(invocation.providerCallId)
@@ -923,21 +1473,19 @@ export const finishOneShot = internalMutation({
             receipt.status === "started"
         )
             throw executionError("provider_receipt_required");
-        if (
-            new TextEncoder().encode(args.outputJson).length >
-            SOURCE_COMPARISON_MAX_OUTPUT_BYTES + 1024
-        )
-            throw executionError("response_capacity");
-        if (
-            invocation.outputJson !== undefined &&
-            invocation.outputJson !== args.outputJson
-        )
-            throw executionError("invocation_result_conflict");
-        await ctx.db.patch(invocation._id, {
-            outputJson: args.outputJson,
-            status: "returned",
-            completedAt: Date.now(),
-        });
+        if (!previous)
+            await ctx.db.patch(invocation._id, {
+                outputJson: args.outputJson,
+                outputTextId: output?._id,
+                status: "returned",
+                completedAt: Date.now(),
+            });
+        await ctx.runMutation(
+            internal.execution.providerCallReceipts.requestBilling,
+            {
+                invocationId: invocation._id,
+            },
+        );
         return null;
     },
 });
@@ -948,12 +1496,7 @@ export const settle = internalMutation({
         expectedGeneration: v.number(),
     },
     returns: v.object({
-        kind: v.union(
-            v.literal("ready"),
-            v.literal("waiting"),
-            v.literal("blocked"),
-        ),
-        code: v.optional(v.string()),
+        kind: v.union(v.literal("ready"), v.literal("waiting")),
     }),
     handler: async (ctx, args) => {
         const invocation = await ctx.db.get(args.invocationId);
@@ -979,53 +1522,225 @@ export const settle = internalMutation({
                 return { kind: "waiting" as const };
             requests.push(request);
         }
-        const { noProgressTurns, stopped, recoveryRead } =
-            invocationProgressSettlement(mission, invocation, requests);
+        const { noProgressTurns, recoveryRead } = invocationProgressSettlement(
+            mission,
+            invocation,
+            requests,
+        );
         await ctx.db.patch(mission._id, {
             lastSettledInvocationId: invocation._id,
             noProgressTurns,
             recoveryRead,
-            status: stopped ? "blocked" : "ready",
-            blockCode: stopped ? "repetition_stop" : undefined,
+            status: "ready",
+            blockCode: undefined,
         });
         await recordMissionEvent(ctx, mission, {
-            kind: stopped ? "repetition_stopped" : "continuation_ready",
+            kind: "continuation_ready",
             cause: invocation.taskKey,
             invocationId: invocation._id,
             ...(recoveryRead?.restorationInvocationId === invocation._id
                 ? { observation: { recoveryRead, noProgressTurns } }
                 : {}),
-            ...(stopped ? { code: "repetition_stop" } : {}),
         });
-        return stopped
-            ? { kind: "blocked" as const, code: "repetition_stop" }
-            : { kind: "ready" as const };
+        return { kind: "ready" as const };
     },
 });
 
-const invocationFinishOutcomeValidator = v.object({
-    kind: v.union(
-        v.literal("waiting"),
-        v.literal("completed"),
-        v.literal("blocked"),
-    ),
-    requestIds: v.array(v.id("agentOperationRequests")),
-    code: v.optional(v.string()),
-    correction: v.optional(completionFeedbackValidator),
+async function currentCompletionPreparation(
+    ctx: QueryCtx,
+    args: {
+        invocationId: Id<"agentInvocations">;
+        expectedGeneration: number;
+        responseHash: string;
+    },
+) {
+    const invocation = await ctx.db.get(args.invocationId);
+    if (
+        !invocation?.missionId ||
+        (invocation.adoptionGeneration ?? invocation.generation) !==
+            args.expectedGeneration
+    )
+        return null;
+    const mission = await ctx.db.get(invocation.missionId);
+    if (
+        !mission ||
+        mission.generation !== args.expectedGeneration ||
+        !(await dossierAcceptsDiagnostics(ctx, mission.runId))
+    )
+        return null;
+    if (
+        invocation.status === "returned" &&
+        invocation.blockCode !== "pending_operations"
+    )
+        return null;
+    try {
+        await requireInstructionVersion(
+            ctx,
+            mission,
+            invocation.instructionVersion,
+        );
+    } catch (error) {
+        if (executionFailureCode(error) === "stale_instructions") return null;
+        throw error;
+    }
+    const receivedHash = await receivedResponseDigest(ctx, invocation);
+    if (receivedHash !== args.responseHash) return null;
+    return { invocation, mission };
+}
+
+const replyInstructionReference = v.object({
+    messageId: v.id("agentMessageDeliveries"),
+    contentHash: v.string(),
 });
 
-export const finish = internalMutation({
+function replyInstructionIdentity(delivery: Doc<"agentMessageDeliveries">) {
+    return {
+        messageId: delivery._id,
+        contentHash: deliveryBodyHash(delivery),
+    };
+}
+
+/** Cheaper metadata lookup for active wording and the retained originals used in review facts. */
+export const replyInstructionPage = internalQuery({
+    args: { ...replyPreparationArgs, paginationOpts: paginationOptsValidator },
+    returns: v.union(
+        v.null(),
+        paginationResultValidator(replyInstructionReference).extend({
+            transmitted: v.optional(v.array(replyInstructionReference)),
+        }),
+    ),
+    handler: async (ctx, args) => {
+        const scope = await currentCompletionPreparation(ctx, args);
+        if (!scope?.mission.conversationTurnId) return null;
+        const turn = await ctx.db.get(scope.mission.conversationTurnId);
+        if (!turn) return null;
+        const page = await analystTurnDeliveries(ctx, turn._id).paginate({
+            ...args.paginationOpts,
+            numItems: Math.min(args.paginationOpts.numItems, HISTORY_PAGE_SIZE),
+            maximumRowsRead: HISTORY_PAGE_SIZE,
+        });
+        const transmitted =
+            args.paginationOpts.cursor === null
+                ? await Promise.all(
+                      (
+                          await workbenchInstructionMessageIds(
+                              ctx,
+                              scope.mission.runId,
+                          )
+                      ).map(async (id) => {
+                          const delivery = await ctx.db.get(id);
+                          if (
+                              delivery?.role !== "user" ||
+                              delivery.runId !== scope.mission.runId ||
+                              delivery.conversationId !== turn.conversationId
+                          )
+                              throw executionError(
+                                  "conversation_message_unavailable",
+                              );
+                          return replyInstructionIdentity(delivery);
+                      }),
+                  )
+                : undefined;
+        return {
+            ...page,
+            page: page.page.map(replyInstructionIdentity),
+            transmitted,
+        };
+    },
+});
+
+/** Rechecks invocation, active turn and retained identity on every fragment read. */
+export const replyInstructionFragment = internalQuery({
+    args: {
+        ...replyPreparationArgs,
+        messageId: v.id("agentMessageDeliveries"),
+        contentHash: v.string(),
+        index: v.number(),
+    },
+    returns: v.object({
+        content: v.string(),
+        characters: v.number(),
+        sizeBytes: v.number(),
+        fragmentCount: v.number(),
+    }),
+    handler: async (ctx, args) => {
+        const scope = await currentCompletionPreparation(ctx, args);
+        const turn = scope?.mission.conversationTurnId
+            ? await ctx.db.get(scope.mission.conversationTurnId)
+            : null;
+        const delivery = await ctx.db.get(args.messageId);
+        if (
+            !scope ||
+            !turn ||
+            !delivery ||
+            delivery.runId !== scope.mission.runId ||
+            delivery.conversationId !== turn.conversationId ||
+            delivery.role !== "user" ||
+            deliveryBodyHash(delivery) !== args.contentHash
+        )
+            throw executionError("conversation_message_unavailable");
+        if (
+            delivery.turnId !== turn._id &&
+            !(
+                await workbenchInstructionMessageIds(ctx, scope.mission.runId)
+            ).includes(delivery._id)
+        )
+            throw executionError("conversation_message_unavailable");
+        const text = await retainedDeliveryBody(ctx, delivery);
+        return {
+            content: await retainedTextFragment(ctx, text, args.index),
+            characters: text.characters,
+            sizeBytes: text.sizeBytes,
+            fragmentCount: text.fragmentHashes.length,
+        };
+    },
+});
+
+export const replyPreparation = internalQuery({
+    args: {
+        ...replyPreparationArgs,
+        wording: v.optional(preparedAnalystWording),
+    },
+    returns: v.union(
+        v.null(),
+        v.object({
+            confirmationOnly: v.boolean(),
+            confirmations: v.array(v.string()),
+            basisHash: v.string(),
+            factsRevisionTemplate: v.optional(v.string()),
+        }),
+    ),
+    handler: async (ctx, args) => {
+        const scope = await currentCompletionPreparation(ctx, args);
+        if (!scope) return null;
+        const { invocation, mission } = scope;
+        const wording = args.wording
+            ? await readPreparedTurnWording(ctx, mission, args.wording)
+            : undefined;
+        if (wording === null) return null;
+        const basis = await replyPreparationBasis(
+            ctx,
+            invocation,
+            mission,
+            args.responseHash,
+            undefined,
+            wording,
+        );
+        if (!basis) return null;
+        const { adopt, ...prepared } = basis;
+        return prepared;
+    },
+});
+
+export const stagePreparedReply = internalMutation({
     args: {
         invocationId: v.id("agentInvocations"),
         expectedGeneration: v.number(),
-        response: invocationResponseValidator,
-        rawOutputJson: v.optional(v.string()),
+        basisHash: v.string(),
+        fragment: textFragmentValidator,
     },
-    returns: invocationFinishOutcomeValidator,
-    handler: async (
-        ctx,
-        args,
-    ): Promise<Infer<typeof invocationFinishOutcomeValidator>> => {
+    returns: v.id("retainedTexts"),
+    handler: async (ctx, args) => {
         const invocation = await ctx.db.get(args.invocationId);
         if (
             !invocation?.missionId ||
@@ -1033,440 +1748,99 @@ export const finish = internalMutation({
                 args.expectedGeneration
         )
             throw executionError("invocation_unavailable");
-        const outputJson = stableStringify(args.response);
-        if (
-            invocation.receivedOutputJson &&
-            invocation.receivedOutputJson !== outputJson
-        )
-            throw executionError("invocation_result_conflict");
-        if (
-            new TextEncoder().encode(outputJson).length >
-                MAX_OPERATION_RESULT_BYTES ||
-            (invocation.generationBackend?.id !== "pi-durable" &&
-                new TextEncoder().encode(args.rawOutputJson ?? "").length >
-                    MAX_OBSERVABLE_OUTPUT_BYTES)
-        )
-            throw executionError("response_capacity");
-        const mission = await ctx.db.get(invocation.missionId);
-        if (!mission) throw executionError("mission_unavailable");
-        if (
-            invocation.status === "returned" &&
-            !(
-                mission.executionRuntime === "pi-durable" &&
-                invocation.blockCode === "pending_operations"
-            )
-        ) {
-            if (invocation.outputJson !== outputJson)
-                throw executionError("invocation_result_conflict");
-            return {
-                kind: invocation.blockCode
-                    ? ("blocked" as const)
-                    : args.response.kind === "complete"
-                      ? ("completed" as const)
-                      : ("waiting" as const),
-                requestIds: invocation.requestIds ?? [],
-                ...(invocation.blockCode ? { code: invocation.blockCode } : {}),
-                ...(invocation.correction
-                    ? { correction: invocation.correction }
-                    : {}),
-            };
-        }
-        const returned = {
-            status: "returned" as const,
-            outputJson,
-            blockCode: undefined,
-            ...(await retainInvocationRawOutput(
-                ctx,
-                invocation,
-                args.rawOutputJson,
-            )),
-            completedAt: Date.now(),
-        };
-        const block = async (
-            code: string,
-            terminal = false,
-            correction?: import("convex/values").Infer<
-                typeof completionFeedbackValidator
-            >,
-        ) => {
-            await ctx.db.patch(invocation._id, { blockCode: code });
-            // Domain completion can discover pending work after the generic notes preparation.
-            if (
-                code === "pending_operations" &&
-                mission.executionRuntime === "pi-durable"
-            )
-                await ctx.db.patch(mission._id, {
-                    workingNotes: mission.workingNotes,
-                });
-            if (terminal)
-                await ctx.db.patch(mission._id, {
-                    status: "blocked",
-                    blockCode: code,
-                });
-            const observed = await invocationEventObservation(
-                ctx,
-                invocation,
-                args.response,
-                args.rawOutputJson,
-            );
-            await recordMissionEvent(ctx, mission, {
-                ...observed,
-                observation: {
-                    ...observed.observation,
-                    ...(correction ? { correction } : {}),
-                },
-                kind: "invocation_refused",
-                cause: invocation.taskKey,
-                invocationId: invocation._id,
-                code,
-            });
-            return { kind: "blocked" as const, requestIds: [], code };
-        };
-        const correctCompletion = async (
-            feedback: Infer<typeof completionFeedbackValidator>,
-        ) => {
-            await ctx.db.patch(mission._id, {
-                workingNotes: mission.workingNotes,
-            });
-            if (
-                new TextEncoder().encode(JSON.stringify(feedback)).length >
-                MAX_OPERATION_RESULT_BYTES
-            )
-                return block("operation_result_capacity", true);
-            if (
-                !validate(completionFeedbackValidator, feedback, { db: ctx.db })
-            )
-                return block("operation_contract_invalid", true);
-            const { noProgressTurns, stopped, recoveryRead } =
-                invocationProgressSettlement(mission, invocation, [], true);
-            await ctx.db.patch(invocation._id, {
-                correction: feedback,
-            });
-            await ctx.db.patch(mission._id, {
-                workingNotes: mission.workingNotes,
-                lastSettledInvocationId: invocation._id,
-                noProgressTurns,
-                recoveryRead,
-                status: stopped ? "blocked" : "ready",
-                blockCode: stopped ? "repetition_stop" : undefined,
-            });
-            const refused = await block(
-                stopped ? "repetition_stop" : "completion_correction_required",
-                stopped,
-                feedback,
-            );
-            return { ...refused, correction: feedback };
-        };
-        const receipt = invocation.providerCallId
-            ? await ctx.db.get(invocation.providerCallId)
-            : null;
-        try {
-            await requireMissionAuthority(
-                ctx,
-                mission._id,
-                args.expectedGeneration,
-            );
-            if (receipt) await requireQualificationResultDeadline(ctx, receipt);
-        } catch (error) {
-            const code = executionFailureCode(error);
-            if (!code) throw error;
-            try {
-                await requireMissionObservationAuthority(
-                    ctx,
-                    mission._id,
-                    args.expectedGeneration,
-                );
-            } catch (observationError) {
-                if (!executionFailureCode(observationError))
-                    throw observationError;
-                await ctx.db.patch(invocation._id, returned);
-            }
-            return block(code);
-        }
-        await ctx.db.patch(invocation._id, returned);
-        try {
-            await requireInstructionVersion(
-                ctx,
-                mission,
-                invocation.instructionVersion,
-            );
-        } catch (error) {
-            const code = executionFailureCode(error);
-            if (!code) throw error;
-            return block(code);
-        }
-        if (
-            invocation.receivedOutputJson &&
-            !canAdoptRetainedResponse(mission, invocation)
-        )
-            return block("retained_response_not_reusable", true);
-        if (args.response.kind === "blocked") {
-            if (
-                args.response.code === "invalid_output" &&
-                receipt?.invocationId === invocation._id &&
-                receipt.status === "failed" &&
-                receipt.dispatchOutcome === "response_received" &&
-                receipt.errorCode === "invalid_output" &&
-                receipt.diagnostic?.reason === "invalid_output"
-            )
-                return correctCompletion({
-                    code: "invalid_output",
-                    issues: [
-                        {
-                            path: "",
-                            expected:
-                                "A single JSON completion object matching the declared schema, without surrounding prose or Markdown fences.",
-                        },
-                    ],
-                });
-            return block(args.response.code, true);
-        }
-        if (invocation.provenance === "live") {
-            if (
-                receipt?.status !== "succeeded" ||
-                receipt.invocationId !== invocation._id ||
-                receipt.dispatchOutcome !== "response_received"
-            )
-                return block("provider_receipt_required", true);
-        }
-        const awaitingOperations =
-            args.response.kind === "complete" &&
-            (await hasOutstandingOperations(ctx, mission._id));
-        const notes = [mission.workingNotes, args.response.workingNotes]
-            .filter(Boolean)
-            .join("\n\n");
-        if (new TextEncoder().encode(notes).length > MAX_WORKING_NOTES_BYTES)
-            return block("working_memory_capacity", true);
-        if (!awaitingOperations || mission.executionRuntime !== "pi-durable")
-            await ctx.db.patch(mission._id, { workingNotes: notes });
-        if (awaitingOperations) return block("pending_operations");
-        const snapshot: unknown = JSON.parse(
-            await admittedInputJson(ctx, invocation),
+        await requireMissionObservationAuthority(
+            ctx,
+            invocation.missionId,
+            args.expectedGeneration,
         );
-        if (args.response.kind === "complete") {
-            const definition = getAgentDefinition(
-                mission.definitionId,
-                mission.definitionVersion,
-            );
-            try {
-                validate(definition.completionValidator, args.response, {
-                    db: ctx.db,
-                    throw: true,
-                });
-            } catch (error) {
-                if (!(error instanceof ValidationError)) throw error;
-                return correctCompletion({
-                    code: "invalid_completion",
-                    issues: [
-                        operationInputFeedback(
-                            definition.completionValidator,
-                            error,
-                        ),
-                    ],
-                });
-            }
-            const completion = await getAgentDefinition(
-                mission.definitionId,
-                mission.definitionVersion,
-            ).complete(ctx, mission, args.response, snapshot, invocation);
-            if (completion.kind === "correct")
-                return correctCompletion(completion.feedback);
-            if (completion.kind === "continue")
-                return block("mission_context_changed");
-            if (completion.kind === "blocked") return block(completion.code);
-            if (
-                !validate(definition.resultValidator, completion.result, {
-                    db: ctx.db,
-                })
-            )
-                return block("invalid_completion", true);
-            if (mission.conversationTurnId) {
-                if (!definition.conversationReply)
-                    return block("conversation_reply_missing", true);
-                await publishTurn(
-                    ctx,
-                    mission,
-                    definition.conversationReply(completion.result),
-                    invocation.instructionVersion,
-                );
-            }
-            await ctx.db.patch(mission._id, {
-                status: "completed",
-                ...domainDataPatch(mission, { result: completion.result }),
-            });
-            await recordMissionEvent(ctx, mission, {
-                ...(await invocationEventObservation(
-                    ctx,
-                    invocation,
-                    args.response,
-                    args.rawOutputJson,
-                )),
-                historySource: "material",
-                kind: "mission_completed",
-                cause: invocation.taskKey,
-                invocationId: invocation._id,
-            });
-            return { kind: "completed" as const, requestIds: [] };
-        }
-        const structureError = invocationStructureError(
-            args.response,
-            mission.executionRuntime === "pi-durable",
+        if (!(await dossierAcceptsDiagnostics(ctx, invocation.runId)))
+            throw executionError("not_authorized");
+        if (!/^[0-9a-f]{64}$/.test(args.basisHash))
+            throw executionError("invocation_result_invalid");
+        return stageRetainedText(
+            ctx,
+            preparedReplyKey(
+                invocation._id,
+                args.basisHash,
+                args.fragment.contentHash,
+            ),
+            args.fragment,
         );
-        if (structureError) return block(structureError, true);
-        const requestIds = [];
+    },
+});
+
+export const resultPreparation = internalQuery({
+    args: { ...replyPreparationArgs, proposal: agentCompletionValidator },
+    returns: v.union(
+        v.null(),
+        v.object({ result: agentResultValidator, inputHash: v.string() }),
+    ),
+    handler: async (ctx, args) => {
+        const scope = await currentCompletionPreparation(ctx, args);
+        if (!scope) return null;
+        const { invocation, mission } = scope;
         const definition = getAgentDefinition(
             mission.definitionId,
             mission.definitionVersion,
         );
-        const modelOperations = agentToolSchemas(definition, snapshot);
-        if (Object.keys(modelOperations).length === 0)
-            return block("operation_not_allowed", true);
-        for (const request of args.response.requests) {
-            let decoded: unknown;
-            try {
-                decoded = JSON.parse(request.inputJson);
-            } catch {
-                decoded = null;
-            }
-            let canonical = definition.nativeConversation
-                ? normalizeNativeHistoryInput(request.name, decoded)
-                : decoded;
-            if (definition.normalizeOperationInput) {
-                const operation = modelOperations[request.name];
-                if (
-                    !operation ||
-                    !validate(operation.inputValidator, decoded, { db: ctx.db })
-                )
-                    canonical = null;
-                else {
-                    try {
-                        canonical = definition.normalizeOperationInput(
-                            request.name,
-                            canonical as Record<string, unknown>,
-                            snapshot,
-                        );
-                    } catch (error) {
-                        if (!executionFailureCode(error)) throw error;
-                        canonical = null;
-                    }
-                }
-            }
-            const input =
-                canonical &&
-                typeof canonical === "object" &&
-                !Array.isArray(canonical) &&
-                !("kind" in canonical)
-                    ? { ...canonical, kind: request.name }
-                    : null;
-            let validation: { path: string; expected: string } | undefined;
-            const operation = modelOperations[request.name];
-            let fieldsValid = !!operation;
-            if (operation) {
-                try {
-                    validate(operation.inputValidator, decoded, {
-                        db: ctx.db,
-                        throw: true,
-                    });
-                } catch (error) {
-                    if (!(error instanceof ValidationError)) throw error;
-                    fieldsValid = false;
-                    validation = operationInputFeedback(
-                        operation.inputValidator,
-                        error,
-                    );
-                }
-            }
-            const valid =
-                fieldsValid &&
-                validate(operationInputValidator, input, { db: ctx.db });
-            requestIds.push(
-                await persistOperationRequest(ctx, mission, {
-                    invocationId: invocation._id,
-                    actor: "agent",
-                    cause: request.callId,
-                    input: valid
-                        ? input
-                        : {
-                              kind: "invalid" as const,
-                              name: request.name,
-                              inputJson: request.inputJson,
-                              ...(validation ? { validation } : {}),
-                          },
-                }),
-            );
-        }
-        await ctx.db.patch(invocation._id, { requestIds });
-        await ctx.db.patch(mission._id, { status: "waiting" });
-        await recordMissionEvent(ctx, mission, {
-            ...(await invocationEventObservation(
-                ctx,
-                invocation,
-                args.response,
-                args.rawOutputJson,
-            )),
-            kind: "invocation_returned",
-            cause: invocation.taskKey,
-            invocationId: invocation._id,
-        });
-        return { kind: "waiting" as const, requestIds };
+        if (!definition.preparedResult) return null;
+        const admitted =
+            invocation.sourcesCompletionAdmission ??
+            invocation.workbenchCompletionAdmission;
+        if (!admitted) return null;
+        const result = await definition.preparedResult.preview(
+            ctx,
+            mission,
+            args.proposal,
+            admitted,
+            invocation,
+        );
+        if (
+            !result ||
+            !validate(definition.resultValidator, result, { db: ctx.db })
+        )
+            return null;
+        return { result, inputHash: admittedInputHash(invocation) };
     },
 });
 
-/** Settle each invocation once while keeping the first completion refusal actionable. */
-function invocationProgressSettlement(
-    mission: Doc<"agentMissions">,
-    invocation: Doc<"agentInvocations">,
-    requests: Doc<"agentOperationRequests">[],
-    rejectedCompletion = false,
-) {
-    if (mission.lastSettledInvocationId === invocation._id)
-        return {
-            noProgressTurns: mission.noProgressTurns,
-            stopped: mission.noProgressTurns >= MAX_NO_PROGRESS_TURNS,
-            recoveryRead: mission.recoveryRead,
-        };
-    if (mission.progressKeys.length > (invocation.progressCount ?? 0))
-        return { noProgressTurns: 0, stopped: false, recoveryRead: undefined };
-    const definition = getAgentDefinition(
-        mission.definitionId,
-        mission.definitionVersion,
-    );
-    const restored =
-        !!mission.recoveryRead &&
-        !mission.recoveryRead.restorationInvocationId &&
-        requests.length > 0 &&
-        requests.every(
-            (request) =>
-                request.outcome?.kind === "success" &&
-                !request.adoptionRefusalCode &&
-                ((request.historyRead &&
-                    request.historyRead.restorable !== false &&
-                    request.historyRead.fragmentIds.length > 0) ||
-                    (definition.operations[request.input.kind]?.materialRead &&
-                        operationProgressKeys(request.outcome).length > 0)),
+export const stagePreparedResult = internalMutation({
+    args: {
+        ...replyPreparationArgs,
+        inputHash: v.string(),
+        proposalHash: v.string(),
+        fragment: textFragmentValidator,
+    },
+    returns: v.id("retainedTexts"),
+    handler: async (ctx, args) => {
+        const scope = await currentCompletionPreparation(ctx, args);
+        if (
+            !scope ||
+            admittedInputHash(scope.invocation) !== args.inputHash ||
+            !/^[0-9a-f]{64}$/.test(args.proposalHash)
+        )
+            throw executionError("invocation_result_invalid");
+        await requireMissionObservationAuthority(
+            ctx,
+            scope.mission._id,
+            args.expectedGeneration,
         );
-    const refusal =
-        rejectedCompletion ||
-        requests.some(
-            (request) =>
-                request.outcome?.kind === "refused" ||
-                request.outcome?.kind === "unavailable",
+        return stageRetainedText(
+            ctx,
+            preparedResultKey(
+                scope.invocation._id,
+                args.inputHash,
+                args.responseHash,
+                args.proposalHash,
+                args.fragment.contentHash,
+            ),
+            args.fragment,
         );
-    const recoveryRead =
-        restored && mission.recoveryRead
-            ? {
-                  ...mission.recoveryRead,
-                  restorationInvocationId: invocation._id,
-              }
-            : (mission.recoveryRead ??
-              (refusal ? { refusalInvocationId: invocation._id } : undefined));
-    let noProgressTurns = mission.noProgressTurns + (restored ? 0 : 1);
-    // Prior consultations must not stop the first completion refusal before its feedback can be used.
-    if (rejectedCompletion && !mission.recoveryRead)
-        noProgressTurns = Math.min(noProgressTurns, MAX_NO_PROGRESS_TURNS - 1);
-    return {
-        noProgressTurns,
-        recoveryRead,
-        stopped: noProgressTurns >= MAX_NO_PROGRESS_TURNS,
-    };
-}
+    },
+});
+
+export const finish = internalMutation({
+    args: finishArgsValidator.fields,
+    returns: invocationFinishOutcomeValidator,
+    handler: (ctx, args) => adoptInvocationResponse(ctx, args),
+});

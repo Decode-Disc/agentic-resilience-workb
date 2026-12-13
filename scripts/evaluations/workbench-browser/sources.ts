@@ -14,7 +14,10 @@ import {
 import { z } from "zod";
 import { internal } from "../../../convex/_generated/api.js";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY } from "../../../convex/resourcePolicy.ts";
+import {
+    PERSISTENCE_PAGE_SIZE,
+    QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
+} from "../../../convex/resourcePolicy.ts";
 import { resolveLocalRuntime } from "../../local-runtime.ts";
 import { openQualificationJournal } from "./journal.ts";
 import {
@@ -120,7 +123,7 @@ export async function sourcesQualificationPhase(
         const journal = openQualificationJournal(root, protocol);
         journal.begin("qualification");
         const fingerprints = preserveQualificationCandidate(root);
-        verifyQualificationCandidate(root, fingerprints);
+        await verifyQualificationCandidate(root, fingerprints);
         const publication = await client.query(
             ref(internal.execution.piControl.publicationStatus),
         );
@@ -129,7 +132,7 @@ export async function sourcesQualificationPhase(
             "Quiet, released local execution required",
         );
         const initialEnv = new Map(
-            command(["env", "list"])
+            command(["env", "list", "--include-values"])
                 .split("\n")
                 .map((line) => {
                     const at = line.indexOf("=");
@@ -399,6 +402,51 @@ type ReadTranscriptText = (
     >
 >;
 
+/** Assemble a paged qualification export only after checking fragment order and its retained digest. */
+export async function readVerifiedQualificationText(
+    readPage: (options: TranscriptPagination) => ReturnType<ReadTranscriptText>,
+    contentHash: string | undefined,
+    sizeBytes?: number,
+) {
+    let cursor: string | null = null;
+    let expectedIndex = 0;
+    const parts: string[] = [];
+    do {
+        const page = await readPage({
+            cursor,
+            numItems: PERSISTENCE_PAGE_SIZE.transcriptFragments,
+        });
+        for (const fragment of page.page) {
+            assert.equal(
+                fragment.index,
+                expectedIndex++,
+                "Transcript fragment sequence changed",
+            );
+            parts.push(fragment.content);
+        }
+        if (page.isDone) break;
+        assert(
+            page.page.length &&
+                page.continueCursor &&
+                page.continueCursor !== cursor,
+            "Transcript fragment cursor did not advance",
+        );
+        cursor = page.continueCursor;
+    } while (cursor);
+    const text = parts.join("");
+    assert(
+        contentHash && sha256(text) === contentHash,
+        "Transcript content hash mismatch",
+    );
+    if (sizeBytes !== undefined)
+        assert.equal(
+            Buffer.byteLength(text),
+            sizeBytes,
+            "Transcript byte length mismatch",
+        );
+    return text;
+}
+
 /** Hydrates exported copies, verifying the admitted/request identity without changing retained records. */
 export async function hydrateSourcesTranscriptPage(
     transcript: TranscriptPage,
@@ -406,65 +454,43 @@ export async function hydrateSourcesTranscriptPage(
 ): Promise<TranscriptPage> {
     async function content(
         invocationId: Id<"agentInvocations">,
-        part: "input" | "request" | "reply",
+        part: "input" | "request" | "reply" | "visible",
         contentHash: string | undefined,
         sizeBytes?: number,
     ) {
         assert(readText, "Fragmented transcript requires a fragment reader");
-        let cursor: string | null = null;
-        let expectedIndex = 0;
-        const parts: string[] = [];
-        do {
-            const page = await readText({
-                invocationId,
-                part,
-                paginationOpts: { cursor, numItems: 1 },
-            });
-            for (const fragment of page.page) {
-                assert.equal(
-                    fragment.index,
-                    expectedIndex++,
-                    "Transcript fragment sequence changed",
-                );
-                parts.push(fragment.content);
-            }
-            if (page.isDone) break;
-            assert(
-                page.page.length &&
-                    page.continueCursor &&
-                    page.continueCursor !== cursor,
-                "Transcript fragment cursor did not advance",
-            );
-            cursor = page.continueCursor;
-        } while (cursor);
-        const text = parts.join("");
-        assert(
-            contentHash && sha256(text) === contentHash,
-            "Transcript content hash mismatch",
+        return readVerifiedQualificationText(
+            (paginationOpts) =>
+                readText({ invocationId, part, paginationOpts }),
+            contentHash,
+            sizeBytes,
         );
-        if (sizeBytes !== undefined)
-            assert.equal(
-                Buffer.byteLength(text),
-                sizeBytes,
-                "Transcript byte length mismatch",
-            );
-        return text;
     }
     return {
         ...transcript,
         page: await Promise.all(
-            transcript.page.map(async (invocation) =>
-                invocation.inputTextId
+            transcript.page.map(async (invocation) => ({
+                ...invocation,
+                ...(invocation.inputTextId
                     ? {
-                          ...invocation,
                           inputJson: await content(
                               invocation._id,
                               "input",
                               invocation.inputContentHash,
                           ),
                       }
-                    : invocation,
-            ),
+                    : {}),
+                ...(invocation.visibleOutput?.contentHash
+                    ? {
+                          visibleOutputText: await content(
+                              invocation._id,
+                              "visible",
+                              invocation.visibleOutput.contentHash,
+                              invocation.visibleOutput.sizeBytes,
+                          ),
+                      }
+                    : {}),
+            })),
         ),
         payloads: await Promise.all(
             transcript.payloads.map(async (payload) =>

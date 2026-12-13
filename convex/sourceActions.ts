@@ -7,7 +7,6 @@ import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
-
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
@@ -18,6 +17,7 @@ import {
 } from "./domain/manualSourceIntake";
 import { validatePublicSourceUrl } from "./domain/publicSourceUrl";
 import { assertSourceCandidateRequestFits } from "./domain/sourceCandidateCapacity";
+import type { ObserveProviderDispatch } from "./domain/sourcePreparationAuthority";
 import { sourceCandidateLimit } from "./resourceLimits";
 
 import {
@@ -431,6 +431,7 @@ export function requestPinnedPublicSource(
         timeoutMs?: number;
         headers?: Record<string, string>;
         signal?: AbortSignal;
+        observeDispatch?: ObserveProviderDispatch;
     },
 ): Promise<Response> {
     const url = new URL(rawUrl);
@@ -478,6 +479,7 @@ export function requestPinnedPublicSource(
             safeReject(timeoutError);
         }, timeoutMs);
 
+        options?.observeDispatch?.("unknown");
         const request = httpsRequest(
             url,
             {
@@ -499,6 +501,7 @@ export function requestPinnedPublicSource(
                 },
             },
             (response) => {
+                options?.observeDispatch?.("response_received");
                 activeResponse = response;
                 const connectedAddress = normalizeRemoteAddress(
                     response.socket.remoteAddress,
@@ -514,6 +517,16 @@ export function requestPinnedPublicSource(
                     );
                     return;
                 }
+                const status = response.statusCode ?? 500;
+                if (status < 200 || status > 599) {
+                    safeReject(
+                        manualSourceIntakeError("upstream_unavailable", {
+                            field: "url",
+                        }),
+                    );
+                    response.destroy();
+                    return;
+                }
                 const headers = new Headers();
                 for (const [name, value] of Object.entries(response.headers)) {
                     if (Array.isArray(value)) {
@@ -523,6 +536,11 @@ export function requestPinnedPublicSource(
                     } else if (value !== undefined) {
                         headers.set(name, String(value));
                     }
+                }
+                if (status === 429) {
+                    safeResolve(new Response(null, { status, headers }));
+                    response.destroy();
+                    return;
                 }
                 const encoding =
                     headers.get("content-encoding")?.toLowerCase() ??
@@ -541,12 +559,7 @@ export function requestPinnedPublicSource(
                 if (contentType.startsWith("application/pdf")) {
                     if (!allowPdfBody) {
                         response.destroy();
-                        safeResolve(
-                            new Response(null, {
-                                status: response.statusCode ?? 500,
-                                headers,
-                            }),
-                        );
+                        safeResolve(new Response(null, { status, headers }));
                         return;
                     }
                 }
@@ -579,12 +592,10 @@ export function requestPinnedPublicSource(
                 });
                 response.on("error", safeReject);
                 response.on("end", () => {
-                    safeResolve(
-                        new Response(Buffer.concat(chunks), {
-                            status: response.statusCode ?? 500,
-                            headers,
-                        }),
-                    );
+                    const body = [204, 205, 304].includes(status)
+                        ? null
+                        : Buffer.concat(chunks);
+                    safeResolve(new Response(body, { status, headers }));
                 });
             },
         );

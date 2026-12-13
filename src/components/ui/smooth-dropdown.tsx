@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import Icon from "@/components/icon";
 import { uiLayerClasses } from "@/lib/ui-layers";
+import { themeRadius } from "@/lib/theme-radius";
 import { cn } from "@/lib/utils";
 import type { PlatformIcon } from "@/types/ui";
 
@@ -59,6 +60,7 @@ export interface SmoothDropdownProps {
     activeItemId?: string;
     /** Accessible name of the portalled menu’s persistent trigger. */
     triggerAriaLabel?: string;
+    triggerAriaDescriptionId?: string;
     triggerClassName?: string;
     /** Consumer-specific closed geometry; the expanded menu retains its shared shape. */
     closedRadius?: number;
@@ -99,6 +101,7 @@ export function SmoothDropdwon({
     defaultActiveItemId,
     activeItemId,
     triggerAriaLabel = "Open dropdown",
+    triggerAriaDescriptionId,
     triggerClassName,
     closedRadius = 12,
     style,
@@ -455,7 +458,7 @@ export function SmoothDropdwon({
                                     onMouseEnter={() => setHoveredItem(item.id)}
                                     onMouseLeave={() => setHoveredItem(null)}
                                     className={cn(
-                                        "relative m-0 flex cursor-pointer items-center gap-3 rounded-lg py-2 pl-3 text-sm transition-colors duration-200 ease-out",
+                                        "relative m-0 flex cursor-pointer items-center gap-3 rounded-option py-2 pl-3 text-sm transition-colors duration-200 ease-out",
                                         isDestructive && showIndicator
                                             ? "text-destructive"
                                             : isActive
@@ -468,7 +471,7 @@ export function SmoothDropdwon({
                                         <motion.div
                                             layoutId="activeIndicator"
                                             className={cn(
-                                                "absolute inset-0 rounded",
+                                                "absolute inset-0 rounded-option",
                                                 isDestructive
                                                     ? "bg-destructive/10"
                                                     : "bg-accent/60",
@@ -536,7 +539,7 @@ export function SmoothDropdwon({
             animate={{
                 width: isOpen ? effectiveOpenWidth : closedWidth,
                 height: isOpen ? openHeight : closedHeight,
-                borderRadius: isOpen ? 14 : closedRadius,
+                borderRadius: themeRadius(isOpen ? 14 : closedRadius),
             }}
             transition={{
                 type: "spring" as const,
@@ -605,9 +608,10 @@ export function SmoothDropdwon({
                     <button
                         type="button"
                         aria-label={triggerAriaLabel}
+                        aria-describedby={triggerAriaDescriptionId}
                         aria-expanded={isOpen}
                         aria-haspopup="listbox"
-                        style={{ borderRadius: closedRadius }}
+                        style={{ borderRadius: themeRadius(closedRadius) }}
                         className={cn(
                             "absolute inset-0 cursor-pointer overflow-hidden border border-border bg-popover shadow-lg",
                             triggerClassName,

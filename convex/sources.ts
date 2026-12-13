@@ -1,5 +1,14 @@
+import {
+    readingEntry,
+    storedReadingTarget,
+} from "@convex/domain/documentaryAccess";
+import { originForReadingEntry } from "@convex/domain/documentReadingPlan";
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
+import {
+    hasAnalystSourceProvenance,
+    sourceRoleAvailabilityValidator,
+} from "@convex/domain/sourceSelectionPolicy";
 import { recordContextObservation } from "@convex/execution/journal";
-import { getAuthUserId } from "@convex-dev/auth/server";
 import {
     paginationOptsValidator,
     paginationResultValidator,
@@ -25,22 +34,13 @@ import {
 } from "./domain/sourcePreparationReview";
 import { upsertSourceReviewItem } from "./domain/sourceReviewProjection";
 import {
-    SOURCE_SELECTION_POLICY_VERSION,
-    sourceRoleAvailabilityValidator,
-} from "./domain/sourceSelectionPolicy";
-import {
     projectSourceQualificationForReview,
     sourceQualificationReviewValidator,
 } from "./domain/sourceUsage";
-import {
-    sourceDossierCandidateLimit,
-    sourcePreparationEnabled,
-} from "./resourceLimits";
+import { sourceDossierCandidateLimit } from "./resourceLimits";
 import { MAX_HISTORICAL_SOURCE_CANDIDATES } from "./resourcePolicy";
 import { requireWorkspaceRun } from "./runWorkspace";
 import schema from "./schema";
-import { startReviewPreparation } from "./sourcePreparation";
-import { createSourceSelectionProposal } from "./sourceSelectionProposals";
 
 const sourceReviewDecisionValidator = v.union(
     v.literal("accepted"),
@@ -136,12 +136,31 @@ export async function insertPendingManualSource(
         now: number;
     },
 ): Promise<Id<"sources">> {
+    const run = await ctx.db.get(input.runId);
+    const company = mergeRunCompanyMetadata(
+        run?.companySnapshot,
+        run?.companyId ? await ctx.db.get(run.companyId) : null,
+    );
+    const origin = company
+        ? originForReadingEntry(
+              readingEntry(input.canonicalUrl, company.cik, "analyst"),
+          )
+        : "analyst_url";
+    const sec = company
+        ? storedReadingTarget(
+              { canonicalUrl: input.canonicalUrl, origin },
+              company.cik,
+          ).sec
+        : undefined;
     const sourceId = await ctx.db.insert("sources", {
+        dateEvidence: [],
         runId: input.runId,
         canonicalUrl: input.canonicalUrl,
         title: input.title,
-        origin: "analyst_url",
+        origin,
         category: "analyst_supplied",
+        secAccessionNumber: sec?.accession,
+        secPrimaryDocument: sec?.primaryDocument,
         providerReference: input.providerReference,
         createdAt: input.now,
     });
@@ -172,6 +191,9 @@ export async function insertPendingManualSource(
     });
     return sourceId;
 }
+
+const manualSourceDenied = (code: "not_authenticated" | "not_authorized") =>
+    new ConvexError(manualSourceIntakeError(code).data);
 
 export async function authorizeReviewRead(
     ctx: QueryCtx,
@@ -282,7 +304,7 @@ export const listForReviewPage = query({
                     title: source.title,
                     origin: source.origin,
                     category: source.category,
-                    publishedAt: source.publishedAt,
+                    publishedAt: sourcePublishedAt(source),
                     decision: item.decision,
                     reason: item.reason,
                     documentKind: classification?.documentKind,
@@ -376,7 +398,7 @@ export const getReviewSource = query({
             title: source.title,
             origin: source.origin,
             category: source.category,
-            publishedAt: source.publishedAt,
+            publishedAt: sourcePublishedAt(source),
             decision: item.decision,
             reason: item.reason,
             documentKind: currentClassification?.documentKind,
@@ -434,32 +456,14 @@ export const decide = mutation({
     },
     returns: v.object({ accepted: v.boolean() }),
     handler: async (ctx, args) => {
-        await requireWorkspaceRun(
+        const { run, visitor } = await requireWorkspaceRun(
             ctx,
             args.runId,
-            (code) => new ConvexError(manualSourceIntakeError(code).data),
+            manualSourceDenied,
         );
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) {
-            throw new ConvexError(
-                manualSourceIntakeError("not_authenticated").data,
-            );
-        }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (builder) =>
-                builder.eq("authUserId", authUserId),
-            )
-            .unique();
-        const run = await ctx.db.get(args.runId);
         const revision = await ctx.db.get(args.corpusRevisionId);
         const source = await ctx.db.get(args.sourceId);
-        if (
-            visitor?.status !== "active" ||
-            run?.ownerVisitorId !== visitor._id ||
-            revision?.runId !== run._id ||
-            source?.runId !== run._id
-        ) {
+        if (revision?.runId !== run._id || source?.runId !== run._id) {
             throw new Error("Unauthorized");
         }
         if (revision.status !== "draft") {
@@ -557,27 +561,14 @@ export const persistManualCandidate = internalMutation({
     },
     returns: v.id("sources"),
     handler: async (ctx, args) => {
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) {
-            throw new Error("Not authenticated");
-        }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (builder) =>
-                builder.eq("authUserId", authUserId),
-            )
-            .unique();
-        const run = await ctx.db.get(args.runId);
+        const { run, visitor } = await requireWorkspaceRun(
+            ctx,
+            args.runId,
+            manualSourceDenied,
+        );
         const revision = await ctx.db.get(args.corpusRevisionId);
-        if (
-            visitor?.status !== "active" ||
-            run?.ownerVisitorId !== visitor._id ||
-            revision?.runId !== run._id ||
-            revision.status !== "draft"
-        ) {
-            throw new ConvexError(
-                manualSourceIntakeError("not_authorized").data,
-            );
+        if (revision?.runId !== run._id || revision.status !== "draft") {
+            throw manualSourceDenied("not_authorized");
         }
         if (run.executionGeneration !== args.executionGeneration) {
             throw new ConvexError(
@@ -617,7 +608,7 @@ export const persistManualCandidate = internalMutation({
             );
         }
         const now = Date.now();
-        const sourceId = await insertPendingManualSource(ctx, {
+        return insertPendingManualSource(ctx, {
             runId: run._id,
             corpusRevisionId: revision._id,
             reviewerVisitorId: visitor._id,
@@ -626,48 +617,6 @@ export const persistManualCandidate = internalMutation({
             providerReference: args.providerReference,
             now,
         });
-        if (run.lifecycleState === "awaiting_source_review") {
-            let proposal = revision.sourceSelectionProposalId
-                ? await ctx.db.get(revision.sourceSelectionProposalId)
-                : null;
-            if (sourcePreparationEnabled()) {
-                if (!proposal) {
-                    const initial = await createSourceSelectionProposal(ctx, {
-                        run,
-                        revision,
-                    });
-                    proposal = await ctx.db.get(initial.proposalId);
-                }
-                if (!proposal)
-                    throw new Error("Missing source selection proposal");
-                const started = await startReviewPreparation(ctx, {
-                    run,
-                    revision: {
-                        ...revision,
-                        sourceSelectionProposalId: proposal._id,
-                    },
-                    proposal,
-                    visitor,
-                    requestId: `manual:${sourceId}`,
-                    manualSourceId: sourceId,
-                });
-                const currentRun = await ctx.db.get(run._id);
-                if (!currentRun) throw new Error("Missing research run");
-                const updated = await createSourceSelectionProposal(ctx, {
-                    run: currentRun,
-                    revision,
-                });
-                await ctx.db.patch(started.preparationId, {
-                    expectedProposalId: updated.proposalId,
-                });
-            } else if (
-                !proposal ||
-                proposal.policyVersion === SOURCE_SELECTION_POLICY_VERSION
-            ) {
-                await createSourceSelectionProposal(ctx, { run, revision });
-            }
-        }
-        return sourceId;
     },
 });
 
@@ -686,29 +635,11 @@ export const authorizeManualCandidate = internalQuery({
         hasCapacity: v.boolean(),
     }),
     handler: async (ctx, args) => {
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) {
-            throw new ConvexError(
-                manualSourceIntakeError("not_authenticated").data,
-            );
-        }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (builder) =>
-                builder.eq("authUserId", authUserId),
-            )
-            .unique();
-        const run = await ctx.db.get(args.runId);
-        const revision = await ctx.db.get(args.corpusRevisionId);
-        if (
-            visitor?.status !== "active" ||
-            run?.ownerVisitorId !== visitor._id ||
-            revision?.runId !== run._id
-        ) {
-            throw new ConvexError(
-                manualSourceIntakeError("not_authorized").data,
-            );
-        }
+        const { run, revision } = await authorizeReviewRead(
+            ctx,
+            args,
+            manualSourceDenied,
+        );
         if (
             revision.status !== "draft" ||
             run.activeCorpusRevisionId !== revision._id ||
@@ -751,11 +682,7 @@ export const findManualCandidateByProviderReference = internalQuery({
         v.null(),
     ),
     handler: async (ctx, args) => {
-        await authorizeReviewRead(
-            ctx,
-            args,
-            (code) => new ConvexError(manualSourceIntakeError(code).data),
-        );
+        await authorizeReviewRead(ctx, args, manualSourceDenied);
         const sources = await ctx.db
             .query("sources")
             .withIndex("by_run_and_url", (builder) =>
@@ -764,7 +691,7 @@ export const findManualCandidateByProviderReference = internalQuery({
             .take(MAX_HISTORICAL_SOURCE_CANDIDATES + 1);
         const source = sources.find(
             (candidate) =>
-                candidate.origin === "analyst_url" &&
+                hasAnalystSourceProvenance(candidate) &&
                 (candidate.providerReference === args.providerReference ||
                     (args.legacyRequestSuffix !== undefined &&
                         candidate.providerReference?.includes(

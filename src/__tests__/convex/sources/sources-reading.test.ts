@@ -5,17 +5,117 @@ import {
 } from "@convex/domain/sources";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { approvedPassagesForMission } from "@convex/sourceRetrieval";
+import { insertPendingManualSource } from "@convex/sources";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
+import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 afterEach(() => vi.restoreAllMocks());
+
+test("a manually added filing keeps analyst provenance and the issuer's SEC identity", async () => {
+    const { t, runId, corpusRevisionId, visitorId } =
+        await seedSourcePreparation();
+    const canonicalUrl =
+        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/now-20251231.htm";
+    const sourceId = await t.run((ctx) =>
+        insertPendingManualSource(ctx, {
+            runId,
+            corpusRevisionId,
+            reviewerVisitorId: visitorId,
+            canonicalUrl,
+            title: "Annual report",
+            providerReference: "manual:annual-report",
+            now: Date.now(),
+        }),
+    );
+    expect(await t.run(({ db }) => db.get(sourceId))).toMatchObject({
+        canonicalUrl,
+        origin: "sec",
+        category: "analyst_supplied",
+        secAccessionNumber: "000137371526000001",
+        secPrimaryDocument: "now-20251231.htm",
+    });
+});
 
 test("contextual passage batch RPC declares its return contract", () => {
     assert("exportReturns" in approvedPassagesForMission);
     assert(typeof approvedPassagesForMission.exportReturns === "function");
     const serialized: unknown = approvedPassagesForMission.exportReturns();
     assert(typeof serialized === "string");
-    expect(JSON.parse(serialized)).not.toBeNull();
+    expect(JSON.parse(serialized)).toMatchObject({
+        type: "union",
+        value: expect.arrayContaining([
+            expect.objectContaining({
+                type: "object",
+                value: expect.objectContaining({
+                    status: {
+                        optional: false,
+                        fieldType: { type: "literal", value: "unavailable" },
+                    },
+                    reason: expect.objectContaining({
+                        optional: false,
+                        fieldType: expect.objectContaining({ type: "union" }),
+                    }),
+                }),
+            }),
+            expect.objectContaining({
+                type: "object",
+                value: expect.objectContaining({
+                    status: {
+                        optional: false,
+                        fieldType: { type: "literal", value: "ready" },
+                    },
+                    capture: {
+                        optional: false,
+                        fieldType: {
+                            type: "object",
+                            value: expect.objectContaining({
+                                captureId: {
+                                    optional: false,
+                                    fieldType: {
+                                        type: "id",
+                                        tableName: "sourceCaptures",
+                                    },
+                                },
+                                contentHash: {
+                                    optional: false,
+                                    fieldType: { type: "string" },
+                                },
+                            }),
+                        },
+                    },
+                    passages: {
+                        optional: false,
+                        fieldType: {
+                            type: "array",
+                            value: {
+                                type: "object",
+                                value: expect.objectContaining({
+                                    quotation: {
+                                        optional: false,
+                                        fieldType: { type: "string" },
+                                    },
+                                    quotationHash: {
+                                        optional: false,
+                                        fieldType: { type: "string" },
+                                    },
+                                    startOffset: {
+                                        optional: false,
+                                        fieldType: { type: "number" },
+                                    },
+                                    endOffset: {
+                                        optional: false,
+                                        fieldType: { type: "number" },
+                                    },
+                                }),
+                            },
+                        },
+                    },
+                }),
+            }),
+        ]),
+    });
 });
 
 test("a retained operation result without capture omission metadata remains usable and immutable", async () => {
@@ -33,7 +133,7 @@ test("a retained operation result without capture omission metadata remains usab
             },
         },
     );
-    const current = await f.t.action(internal.execution.operations.dispatch, {
+    const current = await dispatchFixtureOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -54,7 +154,7 @@ test("a retained operation result without capture omission metadata remains usab
         }),
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -90,7 +190,7 @@ test.each([
               });
     const reads = vi.spyOn(Blob.prototype, "text");
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -130,7 +230,7 @@ test("a historical successful blank search cannot establish an examined gap", as
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -209,6 +309,7 @@ test("Workbench lists large retained captures within one transaction without hyd
         await ctx.db.patch(f.captureId, { observedDestinations: destinations });
         for (let i = 1; i < 48; i++) {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/${i}`,
                 title: `Document ${i}`,
@@ -291,7 +392,7 @@ test("shared reading stays usable when the capture contains large observed desti
             },
         },
     );
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });

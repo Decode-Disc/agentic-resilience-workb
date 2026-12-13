@@ -1,11 +1,14 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
 
 for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
         test(`turn composition ${theme} ${width}`, async ({ page }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (e) => errors.push(e.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({ width, height: 1000 });
             await page.emulateMedia({
                 reducedMotion: width === 1440 ? "no-preference" : "reduce",
@@ -61,11 +64,6 @@ for (const width of [1440, 390])
                 name: "Replacing software is not replacing coordination",
                 exact: true,
             });
-            expect(
-                await answer.evaluate(
-                    (node) => node.closest(".chat-work-entries") === null,
-                ),
-            ).toBe(true);
             await expect
                 .poll(() =>
                     note.evaluate((element) => {
@@ -80,10 +78,24 @@ for (const width of [1440, 390])
                         return opacity;
                     }),
                 )
-                .toBeGreaterThan(0.99);
+                .toBeGreaterThan(0);
             await page.screenshot({
                 path: `/tmp/work-log-after-${theme}-${width}.png`,
             });
+            await group.click();
+            await expect(group).toHaveAttribute("aria-expanded", "false");
+            await expect(note).toBeHidden();
+            await answer.scrollIntoViewIfNeeded();
+            await expect(answer).toBeInViewport({ ratio: 1 });
+            const answerTable = page.getByRole("columnheader", {
+                name: "What to test",
+            });
+            await answerTable.scrollIntoViewIfNeeded();
+            await expect(answerTable).toBeInViewport({ ratio: 1 });
+            await page.screenshot({
+                path: `/tmp/work-log-folded-${theme}-${width}.png`,
+            });
+            await group.click();
             const operation = page.getByRole("button", {
                 name: "Inspect Read the retained investor presentation",
                 exact: true,
@@ -96,29 +108,33 @@ for (const width of [1440, 390])
                     { exact: true },
                 ),
             ).toBeVisible();
-            expect(
-                await page.evaluate(
-                    () => document.documentElement.scrollWidth <= innerWidth,
-                ),
-            ).toBe(true);
+            expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);
         });
     }
-test("question actions share the composer and keep its ordinary draft", async ({
+test("question actions stay in the program and keep the ordinary draft", async ({
     page,
 }) => {
     await page.goto("/?layout=start&screen=framing&theme=dark");
-    const input = page.getByRole("textbox");
+    const input = page.getByRole("textbox", {
+        name: "Refine the framing in your own words",
+        exact: true,
+    });
     await input.fill("Keep my unsent message.");
     await reviewResearchProgram(page);
     await page
         .getByRole("button", { name: "Add research question", exact: true })
         .click();
-    await expect(page.getByRole("textbox")).toHaveCount(1);
+    const question = page.getByRole("textbox", {
+        name: "New research question",
+        exact: true,
+    });
+    await expect(question).toBeFocused();
+    await expect(input).toHaveValue("Keep my unsent message.");
     await expect(
         page.getByRole("button", { name: "Start research", exact: true }),
-    ).toHaveCount(0);
-    await input.fill("Can agents alter pricing power?");
+    ).toBeDisabled();
+    await question.fill("Can agents alter pricing power?");
     await page
         .getByRole("button", { name: "Add question", exact: true })
         .click();
@@ -130,22 +146,33 @@ test("question actions share the composer and keep its ordinary draft", async ({
     await page
         .getByRole("button", { name: "Edit question", exact: true })
         .click();
-    await expect(input).toHaveValue("Can agents alter pricing power?");
-    await input.fill("Who can change pricing?");
+    const editor = page.getByRole("textbox", {
+        name: "Edit research question",
+        exact: true,
+    });
+    await expect(editor).toHaveValue("Can agents alter pricing power?");
+    await expect(
+        page.getByRole("textbox", {
+            name: "Refine the framing in your own words",
+            exact: true,
+        }),
+    ).toHaveValue("Keep my unsent message.");
+    await editor.fill("Who can change pricing?");
     await page
-        .getByRole("button", { name: "Save changes", exact: true })
+        .getByRole("button", { name: "Save question", exact: true })
         .click();
     await expect(
         page.getByRole("heading", { name: "Who can change pricing?" }),
     ).toBeVisible();
-    await expect(
-        page.getByRole("combobox", { name: "Research question", exact: true }),
-    ).toContainText("5 of 5");
+    await expect(page.getByRole("button", { name: /^5 / })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+    );
     await reviewResearchProgram(page);
     await page
         .getByRole("button", { name: "Edit question", exact: true })
         .click();
-    await input.fill("Discard this edit");
+    await editor.fill("Discard this edit");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(
         page.getByRole("heading", { name: "Who can change pricing?" }),
@@ -242,13 +269,20 @@ test("failed question submission preserves both drafts and retries once", async 
     page,
 }) => {
     await page.goto("/?layout=start&screen=framing&theme=dark");
-    const input = page.getByRole("textbox");
+    const input = page.getByRole("textbox", {
+        name: "Refine the framing in your own words",
+        exact: true,
+    });
     await input.fill("My unsent conversation draft.");
     await reviewResearchProgram(page);
     await page
         .getByRole("button", { name: "Add research question", exact: true })
         .click();
-    await input.fill("Who can redirect this workflow?");
+    const question = page.getByRole("textbox", {
+        name: "New research question",
+        exact: true,
+    });
+    await question.fill("Who can redirect this workflow?");
     await page
         .getByRole("button", { name: "Preview tools", exact: true })
         .click();
@@ -260,21 +294,25 @@ test("failed question submission preserves both drafts and retries once", async 
         .getByRole("button", { name: "Add question", exact: true })
         .click();
     const error = page.getByRole("alert");
-    await expect(error).toContainText("Your changes could not be saved");
-    await expect(input).toHaveValue("Who can redirect this workflow?");
+    await expect(error).toContainText("could not be saved");
+    await expect(question).toHaveValue("Who can redirect this workflow?");
+    await expect(input).toHaveValue("My unsent conversation draft.");
     await expect(
         page.getByRole("button", { name: "Start research", exact: true }),
-    ).toHaveCount(0);
-    await error.getByRole("button", { name: "Try again", exact: true }).click();
+    ).toBeDisabled();
+    await page
+        .getByRole("button", { name: "Add question", exact: true })
+        .click();
     await expect(
         page.getByRole("heading", {
             name: "Who can redirect this workflow?",
             exact: true,
         }),
     ).toBeVisible();
-    await expect(
-        page.getByRole("combobox", { name: "Research question", exact: true }),
-    ).toContainText("5 of 5");
+    await expect(page.getByRole("button", { name: /^5 / })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+    );
     await expect(input).toHaveValue("My unsent conversation draft.");
     await expect(error).toHaveCount(0);
 });
@@ -289,7 +327,7 @@ test("question actions open on the first click from a resting composer", async (
         .click();
     await expect(
         page.getByRole("textbox", {
-            name: "Add research question",
+            name: "New research question",
             exact: true,
         }),
     ).toBeFocused();

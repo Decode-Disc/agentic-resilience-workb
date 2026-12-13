@@ -1,5 +1,12 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
-import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
+import {
+    inspectResearchProgram,
+    reviewResearchProgram,
+} from "@/__tests__/helpers/research-program";
 
 for (const width of [1440, 390]) {
     test(`the same conversation continues through research launch and reload at ${width}px`, async ({
@@ -139,15 +146,9 @@ test("the accepted program remains inspectable from Plan without inserting anoth
     await expect(
         page.getByRole("log").getByText("Framing fixed", { exact: true }),
     ).toHaveCount(0);
+    await inspectResearchProgram(page);
     await page
-        .getByRole("button", { name: "Research context", exact: true })
-        .click();
-    await page
-        .getByRole("region", { name: "Plan", exact: true })
-        .getByRole("button", { name: "Research program", exact: true })
-        .click();
-    await page
-        .getByRole("region", { name: "Plan", exact: true })
+        .getByRole("region", { name: "Scope", exact: true })
         .getByRole("button", { name: "View framing", exact: true })
         .click();
     await expect(
@@ -249,8 +250,7 @@ for (const width of [1440, 390]) {
     test(`returning from launched preserves the framing panel and its attached composer at ${width}px`, async ({
         page,
     }) => {
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.setViewportSize({
             width,
             height: width === 390 ? 844 : 1000,
@@ -275,9 +275,6 @@ for (const width of [1440, 390]) {
         if (width === 390) {
             await page
                 .getByRole("button", { name: "Research context", exact: true })
-                .click();
-            await page
-                .getByRole("button", { name: "Research program", exact: true })
                 .click();
             await page
                 .getByRole("button", { name: "View framing", exact: true })
@@ -317,6 +314,9 @@ for (const width of [1440, 390]) {
             name: "Does CCC control coordination, or supply replaceable modules?",
             exact: true,
         });
+        await expect(question).toBeVisible();
+        await header.focus();
+        await page.keyboard.press("Enter");
         await expect(question).not.toBeVisible();
         await reviewResearchProgram(page);
         await expect(question).toBeVisible();
@@ -332,11 +332,7 @@ for (const width of [1440, 390]) {
                 sessionStorage.getItem("start-conversation-preview-v5"),
             ),
         ).toBe(saved);
-        expect(
-            await page.evaluate(
-                () => document.documentElement.scrollWidth <= innerWidth,
-            ),
-        ).toBe(true);
+        expect(await page.evaluate(documentFitsViewport)).toBe(true);
         expect(errors).toEqual([]);
     });
 }
@@ -358,10 +354,7 @@ for (const width of [1440, 390]) {
             exact: true,
         });
         await expect(
-            progress.getByRole("heading", {
-                name: "Documentary preparation stopped",
-                exact: true,
-            }),
+            progress.getByText("Interrupted", { exact: true }),
         ).toBeVisible();
         const notice = progress.getByRole("status", {
             name: "Source preparation interrupted",
@@ -395,10 +388,7 @@ for (const width of [1440, 390]) {
         await page.keyboard.press("Enter");
         await expect(notice).toHaveCount(0);
         await expect(
-            progress.getByRole("heading", {
-                name: "Collecting the documentary material",
-                exact: true,
-            }),
+            progress.getByText("Working", { exact: true }),
         ).toBeVisible();
         await expect(
             progress.getByText("Capturing", { exact: true }),

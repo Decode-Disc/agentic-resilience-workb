@@ -4,6 +4,7 @@ import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
     type CampaignManifest,
     campaignManifestSchema,
+    campaignPreparationSchema,
     emptyCampaignLimits,
 } from "@convex/qualificationCampaignPolicy";
 import { ConvexHttpClient } from "convex/browser";
@@ -55,6 +56,67 @@ afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
 });
+test("a known failed analysis remains charged and cannot be settled or overwritten", async () => {
+    const { t } = await seedWorkbench(true);
+    const manifest = campaignManifestSchema.parse({
+        ...configurableCampaign(),
+        mode: "deterministic",
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+        version: 3,
+        batteryHash: "a".repeat(64),
+        analysis: qualificationReviewApiAnalysis(),
+    });
+    const campaignId = await t.mutation(authorize, { manifest });
+    const lotId = await t.mutation(admit, {
+        campaignId,
+        key: "failure",
+        candidateHash: "b".repeat(64),
+        changedPaths: [],
+    });
+    await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
+    const api = internal.qualificationCampaigns;
+    const key = { lotId, attemptKey: "failed-1" };
+    const reservation = {
+        ...key,
+        evidenceHash: "c".repeat(64),
+        provider: "openai" as const,
+        model: "gpt-4o-mini",
+        reservationMicros: 100000,
+    };
+    await t.mutation(api.reserveAnalysis, reservation);
+    const failureDiagnostic = {
+        code: "provider_unavailable" as const,
+        disposition: "transient" as const,
+        consecutiveRetryCount: 0,
+    };
+    await t.mutation(api.recordAnalysisFailure, { ...key, failureDiagnostic });
+    await t.mutation(api.recordAnalysisFailure, { ...key, failureDiagnostic });
+    expect(await t.query(api.inspectAnalysisAttempt, key)).toMatchObject({
+        status: "failed_reserved",
+        failureDiagnostic,
+    });
+    await expect(
+        t.mutation(api.recordAnalysisFailure, {
+            ...key,
+            failureDiagnostic: {
+                ...failureDiagnostic,
+                consecutiveRetryCount: 1,
+            },
+        }),
+    ).rejects.toThrow("conflict");
+    await expect(
+        t.mutation(api.settleAnalysis, { ...key, costMicros: 0 }),
+    ).rejects.toThrow("failed");
+    expect(
+        (await t.run((ctx) => ctx.db.get(campaignId)))?.analysisAllocated,
+    ).toEqual({ requests: 1, costMicros: 100000 });
+    await t.mutation(api.reserveAnalysis, {
+        ...reservation,
+        attemptKey: "fresh",
+    });
+});
+
 test("a historical campaign cannot dispatch more analysis but can settle an already reserved attempt", async () => {
     const { t } = await seedWorkbench(true);
     const m = campaignManifestSchema.parse({
@@ -128,19 +190,127 @@ test("a historical campaign cannot dispatch more analysis but can settle an alre
     ]);
 });
 
-for (const basis of ["sdk_estimate", "provider_reported"] as const)
-    test(`native API settlements bind pricing and provenance without releasing authority (${basis})`, async () => {
+test("a fresh API review can reuse settled budget without restoring its call allowance", async () => {
+    const { t } = await seedWorkbench(true);
+    const draft = qualificationReviewApiAnalysis();
+    const m = campaignPreparationSchema.parse({
+        ...configurableCampaign(),
+        version: 3,
+        mode: "deterministic",
+        batteryHash: "a".repeat(64),
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+        analysis: {
+            ...draft,
+            maxRequestCostMicros: undefined,
+            perLot: { requests: 2, costMicros: 29180 },
+            total: { requests: 3, costMicros: 29180 },
+        },
+    });
+    assert(m.version === 3);
+    const campaignId = await t.mutation(authorize, { manifest: m });
+    const lotId = await t.mutation(admit, {
+        campaignId,
+        key: "api-review-budget",
+        candidateHash: "b".repeat(64),
+        changedPaths: [],
+    });
+    await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
+    const reserve = (attemptKey: string, targetLotId = lotId) =>
+        t.mutation(internal.qualificationCampaigns.reserveAnalysis, {
+            lotId: targetLotId,
+            attemptKey,
+            evidenceHash: "c".repeat(64),
+            provider: "openai",
+            model: "gpt-4o-mini",
+            reservationMicros:
+                m.analysis.maxRequestCostMicros ?? m.analysis.perLot.costMicros,
+        });
+    const settle = (attemptKey: string) =>
+        t.mutation(internal.qualificationCampaigns.settleAnalysis, {
+            lotId,
+            attemptKey,
+            receipt: {
+                accounting: "api_cost",
+                input: 100,
+                output: 100,
+                cacheRead: 0,
+                cacheWrite: 0,
+                costBasis: "sdk_estimate",
+                costUsd: 0.000075,
+                costMicros: 75,
+                pricingHash: sha256Hex(JSON.stringify(m.analysis.pricing)),
+                observationHash: "d".repeat(64),
+            },
+        });
+    await reserve("first");
+    await expect(reserve("unknown")).rejects.toThrow(
+        "Prior analysis dispatch outcome unknown",
+    );
+    await settle("first");
+    await settle("first");
+    await reserve("second");
+    await settle("second");
+    await expect(reserve("third")).rejects.toThrow(
+        "Analysis allowance exhausted",
+    );
+    const expected = { requests: 2, costMicros: 150 };
+    expect(
+        (await t.run((ctx) => ctx.db.get(lotId)))?.analysisAllocated,
+    ).toEqual(expected);
+    expect(
+        (await t.run((ctx) => ctx.db.get(campaignId)))?.analysisAllocated,
+    ).toEqual(expected);
+    await t.mutation(reconcile, { lotId, cleanupCompleted: true });
+    await t.mutation(assess, {
+        lotId,
+        assessmentHash: "e".repeat(64),
+        verdict: "failed",
+    });
+    const nextLotId = await t.mutation(admit, {
+        campaignId,
+        key: "second-lot",
+        candidateHash: "b".repeat(64),
+        changedPaths: [],
+    });
+    await t.mutation(internal.qualificationCampaigns.beginCleanup, {
+        lotId: nextLotId,
+    });
+    await expect(reserve("next-lot", nextLotId)).rejects.toThrow(
+        "Analysis allowance exhausted",
+    );
+});
+
+for (const [version, basis] of [
+    [3, "sdk_estimate"],
+    [3, "provider_reported"],
+    [4, "provider_reported"],
+] as const)
+    test(`native API settlements bind pricing and provenance without releasing authority (v${version}, ${basis})`, async () => {
         const { t } = await seedWorkbench(true);
         const m = campaignManifestSchema.parse({
             ...configurableCampaign(),
-            version: 3,
+            version,
+            ...(version === 4
+                ? {
+                      expectations: configurableCampaign().expectations.map(
+                          (e) => ({
+                              ...e,
+                              checks: e.checks.map((id) => ({
+                                  id,
+                                  definition: "Verify the documentary handoff.",
+                              })),
+                          }),
+                      ),
+                  }
+                : {}),
             mode: "deterministic",
             batteryHash: "a".repeat(64),
             perLot: emptyCampaignLimits(),
             total: emptyCampaignLimits(),
             analysis: qualificationReviewApiAnalysis(),
         });
-        assert(m.version === 3);
+        assert(m.version === 3 || m.version === 4);
         const campaignId = await t.mutation(authorize, { manifest: m });
         const lotId = await t.mutation(admit, {
             campaignId,
@@ -873,6 +1043,19 @@ test("known receipts retain conservative consumption and prevent a second alloca
         });
         await ctx.db.insert("providerCalls", {
             runId: f.runId,
+            service: "sec",
+            operation: "refresh_filing_index",
+            operationKey: "refused-index",
+            stepKey: "filing_index_framing_miss",
+            status: "failed",
+            attempt: 1,
+            errorCode: "sec_rate_limit",
+            dispatchOutcome: "not_dispatched",
+            qualificationReservationUsd: 0.2,
+            createdAt: 1,
+        });
+        await ctx.db.insert("providerCalls", {
+            runId: f.runId,
             service: "model",
             operation: "agent_reasoning",
             operationKey: "first",
@@ -921,7 +1104,14 @@ test("a closed or expired campaign cannot admit work or renew its authorization"
     );
 });
 
-test("an unknown provider result keeps the full allocation and blocks another lot", async () => {
+test.each([
+    { service: "model", operation: "agent_reasoning", billed: true },
+    { service: "sec", operation: "refresh_filing_index", billed: false },
+] as const)("an unknown $service result settles the lot only when it cannot have been billed", async ({
+    service,
+    operation,
+    billed,
+}) => {
     const f = await seedWorkbench(true);
     const { catalogId } = await installModel(f.t, WORKBENCH_MODEL_ROUTE);
     const campaignId = await f.t.mutation(authorize, {
@@ -963,27 +1153,32 @@ test("an unknown provider result keeps the full allocation and blocks another lo
         });
         await ctx.db.insert("providerCalls", {
             runId: f.runId,
-            service: "model",
-            operation: "agent_reasoning",
+            service,
+            operation,
             operationKey: "unknown",
             status: "failed",
             attempt: 1,
-            qualificationReservationUsd: 0.4,
+            qualificationReservationUsd: billed ? 0.4 : 0,
             errorCode: "network_error",
             createdAt: 1,
         });
     });
     expect(
         await f.t.mutation(reconcile, { lotId, cleanupCompleted: true }),
-    ).toMatchObject({ reconciled: false });
-    await expect(
-        f.t.mutation(admit, {
-            campaignId,
-            key: "second",
-            candidateHash: "c".repeat(64),
-            changedPaths: [],
-        }),
-    ).rejects.toThrow("pending");
+    ).toMatchObject(
+        billed
+            ? { reconciled: false }
+            : { reconciled: true, usage: { model: 0, costUsd: 0 } },
+    );
+    if (billed)
+        await expect(
+            f.t.mutation(admit, {
+                campaignId,
+                key: "second",
+                candidateHash: "c".repeat(64),
+                changedPaths: [],
+            }),
+        ).rejects.toThrow("pending");
 });
 
 import { mkdtempSync, readFileSync } from "node:fs";

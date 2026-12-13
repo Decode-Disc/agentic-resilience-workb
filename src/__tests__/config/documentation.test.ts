@@ -17,19 +17,44 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const checker = resolve("scripts/check-documentation.ts");
 const roots: string[] = [];
-const policy = `# Agent instructions
-
-<!-- documentation-policy:start -->
-| Path | Role | Word warning | Responsibility |
-| --- | --- | --- | --- |
-| \`AGENTS.md\` | reference | - | Working rules. |
-| \`context/TECH.md\` | reference | 20 | Technical contract. |
-| \`docs/brainstorming/**\` | history | - | Exploration. |
-| \`scripts/evaluations/source-selection/fixtures/*/README.md\` | evidence | - | Provenance. |
-| \`scripts/evaluations/source-selection/fixtures/**\` | excluded | - | Raw material. |
-| \`docs/designs/**\` | retired | - | Former location. |
-<!-- documentation-policy:end -->
-`;
+const rules = [
+    {
+        path: "AGENTS.md",
+        role: "reference",
+        wordWarning: null,
+        responsibility: "Working rules.",
+    },
+    {
+        path: "context/TECH.md",
+        role: "reference",
+        wordWarning: 20,
+        responsibility: "Technical contract.",
+    },
+    {
+        path: "docs/brainstorming/**",
+        role: "history",
+        wordWarning: null,
+        responsibility: "Exploration.",
+    },
+    {
+        path: "scripts/evaluations/source-selection/fixtures/*/README.md",
+        role: "evidence",
+        wordWarning: null,
+        responsibility: "Provenance.",
+    },
+    {
+        path: "scripts/evaluations/source-selection/fixtures/**",
+        role: "excluded",
+        wordWarning: null,
+        responsibility: "Raw material.",
+    },
+    {
+        path: "docs/designs/**",
+        role: "retired",
+        wordWarning: null,
+        responsibility: "Former location.",
+    },
+];
 
 function put(root: string, path: string, contents: string) {
     const target = join(root, path);
@@ -37,10 +62,11 @@ function put(root: string, path: string, contents: string) {
     writeFileSync(target, contents);
 }
 
-function fixture() {
+function fixture(policy: unknown = { formatVersion: 2, rules }) {
     const root = mkdtempSync(join(tmpdir(), "documentation-test-"));
     roots.push(root);
-    put(root, "AGENTS.md", policy);
+    put(root, "AGENTS.md", "# Agent instructions");
+    put(root, "documentation-policy.json", JSON.stringify(policy));
     put(root, "context/TECH.md", "# Technical contract\n");
     return root;
 }
@@ -68,6 +94,17 @@ function check(root: string) {
     if (result.error) throw result.error;
     expect(result.signal).toBeNull();
     return { status: result.status, output: readFileSync(log, "utf8") };
+}
+
+function expectPolicyDiagnostic(
+    result: ReturnType<typeof check>,
+    field: string,
+) {
+    expect(result.status).toBe(1);
+    expect(result.output.trim()).toMatch(
+        /^documentation-policy\.json: [^\n]+$/,
+    );
+    expect(result.output).toContain(field);
 }
 
 function contents(root: string): Record<string, string> {
@@ -205,6 +242,13 @@ Setext heading
         expect(result.status).toBe(1);
         expect(result.output).toContain("sample/README.md:1");
         expect(result.output).not.toContain("capture.md:");
+        put(
+            root,
+            "documentation-policy.json",
+            JSON.stringify({ formatVersion: 2, rules: [...rules].reverse() }),
+        );
+        const reversed = check(root);
+        expect(reversed.status, reversed.output).toBe(0);
     });
 
     it("reports word counts and keeps size limits advisory", () => {
@@ -216,15 +260,123 @@ Setext heading
         expect(result.output).toContain("advisory limit 20");
     });
 
-    it("requires reference files and rejects malformed policy", () => {
+    it("requires reference files", () => {
         const root = fixture();
         rmSync(join(root, "context/TECH.md"));
         const missing = check(root);
         expect(missing.status).toBe(1);
         expect(missing.output).toContain("required reference is missing");
-        put(root, "AGENTS.md", policy.replace("| history |", "| invented |"));
+    });
+
+    it("preserves empty responsibilities and large integer warnings", () => {
+        const root = fixture({
+            formatVersion: 2,
+            rules: rules.map((rule) => ({
+                ...rule,
+                responsibility: "",
+                wordWarning: 2 ** 53,
+            })),
+        });
+        const result = check(root);
+        expect(result.status, result.output).toBe(0);
+    });
+
+    it.each([
+        "absent",
+        "symlink",
+        "directory",
+    ])("rejects a registry that is %s", (kind) => {
+        const root = fixture();
+        const file = join(root, "documentation-policy.json");
+        rmSync(file);
+        if (kind === "symlink") {
+            put(
+                root,
+                "target.json",
+                JSON.stringify({ formatVersion: 2, rules }),
+            );
+            symlinkSync("target.json", file);
+        }
+        if (kind === "directory") mkdirSync(file);
         const result = check(root);
         expect(result.status).toBe(1);
-        expect(result.output).toContain("invalid policy row");
+        expect(result.output).toMatch(/^documentation-policy\.json:/);
+    });
+
+    it("reports invalid JSON", () => {
+        const root = fixture();
+        put(root, "documentation-policy.json", "{");
+        expect(check(root)).toMatchObject({
+            status: 1,
+            output: expect.stringContaining(
+                "documentation-policy.json: invalid JSON",
+            ),
+        });
+    });
+
+    it.each([
+        ["formatVersion", { formatVersion: 1, rules }],
+        ["rules", { formatVersion: 2, rules: {} }],
+        [
+            "unexpectedHeader",
+            { formatVersion: 2, rules, unexpectedHeader: true },
+        ],
+    ])("identifies the invalid registry field %s", (field, policy) => {
+        const result = check(fixture(policy));
+        expectPolicyDiagnostic(result, field);
+    });
+
+    it.each([
+        ["role", { role: "invented" }],
+        ["unexpectedField", { unexpectedField: true }],
+        ["responsibility", { responsibility: undefined }],
+        ["wordWarning", { wordWarning: 0.5 }],
+        ["wordWarning", { wordWarning: 0 }],
+        ["invalid rule path", { path: "docs/*" }],
+        ["invalid rule path", { path: "../outside" }],
+        ["duplicate", { path: "AGENTS.md" }],
+    ])("identifies the invalid rule (%s)", (field, changes) => {
+        const result = check(
+            fixture({
+                formatVersion: 2,
+                rules: [...rules, { ...rules[0], path: "new", ...changes }],
+            }),
+        );
+        expectPolicyDiagnostic(result, field);
+    });
+
+    it("requires the agent instructions as a reference", () => {
+        const result = check(
+            fixture({ formatVersion: 2, rules: rules.slice(1) }),
+        );
+        expect(result.status).toBe(1);
+        expect(result.output).toContain("documentation-policy.json: AGENTS.md");
+    });
+
+    it("rejects links targeting gitignored paths inside a git repository", () => {
+        const root = fixture();
+        const init = spawnSync("git", ["init"], {
+            cwd: root,
+            encoding: "utf8",
+        });
+        expect(init.status, init.stderr).toBe(0);
+        put(root, ".gitignore", ".implementation-plans/\n");
+        put(root, ".implementation-plans/plan.md", "# Local scratch\n");
+        put(root, "docs/brainstorming/allowed.md", "# Allowed\n");
+        put(
+            root,
+            "context/TECH.md",
+            [
+                "# Technical contract",
+                "[ignored](../.implementation-plans/plan.md)",
+                "[allowed](../docs/brainstorming/allowed.md)",
+            ].join("\n"),
+        );
+        const result = check(root);
+        expect(result.status, result.output).toBe(1);
+        expect(result.output).toContain(
+            "context/TECH.md:2: target is gitignored: ../.implementation-plans/plan.md",
+        );
+        expect(result.output).not.toContain("allowed.md");
     });
 });

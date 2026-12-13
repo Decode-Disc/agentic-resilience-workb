@@ -2,6 +2,7 @@
 
 import { lookup } from "node:dns/promises";
 import type { Id } from "@convex/_generated/dataModel";
+import { pinnedSecFetch } from "@convex/integrations/pinnedSecRequest";
 import type { FunctionReturnType } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -17,7 +18,7 @@ import type {
     ApprovedSourceRetrievalResult,
 } from "./integrations/approvedSourceRetrieval";
 import { createExaContentsAdapter } from "./integrations/exa";
-import { createExaContentsClient } from "./integrations/exaContentsClient";
+import { configuredExaContentsClient } from "./integrations/exaContentsClient";
 import { retrieveAndNormalizeExaFiling } from "./integrations/exaEvidence";
 import { retrieveAndNormalizePublicPdf } from "./integrations/publicPdfEvidence";
 import { createSecCompanyResolver } from "./integrations/sec";
@@ -25,6 +26,7 @@ import { retrieveAndNormalizeSecFiling } from "./integrations/secEvidence";
 import {
     MAX_NORMALIZED_ARTIFACT_BYTES,
     MAX_PASSAGES_PER_SOURCE,
+    nodeActionGenerationDeadline,
 } from "./resourcePolicy";
 import {
     inspectPublicSourceMetadata,
@@ -438,20 +440,32 @@ export const retrieveAndNormalizeSecSource = internalAction({
             };
         }
 
-        const userAgent =
-            typeof process !== "undefined" && process.env?.SEC_USER_AGENT
-                ? process.env.SEC_USER_AGENT
-                : "Evidence Workbench research@evidence-workbench.org";
-
+        const deadlineAt = nodeActionGenerationDeadline(Date.now());
         const resolver = createSecCompanyResolver({
-            fetch: globalThis.fetch,
+            fetch: pinnedSecFetch({
+                deadlineAt,
+                checkAuthority: async () => {
+                    const active = await ctx.runQuery(
+                        getFrozenSourceForExecutionRef,
+                        {
+                            runId: args.runId,
+                            corpusRevisionId: args.corpusRevisionId,
+                            sourceId: args.sourceId,
+                            acceptedDecisionId: args.acceptedDecisionId,
+                            executionGeneration: args.executionGeneration,
+                        },
+                    );
+                    if (!active?.source)
+                        throw new Error(
+                            "Research execution is no longer active",
+                        );
+                },
+                reserveGrant: () => ctx.runMutation(reserveSecRateLimitRef, {}),
+            }),
             now: Date.now,
-            userAgent,
-            reserveRequest: async () => {
-                await ctx.runMutation(reserveSecRateLimitRef, {});
-            },
-            recordAttempt: async (attempt) => {
-                return (await ctx.runMutation(recordAttemptRef, {
+            deadlineAt,
+            recordAttempt: (attempt) =>
+                ctx.runMutation(recordAttemptRef, {
                     runId: args.runId,
                     corpusRevisionId: args.corpusRevisionId,
                     sourceId: args.sourceId,
@@ -460,14 +474,8 @@ export const retrieveAndNormalizeSecSource = internalAction({
                     workflowVersion: 2,
                     stepKey: "extracting_evidence",
                     service: "sec",
-                    operation: attempt.operation,
-                    operationKey: attempt.operationKey,
-                    status: attempt.status,
-                    attempt: attempt.attempt,
-                    latencyMs: attempt.latencyMs,
-                    errorCode: attempt.errorCode,
-                })) as { shouldExecute: boolean };
-            },
+                    ...attempt,
+                }),
             operationScope: `run:${args.runId}:gen:${args.executionGeneration}:source:${args.sourceId}${args.workerKey ? `:${args.workerKey}` : ""}`,
         });
 
@@ -557,12 +565,9 @@ export const retrieveAndNormalizeExaSource = internalAction({
             };
         }
 
-        const apiKey =
-            typeof process !== "undefined"
-                ? process.env?.EXA_API_KEY?.trim()
-                : undefined;
+        const client = configuredExaContentsClient();
 
-        if (!apiKey) {
+        if (!client) {
             const operationScope = `run:${args.runId}:gen:${args.executionGeneration}:source:${args.sourceId}${args.workerKey ? `:${args.workerKey}` : ""}`;
             const operationKey = `${operationScope}:get_contents:${source.canonicalUrl}`;
             try {
@@ -597,7 +602,6 @@ export const retrieveAndNormalizeExaSource = internalAction({
             };
         }
 
-        const client = createExaContentsClient(apiKey);
         const adapter = createExaContentsAdapter(client, {
             now: Date.now,
             operationScope: `run:${args.runId}:gen:${args.executionGeneration}:source:${args.sourceId}${args.workerKey ? `:${args.workerKey}` : ""}`,

@@ -8,8 +8,8 @@ import {
     claimPolicyLabel,
     dimensionLabel,
     evidenceRelationLabel,
-    evidenceSourceOriginLabel,
     locatorLabel,
+    sourceOriginLabel,
 } from "@/lib/presentation/research-copy";
 
 type EvidenceClaimDetail = FunctionReturnType<
@@ -120,9 +120,7 @@ export function EvidenceClaimDetail({
                                         {entry.source.canonicalUrl}
                                     </p>
                                     <p className="mt-1">
-                                        {evidenceSourceOriginLabel(
-                                            entry.source.origin,
-                                        )}
+                                        {sourceOriginLabel(entry.source)}
                                     </p>
                                 </div>
                             </li>

@@ -4,11 +4,41 @@ import { afterEach, expect, test, vi } from "vitest";
 
 afterEach(() => vi.restoreAllMocks());
 
-test("the real Contents client sends supported options within the provider text limit", async () => {
+test.each([
+    { requestId: 42 },
+    { statuses: [{ status: 200 }] },
+])("refuses malformed provider evidence metadata %j", async (metadata) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        Response.json({
+            results: [
+                {
+                    id: "document",
+                    url: "https://example.com",
+                    text: "Evidence",
+                },
+            ],
+            ...metadata,
+        }),
+    );
+    await expect(
+        createExaContentsClient("fixture-key").getContents(
+            ["https://example.com"],
+            { text: true },
+            { signal: new AbortController().signal },
+        ),
+    ).rejects.toMatchObject({ errorCode: "invalid_response" });
+});
+
+test.each([
+    undefined,
+    null,
+])("Contents retains text and sends supported options with publication date %s", async (publishedDate) => {
     const url = "https://example.com/contract";
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(
         Response.json({
-            results: [{ id: url, url, text: "Public source content" }],
+            results: [
+                { id: url, url, text: "Public source content", publishedDate },
+            ],
         }),
     );
     const adapter = createExaContentsAdapter(

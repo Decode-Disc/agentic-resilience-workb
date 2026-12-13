@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
+import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
     type ClaimStructuralInput,
-    deriveQuestionCoverage,
     STRUCTURAL_RULE_IDS,
     validateClaimStructure,
 } from "@convex/domain/claimValidation";
@@ -35,6 +35,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 import { registerCccShowcaseFixture } from "../../fixtures/evidence/ccc-showcase-manifest";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
@@ -119,11 +120,10 @@ async function createPolicyScenario(
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -200,6 +200,7 @@ async function createPolicyScenario(
             runId,
             canonicalUrl: "https://example.com/sec/ccc-10k",
             title: "CCC 10-K Annual Report",
+            dateEvidence: [],
             origin: "sec",
             category: "regulatory_filing",
             createdAt: 100,
@@ -242,10 +243,6 @@ async function createPolicyScenario(
                 status: "ready",
                 counts: { recommended: 1, needsAttention: 0, alternative: 0 },
                 gaps: [],
-                failedDiscoveryFamilies: [
-                    "official_product",
-                    "independent_analysis",
-                ],
                 coverageGaps: ["official_product_platform"],
                 createdAt: 100,
             });
@@ -333,7 +330,7 @@ async function createPolicyScenario(
             startOffset += text.length + 1;
         }
 
-        return { runId, corpusRevisionId, visitorId };
+        return { runId, corpusRevisionId, visitorId, userId };
     });
 }
 
@@ -587,31 +584,6 @@ describe("Deterministic Policy Evaluation", () => {
     });
 });
 
-describe("Question Coverage Derivation", () => {
-    test("derives coverage from claims with questionIds", () => {
-        const claims = [
-            {
-                classification: "Fact" as const,
-                researchPlanQuestionId: "q1" as Id<"researchPlanQuestions">,
-            },
-            {
-                classification: "Fact" as const,
-                researchPlanQuestionId: "q1" as Id<"researchPlanQuestions">,
-            },
-            {
-                classification: "Inference" as const,
-                researchPlanQuestionId: "q2" as Id<"researchPlanQuestions">,
-            },
-            { classification: "Hypothesis" as const },
-        ];
-
-        const coverage = deriveQuestionCoverage(claims);
-        expect(coverage.get("q1" as Id<"researchPlanQuestions">)).toBe(2);
-        expect(coverage.get("q2" as Id<"researchPlanQuestions">)).toBe(1);
-        expect(coverage.size).toBe(2);
-    });
-});
-
 describe("E2E: Claim Generation with Structural Validation + Policy", () => {
     beforeEach(() => {
         clearShowcaseManifests();
@@ -724,6 +696,7 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
             if (!target || !passage || !version || !source || !item)
                 throw new Error("Missing policy fixture");
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: scenario.runId,
                 canonicalUrl: "https://example.com/sec/missing-artifact",
                 title: "Missing source artifact",
@@ -1844,8 +1817,8 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
         workflowTest.register(t);
 
         const scenario = await createPolicyScenario(t);
-        // The shared scenario seeds a proposal with failedDiscoveryFamilies
-        // and coverageGaps; the gap is persisted state, not a claim trigger.
+        // The shared scenario seeds a proposal with coverageGaps; the gap is
+        // persisted state, not a claim trigger.
         const inputData = await t.query(getNormalizedClaimInput, {
             runId: scenario.runId,
             executionGeneration: 1,
@@ -1936,11 +1909,6 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
                         claim.classification === "Inference",
                 ),
             ).toBe(true);
-            // Coverage is derived from claims, never persisted: no claim
-            // references a question, so derived coverage is empty and the
-            // question rows carry no coverage mutation.
-            const coverage = deriveQuestionCoverage(allClaims);
-            expect(coverage.size).toBe(0);
             const questionsAfter = await ctx.db
                 .query("researchPlanQuestions")
                 .withIndex("by_run", (query) =>
@@ -1958,6 +1926,15 @@ describe("E2E: Claim Generation with Structural Validation + Policy", () => {
             expect(
                 questionsAfter.every((question) => !("coverage" in question)),
             ).toBe(true);
+        });
+        const summary = await t
+            .withIdentity({ subject: scenario.userId })
+            .query(api.evidenceMatrix.getSummary, { runId: scenario.runId });
+        expect(summary.claimCount).toBe(2);
+        expect(summary.questionCoverage).toEqual({
+            total: questionsBefore.length,
+            covered: 0,
+            buckets: [],
         });
     });
 });

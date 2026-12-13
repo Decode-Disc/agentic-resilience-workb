@@ -1,9 +1,18 @@
 import { internal } from "@convex/_generated/api";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
-import { readRetainedText } from "@convex/execution/retainedText";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
+import {
+    beginFixtureInvocation,
+    dispatchFixtureOperation,
+    retainFixtureOutput,
+} from "@/__tests__/setup/pi-mission";
+import { readRetainedBody } from "@/__tests__/setup/retained-history";
+import {
+    dispatchSourcesOperation,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 
 const examiner = vi.hoisted(() => vi.fn());
 vi.mock("@convex/integrations/documentaryControl", () => ({
@@ -41,19 +50,18 @@ async function qualifyObservedPassage() {
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic: "Supported context.",
                 })),
-            },
+            ),
         };
     });
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "observed-evidence",
@@ -106,7 +114,7 @@ async function qualifyObservedPassage() {
         },
     });
     assert(finished.requestIds[0]);
-    const result = await f.t.action(internal.execution.operations.dispatch, {
+    const result = await dispatchSourcesOperation(f.t, {
         requestId: finished.requestIds[0],
         expectedGeneration: 4,
     });
@@ -141,32 +149,43 @@ async function qualifyObservedPassage() {
 
 test("a qualification selects an observed passage and retains its exact quotation without model transcription", async () => {
     const f = await qualifyObservedPassage();
-    const observations = await f.t.run(async (ctx) => {
-        const events = await ctx.db
+    assert(f.qualification.output.kind === "documentary_qualification");
+    const [contribution] = f.qualification.output.contributions;
+    assert(contribution);
+    const observationsRows = await f.t.run(async (ctx) =>
+        ctx.db
             .query("agentExecutionEvents")
             .withIndex("by_run_and_native_input_sequence", (q) =>
                 q.eq("runId", f.runId).gt("nativeInputSequence", 0),
             )
-            .collect();
-        return Promise.all(
-            events.map(async (event) =>
-                event.contextObservation
-                    ? JSON.parse(
-                          await readRetainedText(
-                              ctx,
-                              event.contextObservation.textId,
-                          ),
-                      )
-                    : null,
-            ),
-        );
-    });
+            .collect(),
+    );
+    const observations = await Promise.all(
+        observationsRows.map(async (event) =>
+            event.contextObservation
+                ? JSON.parse(
+                      await readRetainedBody(
+                          f.t,
+                          event.contextObservation.textId,
+                      ),
+                  )
+                : null,
+        ),
+    );
     expect(observations).toContainEqual(
         expect.objectContaining({
             event: "contributions_qualified",
             taskId: f.qualification._id,
             contributions: expect.any(Array),
-            control: expect.objectContaining({ coherence: true }),
+            control: {
+                findings: expect.objectContaining({
+                    [contribution.id]: expect.objectContaining({
+                        conclusion: "supported",
+                        needs: { "common-context": "context_only" },
+                    }),
+                }),
+                objections: [],
+            },
         }),
     );
 });
@@ -185,7 +204,7 @@ test.each([
     const first = f.qualification.output.contributions[0];
     assert(first);
     const { id: _id, version: _version, ...contribution } = first;
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "blank-contribution-identity",
@@ -203,6 +222,7 @@ test.each([
             ctx.db.patch(begun.invocationId, {
                 inputJson: JSON.stringify(snapshot),
                 inputContentHash: undefined,
+                sourcesOperationAdmission: undefined,
             }),
         );
     }
@@ -243,17 +263,19 @@ test.each([
     const requestId = finished.requestIds[0];
     assert(requestId);
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
     ).toMatchObject({
         kind: "unavailable",
         code: "qualification_invalid",
-        validation: {
-            path: "changes[0].contributionId",
-            expected: expect.stringContaining("Omit"),
-        },
+        issues: [
+            {
+                path: "changes[0].contributionId",
+                expected: expect.stringContaining("Omit"),
+            },
+        ],
     });
     expect(examiner).toHaveBeenCalledTimes(1);
     const current = await f.t.run((ctx) => ctx.db.get(f.preparationId));
@@ -280,10 +302,7 @@ test.each([
         taskKey: "retained-legacy-qualification",
         provenance: "simulation" as const,
     };
-    const begun = await f.t.mutation(
-        internal.execution.invocations.begin,
-        args,
-    );
+    const begun = await beginFixtureInvocation(f.t, args);
     assert(begun.kind === "ready");
     // Reconstruct the immutable snapshot admitted before semantic-only model inputs.
     const snapshot = JSON.parse(begun.inputJson);
@@ -300,6 +319,7 @@ test.each([
         ctx.db.patch(begun.invocationId, {
             inputJson,
             inputContentHash: undefined,
+            sourcesOperationAdmission: undefined,
         }),
     );
     const response = {
@@ -333,15 +353,12 @@ test.each([
             },
         ],
     };
-    await f.t.mutation(internal.execution.invocations.retainOutput, {
+    await retainFixtureOutput(f.t, {
         invocationId: begun.invocationId,
         expectedGeneration: 4,
         responseJson: JSON.stringify(response),
     });
-    const resumed = await f.t.mutation(
-        internal.execution.invocations.begin,
-        args,
-    );
+    const resumed = await beginFixtureInvocation(f.t, args);
     expect(resumed).toEqual({ ...begun, inputJson });
     const retained = await f.t.run((ctx) => ctx.db.get(begun.invocationId));
     assert(retained?.receivedOutputJson);
@@ -352,7 +369,7 @@ test.each([
     });
     const requestId = finished.requestIds[0];
     assert(requestId);
-    const result = await f.t.action(internal.execution.operations.dispatch, {
+    const result = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -381,7 +398,7 @@ test("Sources adds to and corrects an observed qualification without model-suppl
     const first = f.qualification.output.contributions[0];
     assert(first);
     const { id, version: _version, evidence: _evidence, ...content } = first;
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "semantic-qualification-changes",
@@ -451,7 +468,7 @@ test("Sources adds to and corrects an observed qualification without model-suppl
         },
     });
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -473,13 +490,25 @@ test("Sources adds to and corrects an observed qualification without model-suppl
 
 test("Sources preserves the invocation's observed qualification when another writer commits a newer one", async () => {
     const f = await qualifyObservedPassage();
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "stale-qualification-observation",
         provenance: "simulation",
     });
     assert(begun.kind === "ready");
+    expect(
+        await f.t.run((ctx) => ctx.db.get(begun.invocationId)),
+    ).toMatchObject({
+        sourcesOperationAdmission: {
+            activeWork: {
+                qualificationInputVersion: "observed_v1",
+                contributionObservations: [
+                    { taskId: f.qualification._id, captureId: f.captureId },
+                ],
+            },
+        },
+    });
     await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         assert(preparation?.sourcesMission);
@@ -537,7 +566,7 @@ test("Sources preserves the invocation's observed qualification when another wri
         input: { expectedTaskId: f.qualification._id },
     });
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -550,7 +579,7 @@ test("Sources preserves the invocation's observed qualification when another wri
 
 test("Sources completes from semantic need outcomes while the domain supplies the admitted revision and mandatory work", async () => {
     const f = await qualifyObservedPassage();
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "observed-completion",
@@ -601,7 +630,7 @@ test.each([
     if (caller === "native")
         expect(
             (
-                await f.t.action(internal.execution.operations.dispatch, {
+                await dispatchSourcesOperation(f.t, {
                     requestId: readRequestId,
                     expectedGeneration: 4,
                 })
@@ -644,7 +673,7 @@ test.each([
                   cause: "unobserved-passage",
                   input,
               });
-    const result = await f.t.action(internal.execution.operations.dispatch, {
+    const result = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -741,7 +770,7 @@ test.each([
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -758,7 +787,7 @@ test.each([
     "duplicate-read",
 ] as const)("completion preserves explicit semantic gap and %s accounting", async (variant) => {
     const f = await seedCapturedSources();
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "explicit-reading",
@@ -813,64 +842,190 @@ test.each([
     }
 });
 
-test("an unchanged observed contribution preserves its version and the earlier qualification snapshot", async () => {
-    const f = await qualifyObservedPassage();
-    const before = await f.t.run(async (ctx) => {
-        const preparation = await ctx.db.get(f.preparationId);
-        const taskId = preparation?.sourcesMission?.qualifications[0];
-        assert(taskId);
-        const task = await ctx.db.get(taskId);
-        assert(task?.output.kind === "documentary_qualification");
-        return task;
-    });
-    assert(before.output.kind === "documentary_qualification");
-    const contribution = before.output.contributions[0];
-    assert(contribution);
-    const { id, version, evidence: _evidence, ...content } = contribution;
+test.each([
+    "adopted",
+    "not-adopted",
+    "foreign-mission",
+    "failed",
+    "capture-hash",
+] as const)("a contextual-only gap requires an admitted reading: %s", async (variant) => {
+    const f = await seedCapturedSources();
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
             missionId: f.missionId,
             expectedGeneration: 4,
-            cause: "unchanged-observed-contribution",
+            cause: "examine-gap-in-context",
             input: {
-                kind: "submit_documentary_qualification",
+                kind: "read_in_context",
                 sourceId: f.sourceId,
-                captureId: f.captureId,
-                expectedTaskId: before._id,
-                changes: [
-                    {
-                        contributionId: id,
-                        expectedVersion: version,
-                        contribution: {
-                            ...content,
-                            evidence: [
-                                {
-                                    readRequestId: f.readRequestId,
-                                    passageOrder: f.passage.order,
-                                },
-                            ],
-                        },
-                    },
-                ],
+                passageOrder: f.passage.order,
             },
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
     ).toMatchObject({ kind: "success" });
-    const after = await f.t.run(async (ctx) => {
-        const preparation = await ctx.db.get(f.preparationId);
-        const taskId = preparation?.sourcesMission?.qualifications[0];
-        assert(taskId);
-        return ctx.db.get(taskId);
+    const read = await f.t.run((ctx) => ctx.db.get(requestId));
+    expect(read).toMatchObject({
+        status: "completed",
+        input: { kind: "read_in_context" },
+        adoptedAt: expect.any(Number),
     });
-    assert(after?.output.kind === "documentary_qualification");
-    expect(after.output.contributions).toEqual(before.output.contributions);
-    expect(await f.t.run((ctx) => ctx.db.get(before._id))).toEqual(before);
-    expect(after.output.controlTaskId).toBe(before.output.controlTaskId);
-    expect(examiner).toHaveBeenCalledOnce();
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "contextual-gap",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    if (variant !== "adopted") {
+        await f.t.run(async (ctx) => {
+            const retained = await ctx.db.get(requestId);
+            assert(retained?.pin?.kind === "saved_material_inspection_v1");
+            if (variant === "not-adopted")
+                await ctx.db.patch(requestId, { adoptedAt: undefined });
+            else if (variant === "foreign-mission")
+                await ctx.db.patch(requestId, { missionId: undefined });
+            else if (variant === "failed")
+                await ctx.db.patch(requestId, {
+                    outcome: { kind: "unavailable", code: "retrieval_failed" },
+                });
+            else
+                await ctx.db.patch(requestId, {
+                    pin: {
+                        ...retained.pin,
+                        expectedContentHash: "different-capture",
+                    },
+                });
+        });
+    }
+    const gap =
+        "The examined passage does not establish the requested economics.";
+    const outcome = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "complete",
+            needs: [
+                {
+                    needId: "common-context",
+                    gap,
+                    unfinished: [],
+                    readRequestIds: [requestId],
+                },
+            ],
+        },
+    });
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    if (variant === "adopted") {
+        expect(outcome, JSON.stringify(outcome)).toMatchObject({
+            kind: "completed",
+        });
+        expect(preparation?.sourcesMission?.result).toMatchObject({
+            outcome: "complete",
+            documents: [],
+            needs: [
+                { needId: "common-context", gap, workRequestIds: [requestId] },
+            ],
+        });
+    } else {
+        expect(outcome).toMatchObject({
+            kind: "blocked",
+            code: "completion_correction_required",
+        });
+        expect(preparation?.sourcesMission?.result).toBeUndefined();
+        expect(
+            (await f.t.run((ctx) => ctx.db.get(f.missionId)))?.status,
+        ).not.toBe("completed");
+    }
+    expect(preparation?.sourcesMission).toMatchObject({
+        controls: 0,
+        qualifications: [],
+    });
+    expect(examiner).not.toHaveBeenCalled();
+});
+
+test("an unchanged observed contribution preserves version three and earlier qualification snapshots", async () => {
+    const f = await qualifyObservedPassage();
+    let before = f.qualification;
+    const correctedStatement =
+        "The source describes workflow context for the issuer.";
+    for (const [cause, statement, expectedVersion] of [
+        ["expand-context", "The source describes workflow context.", 2],
+        ["issuer-context", correctedStatement, 3],
+        ["unchanged-context", correctedStatement, 3],
+    ] as const) {
+        assert(before.output.kind === "documentary_qualification");
+        const contribution = before.output.contributions[0];
+        assert(contribution);
+        const { id, version, evidence: _evidence, ...content } = contribution;
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 4,
+                cause,
+                input: {
+                    kind: "submit_documentary_qualification",
+                    sourceId: f.sourceId,
+                    captureId: f.captureId,
+                    expectedTaskId: before._id,
+                    changes: [
+                        {
+                            contributionId: id,
+                            expectedVersion: version,
+                            contribution: {
+                                ...content,
+                                statement,
+                                evidence: [
+                                    {
+                                        readRequestId: f.readRequestId,
+                                        passageOrder: f.passage.order,
+                                    },
+                                ],
+                            },
+                        },
+                    ],
+                },
+            },
+        );
+        expect(
+            await dispatchSourcesOperation(f.t, {
+                requestId,
+                expectedGeneration: 4,
+            }),
+        ).toMatchObject({ kind: "success" });
+        const after = await f.t.run(async (ctx) => {
+            const preparation = await ctx.db.get(f.preparationId);
+            const taskId = preparation?.sourcesMission?.qualifications[0];
+            assert(taskId);
+            return ctx.db.get(taskId);
+        });
+        assert(after?.output.kind === "documentary_qualification");
+        expect(after.output.contributions).toEqual([
+            {
+                ...contribution,
+                statement,
+                version: expectedVersion,
+            },
+        ]);
+        expect(await f.t.run((ctx) => ctx.db.get(before._id))).toEqual(before);
+        if (cause === "unchanged-context") {
+            expect(after.output.contributions).toEqual(
+                before.output.contributions,
+            );
+            expect(after.output.controlTaskId).toBe(
+                before.output.controlTaskId,
+            );
+        }
+        before = after;
+    }
+    expect(await f.t.run((ctx) => ctx.db.get(f.qualification._id))).toEqual(
+        f.qualification,
+    );
+    expect(examiner).toHaveBeenCalledTimes(3);
 });

@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { BackgroundImageTexture } from "@/components/ui/bg-image-texture";
 import { cn } from "@/lib/utils";
 import styles from "./workbench-shell.module.css";
 
@@ -34,17 +33,24 @@ export function WorkbenchShellSurface({
             )}
             {header}
 
-            <BackgroundImageTexture
-                opacity={0.25}
-                variant={plain ? "none" : "fabric-of-squares"}
-                className={cn(styles.body, contentClassName)}
-                childrenClassName={cn(
-                    styles.content,
-                    contentClassName,
-                    plain && "flex-1",
-                )}>
-                {children}
-            </BackgroundImageTexture>
+            <div className={cn("relative", styles.body, contentClassName)}>
+                {!plain && (
+                    <div
+                        aria-hidden="true"
+                        data-slot="workbench-texture"
+                        className="pointer-events-none absolute inset-0 bg-(image:--workspace-texture) bg-repeat opacity-(--workspace-texture-opacity)"
+                    />
+                )}
+                <div
+                    className={cn(
+                        "relative",
+                        styles.content,
+                        contentClassName,
+                        plain && "flex-1",
+                    )}>
+                    {children}
+                </div>
+            </div>
         </div>
     );
 }

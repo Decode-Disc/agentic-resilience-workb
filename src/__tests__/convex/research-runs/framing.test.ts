@@ -1,7 +1,10 @@
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import {
+    formatResearchSummary,
+    readResearchState,
+} from "@convex/domain/researchState";
 import schema from "@convex/schema";
-import agentTest from "@convex-dev/agent/test";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -24,7 +27,7 @@ test("company confirmation retains a framing dossier without consuming an analys
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);
-    agentTest.register(t);
+
     const confirm = makeFunctionReference<
         "mutation",
         {
@@ -68,7 +71,7 @@ test("company confirmation retains a framing dossier without consuming an analys
 test("framing edits use revisions and explicit research start consumes one analysis in the same dossier", async () => {
     activateSourcesMission();
     const t = convexTest(schema, modules);
-    agentTest.register(t);
+
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);
     const analyst = t.withIdentity({ subject: userId });
@@ -133,6 +136,7 @@ test("framing edits use revisions and explicit research start consumes one analy
         reservationStatus: "consumed",
         executionStatus: "running",
         researchStartRequestKey: "start",
+        sourcesCoveragePolicyVersion: "sources_coverage_v1",
     });
     expect(run?.fixedFramingRevisionId).toBe(run?.currentFramingRevisionId);
     await t.mutation(transition, {
@@ -190,7 +194,7 @@ test("framing edits use revisions and explicit research start consumes one analy
 
 test("an incomplete framing draft can be saved without authorizing research", async () => {
     const t = convexTest(schema, modules);
-    agentTest.register(t);
+
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);
     const client = t.withIdentity({ subject: userId });
@@ -224,7 +228,7 @@ test("research cannot start on a corpus-approval fallback when Sources is not ac
     vi.stubEnv("SOURCES_MISSION_ENABLED", "false");
     try {
         const t = convexTest(schema, modules);
-        agentTest.register(t);
+
         workflowTest.register(t);
         const { userId, preflightId } = await createAdmittedPreflight(t);
         const analyst = t.withIdentity({ subject: userId });
@@ -280,7 +284,7 @@ const capacityQuestion = (id: string) => ({
 
 async function framingDossier(key: string) {
     const t = convexTest(schema, modules);
-    agentTest.register(t);
+
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);
     const analyst = t.withIdentity({ subject: userId });
@@ -304,6 +308,17 @@ async function framingDossier(key: string) {
             },
         });
     return { t, analyst, runId, save };
+}
+
+async function researchSummary(
+    t: Awaited<ReturnType<typeof framingDossier>>["t"],
+    runId: Id<"researchRuns">,
+) {
+    return t.run(async (ctx) => {
+        const run = await ctx.db.get(runId);
+        if (!run) throw new Error("missing run");
+        return formatResearchSummary(await readResearchState(ctx, run));
+    });
 }
 
 test("the research program cannot grow beyond the questions documentary preparation can take on", async () => {
@@ -335,6 +350,11 @@ test("a program left over capacity by a configuration change stays repairable an
             questionCapacity: 1,
         },
     });
+    const blocked = await researchSummary(t, runId);
+    expect(blocked).toContain(
+        "research can start after questions are removed.",
+    );
+    expect(blocked).not.toMatch(/Start research when ready/);
     expect(await save(2, "reordered", ["c", "b", "a"])).toBe(3);
     await expect(save(3, "grown", ["a", "b", "c", "d"])).rejects.toThrow(
         "framing_question_capacity",
@@ -407,7 +427,8 @@ test.each([
 });
 
 test("Start availability reports an inactive documentary preparation before any attempt", async () => {
-    const { analyst, runId, save } = await framingDossier("inactive-readiness");
+    const { t, analyst, runId, save } =
+        await framingDossier("inactive-readiness");
     await save(1, "one-question", ["a"]);
     expect(
         await analyst.query(api.workbench.snapshot, { runId }),
@@ -417,6 +438,14 @@ test("Start availability reports an inactive documentary preparation before any 
             questionCapacity: null,
         },
     });
+    // The agent explains research status from this summary; it must not imply a launch the workspace refuses.
+    const summary = await researchSummary(t, runId);
+    expect(summary).toContain("Research has not started.");
+    expect(summary).toContain(
+        "Documentary preparation is not available in this workspace, so research cannot start yet.",
+    );
+    expect(summary).not.toMatch(/Start research when ready/);
+    expect(summary).not.toMatch(/sources_configuration_unavailable/);
 });
 
 test("new Sources research pins its protocol while repeated Start consumes no second analysis", async () => {
@@ -435,7 +464,7 @@ test("new Sources research pins its protocol while repeated Start consumes no se
     );
     try {
         const t = convexTest(schema, modules);
-        agentTest.register(t);
+
         workflowTest.register(t);
         const { userId, preflightId } = await createAdmittedPreflight(t);
         const analyst = t.withIdentity({ subject: userId });

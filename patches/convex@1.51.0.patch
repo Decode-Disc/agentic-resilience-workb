@@ -1,0 +1,69 @@
+diff --git a/dist/cli.bundle.cjs b/dist/cli.bundle.cjs
+index be166030955750fe143e904599121c5b29e1470c..b4f755c31e1abad364b87403d287c39a2ede2595 100644
+--- a/dist/cli.bundle.cjs
++++ b/dist/cli.bundle.cjs
+@@ -69165,7 +69165,7 @@ async function bigBrainPause(ctx, data2) {
+   });
+ }
+ async function bigBrainRecordActivity(ctx, data2) {
+-  return bigBrainAPI({
++  return bigBrainAPIMaybeThrows({
+     ctx,
+     method: "POST",
+     path: "local_deployment/record_activity",
+@@ -143027,7 +143027,13 @@ async function handleLocalDeployment(ctx, options) {
+         instanceName: deploymentName,
+         adminKey
+       });
+-    } catch {
++    } catch (err) {
++      if (!activityPingStopped) {
++        const status = err instanceof ThrowingFetchError ? ` (HTTP ${err.response.status})` : "";
++        logWarning(
++          `Warning: Could not report local deployment activity${status}; continuing locally and retrying later.`
++        );
++      }
+     }
+     if (activityPingStopped) {
+       return;
+diff --git a/src/cli/lib/localDeployment/bigBrain.ts b/src/cli/lib/localDeployment/bigBrain.ts
+index deb7a59fca373e95792228aff4db9340561aa78f..de3ea8c8c55a2e5f8f1a250204092abfae495884 100644
+--- a/src/cli/lib/localDeployment/bigBrain.ts
++++ b/src/cli/lib/localDeployment/bigBrain.ts
+@@ -1,5 +1,5 @@
+ import { Context } from "../../../bundler/context.js";
+-import { bigBrainAPI } from "../utils/utils.js";
++import { bigBrainAPI, bigBrainAPIMaybeThrows } from "../utils/utils.js";
+ 
+ export async function bigBrainStart(
+   ctx: Context,
+@@ -46,7 +46,7 @@ export async function bigBrainRecordActivity(
+     adminKey: string;
+   },
+ ) {
+-  return bigBrainAPI({
++  return bigBrainAPIMaybeThrows({
+     ctx,
+     method: "POST",
+     path: "local_deployment/record_activity",
+diff --git a/src/cli/lib/localDeployment/localDeployment.ts b/src/cli/lib/localDeployment/localDeployment.ts
+index a890dc4426173ccd8743a86d127e5ed487fdd6e0..7349db0996ae2798cb775d1c323b930a2d6dc4d9 100644
+--- a/src/cli/lib/localDeployment/localDeployment.ts
++++ b/src/cli/lib/localDeployment/localDeployment.ts
+@@ -144,8 +144,14 @@ export async function handleLocalDeployment(
+         instanceName: deploymentName,
+         adminKey,
+       });
+-    } catch {
+-      // Best-effort: don't crash on failed pings
++    } catch (err) {
++      if (!activityPingStopped) {
++        const status =
++          err instanceof ThrowingFetchError ? ` (HTTP ${err.response.status})` : "";
++        logWarning(
++          `Warning: Could not report local deployment activity${status}; continuing locally and retrying later.`
++        );
++      }
+     }
+ 
+     if (activityPingStopped) {

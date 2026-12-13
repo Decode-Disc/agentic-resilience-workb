@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Start card open event</title>
+<style>
+:root { --bg:#f6f6f4; --card:#fff; --fg:#1c1c1a; --muted:#6b6b66; --line:#e4e3de; --brand:#6d4fd8; --soft:#f1eefc; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#141413; --card:#1d1d1b; --fg:#ecebe6; --muted:#a09f99; --line:#2f2e2b; --brand:#a48df0; --soft:#26213a; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:400 14.5px/20px system-ui, sans-serif; padding:24px 16px; }
+h1 { font-size:18px; margin:0 0 4px; } .lead { color:var(--muted); margin:0 0 20px; max-width:900px; }
+.cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px; max-width:980px; }
+.col h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+.scope { padding:18px 20px 14px; display:flex; flex-direction:column; gap:10px; }
+.scope p { margin:0; line-height:22px; }
+.ghost { align-self:flex-start; background:none; border:0; color:var(--muted); font:inherit; font-size:13px; padding:0; }
+.open { margin:0 20px 6px; padding:10px 12px; border-radius:10px; background:var(--soft); }
+.open p { margin:0; font-size:13.5px; line-height:20px; }
+details summary { cursor:pointer; color:var(--muted); font-size:13px; margin-top:6px; }
+.cand { margin:8px 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:8px; }
+.cand li { font-size:13px; line-height:19px; }
+.cand b { font-weight:600; } .src { color:var(--muted); display:block; }
+blockquote { margin:2px 0 0; padding-left:8px; border-left:2px solid var(--line); color:var(--fg); font-size:12.5px; }
+ol { list-style:none; margin:0; padding:6px 20px 16px; display:flex; flex-direction:column; }
+ol li { padding:12px 0; border-top:1px solid var(--line); }
+ol li:first-child { border-top:0; }
+.q { display:flex; gap:10px; } .lbl { color:var(--brand); font-weight:600; font-size:13px; min-width:24px; }
+h3 { margin:0; font-size:14.5px; font-weight:500; line-height:21px; }
+.rat { margin:4px 0 0; color:var(--muted); font-size:13px; }
+.cond { margin-top:6px; } .cond p { margin:4px 0 0; font-size:13px; }
+.del { text-decoration:line-through; text-decoration-color:#c0392b; opacity:.75; }
+.new { outline:2px dashed var(--brand); outline-offset:2px; border-radius:10px; }
+.note { font-size:12.5px; color:var(--muted); margin-top:8px; }
+</style>
+</head>
+<body>
+<h1>D1c: what the Start card shows while the event is open</h1>
+<p class="lead">CCC example. Left: today (v15). Right: proposal. The dashed outline marks the only new element; struck text is removed. Passage excerpts are illustrative.</p>
+<div class="cols">
+  <div class="col">
+    <h2>Today</h2>
+    <div class="card">
+      <section class="scope"><p>How CCC's position in insurer claims routing changes after the latest announcement, and which dependencies insurers could work around.</p><button class="ghost">Adjust scope</button></section>
+      <ol>
+        <li><div class="q"><span class="lbl">Q1</span><div><h3>Which claims steps can insurers complete without CCC today?</h3><p class="rat">Establishes the baseline dependency.</p></div></div></li>
+        <li><div class="q"><span class="lbl">Q2</span><div><h3>With the acquisition announced on October 15, 2026, does CCC's routing role change for insurers?</h3><p class="rat">Ownership change could alter pricing power.</p>
+          <details class="cond del" open><summary>Condition</summary><p>The announcement the analyst refers to is CCC's October 15, 2026 announcement of a definitive agreement…</p></details></div></div></li>
+        <li><div class="q"><span class="lbl">Q3</span><div><h3>Does Intelligent Reinspection reduce insurers' need for manual reinspection outside CCC?</h3><p class="rat">Product scope could deepen the dependency.</p>
+          <details class="cond del" open><summary>Condition</summary><p>The analyst means the July 30, 2024 launch of CCC Intelligent Reinspection…</p></details></div></div></li>
+      </ol>
+    </div>
+  </div>
+  <div class="col">
+    <h2>Proposal</h2>
+    <div class="card">
+      <section class="scope"><p>How CCC's position in insurer claims routing changes after the latest announcement, and which dependencies insurers could work around.</p><button class="ghost">Adjust scope</button></section>
+      <section class="open new" aria-label="Unresolved event">
+        <p>Your request mentions “the latest announcement”. It could refer to the October 15, 2026 acquisition agreement or the July 30, 2024 Intelligent Reinspection launch. Until you choose, the program covers both.</p>
+        <details><summary>Cited passages</summary>
+          <ul class="cand">
+            <li><b>the October 15, 2026 acquisition agreement</b><span class="src">cccis.com · Oct 15, 2026</span><blockquote>“CCC … announced that it has entered into a definitive agreement to be acquired …”</blockquote></li>
+            <li><b>the July 30, 2024 Intelligent Reinspection launch</b><span class="src">ir.cccis.com · Jul 30, 2024</span><blockquote>“CCC … today announced the launch of CCC Intelligent Reinspection …”</blockquote></li>
+          </ul>
+        </details>
+      </section>
+      <ol>
+        <li><div class="q"><span class="lbl">Q1</span><div><h3>Which claims steps can insurers complete without CCC today?</h3><p class="rat">Establishes the baseline dependency.</p></div></div></li>
+        <li><div class="q"><span class="lbl">Q2</span><div><h3>Does the October 15, 2026 acquisition agreement change CCC's routing role for insurers?</h3><p class="rat">Ownership change could alter pricing power.</p></div></div></li>
+        <li><div class="q"><span class="lbl">Q3</span><div><h3>Does the July 30, 2024 Intelligent Reinspection launch reduce insurers' need for manual reinspection outside CCC?</h3><p class="rat">Product scope could deepen the dependency.</p></div></div></li>
+      </ol>
+    </div>
+    <p class="note">After the analyst answers, Workbench saves a new program: this block gives way to the existing “You clarified” disclosure, and the other candidate's questions are dropped.</p>
+  </div>
+</div>
+</body>
+</html>

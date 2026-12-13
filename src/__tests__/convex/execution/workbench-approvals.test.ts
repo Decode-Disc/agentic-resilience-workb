@@ -4,13 +4,24 @@ import { sha256Hex } from "@convex/domain/sourcePassages";
 import { workbenchDefinition } from "@convex/domain/workbenchAgent";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { approvalRequestIdFromOperation } from "@convex/domain/workbenchContracts";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { raiseApproval, readApprovalFacts } from "@convex/execution/approvals";
 import { buildMissionContext } from "@convex/execution/context";
 import { BROWSER_TEST_SLOT } from "@convex/runWorkspace";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
+import {
+    beginFixtureInvocation,
+    claimFixtureOperation,
+    dispatchFixtureOperation,
+    recordFixtureAttempt,
+} from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import {
+    readConversationPageWithBodies,
+    readWorkbenchPageWithBodies,
+} from "@/__tests__/setup/retained-messages";
 import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import {
     client,
@@ -19,6 +30,7 @@ import {
     seedTimeLimitConversation,
 } from "@/__tests__/setup/sources-time-limit";
 import {
+    removeSeededOpeningMessage,
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
@@ -31,24 +43,12 @@ afterEach(() => {
     vi.unstubAllEnvs();
 });
 
-async function seedFramedStartedWorkbench(messageText: string) {
-    const { t, client, runId } = await seedWorkbench(
-        false,
-        nativePiFixtureRoute,
-    );
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
+async function startFixedResearchProgram({
+    t,
+    client,
+    runId,
+}: Awaited<ReturnType<typeof seedWorkbench>>) {
+    await removeSeededOpeningMessage({ t, client, runId });
     await client.mutation(api.framing.save, {
         runId,
         expectedRevision: 1,
@@ -70,6 +70,21 @@ async function seedFramedStartedWorkbench(messageText: string) {
         expectedRevision: 2,
         requestKey: "analyst-start",
     });
+}
+
+async function seedFramedStartedWorkbench(
+    messageText: string,
+    binding: "retained" | "current" = "retained",
+) {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        undefined,
+        undefined,
+        undefined,
+        binding === "current" ? null : undefined,
+    );
+    await startFixedResearchProgram({ t, client, runId });
     const messageId = await client.mutation(
         api.execution.conversations.submit,
         {
@@ -106,7 +121,7 @@ test("an exact command applies the action and records an approved request", asyn
             messageId,
         },
     });
-    const outcome = await t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -162,7 +177,7 @@ test("an exact command applies the action and records an approved request", asyn
             ).nativeObservations?.controlSequence ?? 0
         );
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
         taskKey: "confirm-pause",
@@ -174,12 +189,14 @@ test("an exact command applies the action and records an approved request", asyn
     });
     expect(invocation).toMatchObject({ kind: "ready" });
     if (invocation.kind !== "ready") return;
+    const mission = await t.run((ctx) => ctx.db.get(active.missionId));
+    assert(mission);
     const attempt = {
         missionId: active.missionId,
         invocationId: invocation.invocationId,
         runId,
         executionGeneration: 1,
-        workflowVersion: workbenchDefinition.version,
+        workflowVersion: mission.definitionVersion,
         stepKey: "agent_reasoning",
         service: "model" as const,
         operation: "agent_reasoning",
@@ -187,11 +204,11 @@ test("an exact command applies the action and records an approved request", asyn
         attempt: 1,
         inputHash: sha256Hex(invocation.inputJson),
     };
-    await t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(t, {
         ...attempt,
         status: "started",
     });
-    await t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(t, {
         ...attempt,
         status: "succeeded",
         dispatchOutcome: "response_received",
@@ -202,7 +219,7 @@ test("an exact command applies the action and records an approved request", asyn
         response: { kind: "complete", text: "Unused model text" },
     });
     expect(finished).toMatchObject({ kind: "completed" });
-    const page = await client.query(api.execution.conversations.listMessages, {
+    const page = await readConversationPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
@@ -231,7 +248,7 @@ test("an interpreted request creates a pending approval instead of acting", asyn
             messageId,
         },
     });
-    const outcome = await t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -317,7 +334,7 @@ test("asking about a pending system decision shows the same request again", asyn
             },
         },
     );
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(f.t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -342,40 +359,7 @@ test("an active grant applies the interpreted request", async () => {
         true,
         nativePiFixtureRoute,
     );
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "fixed-program",
-        content: {
-            scope: "Claims coordination",
-            questions: [
-                {
-                    id: "switching",
-                    shortLabel: "Switching",
-                    text: "What constrains provider switching?",
-                    rationale: "Inspect dependencies.",
-                },
-            ],
-        },
-    });
-    await client.mutation(api.framing.startResearch, {
-        runId,
-        expectedRevision: 2,
-        requestKey: "analyst-start",
-    });
+    await startFixedResearchProgram({ t, client, runId });
 
     const seededPending = await t.run(async (ctx) => {
         const run = await ctx.db.get(runId);
@@ -427,7 +411,7 @@ test("an active grant applies the interpreted request", async () => {
             messageId,
         },
     });
-    const outcome = await t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -468,14 +452,14 @@ test("an unavailable action creates no request", async () => {
             messageId,
         },
     });
-    const outcome = await t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
     assert(outcome.kind === "success");
     expect(JSON.parse(outcome.valueJson)).toEqual({
         status: "unavailable",
-        reason: "human_prerequisite_required",
+        reason: "action_not_applicable",
     });
 
     const facts = await t.run(async (ctx) => {
@@ -584,9 +568,24 @@ test("Workbench facts list pending requests and grants", async () => {
     ]);
 });
 
-test("committed pause_research via request_approval adopts after checkpoint and resumes adopt across generation bumps without weakening stale fences", async () => {
+test.each([
+    "retained",
+    "current",
+] as const)("%s Workbench offers approval controls and adopts pause/checkpoint/resume across generation changes", async (binding) => {
     const { t, client, runId, messageId, active } =
-        await seedFramedStartedWorkbench("Pause research.");
+        await seedFramedStartedWorkbench("Pause research.", binding);
+    const mission = await t.run((ctx) => ctx.db.get(active.missionId));
+    assert(mission);
+    const context = await t.run((ctx) =>
+        buildMissionContext(ctx, active.missionId, 1),
+    );
+    assert(context.kind === "ready");
+    expect(
+        agentToolSchemas(
+            getAgentDefinition("workbench_v1", mission.definitionVersion),
+            JSON.parse(context.inputJson),
+        ),
+    ).toHaveProperty("request_approval");
 
     const pauseReqId = await t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
@@ -598,7 +597,7 @@ test("committed pause_research via request_approval adopts after checkpoint and 
             messageId,
         },
     });
-    await t.mutation(internal.execution.operations.claim, {
+    await claimFixtureOperation(t, {
         requestId: pauseReqId,
         expectedGeneration: 1,
     });
@@ -608,7 +607,7 @@ test("committed pause_research via request_approval adopts after checkpoint and 
     });
     await t.mutation(internal.execution.researchControl.checkpoint, { runId });
     expect(
-        await t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(t, {
             requestId: pauseReqId,
             expectedGeneration: 1,
         }),
@@ -642,7 +641,7 @@ test("committed pause_research via request_approval adopts after checkpoint and 
             },
         },
     );
-    await t.mutation(internal.execution.operations.claim, {
+    await claimFixtureOperation(t, {
         requestId: resumeReqId,
         expectedGeneration: 1,
     });
@@ -656,7 +655,7 @@ test("committed pause_research via request_approval adopts after checkpoint and 
         expectedGeneration: 1,
     });
     expect(
-        await t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(t, {
             requestId: resumeReqId,
             expectedGeneration: 1,
         }),
@@ -665,18 +664,16 @@ test("committed pause_research via request_approval adopts after checkpoint and 
         executionStatus: "running",
         executionGeneration: 3,
     });
+});
 
-    // Stale fence: an enqueued request at generation 3 is refused if the run moves to generation 4 before dispatch.
-    const staleMessageId = await client.mutation(
-        api.execution.conversations.submit,
-        {
-            runId,
-            requestKey: "stale-msg",
-            text: "Could we pause?",
-            delivery: "steer",
-            turnId: active.turnId,
-        },
-    );
+test("an undispatched approval operation is refused after a later analyst checkpoint changes its generation", async () => {
+    const {
+        t,
+        client,
+        runId,
+        messageId: staleMessageId,
+        active,
+    } = await seedFramedStartedWorkbench("Could we pause?");
     const staleReqId = await t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
         expectedGeneration: 1,
@@ -689,11 +686,11 @@ test("committed pause_research via request_approval adopts after checkpoint and 
     });
     await client.mutation(api.execution.researchControl.pause, {
         runId,
-        expectedGeneration: 3,
+        expectedGeneration: 1,
     });
     await t.mutation(internal.execution.researchControl.checkpoint, { runId });
     expect(
-        await t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(t, {
             requestId: staleReqId,
             expectedGeneration: 1,
         }),
@@ -771,43 +768,31 @@ test("approvalRequestIdFromOperation validates real operation outcomes without u
     ).toBe("req-123");
 });
 
-test("requestApprovalFixture creates a conversation approval request and Deny leaves the run unchanged", async () => {
-    const f = await seedExpiredPreparation();
-    vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
-    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
-    await f.t.run(async (ctx) => {
-        const visitor = await ctx.db.get(f.visitorId);
-        assert(visitor);
-        await ctx.db.patch(visitor.invitationId, {
-            slotKey: BROWSER_TEST_SLOT,
-        });
-    });
-    const contextId = await f.t.mutation(
-        internal.runWorkspace.openBrowserTestContext,
-        {
-            slotKey: BROWSER_TEST_SLOT,
-            contextKey: "request-approval-fixture",
-            durationMs: 60_000,
-        },
+test("the approval fixture raises a real request on a fresh framed dossier without launching Sources", async () => {
+    const {
+        t,
+        client: authClient,
+        runId,
+    } = await seedWorkbench(
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        null,
     );
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.runId, {
-            purpose: "browser_test",
-            browserTestContextId: contextId,
-            reservationKey: "test:request-approval-fixture",
-            executionStatus: "running",
-        }),
+    await t.run((ctx) =>
+        ctx.db.patch(runId, { reservationKey: "test:native-workbench" }),
     );
-    await seedTimeLimitConversation(f);
+    await removeSeededOpeningMessage({ t, client: authClient, runId });
 
-    await f.t.action(internal.execution.fixtures.requestApprovalFixture, {
-        runId: f.runId,
-        fixtureKey: "request-approval-fixture",
+    await t.action(internal.execution.fixtures.requestApprovalFixture, {
+        runId,
+        fixtureKey: "native-workbench",
     });
 
-    const authClient = client(f);
-    const history = await authClient.query(api.workbench.history, {
-        runId: f.runId,
+    const history = await readWorkbenchPageWithBodies(authClient, {
+        runId: runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
     const reply = history.page.find(
@@ -837,12 +822,16 @@ test("requestApprovalFixture creates a conversation approval request and Deny le
         action: "pause_research",
     });
 
-    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
+    const run = await t.run((ctx) => ctx.db.get(runId));
     expect(run).toMatchObject({
         executionStatus: "running",
-        executionGeneration: 4,
+        executionGeneration: 1,
     });
     expect(run?.researchPauseRequested).toBeFalsy();
+    expect(run?.sourcePreparationId).toBeUndefined();
+    expect(await t.run((ctx) => ctx.db.query("providerCalls").take(1))).toEqual(
+        [],
+    );
 });
 
 test("reachSourcesTimeLimit repeats after Always continue, auto-continues while granted, and asks again after revocation", async () => {

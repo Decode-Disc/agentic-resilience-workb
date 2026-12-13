@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
 import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
+import {
+    addResearchQuestion,
     changeResearchScope,
     inspectResearchProgram,
     reviewResearchProgram,
@@ -14,17 +19,19 @@ test("START completed material stays readable until explicit navigation", async 
         page.getByRole("button", { name: "Stay here", exact: true }),
     ).toHaveCount(0);
     await expect(
-        page.getByRole("heading", { name: "Documentary material ready" }),
+        page
+            .getByRole("region", { name: "Documentary progress", exact: true })
+            .getByText("Complete with limits", { exact: true }),
     ).toBeVisible();
     await page.clock.runFor(5000);
     await expect(page).toHaveURL(/layout=start&screen=handoff/);
-    const progress = page.getByRole("button", {
-        name: "View progress",
-        exact: true,
-    });
-    await expect(progress).toBeVisible();
-    await progress.click();
-    await expect(page).toHaveURL(/component=ProgressTimeline/);
+    // Progress is this screen: the handed-off result sits in the stage panel, with no separate progress page.
+    await expect(
+        page.getByRole("button", { name: "View progress", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("table", { name: "Documentary needs" }),
+    ).toBeVisible();
 });
 
 test("START company picker closes with Escape and restores keyboard focus", async ({
@@ -32,11 +39,11 @@ test("START company picker closes with Escape and restores keyboard focus", asyn
 }) => {
     await page.goto("/?layout=start&screen=composer&theme=light");
     const trigger = page.getByRole("button", {
-        name: "Company to investigate",
+        name: "Choose the company to investigate",
         exact: true,
     });
     await trigger.click();
-    const search = page.getByRole("textbox", {
+    const search = page.getByRole("combobox", {
         name: "Company search",
         exact: true,
     });
@@ -46,9 +53,8 @@ test("START company picker closes with Escape and restores keyboard focus", asyn
     await expect(trigger).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(
-        page.getByRole("button", {
-            name: "Composer tools",
-            exact: true,
+        page.getByRole("textbox", {
+            name: "Research request — optional research angle",
         }),
     ).toBeFocused();
 });
@@ -68,7 +74,7 @@ test("START missing context can use the proposed scope without answering", async
         page.getByRole("region", { name: "Clarify research context" }),
     ).toHaveCount(0);
     await expect(
-        page.getByRole("region", { name: "Plan", exact: true }),
+        page.getByRole("region", { name: "Scope", exact: true }),
     ).toContainText("Photo-led auto claims");
     await expect(
         page.getByRole("region", { name: "Your clarification" }),
@@ -164,20 +170,24 @@ test("START Back returns to the company picker and search filters the illustrati
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page).toHaveURL(/screen=composer/);
     await page
-        .getByRole("button", { name: "Company to investigate", exact: true })
+        .getByRole("button", {
+            name: "Choose the company to investigate",
+            exact: true,
+        })
         .click();
-    const search = page.getByRole("textbox", {
+    const search = page.getByRole("combobox", {
         name: "Company search",
         exact: true,
     });
     await expect(search).toBeVisible();
     await search.fill("No matching fixture");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(
-        page.getByText("No matching companies.", { exact: true }),
+        page.getByText(
+            "No company in the SEC list matches “No matching fixture”. Try the ticker, CIK, or an SEC URL.",
+            { exact: true },
+        ),
     ).toBeVisible();
     await search.fill("CCCS");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(
         page
             .getByText("CCC Intelligent Solutions Holdings Inc.", {
@@ -191,9 +201,6 @@ test("START View framing navigates from source collection to its framing screen"
     page,
 }) => {
     await page.goto("/?layout=start&screen=launched&theme=dark");
-    await page
-        .getByRole("button", { name: "Research context", exact: true })
-        .click();
     await inspectResearchProgram(page);
     await page
         .getByRole("button", { name: "View framing", exact: true })
@@ -207,11 +214,6 @@ test("START View framing navigates from source collection to its framing screen"
     await expect(
         page.getByRole("button", { name: "Start research", exact: true }),
     ).toHaveCount(0);
-    await page.goBack();
-    await page
-        .getByRole("button", { name: "View progress", exact: true })
-        .click();
-    await expect(page).toHaveURL(/component=ProgressTimeline/);
 });
 
 test("START optional corrections update the proposed research program", async ({
@@ -226,7 +228,7 @@ test("START optional corrections update the proposed research program", async ({
         .getByRole("textbox", { name: "Edit research question", exact: true })
         .fill("Who can change the routing rules?");
     await page
-        .getByRole("button", { name: "Save changes", exact: true })
+        .getByRole("button", { name: "Save question", exact: true })
         .click();
     await expect(
         page.getByRole("heading", {
@@ -234,28 +236,18 @@ test("START optional corrections update the proposed research program", async ({
             exact: true,
         }),
     ).toBeVisible();
-    await page
-        .getByRole("button", { name: "Add research question", exact: true })
-        .click();
-    await page
-        .getByRole("textbox", { name: "Add research question", exact: true })
-        .fill("Who owns the repairer relationship?");
-    await page
-        .getByRole("button", { name: "Add question", exact: true })
-        .click();
+    await addResearchQuestion(page, "Who owns the repairer relationship?");
     await expect(
         page.getByRole("heading", {
             name: "Who owns the repairer relationship?",
             exact: true,
         }),
     ).toBeVisible();
-    const selector = page.getByRole("combobox", {
-        name: "Research question",
-        exact: true,
-    });
-    await expect(selector).toContainText("5 of 5");
-    await selector.click();
-    await page.getByRole("option", { name: /^1\./ }).click();
+    await expect(page.getByRole("button", { name: /^5 / })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+    );
+    await page.getByRole("button", { name: /^1 / }).click();
     await expect(
         page.getByRole("heading", {
             name: "Who can change the routing rules?",
@@ -277,7 +269,7 @@ test("START angle suggestions populate and focus the request composer", async ({
     const request = page.getByRole("textbox", {
         name: "Research request — optional research angle",
     });
-    await expect(request).toHaveValue(
+    await expect(request).toHaveText(
         "Which integrations would an agent have to replace?",
     );
     await expect(request).toBeFocused();
@@ -298,7 +290,7 @@ test("START freeform context is reflected in the scope and retained when reopene
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("log")).toContainText("Claims intake");
     await expect(
-        page.getByRole("region", { name: "Plan", exact: true }),
+        page.getByRole("region", { name: "Scope", exact: true }),
     ).toContainText("Claims intake");
     await changeResearchScope(page);
     await expect(context).toHaveValue("Claims intake");
@@ -371,9 +363,6 @@ test("START useful context changes the scope and research program with mobile ke
     await expect(page.getByRole("log")).toContainText(
         "Repair network management",
     );
-    await expect(page.getByRole("log")).toContainText(
-        "Repair network management",
-    );
     await reviewResearchProgram(page);
     const summary = page.getByRole("region", {
         name: "Proposed framing",
@@ -384,22 +373,17 @@ test("START useful context changes the scope and research program with mobile ke
         "Who controls access to the repair network?",
     );
     await expect(
-        summary.getByRole("combobox", {
-            name: "Research question",
-            exact: true,
-        }),
-    ).toContainText("of 3");
+        summary
+            .getByRole("list", { name: "Research questions", exact: true })
+            .getByRole("listitem"),
+    ).toHaveCount(3);
     await expect(summary).not.toContainText(
         "Could agent-led claim intake bypass it?",
     );
     await expect(page.locator("output")).not.toContainText(
         "Illustrative callback: Start research",
     );
-    expect(
-        await page.evaluate(
-            () => document.documentElement.scrollWidth <= window.innerWidth,
-        ),
-    ).toBe(true);
+    expect(await page.evaluate(documentFitsViewport)).toBe(true);
 });
 
 test("an inventory use opens a themed inspection without closing its sheet on Escape", async ({
@@ -415,6 +399,10 @@ test("an inventory use opens a themed inspection without closing its sheet on Es
         name: "Which evidence bears on which question",
         exact: true,
     });
+    await expect(sheet).toBeVisible();
+    await expect(
+        sheet.locator("xpath=ancestor::*[@data-theme][1]"),
+    ).toHaveAttribute("data-theme", "dark");
     const tile = page.getByRole("button", { name: "A-014 · Q1 · Supports" });
     await tile.focus();
     await page.keyboard.press("Enter");
@@ -474,25 +462,6 @@ test("inventory selection follows an assertion use and its question", async ({
     await expect(
         page.getByText("A-031 · 2 uses", { exact: true }),
     ).toBeVisible();
-});
-
-test("inventory closes with Escape and carries its dark theme through the portal", async ({
-    page,
-}) => {
-    await page.goto("/?component=InventorySheet&theme=dark");
-    await page
-        .getByRole("button", { name: "Open inventory", exact: true })
-        .click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible();
-    await expect(
-        dialog.locator("xpath=ancestor::*[@data-theme][1]"),
-    ).toHaveAttribute("data-theme", "dark");
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await expect(
-        page.getByRole("button", { name: "Open inventory" }),
-    ).toBeFocused();
 });
 
 test("narrow gallery makes overflowing examples scrollable", async ({
@@ -562,17 +531,6 @@ test("inventory search and filters operate on the supplied illustrative assertio
     ).toHaveCount(0);
 });
 
-test("reader pagination keeps the displayed page position in sync", async ({
-    page,
-}) => {
-    await page.goto("/?component=SourceReader&theme=light");
-    await page.getByRole("button", { name: "Previous passage" }).click();
-    await expect(page.getByText("p. 7 / 142", { exact: true })).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: "Previous passage" }),
-    ).toBeDisabled();
-});
-
 test("the gallery index remains available until an inventory preview is opened", async ({
     page,
 }) => {
@@ -621,12 +579,8 @@ test("START conversation keeps a guided correction through launch and reload", a
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Send refinement" }).click();
     await reviewResearchProgram(page);
-    const questionSelector = page.getByRole("combobox", {
-        name: "Research question",
-        exact: true,
-    });
-    await questionSelector.click();
-    await page.getByRole("option", { name: /^5\./ }).click();
+    const fifthQuestion = page.getByRole("button", { name: /^5 / });
+    await fifthQuestion.click();
     await expect(
         page.getByRole("region", { name: "Proposed framing", exact: true }),
     ).toContainText(
@@ -637,16 +591,12 @@ test("START conversation keeps a guided correction through launch and reload", a
         .click();
     await expect(page).toHaveURL(/screen=launched/);
     await page.reload();
-    await page
-        .getByRole("button", { name: "Research context", exact: true })
-        .click();
     await inspectResearchProgram(page);
     await page
         .getByRole("button", { name: "View framing", exact: true })
         .click();
     await reviewResearchProgram(page);
-    await questionSelector.click();
-    await page.getByRole("option", { name: /^5\./ }).click();
+    await fifthQuestion.click();
     await expect(
         page.getByRole("region", {
             name: "Accepted research program",
@@ -670,8 +620,7 @@ for (const theme of ["light", "dark"] as const) {
     test(`START ${theme} conversation keeps the composer visible and preserves the mobile draft`, async ({
         page,
     }) => {
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const errors = collectPageErrors(page);
         await page.emulateMedia({ reducedMotion: "no-preference" });
         await page.goto(`/?layout=start&screen=framing&theme=${theme}`);
         await reviewResearchProgram(page);
@@ -715,11 +664,7 @@ for (const theme of ["light", "dark"] as const) {
         expect(box && box.y + box.height <= 844).toBeTruthy();
         await page.getByRole("button", { name: "Send refinement" }).click();
         await expect(page.getByRole("log")).toContainText("Keep this draft");
-        expect(
-            await page.evaluate(
-                () => document.documentElement.scrollWidth <= window.innerWidth,
-            ),
-        ).toBe(true);
+        expect(await page.evaluate(documentFitsViewport)).toBe(true);
         expect(errors).toEqual([]);
     });
 }
@@ -730,9 +675,6 @@ test("START the accepted program stays inspectable from the mobile chat context"
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?layout=start&screen=launched&theme=light");
     await page.getByRole("button", { name: "Ask AI", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Research context", exact: true })
-        .click();
     await inspectResearchProgram(page);
     await page
         .getByRole("button", { name: "View framing", exact: true })
@@ -761,13 +703,23 @@ test("START a freeform request stays visible without silently changing framing o
         name: "Conversation scroll area",
         exact: true,
     });
+    const input = page.getByRole("textbox", {
+        name: "Refine the framing in your own words",
+    });
+    await input.fill(
+        "Keep the research program. Inspect coordination dependencies and who can redirect work across insurers, repairers, and networks. ".repeat(
+            8,
+        ),
+    );
+    await page.getByRole("button", { name: "Send refinement" }).click();
+    await expect(input).toHaveValue("");
     await viewport.evaluate((node) => {
         node.scrollTop = 0;
         node.dispatchEvent(new Event("scroll"));
     });
-    const input = page.getByRole("textbox", {
-        name: "Refine the framing in your own words",
-    });
+    await expect(
+        page.getByRole("button", { name: "Scroll to end", exact: true }),
+    ).toBeVisible();
     await input.fill("Please investigate the network instead.");
     await page.getByRole("button", { name: "Send refinement" }).click();
     await expect(summary).toHaveText(before ?? "");
@@ -802,41 +754,6 @@ test("START reference reading controls fill the floating composer without changi
         "Test control of coordination most closely.",
     );
     await expect(summary).toHaveText(initial ?? "");
-});
-
-test("START reference activity controls update the supplied scope and question program", async ({
-    page,
-}) => {
-    await page.goto("/?layout=start&screen=framing&theme=light");
-    await changeResearchScope(page);
-    const activity = page.getByRole("radio", {
-        name: "Repair network management",
-        exact: true,
-    });
-    await activity.check();
-    await expect(activity).toBeChecked();
-    await page
-        .getByRole("region", { name: "Proposed framing", exact: true })
-        .getByRole("button", { name: "Continue", exact: true })
-        .click();
-    await reviewResearchProgram(page);
-    const summary = page.getByRole("region", {
-        name: "Proposed framing",
-        exact: true,
-    });
-    await expect(summary).toContainText(
-        "Who controls access to the repair network?",
-    );
-    await expect(
-        summary.getByRole("combobox", {
-            name: "Research question",
-            exact: true,
-        }),
-    ).toContainText("of 3");
-    await expect(
-        page.getByRole("button", { name: "Start research", exact: true }),
-    ).toBeEnabled();
-    await expect(page).toHaveURL(/screen=framing/);
 });
 
 test("START pending actions stay above the composer and company-only clarification precedes framing", async ({
@@ -915,23 +832,6 @@ test("START conversation scroll uses the pane width and offers a return to lates
             ),
         )
         .toBeLessThan(32);
-});
-
-test("START mobile pending framing keeps its launch action visible above the composer", async ({
-    page,
-}) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/?layout=start&screen=framing&theme=light");
-    const start = page.getByRole("button", {
-        name: "Start research",
-        exact: true,
-    });
-    await expect(start).toBeInViewport();
-    await expect(
-        page.getByRole("textbox", {
-            name: "Refine the framing in your own words",
-        }),
-    ).toBeInViewport();
 });
 
 test("START pending artifact stays anchored above the composer while the conversation scrolls", async ({

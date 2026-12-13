@@ -1,11 +1,12 @@
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
-import Icon from "@/components/icon";
-import { NewDossierButton } from "@/components/workbench-shell/new-dossier-button";
-import { AppLogo } from "@/components/logo-icon";
-import { useState, type ComponentProps } from "react";
 import type { Id } from "@convex/_generated/dataModel";
-import { DossierSwitcherView } from "@/components/workbench-shell/dossier-switcher";
+import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import { type ComponentProps, useState } from "react";
+import Icon from "@/components/icon";
+import { AppLogo } from "@/components/logo-icon";
 import { Button } from "@/components/ui/button";
+import { DossierSwitcherView } from "@/components/workbench-shell/dossier-switcher";
+import { NewDossierButton } from "@/components/workbench-shell/new-dossier-button";
+
 type Dossier = ComponentProps<typeof DossierSwitcherView>["results"][number];
 const dossiers: Dossier[] = [0, 1, 2].map((i) => ({
     startMode: undefined,

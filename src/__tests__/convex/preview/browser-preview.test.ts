@@ -70,6 +70,7 @@ async function seedVisitorAndRun(t: TestCtx) {
             runId,
             canonicalUrl: "https://example.com/report",
             title: "Test Report",
+            dateEvidence: [],
             origin: "exa",
             category: "independent_analysis",
             createdAt: Date.now(),
@@ -240,6 +241,7 @@ describe("browserPreviewInternals", () => {
             });
             const otherSourceId = await t.run(async (ctx) => {
                 return await ctx.db.insert("sources", {
+                    dateEvidence: [],
                     runId: runB,
                     canonicalUrl: "https://other.example/report",
                     title: "Other Report",
@@ -309,25 +311,6 @@ describe("browserPreviewInternals", () => {
                 .withIdentity({ subject: authUserId })
                 .query(getPreview, { sourceId });
             expect(result).toBeNull();
-        });
-
-        it("stores then returns a fresh cached preview", async () => {
-            const t = convexTest(schema, modules);
-            const { sourceId, authUserId, visitorId } =
-                await seedVisitorAndRun(t);
-
-            await t.mutation(storePreview, {
-                sourceId,
-                visitorId,
-                dataUrl: "data:image/png;base64,AAAA",
-                sizeBytes: 4,
-                expiresAt: Date.now() + 60_000,
-            });
-
-            const result = await t
-                .withIdentity({ subject: authUserId })
-                .query(getPreview, { sourceId });
-            expect(result).toEqual({ dataUrl: "data:image/png;base64,AAAA" });
         });
 
         it("treats an expired entry as a miss", async () => {

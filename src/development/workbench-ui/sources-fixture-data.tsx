@@ -9,17 +9,19 @@ import type {
 } from "@/components/workbench-ui";
 import { ClaimGlyph, WorkbenchIcon } from "@/components/workbench-ui/glyphs";
 import type { SourcesPreparationView } from "@/components/workspace/sources/sources-screens";
+import {
+    documentaryContributionSegment,
+    documentaryKinds,
+} from "@/lib/presentation/sources";
 import { readerContributions, readerPages } from "./fixture-data";
 
 /** Illustrative CCC preparation; no source was collected or read for this preview. */
 export const preparationView: SourcesPreparationView = {
-    eyebrow: "Initial preparation",
-    title: "Documentary material for four questions",
     summary:
-        "29 documents prepared across 8 documentary needs. One need found no public document and two remain unfinished; Investigation can start on the usable material.",
+        "29 documents retained across 8 documentary needs. 1 need found no public document. 2 needs have unfinished work.",
+    stop: "The Sources Agent stopped because its time window ended.",
     description:
         "A shared foundation plus searches aimed at Q1–Q4. Each source is collected once and reused by every question.",
-    outcome: { label: "Prepared with limits", settled: true },
     collect: {
         candidates: 47,
         reused: 8,
@@ -105,6 +107,26 @@ export const preparationView: SourcesPreparationView = {
             outcome: "prepared",
             documents: 3,
             contributions: 6,
+            sources: [
+                {
+                    id: "10-k",
+                    title: "Form 10-K · FY2025",
+                    meta: "4 contributions",
+                    reading: "full",
+                },
+                {
+                    id: "q2-call",
+                    title: "Q2 2025 earnings call",
+                    meta: "1 contribution",
+                    reading: "full",
+                },
+                {
+                    id: "10-q",
+                    title: "Form 10-Q · Q2 2025",
+                    meta: "1 contribution",
+                    reading: "full",
+                },
+            ],
             flag: (
                 <Badge tone="counter">
                     <ClaimGlyph kind="counter" />1 conflict
@@ -182,9 +204,7 @@ export interface IllustrativeSource extends SourceMatrixRow {
     use: SourceSelection;
     document: {
         meta: string;
-        pageCount?: number;
         pages: readonly ReaderPage[];
-        initialPage?: number;
         contributionLabel: string;
         contributions: readonly ReaderContribution[];
         observedLinks?: readonly ReaderObservedLink[];
@@ -199,6 +219,12 @@ const row = (
     selection: source.selection ?? selection[source.use],
 });
 
+const annualContributionLabels: Readonly<Record<string, string>> = {
+    p3: documentaryKinds.asserted_fact.label,
+    p4: documentaryKinds.asserted_fact.label,
+    p5: documentaryKinds.forecast.label,
+};
+
 const annualReport = row({
     id: "10-k",
     kind: "filings",
@@ -211,16 +237,15 @@ const annualReport = row({
     contributions: {
         count: 18,
         segments: [
-            { kind: "fact", count: 12 },
-            { kind: "inference", count: 4 },
-            { kind: "counter", count: 2 },
+            documentaryContributionSegment("asserted_fact", 12),
+            documentaryContributionSegment("attributed_argument", 4),
+            documentaryContributionSegment("forecast", 2),
         ],
     },
     restriction: "Outlook kept as projection",
     control: supported,
     document: {
-        meta: "sec.gov · capture v1 · full reading · 142 pages",
-        pageCount: 142,
+        meta: "sec.gov · capture v1 · complete capture · 142 pages",
         pages: readerPages.map((page) =>
             page.id === "p8"
                 ? {
@@ -232,14 +257,27 @@ const annualReport = row({
                               quiet: true,
                               text: "[Illustrative excerpt] The company describes a platform that connects insurers, repair facilities and other participants across the auto claims lifecycle.",
                           },
-                          ...page.passages,
+                          ...page.passages.map((passage) => ({
+                              ...passage,
+                              label:
+                                  annualContributionLabels[passage.id] ??
+                                  passage.label,
+                          })),
                       ],
                   }
                 : page,
         ),
-        initialPage: 1,
         contributionLabel: "Company-authored · annual report · FY2025",
-        contributions: readerContributions,
+        contributions: readerContributions.map((contribution) => {
+            const label =
+                contribution.target &&
+                annualContributionLabels[contribution.target.passageId];
+            if (!label)
+                throw new Error(
+                    `Missing documentary kind for illustrative contribution ${contribution.id}`,
+                );
+            return { ...contribution, label };
+        }),
         observedLinks: [
             {
                 id: "deck",
@@ -259,10 +297,6 @@ const annualReport = row({
 });
 
 type Segments = NonNullable<IllustrativeSource["contributions"]>["segments"];
-const fact = (count: number) => ({ kind: "fact" as const, count });
-const inference = (count: number) => ({ kind: "inference" as const, count });
-const projection = (count: number) => ({ kind: "hypothesis" as const, count });
-const opposing = (count: number) => ({ kind: "counter" as const, count });
 
 /** The remaining 30 illustrative sources; documents are summarized, not excerpted. */
 function additionalSources(): IllustrativeSource[] {
@@ -300,7 +334,7 @@ function additionalSources(): IllustrativeSource[] {
             missing: reading === "unavailable",
             quiet: use === "excluded",
             document: {
-                meta: `${meta} · capture v1 · ${reading === "full" ? "full reading" : reading === "partial" ? "partial reading" : "capture unavailable"}`,
+                meta: `${meta} · capture v1 · ${reading === "full" ? "complete capture" : reading === "partial" ? "partial capture" : "capture unavailable"}`,
                 pages: [],
                 contributionLabel: `${relationship} · ${title}`,
                 contributions: [],
@@ -317,7 +351,10 @@ function additionalSources(): IllustrativeSource[] {
             "sec.gov · annual report · FY2024",
             "Company-authored",
             "full",
-            [fact(9), inference(2)],
+            [
+                documentaryContributionSegment("asserted_fact", 9),
+                documentaryContributionSegment("attributed_argument", 2),
+            ],
             "Earlier period, compared only",
         ),
         source(
@@ -329,7 +366,7 @@ function additionalSources(): IllustrativeSource[] {
             "sec.gov · annual report · FY2023",
             "Company-authored",
             "full",
-            [fact(6)],
+            [documentaryContributionSegment("asserted_fact", 6)],
             "Earlier period, compared only",
         ),
         source(
@@ -341,7 +378,10 @@ function additionalSources(): IllustrativeSource[] {
             "sec.gov · quarterly report",
             "Company-authored",
             "full",
-            [fact(4), inference(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 4),
+                documentaryContributionSegment("attributed_argument", 1),
+            ],
         ),
         source(
             "10-q-q3-2024",
@@ -352,7 +392,7 @@ function additionalSources(): IllustrativeSource[] {
             "sec.gov · quarterly report",
             "Company-authored",
             "full",
-            [fact(3)],
+            [documentaryContributionSegment("asserted_fact", 3)],
         ),
         source(
             "8-k-acquisition",
@@ -363,7 +403,10 @@ function additionalSources(): IllustrativeSource[] {
             "sec.gov · current report",
             "Company-authored",
             "full",
-            [fact(2), inference(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 2),
+                documentaryContributionSegment("attributed_argument", 1),
+            ],
         ),
         source(
             "proxy-2025",
@@ -374,7 +417,7 @@ function additionalSources(): IllustrativeSource[] {
             "sec.gov · proxy",
             "Company-authored",
             "full",
-            [fact(3)],
+            [documentaryContributionSegment("asserted_fact", 3)],
             "Governance context only",
         ),
         source(
@@ -386,7 +429,10 @@ function additionalSources(): IllustrativeSource[] {
             "sec.gov · listing prospectus",
             "Company-authored",
             "full",
-            [fact(5), projection(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 5),
+                documentaryContributionSegment("forecast", 1),
+            ],
             "Period 2021, structural facts only",
         ),
         source(
@@ -398,7 +444,10 @@ function additionalSources(): IllustrativeSource[] {
             "investor relations · transcript",
             "Company-authored",
             "full",
-            [fact(3), inference(2)],
+            [
+                documentaryContributionSegment("asserted_fact", 3),
+                documentaryContributionSegment("attributed_argument", 2),
+            ],
             "Management statements, attributed",
         ),
         source(
@@ -410,7 +459,10 @@ function additionalSources(): IllustrativeSource[] {
             "investor relations · transcript",
             "Company-authored",
             "full",
-            [fact(4), projection(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 4),
+                documentaryContributionSegment("forecast", 1),
+            ],
             "Management statements, attributed",
         ),
         source(
@@ -422,7 +474,10 @@ function additionalSources(): IllustrativeSource[] {
             "investor relations · transcript",
             "Company-authored",
             "full",
-            [fact(2), inference(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 2),
+                documentaryContributionSegment("attributed_argument", 1),
+            ],
             "Management statements, attributed",
         ),
         source(
@@ -434,7 +489,7 @@ function additionalSources(): IllustrativeSource[] {
             "investor relations · transcript",
             "Company-authored",
             "partial",
-            [fact(2)],
+            [documentaryContributionSegment("asserted_fact", 2)],
             "Q&A not captured",
         ),
         source(
@@ -446,7 +501,10 @@ function additionalSources(): IllustrativeSource[] {
             "investor relations · presentation",
             "Company-authored",
             "partial",
-            [fact(2), projection(2)],
+            [
+                documentaryContributionSegment("asserted_fact", 2),
+                documentaryContributionSegment("forecast", 2),
+            ],
             "Absence after slide 22 not established",
         ),
         source(
@@ -458,7 +516,10 @@ function additionalSources(): IllustrativeSource[] {
             "investor relations · letter",
             "Company-authored",
             "full",
-            [inference(2), projection(1)],
+            [
+                documentaryContributionSegment("attributed_argument", 2),
+                documentaryContributionSegment("forecast", 1),
+            ],
             "Management view, attributed",
         ),
         source(
@@ -470,7 +531,7 @@ function additionalSources(): IllustrativeSource[] {
             "investor relations · report",
             "Company-authored",
             "full",
-            [fact(2)],
+            [documentaryContributionSegment("asserted_fact", 2)],
         ),
         source(
             "insurer-association",
@@ -481,7 +542,10 @@ function additionalSources(): IllustrativeSource[] {
             "industry body · report",
             "Third-party",
             "full",
-            [fact(3), opposing(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 3),
+                documentaryContributionSegment("attributed_argument", 1),
+            ],
         ),
         source(
             "repair-survey",
@@ -492,7 +556,10 @@ function additionalSources(): IllustrativeSource[] {
             "industry body · survey",
             "Third-party",
             "partial",
-            [fact(2), opposing(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 2),
+                documentaryContributionSegment("attributed_argument", 1),
+            ],
             "Methodology appendix not read",
         ),
         source(
@@ -504,7 +571,7 @@ function additionalSources(): IllustrativeSource[] {
             "industry publication · article",
             "Third-party",
             "full",
-            [inference(1), opposing(1)],
+            [documentaryContributionSegment("attributed_argument", 2)],
             "Argument checked against filings",
         ),
         source(
@@ -516,7 +583,10 @@ function additionalSources(): IllustrativeSource[] {
             "peer company · annual report",
             "Third-party",
             "full",
-            [fact(3), opposing(2)],
+            [
+                documentaryContributionSegment("asserted_fact", 3),
+                documentaryContributionSegment("attributed_argument", 2),
+            ],
             "Peer claims, not about the company",
         ),
         source(
@@ -528,7 +598,7 @@ function additionalSources(): IllustrativeSource[] {
             "state regulator · bulletin",
             "Regulator",
             "full",
-            [fact(2)],
+            [documentaryContributionSegment("asserted_fact", 2)],
         ),
         source(
             "case-study",
@@ -539,7 +609,10 @@ function additionalSources(): IllustrativeSource[] {
             "insurer site · case study",
             "Third-party",
             "full",
-            [fact(1), inference(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 1),
+                documentaryContributionSegment("attributed_argument", 1),
+            ],
             "Single insurer, not representative",
         ),
         source(
@@ -551,7 +624,7 @@ function additionalSources(): IllustrativeSource[] {
             "conference · transcript",
             "Third-party",
             "partial",
-            [inference(1)],
+            [documentaryContributionSegment("attributed_argument", 1)],
             "Transcript ends at minute 18",
         ),
         source(
@@ -563,7 +636,10 @@ function additionalSources(): IllustrativeSource[] {
             "industry publication · article",
             "Third-party",
             "full",
-            [fact(1), opposing(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 1),
+                documentaryContributionSegment("attributed_argument", 1),
+            ],
         ),
         source(
             "standards-body",
@@ -574,7 +650,7 @@ function additionalSources(): IllustrativeSource[] {
             "standards body · specification",
             "Third-party",
             "full",
-            [fact(2)],
+            [documentaryContributionSegment("asserted_fact", 2)],
             "Describes standards, not adoption",
         ),
         source(
@@ -586,7 +662,10 @@ function additionalSources(): IllustrativeSource[] {
             "sec.gov · customer annual report",
             "Third-party",
             "full",
-            [fact(2), opposing(1)],
+            [
+                documentaryContributionSegment("asserted_fact", 2),
+                documentaryContributionSegment("attributed_argument", 1),
+            ],
         ),
         source(
             "blog",
@@ -633,7 +712,7 @@ function additionalSources(): IllustrativeSource[] {
             "investor relations · release",
             "Company-authored",
             "full",
-            [fact(1)],
+            [documentaryContributionSegment("asserted_fact", 1)],
             "Period 2019, superseded",
         ),
         source(
@@ -657,7 +736,7 @@ function additionalSources(): IllustrativeSource[] {
             "personal blog · article",
             "Third-party",
             "full",
-            [inference(1)],
+            [documentaryContributionSegment("attributed_argument", 1)],
             "Unattributed claims",
         ),
     ];
@@ -678,9 +757,9 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
         contributions: {
             count: 9,
             segments: [
-                { kind: "fact", count: 5 },
-                { kind: "inference", count: 3 },
-                { kind: "hypothesis", count: 1 },
+                documentaryContributionSegment("asserted_fact", 5),
+                documentaryContributionSegment("attributed_argument", 3),
+                documentaryContributionSegment("forecast", 1),
             ],
         },
         restriction: "Management statements, attributed",
@@ -691,7 +770,7 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
             </Badge>
         ),
         document: {
-            meta: "investor relations · capture v1 · full reading · transcript",
+            meta: "investor relations · capture v1 · complete capture · transcript",
             pages: [
                 {
                     id: "remarks",
@@ -701,7 +780,7 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
                         {
                             id: "routing",
                             kind: "counter",
-                            label: "Conflict",
+                            label: documentaryKinds.asserted_fact.label,
                             meta: "vs 10-K p. 8 ¶4",
                             highlight: "conflict",
                             text: "[Illustrative excerpt] Our platform recommends where each claim should be repaired.",
@@ -718,7 +797,8 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
             contributions: [
                 {
                     id: "routing",
-                    kind: "fact",
+                    kind: "counter",
+                    label: documentaryKinds.asserted_fact.label,
                     meta: "Prepared remarks",
                     questions: ["Q1"],
                     target: { pageId: "remarks", passageId: "routing" },
@@ -747,9 +827,9 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
         contributions: {
             count: 7,
             segments: [
-                { kind: "fact", count: 3 },
-                { kind: "inference", count: 2 },
-                { kind: "hypothesis", count: 2 },
+                documentaryContributionSegment("asserted_fact", 3),
+                documentaryContributionSegment("attributed_argument", 2),
+                documentaryContributionSegment("forecast", 2),
             ],
         },
         restriction: "Absence after slide 40 not established",
@@ -783,10 +863,13 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
         meta: "sec.gov · quarterly report",
         relationship: "Company-authored",
         reading: "full",
-        contributions: { count: 6, segments: [{ kind: "fact", count: 6 }] },
+        contributions: {
+            count: 6,
+            segments: [documentaryContributionSegment("asserted_fact", 6)],
+        },
         control: supported,
         document: {
-            meta: "sec.gov · capture v1 · full reading",
+            meta: "sec.gov · capture v1 · complete capture",
             pages: [],
             contributionLabel: "Company-authored · quarterly report · Q2 2025",
             contributions: [],
@@ -804,7 +887,7 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
         contributions: { count: 0, note: "links only" },
         restriction: "Linked pages not read",
         document: {
-            meta: "company site · capture v1 · full reading · links only",
+            meta: "company site · capture v1 · complete capture · links only",
             pages: [],
             contributionLabel: "Company-authored · index page",
             contributions: [],
@@ -822,14 +905,13 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
         contributions: {
             count: 3,
             segments: [
-                { kind: "inference", count: 1 },
-                { kind: "counter", count: 2 },
+                documentaryContributionSegment("attributed_argument", 3),
             ],
         },
         restriction: "Argument checked against filings",
         control: supported,
         document: {
-            meta: "industry publication · capture v1 · full reading",
+            meta: "industry publication · capture v1 · complete capture",
             pages: [],
             contributionLabel: "Third-party · article",
             contributions: [],
@@ -862,12 +944,15 @@ export const illustrativeSources: readonly IllustrativeSource[] = [
         title: "Industry overview · reused",
         meta: "earlier dossier · 2022",
         relationship: "Third-party",
-        reading: "full",
-        contributions: { count: 2, segments: [{ kind: "fact", count: 2 }] },
+        reading: "unknown",
+        contributions: {
+            count: 2,
+            segments: [documentaryContributionSegment("context", 2)],
+        },
         restriction: "Period 2022, not current",
         control: notEstablished,
         document: {
-            meta: "earlier dossier · capture v1 · full reading · 2022",
+            meta: "earlier dossier · completeness unverified · 2022",
             pages: [],
             contributionLabel: "Third-party · industry overview · 2022",
             contributions: [],
@@ -893,8 +978,17 @@ const listItem = (
         title: title ?? source.title,
         meta,
         metaTone,
+        ...(metaTone === "counter" ? { conflicts: 1 } : {}),
         reading: source.reading,
     };
+};
+
+/** Full question text by label, for every place the reader shows Q1, Q2… */
+export const readerQuestionTexts: Readonly<Record<string, string>> = {
+    Q1: "Does CCC control coordination?",
+    Q2: "Is its operational context durable?",
+    Q3: "Could core platforms replace it?",
+    Q4: "Could an agent bypass it?",
 };
 
 export const readerSourceGroups = [
@@ -911,7 +1005,7 @@ export const readerSourceGroups = [
         label: "Calls and investor",
         items: [
             listItem("q2-call", "1 conflict", undefined, "counter"),
-            listItem("investor-day", "partial reading"),
+            listItem("investor-day", "partial capture"),
         ],
     },
     {
@@ -948,7 +1042,7 @@ export const matrixFilters = [
         id: "reading",
         label: "Reading",
         options: [
-            { id: "any", label: "Any reading" },
+            { id: "any", label: "Any capture" },
             { id: "partial", label: "Partial" },
             { id: "unavailable", label: "Unavailable" },
         ],
@@ -980,14 +1074,21 @@ export function filterIllustrativeSources(
     filters: MatrixFilterValues,
 ) {
     const needle = query.trim().toLowerCase();
-    return illustrativeSources.filter(
-        (source) =>
-            (filters.kind === "all" || source.kind === filters.kind) &&
-            (filters.reading === "any" || source.reading === filters.reading) &&
-            (filters.use === "any" || source.use === filters.use) &&
-            (!needle ||
-                `${source.docType} ${source.title} ${source.meta} ${source.restriction ?? ""}`
-                    .toLowerCase()
-                    .includes(needle)),
-    );
+    // Same order as the live matrix: most contributions first.
+    return [...illustrativeSources]
+        .sort(
+            (a, b) =>
+                (b.contributions?.count ?? 0) - (a.contributions?.count ?? 0),
+        )
+        .filter(
+            (source) =>
+                (filters.kind === "all" || source.kind === filters.kind) &&
+                (filters.reading === "any" ||
+                    source.reading === filters.reading) &&
+                (filters.use === "any" || source.use === filters.use) &&
+                (!needle ||
+                    `${source.docType} ${source.title} ${source.meta} ${source.restriction ?? ""}`
+                        .toLowerCase()
+                        .includes(needle)),
+        );
 }

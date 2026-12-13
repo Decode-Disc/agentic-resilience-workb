@@ -1,3 +1,7 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect } from "@playwright/test";
 import { browserTestSlot, test } from "../../../e2e/support/browser-workspace";
 import { runConvexJson } from "../../../e2e/support/convex-admin";
@@ -8,11 +12,7 @@ for (const width of [1440, 390, 320]) {
         page,
     }) => {
         test.setTimeout(150000);
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        page.on("console", (message) => {
-            if (message.type() === "error") errors.push(message.text());
-        });
+        const errors = collectPageErrors(page, "console");
         await page.setViewportSize({ width, height: 844 });
         await admitAnalyst(page);
         const fixtureKey = `interrupted-display-${width}`;
@@ -20,7 +20,7 @@ for (const width of [1440, 390, 320]) {
             "execution/fixtures:startWorkbench",
             { fixtureKey, slotKey: browserTestSlot() },
         );
-        await page.goto(`/workspace/${runId}?section=progress`);
+        await page.goto(`/workspace/${runId}?section=overview`);
         await expect(
             page.getByText("Simulation: the research program is saved.", {
                 exact: false,
@@ -94,7 +94,6 @@ for (const width of [1440, 390, 320]) {
         });
         await expect.poll(visible).toBe(true);
         await expect(page.locator("#invitation-code")).toHaveCount(0);
-        await page.getByText("Proposed research program").click();
         await expect(
             page.getByText("Who controls the workflow and its rules?", {
                 exact: true,
@@ -105,11 +104,7 @@ for (const width of [1440, 390, 320]) {
             { runId, fixtureKey },
         );
         expect(snapshot.providerCallCount).toBe(0);
-        expect(
-            await page.evaluate(
-                () => document.documentElement.scrollWidth <= innerWidth,
-            ),
-        ).toBe(true);
+        expect(await page.evaluate(documentFitsViewport)).toBe(true);
         expect(errors).toEqual([]);
     });
 }

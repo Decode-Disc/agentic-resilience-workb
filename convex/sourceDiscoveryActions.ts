@@ -1,7 +1,10 @@
+import type { Id } from "@convex/_generated/dataModel";
+import { parseProviderDate } from "@convex/domain/documentDates";
+import { sourcePreparationError } from "@convex/domain/sourcePreparationAuthority";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
-import type { SourceCoverageRole } from "./domain/sourceSelectionPolicy";
+import { isExaConfigured } from "./integrations/exaConfiguration";
 
 type SecFiling = {
     accessionNumber: string;
@@ -20,29 +23,45 @@ function normalizedBaseForm(form: string | undefined): string {
     return (form ?? "").trim().toUpperCase().replace(/\/A$/, "");
 }
 
-function newestFirst(left: SecFiling, right: SecFiling): number {
-    return (right.filingDate ?? "").localeCompare(left.filingDate ?? "", "en");
+function filingDay(filing: SecFiling) {
+    const date = parseProviderDate(filing.filingDate ?? "");
+    return date?.precision === "day" ? date.value : undefined;
 }
 
-/** Keeps SEC document identity and provenance identical across initial and targeted discovery. */
+/** Carries the SEC index download's document identity and filing date into discovery. */
 export function secFilingCandidate(
     cik: string,
     filing: SecFiling,
     providerResultPosition: number,
+    fetchId: Id<"secFilingIndexFetches">,
 ) {
     const accession = filing.accessionNumber.replaceAll("-", "");
-    const publishedAt = filing.filingDate
-        ? Date.parse(filing.filingDate)
-        : undefined;
+    const day = filingDay(filing);
     return {
         canonicalUrl: `https://www.sec.gov/Archives/edgar/data/${cik}/${accession}/${filing.primaryDocument ?? ""}`,
-        title: `${filing.form ?? "SEC filing"} · ${filing.filingDate ?? filing.accessionNumber}`,
+        title: `${filing.form ?? "SEC filing"} · ${day ?? filing.accessionNumber}`,
         origin: "sec" as const,
         category: "regulatory",
-        publishedAt: Number.isFinite(publishedAt) ? publishedAt : undefined,
+        publishedAt: day ? Date.parse(day) : undefined,
+        ...(day
+            ? {
+                  publishedDate: {
+                      kind: "filing",
+                      value: day,
+                      precision: "day",
+                      origin: {
+                          kind: "sec_field",
+                          label: "filingDate",
+                          raw: day,
+                          fetchId,
+                      },
+                  } as const,
+              }
+            : {}),
         providerReference: filing.accessionNumber,
         secForm: filing.form,
         secAccessionNumber: filing.accessionNumber,
+        secPrimaryDocument: filing.primaryDocument,
         providerResultPosition,
         discoveryQueryIndex: -1,
     };
@@ -52,21 +71,11 @@ export function selectSecFilingsForDiscovery(
     filings: ReadonlyArray<SecFiling>,
     limit: number,
     researchAngle?: string,
-    role?: SourceCoverageRole,
 ): Array<SecFiling> {
-    const sorted = [...filings].sort(newestFirst);
-    const forms =
-        role === "regulatory_annual"
-            ? ANNUAL_FORMS
-            : role === "regulatory_interim"
-              ? INTERIM_FORMS
-              : role === "regulatory_material_event"
-                ? MATERIAL_FORMS
-                : undefined;
-    if (forms)
-        return sorted
-            .filter((filing) => forms.has(normalizedBaseForm(filing.form)))
-            .slice(0, limit);
+    const sorted = filings
+        .map((filing) => ({ filing, day: filingDay(filing) ?? "" }))
+        .sort((a, b) => b.day.localeCompare(a.day))
+        .map((item) => item.filing);
     const selected: Array<SecFiling> = [];
     const addFirst = (forms: ReadonlySet<string>) => {
         const filing = sorted.find((candidate) =>
@@ -126,6 +135,7 @@ export const discoverForRun = internalAction({
         runId: v.id("researchRuns"),
         skipWeb: v.optional(v.boolean()),
         cik: v.string(),
+        fetchId: v.optional(v.id("secFilingIndexFetches")),
         filings: v.array(
             v.object({
                 accessionNumber: v.string(),
@@ -137,12 +147,13 @@ export const discoverForRun = internalAction({
     },
     returns: v.object({ total: v.number() }),
     handler: async (ctx, args): Promise<{ total: number }> => {
+        const { fetchId } = args;
+        if (args.filings.length && !fetchId)
+            throw sourcePreparationError("discovery_result_invalid");
         const context = await ctx.runQuery(
             internal.researchPlanning.getDiscoveryContext,
             { runId: args.runId },
         );
-        const environment =
-            typeof process === "undefined" ? undefined : process.env;
         const initialCapacity = await ctx.runQuery(
             internal.sourceDiscovery.getCandidateCapacity,
             {
@@ -150,11 +161,15 @@ export const discoverForRun = internalAction({
                 executionGeneration: context.executionGeneration,
             },
         );
-        const candidates = selectSecFilingsForDiscovery(
-            args.filings,
-            Math.min(8, initialCapacity.remaining),
-            context.researchAngle,
-        ).map((filing, index) => secFilingCandidate(args.cik, filing, index));
+        const candidates = fetchId
+            ? selectSecFilingsForDiscovery(
+                  args.filings,
+                  Math.min(8, initialCapacity.remaining),
+                  context.researchAngle,
+              ).map((filing, index) =>
+                  secFilingCandidate(args.cik, filing, index, fetchId),
+              )
+            : [];
         const result = await ctx.runMutation(
             internal.sourceDiscovery.persistCandidates,
             {
@@ -169,7 +184,7 @@ export const discoverForRun = internalAction({
             return { total: result.total };
         }
         if (args.skipWeb) return { total: result.total };
-        if (environment?.EXA_API_KEY?.trim()) {
+        if (isExaConfigured()) {
             return ctx.runAction(internal.exaDiscoveryActions.discoverForRun, {
                 runId: args.runId,
             });

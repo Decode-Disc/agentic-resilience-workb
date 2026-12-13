@@ -7,7 +7,7 @@ import styles from "./button.module.css";
 const interactionClasses =
     "group/button shrink-0 transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
 const appearanceClasses =
-    "inline-flex items-center justify-center rounded-md border border-transparent text-md font-medium whitespace-nowrap";
+    "inline-flex items-center justify-center rounded-control border border-transparent text-md font-medium whitespace-nowrap";
 
 const buttonStyleVariants = cva("", {
     variants: {
@@ -27,7 +27,7 @@ const buttonStyleVariants = cva("", {
             approved:
                 "bg-approved text-approved-foreground hover:bg-approved/90",
             launch: "border-0 rounded-full bg-linear-to-b from-primary-sheen to-primary to-55% text-primary-foreground shadow-launch hover:brightness-110",
-            round: "border-0 rounded-full bg-primary text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0_/_0.2)] hover:bg-primary/80",
+            round: "border-0 rounded-full bg-primary text-primary-foreground shadow-highlight hover:bg-primary/80",
         },
         size: {
             unstyled: "",

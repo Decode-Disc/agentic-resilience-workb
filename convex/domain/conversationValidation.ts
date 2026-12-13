@@ -1,17 +1,20 @@
 import { internal } from "@convex/_generated/api";
 import { internalMutation } from "@convex/_generated/server";
-import type { AgentDefinition } from "@convex/execution/agentDefinition";
+import { getAgentAuthority } from "@convex/execution/agentAuthorityCatalog";
+import {
+    type AgentDefinition,
+    hasCompletionText,
+} from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
-import { localBrowserFixturesEnabled } from "@convex/runWorkspace";
 import { v } from "convex/values";
+import { localBrowserFixturesEnabled } from "./browserFixtureAccess";
 import { conversationValidationSchemas as schemas } from "./conversationValidationContracts";
 import {
     conversationValidationOperations,
     fixtureResult,
-    requireFixtureScope,
 } from "./conversationValidationOperations";
 
-export const conversationValidationDefinition: AgentDefinition & {
+export const conversationValidationV2Definition: AgentDefinition & {
     id: "conversation_validation_v1";
 } = {
     id: "conversation_validation_v1",
@@ -29,22 +32,41 @@ export const conversationValidationDefinition: AgentDefinition & {
     operations: conversationValidationOperations,
     initialState() {
         return {
-            objectiveKey: "conversation",
             state: { kind: "conversation_validation_v1" },
             obligations: [],
         };
     },
-    async requireAuthority(ctx, _mission, run) {
-        await requireFixtureScope(ctx, run._id);
-    },
+    requireAuthority: getAgentAuthority("conversation_validation_v1", 2)
+        .requireAuthority,
     async context() {
         return { kind: "ready", context: { activeWork: {} } };
     },
     progress() {
         return {};
     },
+    preparedCompletion: {
+        outcomeKind: "conversation_validation_v1",
+        async basis() {
+            return {
+                confirmationOnly: false,
+                confirmations: [],
+                factsHash: null,
+                async adopt() {
+                    return { kind: "completed" };
+                },
+            };
+        },
+        render(proposal) {
+            return {
+                result: {
+                    kind: "conversation_validation_v1",
+                    text: proposal.text,
+                },
+            };
+        },
+    },
     async complete(_ctx, _mission, response) {
-        if (!("text" in response) || !response.text.trim())
+        if (!hasCompletionText(response))
             return { kind: "blocked", code: "invalid_completion" };
         return {
             kind: "completed",
@@ -63,6 +85,19 @@ export const conversationValidationDefinition: AgentDefinition & {
         };
     },
 };
+
+export const conversationValidationV3Definition: AgentDefinition & {
+    id: "conversation_validation_v1";
+} = {
+    ...conversationValidationV2Definition,
+    version: 3,
+    completionTransport: "native_tool",
+    instructions:
+        "Simulation only. Reply to the explicitly supplied active messages by calling submit_completion alone; queued messages are excluded.",
+};
+
+export const conversationValidationDefinition =
+    conversationValidationV3Definition;
 
 export const completeDeferred = internalMutation({
     args: {

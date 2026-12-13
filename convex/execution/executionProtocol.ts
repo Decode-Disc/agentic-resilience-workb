@@ -1,6 +1,11 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
-import type { ActionCtx, QueryCtx } from "@convex/_generated/server";
+import type {
+    ActionCtx,
+    MutationCtx,
+    QueryCtx,
+} from "@convex/_generated/server";
 import type { ModelRoute } from "@convex/integrations/modelRouting";
+import type { FunctionReference } from "convex/server";
 import {
     type Infer,
     type PropertyValidators,
@@ -17,11 +22,14 @@ import {
 import { executionError } from "./errors";
 import {
     commonOperationSuccessValidator,
+    completionFeedbackValidator,
     historyReadReceiptValidator,
     historySourceFor,
     type protectedDiagnosticValidator,
     validationFeedbackValidator,
 } from "./operationContracts";
+
+export { isOneShotPreparationOperation } from "@convex/domain/sourcePreparationAuthority";
 
 export {
     agentDefinitionIdValidator,
@@ -45,6 +53,8 @@ type AgentOperationContract = {
     systemOnly?: true;
     /** A successful result can restore exact retained material after a refusal, without inventing progress. */
     materialRead?: true;
+    /** A newly admitted successful context page can inform the next action without claiming domain progress. Replayed pages do not defer repetition settlement. */
+    contextRead?: true;
     identity(context: {
         mission?: Doc<"agentMissions">;
         runId: Id<"researchRuns">;
@@ -61,16 +71,23 @@ type AgentOperationContract = {
         effectPin?: import("./agentDefinition").OperationPin,
     ): Promise<
         | { kind: "available"; pin: import("./agentDefinition").OperationPin }
-        | { kind: "unavailable"; code: string }
+        | {
+              kind: "unavailable";
+              code: string;
+              issues?: Infer<typeof validationFeedbackValidator>[];
+          }
     >;
     validateOutcome(
         request: Doc<"agentOperationRequests">,
         outcome: Infer<typeof operationOutcomeValidator>,
         context: Pick<QueryCtx, "db">,
-    ): Infer<typeof operationOutcomeValidator>;
+    ):
+        | Infer<typeof operationOutcomeValidator>
+        | Promise<Infer<typeof operationOutcomeValidator>>;
     resultValidator: z.ZodType;
     version: number;
     description: string;
+    inputZodSchema?: z.ZodObject;
     inputValidator: VObject<Record<string, unknown>, PropertyValidators>;
 };
 
@@ -86,18 +103,27 @@ export type OperationObservationOutcome =
           captureId?: Id<"sourceCaptures">;
           progressKey?: string;
           progressKeys?: string[];
+          advisories?: import("./operationContracts").OperationAdvisory[];
       };
 export type OperationExecutionResult = {
     outcome: OperationObservationOutcome;
     historyRead?: import("./operationContracts").HistoryReadReceipt;
 };
 export type OperationExecuteArgs = {
+    piLease?: import("./piSession").PiDispatchLease;
     missionId?: Id<"agentMissions">;
     runId?: Id<"researchRuns">;
     requestId?: Id<"agentOperationRequests">;
     expectedGeneration: number;
     input: Infer<typeof requestInputValidator>;
 };
+type ReadExecutor = (
+    ctx: Pick<ActionCtx, "runQuery">,
+    args: OperationExecuteArgs,
+) => Promise<{
+    outcome: Exclude<OperationObservationOutcome, { kind: "waiting" }>;
+    historyRead?: import("./operationContracts").HistoryReadReceipt;
+}>;
 type EffectExecutor = (
     ctx: ActionCtx,
     args: OperationExecuteArgs,
@@ -108,31 +134,79 @@ export type AgentOperationDefinition = AgentOperationContract &
         | {
               effectKind: "read";
               childMission?: never;
-              execute(
-                  ctx: Pick<ActionCtx, "runQuery">,
-                  args: OperationExecuteArgs,
-              ): Promise<{
-                  outcome: Exclude<
-                      OperationObservationOutcome,
-                      { kind: "waiting" }
-                  >;
-                  historyRead?: import("./operationContracts").HistoryReadReceipt;
-              }>;
+              scheduledAction?: never;
+              retryUnavailable?: never;
+              execute: ReadExecutor;
+              executeInTransaction?: ReadExecutor;
           }
         | {
               effectKind: "atomic_effect";
               childMission?: never;
+              scheduledAction?: never;
+              retryUnavailable?: never;
+              executeInTransaction?: (
+                  ctx: MutationCtx,
+                  args: OperationExecuteArgs,
+              ) => Promise<OperationExecutionResult>;
               execute: EffectExecutor;
           }
-        | {
+        | ({
               effectKind: "durable_effect";
+              executeInTransaction?: never;
               /** Only advisory observations may finish unavailable after an uncertain call; no effect is retried. */
               unknownOutcome?: { kind: "unavailable"; code: string };
               childMission?: never;
-              execute: EffectExecutor;
-          }
+          } & (
+              | {
+                    execute: EffectExecutor;
+                    scheduledAction?: never;
+                    retryUnavailable?: never;
+                }
+              | ({
+                    execute?: never;
+                    scheduledAction: FunctionReference<
+                        "action",
+                        "internal",
+                        {
+                            requestId: Id<"agentOperationRequests">;
+                            expectedGeneration: number;
+                            epoch: number;
+                        },
+                        unknown
+                    >;
+                } & /** A scheduled result its process may lose is recovered or reported, never left to block the mission. */ (
+                    | {
+                          scheduledRecovery: "structured_model_v1";
+                          recoverScheduledResult: (
+                              ctx: MutationCtx,
+                              request: Doc<"agentOperationRequests">,
+                              generation: number,
+                          ) => Promise<Infer<
+                              typeof operationOutcomeValidator
+                          > | null>;
+                          /** The system never pays for the same model call again on its own. */
+                          retryUnavailable?: never;
+                      }
+                    | {
+                          scheduledRecovery?: never;
+                          recoverScheduledResult?: never;
+                          unknownOutcome: { kind: "unavailable"; code: string };
+                          /** Names the input that asks again for an unavailable result, or null when its owner's policy admits no retry. */
+                          retryUnavailable?: (
+                              ctx: QueryCtx,
+                              mission: Doc<"agentMissions">,
+                              request: Doc<"agentOperationRequests">,
+                          ) => Promise<Infer<
+                              typeof operationInputValidator
+                          > | null>;
+                      }
+                ))
+          ))
         | {
               effectKind: "delegation";
+              executeInTransaction?: never;
+              scheduledAction?: never;
+              retryUnavailable?: never;
               execute: EffectExecutor;
               childMission(request: Doc<"agentOperationRequests">): {
                   definitionId: Doc<"agentMissions">["definitionId"];
@@ -142,12 +216,66 @@ export type AgentOperationDefinition = AgentOperationContract &
           }
     );
 
+export const scheduledOperationArgs = {
+    requestId: v.id("agentOperationRequests"),
+    expectedGeneration: v.number(),
+    epoch: v.number(),
+};
+export type ScheduledOperationArgs = Infer<
+    VObject<
+        {
+            requestId: Id<"agentOperationRequests">;
+            expectedGeneration: number;
+            epoch: number;
+        },
+        typeof scheduledOperationArgs
+    >
+>;
+
+export function ownsScheduledEpoch(
+    request: Doc<"agentOperationRequests">,
+    generation: number,
+    epoch: number,
+) {
+    return (
+        request.scheduledExecution?.epoch === epoch &&
+        request.scheduledExecution.dispatchGeneration === generation
+    );
+}
+
+/** A scheduled mutation sees its own wake as in progress, and Convex rejects self-cancellation. */
+export async function cancelPendingWake(
+    ctx: MutationCtx,
+    id: Id<"_scheduled_functions">,
+) {
+    const job = await ctx.db.system.get(id);
+    if (job?.state.kind === "pending") await ctx.scheduler.cancel(id);
+}
+
+/** Convex runs a scheduled job at most once: one that is no longer pending or in progress will never run again. */
+export async function scheduledJobIsOver(
+    ctx: QueryCtx,
+    id: Id<"_scheduled_functions">,
+) {
+    const job = await ctx.db.system.get(id);
+    return job?.state.kind !== "pending" && job?.state.kind !== "inProgress";
+}
+
+/** Waiting is executable only after the scheduler's worker has claimed its retained job. */
+export function operationHasStarted(request: Doc<"agentOperationRequests">) {
+    return (
+        request.status === "running" ||
+        (request.status === "waiting" &&
+            request.scheduledExecution?.phase === "running")
+    );
+}
+
 export const agentBackendValidator = v.object({
     id: v.string(),
     version: v.number(),
 });
 export type AgentBackendIdentity = Infer<typeof agentBackendValidator>;
-export const LEGACY_AGENT_BACKEND: AgentBackendIdentity = {
+export const AI_SDK_BACKEND: AgentBackendIdentity = {
     id: "ai-sdk",
     version: 1,
 };
@@ -160,7 +288,25 @@ export const DEFAULT_AGENT_BACKEND: AgentBackendIdentity = {
     version: 1,
 };
 
+/** Retained work must explicitly identify its generation backend and runtime. */
+export function requireSupportedMissionBackend({
+    generationBackend,
+    executionRuntime,
+}: Pick<Doc<"agentMissions">, "generationBackend" | "executionRuntime">) {
+    if (
+        generationBackend?.id !== DEFAULT_AGENT_BACKEND.id ||
+        generationBackend.version !== DEFAULT_AGENT_BACKEND.version ||
+        executionRuntime !== "pi-durable"
+    )
+        throw executionError("generation_backend_unknown");
+    return generationBackend;
+}
+
 export type ModelAttemptReceipt = {
+    termination?: Extract<
+        NonNullable<Doc<"providerCalls">["providerObservation"]>["termination"],
+        { kind: "finished" }
+    >;
     observableReplyJson?: string;
     backendOutputJson?: string;
     model: string;
@@ -185,7 +331,10 @@ export type AgentGenerationInput = {
     prompt: string;
     operations: Record<
         string,
-        Pick<AgentOperationDefinition, "description" | "inputValidator"> & {
+        Pick<
+            AgentOperationDefinition,
+            "description" | "inputValidator" | "inputZodSchema"
+        > & {
             resultContractKey?: string;
         }
     >;
@@ -255,20 +404,100 @@ export const invocationResponseValidator = v.union(
         ),
         workingNotes: v.optional(v.string()),
     }),
+    v.object({
+        kind: v.literal("completion_submission"),
+        call: v.union(
+            v.null(),
+            v.object({
+                callId: v.string(),
+                inputJson: v.string(),
+            }),
+        ),
+    }),
     agentCompletionValidator,
     v.object({ kind: v.literal("blocked"), code: v.string() }),
 );
+
+export { successfulAuxiliaryResponse } from "./auxiliaryResponse";
 
 export const invocationReplyValidator = v.object({
     response: invocationResponseValidator,
     rawOutputJson: v.optional(v.string()),
 });
 
+/** Correlation and bounded notes shared by prepared publication and correction. */
+export const preparedCompletionValidator = v.object({
+    responseHash: v.string(),
+    callId: v.optional(v.string()),
+    workingNotes: v.optional(v.string()),
+    workingNotesOversized: v.optional(v.literal(true)),
+});
+
+/** Action-prepared arguments; original bytes remain in the digest-bound invocation receipt. */
+export const preparedSubmissionValidator = v.object({
+    responseHash: v.string(),
+    response: v.union(
+        v.object({
+            kind: v.literal("operations"),
+            requests: v.array(
+                v.object({
+                    callId: v.string(),
+                    name: v.string(),
+                    inputJson: v.optional(v.string()),
+                    refusalCode: v.optional(
+                        v.literal("operation_input_capacity"),
+                    ),
+                    issues: v.optional(v.array(validationFeedbackValidator)),
+                    validation: v.optional(validationFeedbackValidator),
+                }),
+            ),
+            workingNotes: v.optional(v.string()),
+        }),
+        v.object({
+            kind: v.literal("completion_submission"),
+            call: v.union(
+                v.null(),
+                v.object({
+                    callId: v.string(),
+                    inputJson: v.optional(v.string()),
+                    feedback: v.optional(completionFeedbackValidator),
+                    blockCode: v.optional(v.literal("working_memory_capacity")),
+                }),
+            ),
+        }),
+        v.object({
+            kind: v.literal("completion_correction"),
+            completion: preparedCompletionValidator,
+        }),
+        v.object({
+            kind: v.literal("completion_refusal"),
+            completion: preparedCompletionValidator,
+            code: v.string(),
+        }),
+        v.object({ kind: v.literal("blocked"), code: v.string() }),
+    ),
+});
+
 /** Structural batch failures are incidents before receipt settlement and remain fenced at adoption. */
 export function invocationStructureError(
-    response: Infer<typeof invocationResponseValidator>,
+    response:
+        | Infer<typeof invocationResponseValidator>
+        | Infer<typeof preparedSubmissionValidator>["response"],
     pi = false,
 ) {
+    if (
+        response.kind === "completion_submission" ||
+        response.kind === "completion_correction" ||
+        response.kind === "completion_refusal"
+    ) {
+        const callId =
+            response.kind === "completion_submission"
+                ? response.call?.callId
+                : response.completion.callId;
+        if (callId !== undefined && (callId.length < 1 || callId.length > 160))
+            return "invalid_tool_correlation";
+        return undefined;
+    }
     if (response.kind !== "operations") return undefined;
     if (!pi && response.requests.length > MAX_BATCH_REQUESTS)
         return "operation_batch_limit";
@@ -287,6 +516,20 @@ export const requestInputValidator = v.union(
         kind: v.literal("invalid"),
         name: v.string(),
         inputJson: v.string(),
+        refusalCode: v.optional(v.string()),
+        issues: v.optional(v.array(validationFeedbackValidator)),
+        validation: v.optional(validationFeedbackValidator),
+    }),
+    v.object({
+        kind: v.literal("invalid"),
+        name: v.string(),
+        inputReference: v.object({
+            invocationId: v.id("agentInvocations"),
+            responseHash: v.string(),
+            callId: v.string(),
+        }),
+        refusalCode: v.optional(v.string()),
+        issues: v.optional(v.array(validationFeedbackValidator)),
         validation: v.optional(validationFeedbackValidator),
     }),
 );
@@ -295,11 +538,13 @@ export const operationRefusalValidator = v.union(
     v.object({
         kind: v.literal("unavailable"),
         code: v.string(),
+        issues: v.optional(v.array(validationFeedbackValidator)),
         validation: v.optional(validationFeedbackValidator),
     }),
     v.object({
         kind: v.literal("refused"),
         code: v.string(),
+        issues: v.optional(v.array(validationFeedbackValidator)),
         validation: v.optional(validationFeedbackValidator),
     }),
 );

@@ -19,6 +19,7 @@ import {
     sha256Hex,
     sourceLocatorValidator,
 } from "@convex/domain/sourcePassages";
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import {
     SOURCE_AUTHORITY_TIERS,
     SOURCE_DOCUMENT_KINDS,
@@ -495,7 +496,7 @@ export const loadPolicySnapshot = internalQuery({
                                 authorityTier: proposalItem.authorityTier,
                                 issuerCik,
                             }) ?? "",
-                        publishedAt: source.publishedAt,
+                        publishedAt: sourcePublishedAt(source),
                     },
                 });
             }

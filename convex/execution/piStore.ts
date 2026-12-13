@@ -1,86 +1,63 @@
 import { internal } from "@convex/_generated/api";
-import type { Doc } from "@convex/_generated/dataModel";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
     internalMutation,
     internalQuery,
     type QueryCtx,
 } from "@convex/_generated/server";
-import { readConversationMessages } from "@convex/integrations/agentStorage";
 import {
+    nativeInputBody,
+    retainedDeliveryBody,
+} from "@convex/execution/conversationBodies";
+import {
+    CONVERSATION_PREVIEW_MAX_BYTES,
     PI_SESSION_LEASE_MS as LEASE_MS,
-    MAX_OPERATION_RESULT_BYTES,
     PI_COMMIT_MAX_BYTES,
     PI_SESSION_MAX_BYTES,
 } from "@convex/resourcePolicy";
-import schema from "@convex/schema";
 import {
     paginationOptsValidator,
     paginationResultValidator,
 } from "convex/server";
 import { type Infer, v } from "convex/values";
-import { getAgentDefinition } from "./agentCatalog";
+import { getAgentAuthority } from "./agentAuthorityCatalog";
 import {
     executionError,
     requireDossierAuthority,
     requireMissionAuthority,
-    requireMissionObservationAuthority,
 } from "./authority";
-import { buildMissionContext } from "./context";
-import { contextObservationSequence, latestNativeControl } from "./journal";
+import {
+    contextObservationSequence,
+    latestNativeControl,
+} from "./journalReads";
+import {
+    needsNativeSettlement,
+    piLeaseValidator,
+    requirePiWriter,
+    sessionForMission,
+} from "./piSession";
+import {
+    executionEventActorValidator,
+    nativeContextObservationValidator,
+    nativeInputBodyValidator,
+    nativeInputsValidator,
+    piCommitDocument,
+} from "./piStorageValidators";
 import {
     completeRetainedText,
-    readRetainedText,
     retainedTextFragment,
     stageRetainedText,
     textFragmentValidator,
     textManifestValidator,
 } from "./retainedText";
-import { nativeInputsValidator } from "./schema";
-
-/** Resolves the pinned storage owner without moving historical mission journals. */
-export async function sessionForMission(
-    ctx: QueryCtx,
-    mission: Doc<"agentMissions">,
-) {
-    const owned = await ctx.db
-        .query("piSessions")
-        .withIndex("by_mission", (q) => q.eq("missionId", mission._id))
-        .unique();
-    if (owned || !mission.conversationTurnId) return owned;
-    const turn = await ctx.db.get(mission.conversationTurnId);
-    return turn
-        ? ctx.db
-              .query("piSessions")
-              .withIndex("by_conversation", (q) =>
-                  q.eq("conversationId", turn.conversationId),
-              )
-              .unique()
-        : null;
-}
-
-export function needsNativeSettlement(
-    mission: Doc<"agentMissions">,
-    session: Doc<"piSessions"> | null,
-) {
-    return (
-        !!session?.conversationId &&
-        session.missionId === mission._id &&
-        session.settledSequence !== session.sequence
-    );
-}
 
 const claimArgs = {
     missionId: v.id("agentMissions"),
     expectedGeneration: v.number(),
     writer: v.string(),
 };
-const leaseValidator = v.object({
-    missionId: v.id("agentMissions"),
-    sessionId: v.id("piSessions"),
-    epoch: v.number(),
-    writer: v.string(),
-    generation: v.number(),
-});
+const leaseValidator = piLeaseValidator;
+
 export const claim = internalMutation({
     args: claimArgs,
     returns: leaseValidator,
@@ -129,12 +106,14 @@ export const claim = internalMutation({
                   ? 1
                   : 0)
             : 1;
+        const definition = getAgentAuthority(
+            mission.definitionId,
+            mission.definitionVersion,
+        );
         const fields = {
             missionId: args.missionId,
-            ...(getAgentDefinition(
-                mission.definitionId,
-                mission.definitionVersion,
-            ).nativeConversation
+            ...(definition.nativeConversation ||
+            definition.completionTransport === "native_tool"
                 ? { settledSequence: undefined }
                 : {}),
             writer: args.writer,
@@ -143,8 +122,7 @@ export const claim = internalMutation({
             leaseUntil: now + LEASE_MS,
         };
         const turn =
-            getAgentDefinition(mission.definitionId, mission.definitionVersion)
-                .nativeConversation && mission.conversationTurnId
+            definition.nativeConversation && mission.conversationTurnId
                 ? await ctx.db.get(mission.conversationTurnId)
                 : null;
         const sessionId = current
@@ -191,37 +169,28 @@ export const claim = internalMutation({
     },
 });
 
-async function writer(
+async function controlConfirmation(
     ctx: QueryCtx,
-    lease: Infer<typeof leaseValidator>,
-    now?: number,
+    conversationId: Id<"agentConversations">,
+    message: Doc<"agentMessageDeliveries">,
 ) {
-    const session = await ctx.db.get(lease.sessionId);
-    const mission = session ? await ctx.db.get(session.missionId) : null;
+    const confirmationId =
+        message.controlCommand?.confirmationMessageId ??
+        message.approvalDecision?.confirmationMessageId;
+    const confirmation = confirmationId
+        ? await ctx.db.get(confirmationId)
+        : null;
     if (
-        !session ||
-        !mission ||
-        session.missionId !== lease.missionId ||
-        session.writer !== lease.writer ||
-        session.epoch !== lease.epoch ||
-        session.generation !== lease.generation ||
-        mission.generation !== lease.generation ||
-        (now !== undefined && session.leaseUntil <= now) ||
-        (mission.status === "cancelled" && !session.conversationId)
+        message.conversationId !== conversationId ||
+        message.role !== "user" ||
+        (message.controlCommand && message.approvalDecision) ||
+        !confirmation ||
+        confirmation.runId !== message.runId ||
+        confirmation.conversationId !== conversationId ||
+        confirmation.role !== "assistant"
     )
-        throw executionError("pi_writer_fenced");
-    if (
-        mission.status === "completed" ||
-        (mission.status === "cancelled" && session.conversationId)
-    )
-        await requireDossierAuthority(ctx, mission.runId);
-    else
-        await requireMissionObservationAuthority(
-            ctx,
-            session.missionId,
-            lease.generation,
-        );
-    return session;
+        throw executionError("native_control_unavailable");
+    return confirmation;
 }
 
 /** Reads only unsynchronized, server-owned exchanges for this fenced native conversation. */
@@ -238,15 +207,16 @@ export const pendingControlInputs = internalQuery({
                 messageId: v.id("agentMessageDeliveries"),
                 nativeInputSequence: v.number(),
                 confirmationMessageId: v.id("agentMessageDeliveries"),
-                command: v.string(),
-                text: v.string(),
+                command: nativeInputBodyValidator,
+                confirmation: nativeInputBodyValidator,
+                expectedCommand: v.optional(v.string()),
                 createdAt: v.number(),
                 confirmedAt: v.number(),
             }),
         ),
     }),
     handler: async (ctx, lease) => {
-        const session = await writer(ctx, lease, Date.now());
+        const session = await requirePiWriter(ctx, lease, Date.now());
         if (!session.conversationId)
             throw executionError("native_conversation_required");
         const conversation = await ctx.db.get(session.conversationId);
@@ -266,42 +236,18 @@ export const pendingControlInputs = internalQuery({
             .paginate(lease.paginationOpts);
         const entries = [];
         for (const message of page.page) {
-            if (message.controlCommand && message.approvalDecision)
-                throw executionError("native_control_unavailable");
-            const confirmationId =
-                message.controlCommand?.confirmationMessageId ??
-                message.approvalDecision?.confirmationMessageId;
-            const confirmation = confirmationId
-                ? await ctx.db.get(confirmationId)
-                : null;
-            if (
-                message.conversationId !== conversation._id ||
-                message.role !== "user" ||
-                (!message.controlCommand && !message.approvalDecision) ||
-                !confirmation ||
-                confirmation.conversationId !== conversation._id ||
-                confirmation.role !== "assistant"
-            )
-                throw executionError("native_control_unavailable");
-            const [command, text] = await readConversationMessages(
+            const confirmation = await controlConfirmation(
                 ctx,
-                conversation.storageRef,
-                [message.storageMessageRef, confirmation.storageMessageRef],
+                conversation._id,
+                message,
             );
-            if (
-                command === undefined ||
-                text === undefined ||
-                (message.controlCommand
-                    ? command !== message.controlCommand.name
-                    : !command?.trim())
-            )
-                throw executionError("native_control_unavailable");
             entries.push({
                 messageId: message._id,
                 nativeInputSequence: message.nativeInputSequence ?? 0,
                 confirmationMessageId: confirmation._id,
-                command,
-                text,
+                command: nativeInputBody(message),
+                confirmation: nativeInputBody(confirmation),
+                expectedCommand: message.controlCommand?.name,
                 createdAt: message.createdAt,
                 confirmedAt: confirmation.createdAt,
             });
@@ -318,7 +264,7 @@ export const recordControlInputs = internalMutation({
     },
     returns: v.null(),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         if (args.messageIds.length > 20)
             throw executionError("native_control_capacity");
         for (const id of args.messageIds) {
@@ -340,13 +286,9 @@ export const renew = internalMutation({
     args: leaseValidator.fields,
     returns: v.null(),
     handler: async (ctx, lease) => {
-        const session = await writer(ctx, lease, Date.now());
+        const session = await requirePiWriter(ctx, lease, Date.now());
         const mission = await ctx.db.get(session.missionId);
-        if (
-            !session.conversationId ||
-            !mission ||
-            !["completed", "cancelled"].includes(mission.status)
-        )
+        if (!mission || !needsNativeSettlement(mission, session))
             await requireMissionAuthority(
                 ctx,
                 session.missionId,
@@ -374,7 +316,7 @@ export const publishPreview = internalMutation({
     },
     returns: v.boolean(),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         const invocation = await ctx.db.get(args.invocationId);
         const mission = await ctx.db.get(args.missionId);
         const turn = mission?.conversationTurnId
@@ -393,18 +335,19 @@ export const publishPreview = internalMutation({
                 session.publicPreview.sequence >= args.sequence)
         )
             return false;
-        if (
-            new TextEncoder().encode(args.text).length >
-            MAX_OPERATION_RESULT_BYTES
-        )
-            throw executionError("response_capacity");
+        const previewBytes = new TextEncoder().encode(args.text);
+        const previewText = new TextDecoder("utf-8", {
+            ignoreBOM: true,
+        }).decode(previewBytes.subarray(0, CONVERSATION_PREVIEW_MAX_BYTES), {
+            stream: true,
+        });
         await ctx.db.patch(session._id, {
             publicPreview: {
                 turnId: turn._id,
                 invocationId: invocation._id,
                 instructionVersion: turn.instructionVersion,
                 sequence: args.sequence,
-                text: args.text,
+                text: previewText,
             },
         });
         return true;
@@ -414,7 +357,7 @@ export const append = internalMutation({
     args: appendArgs,
     returns: v.number(),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         const previous = await ctx.db
             .query("piCommits")
             .withIndex("by_session_and_key", (q) =>
@@ -487,7 +430,7 @@ export const stageCommit = internalMutation({
     },
     returns: v.id("retainedTexts"),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         const key = `${session._id}:${args.key}`;
         const previous = await ctx.db
             .query("retainedTexts")
@@ -519,7 +462,7 @@ export const publishCommit = internalMutation({
     },
     returns: v.number(),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         const text = await completeRetainedText(ctx, args.textId);
         if (
             text.key !== `${session._id}:${args.key}` ||
@@ -572,7 +515,7 @@ export const readCommitFragment = internalQuery({
     },
     returns: v.object({ content: v.string(), manifest: textManifestValidator }),
     handler: async (ctx, args) => {
-        await writer(ctx, args);
+        await requirePiWriter(ctx, args);
         const text = await completeRetainedText(ctx, args.textId);
         if (!text.key.startsWith(`${args.sessionId}:`))
             throw executionError("pi_commit_invalid");
@@ -592,7 +535,7 @@ export const mint = internalMutation({
     args: leaseValidator.fields,
     returns: v.number(),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         if (!Number.isSafeInteger(session.nextId))
             throw executionError("pi_id_exhausted");
         await ctx.db.patch(session._id, { nextId: session.nextId + 1 });
@@ -603,9 +546,9 @@ export const mint = internalMutation({
 const findArgs = { ...leaseValidator.fields, key: v.string() };
 export const find = internalQuery({
     args: findArgs,
-    returns: v.union(schema.doc("piCommits"), v.null()),
+    returns: v.union(piCommitDocument, v.null()),
     handler: async (ctx, args) => {
-        await writer(ctx, args);
+        await requirePiWriter(ctx, args);
         return ctx.db
             .query("piCommits")
             .withIndex("by_session_and_key", (q) =>
@@ -617,15 +560,81 @@ export const find = internalQuery({
 
 export const scan = internalQuery({
     args: { ...leaseValidator.fields, paginationOpts: paginationOptsValidator },
-    returns: paginationResultValidator(schema.doc("piCommits")),
+    returns: paginationResultValidator(piCommitDocument),
     handler: async (ctx, args) => {
-        await writer(ctx, args);
+        await requirePiWriter(ctx, args);
         return ctx.db
             .query("piCommits")
             .withIndex("by_session_and_sequence", (q) =>
                 q.eq("sessionId", args.sessionId),
             )
             .paginate(args.paginationOpts);
+    },
+});
+
+/** Rechecks writer and message ownership for each native input fragment. */
+export const nativeInputFragment = internalQuery({
+    args: {
+        ...leaseValidator.fields,
+        messageId: v.id("agentMessageDeliveries"),
+        contentHash: v.string(),
+        controlMessageId: v.optional(v.id("agentMessageDeliveries")),
+        index: v.number(),
+    },
+    returns: v.object({
+        content: v.string(),
+        fragmentCount: v.number(),
+        characters: v.number(),
+        sizeBytes: v.number(),
+    }),
+    handler: async (ctx, args) => {
+        const session = await requirePiWriter(ctx, args, Date.now());
+        const mission = await ctx.db.get(session.missionId);
+        const delivery = await ctx.db.get(args.messageId);
+        if (
+            !mission ||
+            !delivery ||
+            !session.conversationId ||
+            delivery.runId !== mission.runId ||
+            delivery.conversationId !== session.conversationId
+        )
+            throw executionError("native_input_unavailable");
+        if (args.controlMessageId) {
+            const command =
+                args.controlMessageId === delivery._id
+                    ? delivery
+                    : await ctx.db.get(args.controlMessageId);
+            if (
+                !command ||
+                command.runId !== mission.runId ||
+                !command.nativeControlStatus
+            )
+                throw executionError("native_control_unavailable");
+            const confirmation = await controlConfirmation(
+                ctx,
+                session.conversationId,
+                command,
+            );
+            if (
+                delivery._id !== command._id &&
+                delivery._id !== confirmation._id
+            )
+                throw executionError("native_control_unavailable");
+        } else if (
+            !mission.conversationTurnId ||
+            delivery.turnId !== mission.conversationTurnId ||
+            delivery.role !== "user"
+        )
+            throw executionError("native_input_unavailable");
+        const body = await retainedDeliveryBody(ctx, delivery);
+        if (body.contentHash !== args.contentHash)
+            throw executionError("native_input_unavailable");
+        return {
+            content: await retainedTextFragment(ctx, body, args.index),
+            fragmentCount: body.fragmentHashes.length,
+            characters: body.characters,
+            sizeBytes: body.sizeBytes,
+        };
     },
 });
 
@@ -640,7 +649,7 @@ export const inputSnapshot = internalMutation({
         anchor: v.union(v.string(), v.null()),
     }),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         const mission = await ctx.db.get(session.missionId);
         if (!mission) throw executionError("mission_unavailable");
         const inputs: Infer<typeof nativeInputsValidator> =
@@ -673,10 +682,13 @@ export const inputSnapshot = internalMutation({
             session.observationSequence === undefined &&
             !["completed", "cancelled"].includes(mission.status)
         ) {
-            const current = await buildMissionContext(
-                ctx,
-                mission._id,
-                args.generation,
+            const current = await ctx.runQuery(
+                internal.execution.context.build,
+                {
+                    missionId: mission._id,
+                    expectedGeneration: args.generation,
+                    correctionAdmission: true,
+                },
             );
             if (current.kind !== "ready") throw executionError(current.code);
             const input = JSON.parse(current.inputJson);
@@ -698,7 +710,7 @@ export const inputSnapshot = internalMutation({
     },
 });
 
-/** A fenced native reader consumes immutable application observations, one bounded row at a time. */
+/** Returns the observation frontier and, when requested, the next retained observation identity. */
 export const pendingObservations = internalQuery({
     args: {
         ...leaseValidator.fields,
@@ -713,13 +725,18 @@ export const pendingObservations = internalQuery({
             v.object({
                 eventId: v.id("agentExecutionEvents"),
                 sequence: v.number(),
-                json: v.string(),
+                topic: nativeContextObservationValidator.fields.topic,
+                actor: executionEventActorValidator,
+                contentHash: v.string(),
+                sizeBytes: v.number(),
+                characters: v.number(),
+                fragmentCount: v.number(),
                 occurredAt: v.number(),
             }),
         ),
     }),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         const mission = await ctx.db.get(session.missionId);
         if (!mission) throw executionError("mission_unavailable");
         const latest = await contextObservationSequence(ctx, mission.runId);
@@ -732,42 +749,40 @@ export const pendingObservations = internalQuery({
                 (!Number.isSafeInteger(args.after) || args.after < 0))
         )
             throw executionError("native_observation_invalid");
-        const after =
-            args.after ?? session.observationSequence ?? throughSequence;
-        const events = await ctx.db
-            .query("agentExecutionEvents")
-            .withIndex("by_run_and_native_input_sequence", (q) =>
-                q
-                    .eq("runId", mission.runId)
-                    .gt("nativeInputSequence", after)
-                    .lte("nativeInputSequence", throughSequence),
-            )
-            .take(1);
+        const after = args.after;
+        const event =
+            after === undefined || after >= throughSequence
+                ? null
+                : await ctx.db
+                      .query("agentExecutionEvents")
+                      .withIndex("by_run_and_native_input_sequence", (q) =>
+                          q
+                              .eq("runId", mission.runId)
+                              .gt("nativeInputSequence", after)
+                              .lte("nativeInputSequence", throughSequence),
+                      )
+                      .first();
         const entries = [];
-        for (const event of events) {
+        if (event) {
             if (
                 !event.contextObservation ||
                 event.nativeInputSequence === undefined
             )
                 throw executionError("journal_payload_invalid");
+            const text = await completeRetainedText(
+                ctx,
+                event.contextObservation.textId,
+            );
             entries.push({
                 eventId: event._id,
                 sequence: event.nativeInputSequence,
                 occurredAt: event.occurredAt,
-                json: JSON.stringify({
-                    version: 1,
-                    topic: event.contextObservation.topic,
-                    sequence: event.nativeInputSequence,
-                    historyReference: event._id,
-                    actor: event.actor,
-                    occurredAt: event.occurredAt,
-                    value: JSON.parse(
-                        await readRetainedText(
-                            ctx,
-                            event.contextObservation.textId,
-                        ),
-                    ),
-                }),
+                topic: event.contextObservation.topic,
+                actor: event.actor,
+                contentHash: text.contentHash,
+                sizeBytes: text.sizeBytes,
+                characters: text.characters,
+                fragmentCount: text.fragmentHashes.length,
             });
         }
         return {
@@ -776,6 +791,36 @@ export const pendingObservations = internalQuery({
             throughSequence,
             entries,
         };
+    },
+});
+
+/** Fragment reads recheck the active writer and resolve text through the event's owning run. */
+export const readObservationFragment = internalQuery({
+    args: {
+        ...leaseValidator.fields,
+        eventId: v.id("agentExecutionEvents"),
+        expectedHash: v.string(),
+        index: v.number(),
+    },
+    returns: v.string(),
+    handler: async (ctx, args) => {
+        const session = await requirePiWriter(ctx, args, Date.now());
+        const mission = await ctx.db.get(session.missionId);
+        const event = await ctx.db.get(args.eventId);
+        if (
+            !mission ||
+            !event?.contextObservation ||
+            event.nativeInputSequence === undefined ||
+            event.runId !== mission.runId
+        )
+            throw executionError("native_observation_invalid");
+        const text = await completeRetainedText(
+            ctx,
+            event.contextObservation.textId,
+        );
+        if (text.contentHash !== args.expectedHash)
+            throw executionError("native_observation_invalid");
+        return retainedTextFragment(ctx, text, args.index);
     },
 });
 
@@ -788,7 +833,7 @@ export const recordObservationInput = internalMutation({
     },
     returns: v.null(),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         if (
             !Number.isSafeInteger(args.sequence) ||
             args.sequence < 0 ||
@@ -839,7 +884,7 @@ export const controlFrontier = internalQuery({
         v.null(),
     ),
     handler: async (ctx, args) => {
-        const session = await writer(ctx, args, Date.now());
+        const session = await requirePiWriter(ctx, args, Date.now());
         const mission = await ctx.db.get(session.missionId);
         if (!mission) throw executionError("mission_unavailable");
         const command = await latestNativeControl(ctx, mission.runId);

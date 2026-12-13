@@ -28,7 +28,7 @@ import {
     type NormalizedQuestionInput,
     SHOWCASE_ADAPTER_VERSION,
 } from "@convex/domain/showcaseManifest";
-import { coverageRoleValidator } from "@convex/domain/sourceDiscoveryRecovery";
+import { sourceCoverageRoleValidator } from "@convex/domain/sourceCoverageRole";
 import {
     computePassageKey,
     sha256Hex,
@@ -1048,7 +1048,7 @@ export const proposeAttributedHypothesis = internalMutation({
         sourceId: v.id("sources"),
         acceptedDecisionId: v.id("sourceDecisions"),
         executionGeneration: v.number(),
-        role: coverageRoleValidator,
+        role: sourceCoverageRoleValidator,
         findingIndex: v.optional(v.number()),
     },
     returns: v.id("claims"),

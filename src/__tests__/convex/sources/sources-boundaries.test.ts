@@ -1,10 +1,17 @@
 import { api, internal } from "@convex/_generated/api";
-import { controlledDocumentaryUse } from "@convex/domain/sourceSelectionPolicy";
+import { controlledDocumentaryUse } from "@convex/domain/documentaryUsePolicy";
 import { completeSources } from "@convex/domain/sources";
-import { readRetainedText } from "@convex/execution/retainedText";
+import { retainedDocumentaryControl } from "@convex/domain/sourcesContracts";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
+import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
+    beginFixtureInvocation,
+    recordFixtureAttempt,
+} from "@/__tests__/setup/pi-mission";
+import { readRetainedBody } from "@/__tests__/setup/retained-history";
+import {
+    dispatchSourcesOperation,
     recordDocumentaryRead,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
@@ -41,6 +48,11 @@ test("a controlled reply after public Resume settles its original receipt withou
         });
         await ctx.db.patch(f.missionId, { piActiveWriter: "control-writer" });
     });
+    await f.t.mutation(internal.execution.piStore.claim, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        writer: "control-writer",
+    });
     await installModel(
         f.t,
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
@@ -69,16 +81,15 @@ test("a controlled reply after public Resume settles its original receipt withou
             latencyMs: 1,
             reportedCost: 0.01,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic: "Supported context.",
                 })),
-            },
+            ),
         };
     });
     expect((await qualify(f)).outcome).not.toMatchObject({ kind: "success" });
@@ -106,7 +117,7 @@ test("a controlled reply after public Resume settles its original receipt withou
     ).toEqual([]);
     assert(receipt);
     await expect(
-        f.t.mutation(internal.providerCalls.recordAttempt, {
+        recordFixtureAttempt(f.t, {
             runId: f.runId,
             corpusRevisionId: f.corpusRevisionId,
             preparationId: f.preparationId,
@@ -125,7 +136,10 @@ test("a controlled reply after public Resume settles its original receipt withou
     ).rejects.toThrow("attempt_identity_conflict");
 });
 
-async function qualify(f: Awaited<ReturnType<typeof seedCapturedSources>>) {
+async function qualify(
+    f: Awaited<ReturnType<typeof seedCapturedSources>>,
+    statement = "The publisher describes workflow software.",
+) {
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -141,8 +155,7 @@ async function qualify(f: Awaited<ReturnType<typeof seedCapturedSources>>) {
                     {
                         contribution: {
                             needIds: ["common-context"],
-                            statement:
-                                "The publisher describes workflow software.",
+                            statement,
                             period: "undated",
                             modality: "publisher statement",
                             attribution: "ServiceNow",
@@ -161,12 +174,270 @@ async function qualify(f: Awaited<ReturnType<typeof seedCapturedSources>>) {
     );
     return {
         requestId,
-        outcome: await f.t.action(internal.execution.operations.dispatch, {
+        outcome: await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
     };
 }
+
+async function recoveredSubmission(
+    failure: "unavailable" | "refused" = "unavailable",
+) {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    const f = await seedCapturedSources();
+    const failed = await qualify(f);
+    expect(failed.outcome).toMatchObject({ kind: "unavailable" });
+    // Refusals (unowned source, version or capture conflict) also return before any material is retained.
+    if (failure === "refused")
+        await f.t.run((ctx) =>
+            ctx.db.patch(failed.requestId, {
+                outcome: { kind: "refused", code: "version_conflict" },
+            }),
+        );
+    const failedRequest = await f.t.run((ctx) => ctx.db.get(failed.requestId));
+    expect(failedRequest).toMatchObject({
+        status: "completed",
+        adoptedAt: expect.any(Number),
+    });
+    expect(failedRequest).not.toHaveProperty("effect");
+    vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
+    await installModel(
+        f.t,
+        { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
+        "sources",
+    );
+    examiner.mockImplementation(async (input, route, dependencies) => {
+        await dependencies.beforeDispatch(
+            JSON.stringify({ model: route.model, fixture: true }),
+            { effectiveMaxOutputTokens: route.descriptor.maxTokens },
+        );
+        return {
+            status: "succeeded",
+            model: route.model,
+            latencyMs: 1,
+            dispatchOutcome: "response_received",
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
+                    contributionId: c.id,
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    diagnostic: "Supported publisher context.",
+                })),
+            ),
+        };
+    });
+    const replacement = await qualify(
+        f,
+        "The publisher describes its workflow software.",
+    );
+    expect(replacement.outcome).toMatchObject({ kind: "success" });
+    expect(replacement.requestId).not.toBe(failed.requestId);
+    return {
+        ...f,
+        failedId: failed.requestId,
+        replacementId: replacement.requestId,
+        completion: {
+            kind: "complete" as const,
+            needsRevision: 1,
+            needs: [
+                {
+                    needId: "common-context",
+                    unfinished: [],
+                    workRequestIds: [failed.requestId, replacement.requestId],
+                },
+            ],
+        },
+    };
+}
+
+test.each([
+    "unavailable",
+    "refused",
+] as const)("a successful resubmission recovers a qualification that was %s on the same capture and need", async (failure) => {
+    const f = await recoveredSubmission(failure);
+    const material = await f.t.run((ctx) =>
+        completeSources(ctx, f.preparationId, f.completion),
+    );
+    expect(material).toMatchObject({
+        outcome: "complete",
+        needs: [
+            {
+                needId: "common-context",
+                unfinished: [],
+                workRequestIds: [f.failedId, f.replacementId],
+            },
+        ],
+    });
+    expect(material.needs[0]?.contributions).toHaveLength(1);
+    expect(material.needs[0]).not.toHaveProperty("gap");
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toEqual(material);
+    const overview = await f.t
+        .withIdentity({ subject: f.userId })
+        .query(api.sourcesWorkspace.overview, { runId: f.runId });
+    expect(overview?.needs).toMatchObject([
+        { id: "common-context", outcome: "prepared", unfinished: [] },
+    ]);
+    expect(await f.t.run((ctx) => ctx.db.get(f.failedId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: failure },
+    });
+});
+
+test.each([
+    "different capture",
+    "different need",
+    "earlier success",
+    "different preparation",
+    "different run",
+    "running request",
+    "unknown request",
+    "missing outcome",
+] as const)("resubmission leaves explicit unfinished work for %s", async (scenario) => {
+    const f = await recoveredSubmission();
+    await f.t.run(async (ctx) => {
+        const failed = await ctx.db.get(f.failedId);
+        const replacement = await ctx.db.get(f.replacementId);
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(failed && replacement && preparation?.sourcesMission);
+        assert(failed.input.kind === "submit_documentary_qualification");
+        assert(replacement.pin?.kind === "sources_v1");
+        switch (scenario) {
+            case "different capture": {
+                const original = await ctx.db.get(f.captureId);
+                assert(original);
+                const { _id, _creationTime, ...capture } = original;
+                const captureId = await ctx.db.insert("sourceCaptures", {
+                    ...capture,
+                    captureKey: "failed-capture",
+                });
+                await ctx.db.patch(f.failedId, {
+                    input: { ...failed.input, captureId },
+                });
+                break;
+            }
+            case "different need":
+                await ctx.db.patch(f.preparationId, {
+                    sourcesMission: {
+                        ...preparation.sourcesMission,
+                        work: preparation.sourcesMission.work.map((work) =>
+                            work.requestId === f.replacementId
+                                ? { ...work, needIds: [] }
+                                : work,
+                        ),
+                    },
+                });
+                f.completion.needs = [
+                    {
+                        needId: "common-context",
+                        unfinished: [],
+                        workRequestIds: [f.failedId],
+                    },
+                ];
+                break;
+            case "earlier success":
+                await ctx.db.patch(f.failedId, {
+                    outcome: replacement.outcome,
+                    adoptedAt: replacement.adoptedAt,
+                });
+                await ctx.db.patch(f.replacementId, {
+                    outcome: failed.outcome,
+                    adoptedAt: undefined,
+                });
+                [f.failedId, f.replacementId] = [f.replacementId, f.failedId];
+                break;
+            case "different preparation": {
+                const { _id, _creationTime, ...copy } = preparation;
+                const preparationId = await ctx.db.insert(
+                    "sourceSelectionProposalRebuilds",
+                    copy,
+                );
+                await ctx.db.patch(f.replacementId, {
+                    pin: { ...replacement.pin, preparationId },
+                });
+                break;
+            }
+            case "different run": {
+                const original = await ctx.db.get(f.runId);
+                assert(original);
+                const { _id, _creationTime, ...run } = original;
+                const runId = await ctx.db.insert("researchRuns", {
+                    ...run,
+                    executionStatus: "idle",
+                });
+                await ctx.db.patch(f.replacementId, { runId });
+                break;
+            }
+            case "running request":
+                await ctx.db.patch(f.failedId, { status: "running" });
+                break;
+            case "unknown request":
+                await ctx.db.patch(f.failedId, { status: "unknown" });
+                break;
+            case "missing outcome":
+                await ctx.db.patch(f.failedId, { outcome: undefined });
+                break;
+        }
+    });
+    await expect(
+        f.t.run((ctx) => completeSources(ctx, f.preparationId, f.completion)),
+    ).rejects.toMatchObject({
+        data: {
+            code:
+                scenario === "different run"
+                    ? "sources_work_invalid"
+                    : "sources_work_unfinished",
+            issues: expect.arrayContaining([
+                {
+                    path: "needs[0]",
+                    expected: expect.stringContaining(f.failedId),
+                },
+            ]),
+        },
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+});
+
+test.each([
+    "sources_need_unresolved",
+    "documentary_gap_not_examined",
+] as const)("recovery preserves the %s guard", async (code) => {
+    const f = await recoveredSubmission();
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        assert(preparation?.sourcesMission);
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                qualifications: [],
+            },
+        });
+    });
+    await expect(
+        f.t.run((ctx) =>
+            completeSources(ctx, f.preparationId, {
+                ...f.completion,
+                needs: f.completion.needs.map((need) => ({
+                    ...need,
+                    ...(code === "documentary_gap_not_examined"
+                        ? { gap: "No evidence was found." }
+                        : {}),
+                })),
+            }),
+        ),
+    ).rejects.toMatchObject({ data: { code } });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+});
 
 test("capacity planning preserves independent qualification when earlier contribution evidence is unavailable", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
@@ -186,16 +457,15 @@ test("capacity planning preserves independent qualification when earlier contrib
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic: "Controlled context.",
                 })),
-            },
+            ),
         };
     });
     expect((await qualify(f)).outcome.kind).toBe("success");
@@ -210,6 +480,7 @@ test("capacity planning preserves independent qualification when earlier contrib
             ...passage
         } = f.passage;
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: f.runId,
             canonicalUrl: "https://example.com/independent",
             title: "Independent document",
@@ -293,16 +564,15 @@ test.each([
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse,
                     diagnostic: "Use within the examined scope only.",
                 })),
-            },
+            ),
         };
     });
     const qualification = await qualify(f);
@@ -341,7 +611,7 @@ test.each([
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -358,30 +628,30 @@ test.each([
     expect(
         controlledDocumentaryUse(
             contribution,
-            originalControl.output.control,
+            retainedDocumentaryControl(originalControl.output),
             current?.sourcesMission?.restrictedContributions,
         ),
     ).toBe(narrowerUse);
-    const observations = await f.t.run(async (ctx) => {
-        const rows = await ctx.db
+    const observationsRows = await f.t.run(async (ctx) =>
+        ctx.db
             .query("agentExecutionEvents")
             .withIndex("by_run_and_native_input_sequence", (q) =>
                 q.eq("runId", f.runId).gt("nativeInputSequence", 0),
             )
-            .collect();
-        return Promise.all(
-            rows.map(async (row) =>
-                row.contextObservation
-                    ? JSON.parse(
-                          await readRetainedText(
-                              ctx,
-                              row.contextObservation.textId,
-                          ),
-                      )
-                    : null,
-            ),
-        );
-    });
+            .collect(),
+    );
+    const observations = await Promise.all(
+        observationsRows.map(async (row) =>
+            row.contextObservation
+                ? JSON.parse(
+                      await readRetainedBody(
+                          f.t,
+                          row.contextObservation.textId,
+                      ),
+                  )
+                : null,
+        ),
+    );
     expect(observations).toContainEqual(
         expect.objectContaining({
             event: "contributions_restricted",
@@ -393,7 +663,7 @@ test.each([
     expect(
         controlledDocumentaryUse(
             { ...contribution, version: contribution.version + 1 },
-            originalControl.output.control,
+            retainedDocumentaryControl(originalControl.output),
             current?.sourcesMission?.restrictedContributions,
         ),
     ).toBe("documentary");
@@ -410,19 +680,19 @@ test.each([
             },
         },
     );
-    const reading = await f.t.action(internal.execution.operations.dispatch, {
+    const reading = await dispatchSourcesOperation(f.t, {
         requestId: readRequestId,
         expectedGeneration: 4,
     });
     assert(reading.kind === "success");
     expect(
-        JSON.parse(reading.valueJson).documentaryStatus.qualification
-            .contributions,
+        JSON.parse(reading.valueJson).documentaryStatus.examination
+            .qualification.contributions,
     ).toContainEqual(
         expect.objectContaining({
             id: contribution.id,
             version: contribution.version,
-            permittedUse: narrowerUse,
+            needs: { "common-context": narrowerUse },
         }),
     );
     const result = await f.t.run((ctx) =>
@@ -471,16 +741,15 @@ test("one examination loads a shared capture once and supplies each exact contex
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic: "Supported context.",
                 })),
-            },
+            ),
         };
     });
     const capture = await f.t.run((ctx) => ctx.db.get(f.captureId));
@@ -515,7 +784,7 @@ test("one examination loads a shared capture once and supplies each exact contex
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -533,6 +802,7 @@ test("one examination loads a shared capture once and supplies each exact contex
 });
 
 test("controlled material is handed off partially with exact contribution versions and unfinished work", async () => {
+    vi.useFakeTimers();
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     const f = await seedCapturedSources();
     await installModel(
@@ -550,17 +820,16 @@ test("controlled material is handed off partially with exact contribution versio
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic:
                         "The publisher's statement is supported as context.",
                 })),
-            },
+            ),
         };
     });
     const { requestId, outcome } = await qualify(f);
@@ -597,7 +866,7 @@ test("controlled material is handed off partially with exact contribution versio
     expect(preparation.sourcesMission.qualifications).toHaveLength(1);
     expect(examiner).toHaveBeenCalledOnce();
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -606,7 +875,7 @@ test("controlled material is handed off partially with exact contribution versio
     expect(
         await f.t.run((ctx) => ctx.db.get(f.corpusRevisionId)),
     ).toMatchObject({ status: "draft" });
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "controlled-completion",
@@ -660,6 +929,14 @@ test("missing control configuration retains unfinished work and creates no quali
         kind: "unavailable",
         code: "missing_configuration",
     });
+    const other = await qualify(
+        f,
+        "The publisher describes workflow adoption.",
+    );
+    expect(other.outcome).toMatchObject({
+        kind: "unavailable",
+        code: "missing_configuration",
+    });
     expect(examiner).not.toHaveBeenCalled();
     await expect(
         f.t.run((ctx) =>
@@ -670,12 +947,34 @@ test("missing control configuration retains unfinished work and creates no quali
                     {
                         needId: "common-context",
                         unfinished: [],
-                        workRequestIds: [requestId],
+                        workRequestIds: [requestId, other.requestId],
                     },
                 ],
             }),
         ),
-    ).rejects.toThrow("sources_work_unfinished");
+    ).rejects.toMatchObject({
+        data: {
+            code: "sources_work_unfinished",
+            issues: [
+                {
+                    path: "needs[0]",
+                    expected: expect.stringMatching(
+                        new RegExp(`${requestId}.*${other.requestId}`),
+                    ),
+                },
+                {
+                    path: "needs[0]",
+                    expected: expect.stringContaining(
+                        "usable controlled material",
+                    ),
+                },
+                {
+                    path: "needs",
+                    expected: expect.any(String),
+                },
+            ],
+        },
+    });
 });
 
 test("a control already dispatched when the analyst pauses retains its controlled material without advancing research", async () => {
@@ -703,16 +1002,15 @@ test("a control already dispatched when the analyst pauses retains its controlle
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic: "Supported as attributed context.",
                 })),
-            },
+            ),
         };
     });
     const { outcome } = await qualify(f);
@@ -743,7 +1041,7 @@ test("need outcomes can reference canonical shared readings without duplicating 
         },
     );
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),

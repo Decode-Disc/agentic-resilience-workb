@@ -3,8 +3,8 @@ import {
     buildSourceSelectionProposal,
     classifySourceCandidate,
     evaluateSourceCoverage,
-    sourceFindingUsage,
     type SourceSelectionCandidate,
+    sourceFindingUsage,
 } from "@convex/domain/sourceSelectionPolicy";
 import { expect, test } from "vitest";
 
@@ -65,6 +65,67 @@ const build = (candidates: SourceSelectionCandidate[]) =>
         ceiling: 24,
         coveragePreset: "balanced",
     });
+
+test("retains an analyst's SEC filing when an inspected filing already covers annual reporting", () => {
+    const annual = (
+        sourceId: string,
+        accession: string,
+        category: string,
+        result: SourceQualification,
+    ) =>
+        candidate(sourceId, result, {
+            canonicalUrl: `https://www.sec.gov/Archives/edgar/data/1373715/${accession}/annual.htm`,
+            title: `${sourceId} annual report`,
+            origin: "sec",
+            category,
+            secForm: "10-K",
+            secAccessionNumber: accession,
+        });
+    const report = qualified({
+        documentKind: "regulatory_annual",
+        findings: [
+            {
+                role: "regulatory_annual",
+                kind: "reported_outcome",
+                summary: "Annual subscription revenue",
+                passages: [
+                    {
+                        passageKey: "p1",
+                        quotation: "Annual subscription revenue grew.",
+                    },
+                ],
+                period: "current",
+                periodPassages: [
+                    { passageKey: "p1", quotation: "For the fiscal year" },
+                ],
+                dependsOnFlaggedAssertion: false,
+            },
+        ],
+    });
+    const proposal = build([
+        annual("discovered", "000137371526000001", "regulatory", report),
+        annual("manual", "000137371525000001", "analyst_supplied", {
+            ...report,
+            findings: [],
+        }),
+    ]);
+    expect(
+        proposal.items.find(({ sourceId }) => sourceId === "discovered"),
+    ).toMatchObject({
+        disposition: "recommended",
+        eligibleCoverageRoles: ["regulatory_annual"],
+    });
+    expect(
+        proposal.items.find(({ sourceId }) => sourceId === "manual"),
+    ).toMatchObject({
+        disposition: "recommended",
+        reasonCodes: ["added_by_analyst"],
+        sourceFamily: "regulatory",
+        authorityTier: "regulator_primary",
+        documentKind: "regulatory_annual",
+        eligibleCoverageRoles: [],
+    });
+});
 
 test("establishes current commercial terms from inspected content", () => {
     expect(build([candidate("terms", qualified())]).items[0]).toMatchObject({

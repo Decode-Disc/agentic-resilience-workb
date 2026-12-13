@@ -1,0 +1,232 @@
+import { api, internal } from "@convex/_generated/api";
+import { afterEach, assert, expect, test, vi } from "vitest";
+import {
+    anotherPublicationDate,
+    seedFramingDateCapture,
+    shownPublicationDate,
+} from "@/__tests__/setup/framing-date-capture";
+import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
+import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import { seedWorkbench } from "@/__tests__/setup/workbench";
+
+afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+});
+
+test("claims the default citation policy without exposing configuration to the analyst", async () => {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        60000,
+        "Investigate insurer estimate review.",
+        undefined,
+        10,
+    );
+    const turnId = await t.mutation(
+        internal.execution.conversations.claimTurn,
+        {
+            runId,
+        },
+    );
+    assert(turnId);
+    expect(await t.run((ctx) => ctx.db.get(turnId))).toMatchObject({
+        framingCitationPolicy: { revision: 0, requireContextRead: false },
+    });
+    const current = await client.query(api.execution.conversations.get, {
+        runId,
+    });
+    expect(current.activeTurn?._id).toBe(turnId);
+    expect(current.activeTurn).not.toHaveProperty("framingCitationPolicy");
+});
+
+test("restricts policy writes and applies a new revision to the next turn", async () => {
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        60000,
+        "Investigate insurer estimate review.",
+        undefined,
+        10,
+    );
+    const adminUserId = await t.run(async (ctx) => {
+        const adminInvitation = await ctx.db
+            .query("invitations")
+            .withIndex("by_slot_key", (q) => q.eq("slotKey", "admin"))
+            .unique();
+        const visitor = adminInvitation?.claimedByVisitorId
+            ? await ctx.db.get(adminInvitation.claimedByVisitorId)
+            : null;
+        assert(visitor?.authUserId);
+        return visitor.authUserId;
+    });
+    const admin = t.withIdentity({ subject: adminUserId });
+    await expect(
+        client.query(api.framingCitationPolicy.get, {}),
+    ).rejects.toThrow("Unauthorized");
+    await expect(
+        client.mutation(api.framingCitationPolicy.set, {
+            expectedRevision: 0,
+            requireContextRead: true,
+        }),
+    ).rejects.toThrow("Unauthorized");
+    const active = await t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: false,
+        },
+    );
+    assert(active);
+    await expect(
+        admin.mutation(api.framingCitationPolicy.set, {
+            expectedRevision: 0,
+            requireContextRead: true,
+        }),
+    ).resolves.toEqual({ revision: 1, requireContextRead: true });
+    await expect(
+        admin.mutation(api.framingCitationPolicy.set, {
+            expectedRevision: 0,
+            requireContextRead: false,
+        }),
+    ).rejects.toThrow("version_conflict");
+    await client.mutation(api.execution.conversations.submit, {
+        runId,
+        turnId: active.turnId,
+        requestKey: "steer-before-policy-applies",
+        text: "Focus on the carrier's rules.",
+        delivery: "steer",
+    });
+    expect(await t.run((ctx) => ctx.db.get(active.turnId))).toMatchObject({
+        framingCitationPolicy: { revision: 0, requireContextRead: false },
+    });
+    await client.mutation(api.execution.conversations.stopResponse, {
+        runId,
+        turnId: active.turnId,
+    });
+    await client.mutation(api.execution.conversations.submit, {
+        runId,
+        requestKey: "ask-under-new-policy",
+        text: "Check the insurer's rules.",
+        delivery: "queue",
+    });
+    const nextTurn = await t.mutation(
+        internal.execution.conversations.claimTurn,
+        { runId },
+    );
+    assert(nextTurn && nextTurn !== active.turnId);
+    expect(await t.run((ctx) => ctx.db.get(nextTurn))).toMatchObject({
+        framingCitationPolicy: { revision: 1, requireContextRead: true },
+    });
+    await t.run((ctx) =>
+        ctx.db.patch(nextTurn, { framingCitationPolicy: undefined }),
+    );
+    await expect(
+        t.mutation(internal.execution.conversations.startTurn, {
+            runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: false,
+        }),
+    ).rejects.toThrow("framing_citation_policy_unavailable");
+});
+
+test.each([
+    "prior projection",
+    "unrecorded date",
+    "forged status",
+    "forged alias",
+] as const)("a fresh framing citation verifies %s against the source row", async (variant) => {
+    const known = shownPublicationDate();
+    const f = await seedFramingDateCapture();
+    expect(await f.settle(known)).toMatchObject({ kind: "success" });
+    const readId = await f.t.mutation(internal.execution.operations.enqueue, {
+        missionId: f.active.missionId,
+        expectedGeneration: 1,
+        cause: "read-before-framing-citation",
+        input: {
+            kind: "read_in_context",
+            reference: f.acquisition.readingReference,
+        },
+    });
+    const read = await dispatchFixtureOperation(f.t, {
+        requestId: readId,
+        expectedGeneration: 1,
+    });
+    assert(read.kind === "success", JSON.stringify(read));
+    const value = JSON.parse(read.valueJson);
+    const document =
+        variant === "unrecorded date"
+            ? shownPublicationDate(anotherPublicationDate)
+            : variant === "forged status"
+              ? {
+                    ...known,
+                    dates: {
+                        ...known.dates,
+                        publication: {
+                            ...known.dates.publication,
+                            status: "conflict" as const,
+                        },
+                    },
+                }
+              : variant === "forged alias"
+                ? { ...known, publishedAt: Date.UTC(2026, 4, 6) }
+                : known;
+    await f.t.run(async (ctx) => {
+        const source = await ctx.db.get(f.source._id);
+        assert(source?.dateEvidence);
+        if (variant === "prior projection") {
+            await ctx.db.patch(source._id, {
+                dateEvidence: [...source.dateEvidence, anotherPublicationDate],
+            });
+        } else {
+            await ctx.db.patch(readId, {
+                outcome: {
+                    ...read,
+                    valueJson: JSON.stringify({ ...value, document }),
+                },
+            });
+        }
+    });
+    const proposalId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.active.missionId,
+            expectedGeneration: 1,
+            cause: "cite-date-evidence",
+            input: {
+                kind: "adjust_framing",
+                messageId: f.message._id,
+                expectedRevision: 1,
+                eventBasis: {
+                    kind: "public",
+                    label: "Review rights",
+                    references: [value.reference],
+                },
+                content: {
+                    scope: "Investigate insurer estimate review",
+                    questions: [
+                        {
+                            id: "question",
+                            shortLabel: "Control",
+                            text: "Who controls insurer estimate review?",
+                            rationale: "Locate the decision authority.",
+                        },
+                    ],
+                },
+            },
+        },
+    );
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId: proposalId,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject(
+        variant === "prior projection"
+            ? { kind: "success" }
+            : { kind: "refused", code: "framing_public_lookup_invalid" },
+    );
+});

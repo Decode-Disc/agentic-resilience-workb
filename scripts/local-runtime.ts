@@ -110,11 +110,24 @@ export class LocalRuntimeError extends Error {
     override name = "LocalRuntimeError";
 }
 
-/** Show reservations and actual socket owners without starting or probing a service. */
-export function inspectLocalRuntime(root: string) {
+/** Reads an existing reservation without allocating one; inspection commands must not mutate state. */
+export function readLocalRuntimePorts(root: string): LocalRuntimePorts | null {
     const identity = getLocalRuntimeIdentity(root);
-    const ports = getLocalRuntimePorts(root);
-    const listeners = inspectLocalPorts(Object.values(ports));
+    return (
+        readPortRegistry(join(identity.gitCommonDir, PORT_REGISTRY_NAME))
+            .worktrees[identity.worktreeId]?.ports ?? null
+    );
+}
+
+/** Show reservations and actual socket owners without starting or probing a service. */
+export function inspectLocalRuntime(
+    root: string,
+    knownPorts?: LocalRuntimePorts | null,
+) {
+    const identity = getLocalRuntimeIdentity(root);
+    const ports =
+        knownPorts === undefined ? getLocalRuntimePorts(root) : knownPorts;
+    const listeners = ports ? inspectLocalPorts(Object.values(ports)) : [];
     const manifestPath = getRuntimeManifestPath(root);
     const owners: OwnedRuntimeProcess[] = [];
     if (existsSync(manifestPath)) {
@@ -139,13 +152,15 @@ export function inspectLocalRuntime(root: string) {
                     process.runId === owner.runId,
             };
         }),
-        ports: PORT_ROLES.map((role) => ({
-            role,
-            port: ports[role],
-            listeners: listeners.filter(
-                (listener) => listener.port === ports[role],
-            ),
-        })),
+        ports: ports
+            ? PORT_ROLES.map((role) => ({
+                  role,
+                  port: ports[role],
+                  listeners: listeners.filter(
+                      (listener) => listener.port === ports[role],
+                  ),
+              }))
+            : [],
     };
 }
 
@@ -485,6 +500,102 @@ export function getLocalRuntimePorts(
     return ports;
 }
 
+/** Adopts an already configured deployment's Convex ports into this worktree's reservation atomically. */
+export async function repairLocalRuntimePorts(root: string) {
+    const native = readNativeLocalDeployment(root);
+    const status = inspectLocalRuntime(root, readLocalRuntimePorts(root));
+    if (
+        status.processes.some(
+            (owner) => owner.role === "convex" && owner.verified,
+        )
+    )
+        throw new LocalRuntimeError(
+            "Stop this worktree's Convex runtime before repairing its port reservation.",
+        );
+    if (
+        status.ports.some(
+            (entry) =>
+                (entry.role === "convex" || entry.role === "site") &&
+                entry.listeners.length > 0,
+        )
+    )
+        throw new LocalRuntimeError(
+            "A listener still occupies a Convex port. Inspect dev:status before repairing.",
+        );
+    const identity = getLocalRuntimeIdentity(root);
+    const result = spawnSync(
+        "flock",
+        [
+            "--no-fork",
+            "--exclusive",
+            join(identity.gitCommonDir, "local-runtime-ports.lock"),
+            process.execPath,
+            "--experimental-strip-types",
+            fileURLToPath(import.meta.url),
+            "--repair-ports",
+            JSON.stringify({
+                convex: native.cloudPort,
+                site: native.sitePort,
+            }),
+        ],
+        {
+            cwd: identity.root,
+            encoding: "utf8",
+            timeout: LOCAL_RUNTIME_POLICY.portReservationTimeoutMs,
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { ...process.env, CONVEX_DEPLOYMENT: "" },
+        },
+    );
+    if (result.error || result.status !== 0)
+        throw new LocalRuntimeError(
+            result.stderr?.trim() || "Could not repair the fixed local ports.",
+        );
+    const ports: unknown = JSON.parse(result.stdout);
+    if (!isPortSet(ports))
+        throw new LocalRuntimeError(
+            "The repaired fixed local port set is invalid.",
+        );
+    return ports;
+}
+
+async function repairPortsUnlocked(
+    root: string,
+    requested: Partial<LocalRuntimePorts>,
+) {
+    const identity = getLocalRuntimeIdentity(root);
+    const registryPath = join(identity.gitCommonDir, PORT_REGISTRY_NAME);
+    const registry = readPortRegistry(registryPath);
+    const existing = registry.worktrees[identity.worktreeId];
+    if (!existing)
+        throw new LocalRuntimeError(
+            "The worktree has no fixed port reservation.",
+        );
+    if (existing.root !== identity.root)
+        throw new LocalRuntimeError(
+            "The fixed port reservation belongs to another worktree.",
+        );
+    const used = new Map<number, string>();
+    for (const [worktreeId, entry] of Object.entries(registry.worktrees)) {
+        if (worktreeId !== identity.worktreeId)
+            reservePortHints(used, entry.root, entry.ports);
+    }
+    const updated = { ...existing.ports, ...requested };
+    for (const role of ["convex", "site"] as const) {
+        const owner = used.get(updated[role]);
+        if (owner)
+            throw new LocalRuntimeError(
+                `The configured ${role} port ${updated[role]} is reserved by another worktree (${owner}).`,
+            );
+    }
+    existing.ports = updated;
+    const tempPath = `${registryPath}.${process.pid}.tmp`;
+    writeFileSync(tempPath, `${JSON.stringify(registry, null, 2)}\n`, {
+        mode: 0o600,
+    });
+    renameSync(tempPath, registryPath);
+    return updated;
+}
+
 function isPortSet(value: unknown): value is LocalRuntimePorts {
     return (
         !!value &&
@@ -560,6 +671,26 @@ function reservePortHints(
     }
 }
 
+function reserveAvailablePortHints(
+    used: Map<number, string>,
+    owner: string,
+    hints: Partial<LocalRuntimePorts>,
+) {
+    for (const role of PORT_ROLES) {
+        const port = hints[role];
+        if (port === undefined) continue;
+        if (!isPort(port))
+            throw new LocalRuntimeError(
+                "Fixed ports must be whole numbers between 1 and 65535.",
+            );
+        if (used.has(port)) {
+            delete hints[role];
+            continue;
+        }
+        used.set(port, `${owner} (${role})`);
+    }
+}
+
 async function reservePortsUnlocked(
     root: string,
     requested: Partial<LocalRuntimePorts>,
@@ -624,9 +755,15 @@ async function reservePortsUnlocked(
                 }
             }
         }
-        if (identity.worktreeId === selected.worktreeId)
+        if (identity.worktreeId === selected.worktreeId) {
             Object.assign(hints, requested);
-        reservePortHints(used, identity.root, hints);
+            reservePortHints(used, identity.root, hints);
+        } else {
+            // An unregistered peer's copied or stale native config must not
+            // block this worktree: registered reservations win, and the peer
+            // surfaces its own port mismatch when it starts itself.
+            reserveAvailablePortHints(used, identity.root, hints);
+        }
         pending.push({ identity, hints });
     }
     for (const { identity, hints } of pending) {
@@ -676,7 +813,7 @@ async function reservePortsUnlocked(
             native.sitePort !== reservation.ports.site
         )
             throw new LocalRuntimeError(
-                "The native Convex ports differ from this worktree's fixed reservation.",
+                "The native Convex ports differ from this worktree's fixed reservation. Run pnpm dev:repair to adopt the configured ports, or remove .env.local and .convex/local/default and restart through pnpm convex:dev.",
             );
     }
     const tempPath = `${registryPath}.${process.pid}.tmp`;
@@ -1292,10 +1429,121 @@ function writeProjectionUnlocked(
     renameSync(tempPath, manifestPath);
 }
 
+/** Format reserved fixed local ports as structured human-readable text. */
+export function formatLocalRuntimePorts(input: {
+    identity: Omit<
+        LocalRuntimeIdentity,
+        "deploymentName" | "deploymentSelector"
+    >;
+    ports: LocalRuntimePorts;
+    registryPath: string;
+}): string {
+    return [
+        "Local runtime ports",
+        `  Worktree: ${input.identity.root} (${input.identity.worktreeId})`,
+        `  Registry: ${input.registryPath}`,
+        "",
+        "Ports:",
+        ...PORT_ROLES.map(
+            (role) => `  ${role.padEnd(11)} ${input.ports[role]}`,
+        ),
+    ].join("\n");
+}
+
+/** Format port occupancy and managed process ownership as structured human-readable text. */
+export function formatLocalRuntimeStatus(
+    status: ReturnType<typeof inspectLocalRuntime>,
+): string {
+    const portLines = status.ports.map((entry) => {
+        const owners = entry.listeners.flatMap(
+            (listener) => listener.processes,
+        );
+        const state =
+            entry.listeners.length === 0
+                ? "free"
+                : owners.length === 0
+                  ? "in use  owner unavailable"
+                  : `in use  ${owners
+                        .map(
+                            (owner) =>
+                                `${owner.command} (PID ${owner.pid}, ${owner.cwd ?? "directory unavailable"})`,
+                        )
+                        .join("; ")}`;
+        return `  ${entry.role.padEnd(11)} ${String(entry.port).padEnd(6)} ${state}`;
+    });
+    const processLines =
+        status.processes.length === 0
+            ? ["  none"]
+            : status.processes.map((owner) => {
+                  const state = !owner.process
+                      ? "stopped"
+                      : owner.verified
+                        ? "verified"
+                        : "unverified (identity mismatch)";
+                  const detail = owner.process
+                      ? `${owner.process.command}, ${owner.process.cwd ?? "directory unavailable"}`
+                      : "process unavailable";
+                  return `  ${owner.role.padEnd(11)} PID ${String(owner.pid).padEnd(8)} ${state}  ${detail} (run ${owner.runId})`;
+              });
+    return [
+        "Local runtime status",
+        `  Worktree: ${status.identity.root} (${status.identity.worktreeId})`,
+        "",
+        "Ports:",
+        ...portLines,
+        "",
+        "Managed processes:",
+        ...processLines,
+    ].join("\n");
+}
+
+/** Format verified live runtime origins and ownership as structured human-readable text. */
+export function formatLocalRuntimeReadiness(
+    readiness: LocalRuntimeReadiness,
+): string {
+    const originRoles: readonly LocalRuntimeOrigin[] = [
+        "convex",
+        "site",
+        "web",
+        "preview",
+    ];
+    const originLines = originRoles.map(
+        (role) =>
+            `  ${role.padEnd(11)} ${readiness.origins[role] ?? "(not running)"}`,
+    );
+    const processLines =
+        readiness.ownedPids.length === 0
+            ? ["  none"]
+            : readiness.ownedPids.map(
+                  (owner) =>
+                      `  ${owner.role.padEnd(11)} PID ${String(owner.pid).padEnd(8)} run ${owner.runId}`,
+              );
+    return [
+        "Local runtime URLs",
+        `  Status:     ${readiness.status}`,
+        `  Worktree:   ${readiness.identity.root} (${readiness.identity.worktreeId})`,
+        `  Deployment: ${readiness.deploymentSelector} (${readiness.deploymentName})`,
+        "",
+        "Origins:",
+        ...originLines,
+        "",
+        "Managed processes:",
+        ...processLines,
+    ].join("\n");
+}
+
 async function main(): Promise<void> {
     const args = process.argv.slice(2);
     if (args[0] === "--reserve-ports") {
         const ports = await reservePortsUnlocked(
+            process.cwd(),
+            JSON.parse(args[1] ?? "{}"),
+        );
+        process.stdout.write(`${JSON.stringify(ports)}\n`);
+        return;
+    }
+    if (args[0] === "--repair-ports") {
+        const ports = await repairPortsUnlocked(
             process.cwd(),
             JSON.parse(args[1] ?? "{}"),
         );
@@ -1312,9 +1560,21 @@ async function main(): Promise<void> {
         return;
     }
     const root = process.cwd();
+    const jsonOutput = args.includes("--json");
     if (args.includes("--ports")) {
+        const identity = getLocalRuntimeIdentity(root);
+        const ports = getLocalRuntimePorts(root);
+        const registryPath = join(identity.gitCommonDir, PORT_REGISTRY_NAME);
         process.stdout.write(
-            `${JSON.stringify({ ports: getLocalRuntimePorts(root), registryPath: join(getLocalRuntimeIdentity(root).gitCommonDir, PORT_REGISTRY_NAME) }, null, 2)}\n`,
+            `${
+                jsonOutput
+                    ? JSON.stringify({ ports, registryPath }, null, 2)
+                    : formatLocalRuntimePorts({
+                          identity,
+                          ports,
+                          registryPath,
+                      })
+            }\n`,
         );
         return;
     }
@@ -1324,7 +1584,11 @@ async function main(): Promise<void> {
     }
     const readiness = await resolveLocalRuntime(root);
     process.stdout.write(
-        `${JSON.stringify(readiness, null, args.includes("--json") ? 2 : 0)}\n`,
+        `${
+            jsonOutput
+                ? JSON.stringify(readiness, null, 2)
+                : formatLocalRuntimeReadiness(readiness)
+        }\n`,
     );
 }
 

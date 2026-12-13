@@ -17,7 +17,7 @@
     @apply flex gap-[4px];
 }
 .bars i {
-    @apply w-[28px] h-[6px] rounded-[3px] bg-brand-purple/20 bg-none;
+    @apply w-[28px] h-[6px] radius-3 bg-brand-purple/20 bg-none;
 }
 .bars i.activeBar {
     @apply bg-brand-purple bg-none;

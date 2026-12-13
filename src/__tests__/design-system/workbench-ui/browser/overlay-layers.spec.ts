@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 for (const width of [390, 1440]) {
@@ -5,8 +6,7 @@ for (const width of [390, 1440]) {
         test(`${kind} isolates background context and keeps its own popup usable at ${width}`, async ({
             page,
         }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (e) => errors.push(e.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({ width, height: 1000 });
             await page.goto("/?component=OverlayLayers&theme=light");
             await page

@@ -1,6 +1,9 @@
 "use node";
 
-import { providerRetryAfterAt } from "@convex/domain/sourcePreparationAuthority";
+import {
+    type ObserveProviderDispatch,
+    providerRetryAfterAt,
+} from "@convex/domain/sourcePreparationAuthority";
 import Exa from "exa-js";
 import { z } from "zod";
 import {
@@ -8,6 +11,7 @@ import {
     ExaContentsError,
     readExaResponseJson,
 } from "./exa";
+import { readExaApiKey } from "./exaConfiguration";
 
 const contentsResponseSchema = z.looseObject({
     results: z.array(
@@ -15,11 +19,17 @@ const contentsResponseSchema = z.looseObject({
             id: z.string(),
             url: z.string(),
             title: z.string().nullable().optional(),
+            publishedDate: z
+                .string()
+                .nullish()
+                .transform((value) => value ?? undefined),
             text: z.string().optional(),
         }),
     ),
     searchTime: z.number().optional(),
     costDollars: z.looseObject({ total: z.number() }).optional(),
+    requestId: z.string().optional(),
+    statuses: z.array(z.looseObject({ status: z.string() })).optional(),
 });
 
 // exa-js 2.16 does not expose a per-request signal. Keep its getContents
@@ -28,6 +38,7 @@ class AbortableContentsExa extends Exa {
     constructor(
         private readonly contentsApiKey: string,
         private readonly requestSignal: AbortSignal,
+        private readonly observeDispatch?: ObserveProviderDispatch,
     ) {
         super(contentsApiKey);
     }
@@ -50,6 +61,7 @@ class AbortableContentsExa extends Exa {
             );
         }
         this.requestSignal.throwIfAborted();
+        this.observeDispatch?.("unknown");
         const response = await globalThis.fetch(
             `https://api.exa.ai${endpoint}`,
             {
@@ -64,6 +76,7 @@ class AbortableContentsExa extends Exa {
                 redirect: "error",
             },
         );
+        this.observeDispatch?.("response_received");
         if (!response.ok) {
             await response.body?.cancel();
             throw new ExaContentsError(
@@ -97,8 +110,14 @@ export function createExaContentsClient(apiKey: string): ExaContentsClient {
             const client = new AbortableContentsExa(
                 apiKey,
                 requestOptions.signal,
+                requestOptions.observeDispatch,
             );
             return client.getContents(urls, options);
         },
     };
+}
+
+export function configuredExaContentsClient(): ExaContentsClient | undefined {
+    const apiKey = readExaApiKey();
+    return apiKey ? createExaContentsClient(apiKey) : undefined;
 }

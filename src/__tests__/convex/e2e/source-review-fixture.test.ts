@@ -1,3 +1,4 @@
+import "@/__tests__/setup/mock-framing-publisher";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
@@ -10,12 +11,12 @@ import "@convex/e2eFixtures";
 import "@convex/evidenceWorkflow";
 import "@convex/claimGeneration";
 import "@convex/evidenceExecution";
-import "@convex/sourceSelectionProposalActions";
 import { lookup } from "node:dns/promises";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { simulateSecRequests } from "@/__tests__/setup/framing-publisher";
 import { SOURCES_TEST_WINDOW_MINUTES } from "@/__tests__/setup/sources-mission";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
@@ -208,7 +209,7 @@ test("keeps the retrieval fixture compact while preserving evidence beyond the i
     const fetchSpy = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", fetchSpy);
+    simulateSecRequests(fetchSpy);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     await createAdmittedVisitor(t);
@@ -381,7 +382,7 @@ test("seeds an explicitly illustrative inspected source for the admitted owner's
     const fetchSpy = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", fetchSpy);
+    simulateSecRequests(fetchSpy);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     const { userId } = await createAdmittedVisitor(t);
@@ -463,7 +464,7 @@ test.each([
     const request = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", request);
+    simulateSecRequests(request);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     const { userId } = await createAdmittedVisitor(t);
@@ -558,7 +559,7 @@ test("source approval starts real extraction with explicit fixture failures and 
     const fetchSpy = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", fetchSpy);
+    simulateSecRequests(fetchSpy);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     rateLimiterTest.register(t);
@@ -730,56 +731,6 @@ test("seeds an owned source review checkpoint through production projections", a
     });
 });
 
-test("source recovery fixture exercises capacity and reactive coverage without provider I/O", async () => {
-    process.env.E2E_FIXTURES_ENABLED = "true";
-    vi.stubEnv("SOURCE_CANDIDATE_LIMIT", "3");
-    const t = convexTest(schema, modules);
-    workflowTest.register(t);
-    rateLimiterTest.register(t);
-    const { userId } = await createAdmittedVisitor(t);
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const seeded = await t.mutation(seedSourceReviewScenario, {
-        slotKey: "analyst-4",
-        fixtureKey: "recovery-capacity",
-        recoveryScenario: true,
-    });
-    expect(seeded.sourceIds).toHaveLength(3);
-    const owner = t.withIdentity({ subject: `${userId}|fixture-session` });
-    const args = {
-        runId: seeded.runId,
-        corpusRevisionId: seeded.corpusRevisionId,
-    };
-    const current = await owner.query(
-        api.sourceSelectionProposals.getCurrent,
-        args,
-    );
-    expect(current).toMatchObject({
-        rebuildOutcome: "partial",
-        failedDiscoveryFamilies: ["official_product"],
-    });
-    expect(current?.coverageGaps).not.toContain("official_product_platform");
-    expect(
-        await owner.action(
-            api.sourceSelectionProposalActions.recoverDiscovery,
-            {
-                ...args,
-                expectedProposalId: seeded.proposalId,
-                requestId: "capacity-fixture",
-                target: { kind: "failed_discovery" },
-            },
-        ),
-    ).toMatchObject({ reason: "capacity_reached" });
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(
-        (
-            await t.query(inspectSourceReviewScenario, {
-                runId: seeded.runId,
-                fixtureKey: "recovery-capacity",
-            })
-        ).providerCallCount,
-    ).toBe(0);
-});
-
 test("approving an illustrative inspected corpus materializes the same captured bytes through the real workflow without provider I/O", async () => {
     vi.useFakeTimers();
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
@@ -787,7 +738,7 @@ test("approving an illustrative inspected corpus materializes the same captured 
     const request = vi
         .fn()
         .mockRejectedValue(new Error("Fixture must not fetch"));
-    vi.stubGlobal("fetch", request);
+    simulateSecRequests(request);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     rateLimiterTest.register(t);
@@ -959,7 +910,7 @@ test.each([
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
     const fetchSpy = vi.fn().mockRejectedValue(new Error("No external I/O"));
-    vi.stubGlobal("fetch", fetchSpy);
+    simulateSecRequests(fetchSpy);
     const { prepareQualificationInput } = await import(
         "@convex/domain/sourceQualification"
     );
@@ -1092,7 +1043,7 @@ test.each([
     vi.useFakeTimers();
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     const request = vi.fn().mockRejectedValue(new Error("No provider I/O"));
-    vi.stubGlobal("fetch", request);
+    simulateSecRequests(request);
     const t = convexTest(schema, modules);
     workflowTest.register(t);
     const { userId } = await createAdmittedVisitor(t);
@@ -1190,7 +1141,6 @@ test("local progress fixtures advance real review projections without providers 
         "reading",
         "comparison",
         "comparison_progress",
-        "supplement",
         "additional_reading",
         "proposal",
         "complete",

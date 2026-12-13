@@ -7,7 +7,7 @@ import { useState } from "react";
 import { ApprovalCard } from "@/components/chat/approval-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-    APPROVAL_STALE_COPY,
+    approvalDecisionFeedback,
     approvalBlockCopy,
     approvalCardPresentation,
 } from "@/lib/presentation/approvals";
@@ -19,6 +19,11 @@ function refusalCode(error: unknown) {
         "code" in error.data
         ? String(error.data.code)
         : undefined;
+}
+
+/** The DOM id of a request's card, so another surface can bring the decision into view. */
+export function approvalCardElementId(requestId: Id<"approvalRequests">) {
+    return `approval-${requestId}`;
 }
 
 /** Connects one approval request record to the neutral ApprovalCard and Convex approval actions. */
@@ -38,6 +43,7 @@ export function ConnectedApprovalCard({
     if (view === undefined) {
         return (
             <div
+                id={approvalCardElementId(requestId)}
                 role="status"
                 aria-label="Loading approval request"
                 className="rounded-xl border border-divider bg-card p-3.5">
@@ -78,19 +84,7 @@ export function ConnectedApprovalCard({
             await decide({ requestId, choice });
         } catch (caught) {
             const code = refusalCode(caught);
-            if (
-                code === "approval_already_decided" ||
-                code === "stale_execution" ||
-                code === "human_prerequisite_required"
-            ) {
-                setFeedback(APPROVAL_STALE_COPY);
-            } else if (code) {
-                setFeedback(approvalBlockCopy(code));
-            } else {
-                setFeedback(
-                    "That decision could not be applied. Your saved dossier is unchanged. Try again.",
-                );
-            }
+            setFeedback(approvalDecisionFeedback(code ?? null));
         } finally {
             setPending(false);
         }
@@ -117,7 +111,7 @@ export function ConnectedApprovalCard({
     };
 
     return (
-        <div className={className}>
+        <div id={approvalCardElementId(requestId)} className={className}>
             <ApprovalCard
                 title={presentation.title}
                 description={presentation.description}

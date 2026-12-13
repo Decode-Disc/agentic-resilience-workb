@@ -73,6 +73,35 @@ function build(
 }
 
 describe("buildSourceSelectionProposal", () => {
+    test("an analyst-supplied SEC filing uses no discovery slot", () => {
+        const proposal = build(
+            [
+                candidate("manual", {
+                    canonicalUrl:
+                        "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/annual.htm",
+                    origin: "sec",
+                    category: "analyst_supplied",
+                    secForm: "10-K",
+                }),
+                candidate("discovered"),
+            ],
+            { ceiling: 1 },
+        );
+        expect(proposal.items).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    sourceId: "manual",
+                    disposition: "recommended",
+                    reasonCodes: expect.arrayContaining(["added_by_analyst"]),
+                }),
+                expect.objectContaining({
+                    sourceId: "discovered",
+                    disposition: "recommended",
+                }),
+            ]),
+        );
+    });
+
     test("returns the same ranked proposal for the same metadata snapshot", () => {
         const candidates = [
             candidate("annual", {

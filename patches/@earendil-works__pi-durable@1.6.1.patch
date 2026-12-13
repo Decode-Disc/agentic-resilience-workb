@@ -1,0 +1,59 @@
+diff --git a/dist/harness/generation.js b/dist/harness/generation.js
+index cb9461c181f2aba124f5a0e57f8f45251026544f..5e3ef1412268d36eb05c0bbbb88516810b71201d 100644
+--- a/dist/harness/generation.js
++++ b/dist/harness/generation.js
+@@ -68,8 +68,15 @@ export const GenerationTask = defineTask({
+             // nothing it answers. Otherwise, as for a continue after an answer or in an empty conversation, end the run
+             // before any request.
+             const last = view.messages.findLast((message) => message.role !== "system");
+-            if (last?.role !== "user" && last?.role !== "toolResult")
+-                return failNothingToAnswer(runtime, context);
++            if (last?.role !== "user" && last?.role !== "toolResult") {
++                // A passive write can append an assistant message after an active tool round.
++                // It does not answer the run that still owns those tool results.
++                const live = last?.role === "assistant" && view.messages.some((message) => message.role === "toolResult")
++                    ? await runtime.snapshot(LiveDoc, conversationId, context)
++                    : undefined;
++                if (live?.run?.taskId !== runtime.taskId || live.run.turns === 0)
++                    return failNothingToAnswer(runtime, context);
++            }
+             const shown = replaySections(view.messages);
+             let env;
+             try {
+@@ -122,9 +129,17 @@ export const GenerationTask = defineTask({
+             // Charging the attempt may itself be what keeps failing, such as converting a huge partial: the limit ends it.
+             if (cutOffTooOften(task, runtime))
+                 return endCutOff(runtime, task, context);
+-            // The host stopped while this request was in flight: a failed attempt, not a resend (spec §8.3).
+-            if (task.restarts !== undefined)
+-                return interrupted(runtime, task.state.checkpoint, context);
++            // Only a host that has the exact retained response may resume this request.
++            if (task.restarts !== undefined) {
++                let retained = false;
++                const { attempt, cutoff } = task.state.checkpoint;
++                await runtime.hooks.each("hasRetainedResponse", async (hook) => {
++                    if (!retained)
++                        retained = (await hook({ attempt, cutoff }, runtime, context)) === true;
++                });
++                if (!retained)
++                    return interrupted(runtime, task.state.checkpoint, context);
++            }
+             const { attempt, compacted, model: ref, thinkingLevel, streamOptions, cutoff } = task.state.checkpoint;
+             const conversationId = runtime.conversationId;
+             // The attempt shown is presentation, stored like progress (`PROGRESS_COMMIT`); converting a partial left by an
+diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
+index b122613225b7b4238ecc80497f726d8efaf5f44d..16ff099e0ed0fcfb0a2fec01a798595dd030d78d 100644
+--- a/dist/harness/types.d.ts
++++ b/dist/harness/types.d.ts
+@@ -1004,6 +1004,11 @@ export interface HookApi extends DocumentReader {
+ export type HookResult<T> = T | undefined | Promise<T | undefined>;
+ /** Hooks of the built-in generation task. */
+ export interface GenerationHooks {
++    /** May resume the same attempt only when the host's model transport will return its retained response without sending a request. */
++    hasRetainedResponse(request: {
++        readonly attempt: number;
++        readonly cutoff: EntryId;
++    }, api: HookApi, context: Context): HookResult<boolean>;
+     /** Before every request attempt, including recovery; the result is used for that request only. */
+     beforeRequest(request: {
+         readonly messages: readonly Message[];

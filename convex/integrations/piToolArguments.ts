@@ -2,6 +2,40 @@ function record(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/** Provider aliases can describe the same delta. Retain one representation per event. */
+export function piReasoningDelta(event: unknown): string | undefined {
+    if (!record(event)) return;
+    if (
+        event.type === "content_block_delta" &&
+        record(event.delta) &&
+        typeof event.delta.thinking === "string"
+    )
+        return event.delta.thinking;
+    if (!Array.isArray(event.choices)) return;
+    const choice: unknown = event.choices[0];
+    if (!record(choice) || !record(choice.delta)) return;
+    const delta = choice.delta;
+    for (const value of [
+        delta.reasoning_content,
+        delta.reasoning,
+        delta.reasoning_text,
+    ]) {
+        if (typeof value === "string" && value.length) return value;
+    }
+    if (Array.isArray(delta.reasoning_details))
+        return delta.reasoning_details
+            .map((detail: unknown) =>
+                record(detail)
+                    ? typeof detail.text === "string"
+                        ? detail.text
+                        : typeof detail.summary === "string"
+                          ? detail.summary
+                          : ""
+                    : "",
+            )
+            .join("");
+}
+
 type CapturedCall = {
     id?: string;
     text: string;

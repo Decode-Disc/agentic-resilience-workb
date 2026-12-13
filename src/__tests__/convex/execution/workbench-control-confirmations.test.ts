@@ -1,10 +1,16 @@
 import { api, internal } from "@convex/_generated/api";
-import { afterEach, beforeEach, assert, expect, test, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import {
+    beginFixtureInvocation,
+    dispatchFixtureOperation,
+} from "@/__tests__/setup/pi-mission";
+import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
+import {
+    removeSeededOpeningMessage,
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
-import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
 beforeEach(() => activateSourcesMission());
@@ -41,7 +47,7 @@ test.each([
         expectedGeneration: 1,
     });
     await t.mutation(internal.execution.researchControl.checkpoint, { runId });
-    // Coverage routing remains the contract of historical dossiers prepared without the Sources mission.
+    // Historical dossiers retain the routing choice after preparation execution retires.
     await t.run((ctx) => ctx.db.patch(runId, { sourcesProtocol: undefined }));
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
@@ -73,7 +79,7 @@ test.each([
             coverageRole,
         },
     });
-    const outcome = await t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -93,14 +99,14 @@ test.each([
     expect(
         await t.run((ctx) => ctx.db.query("workbenchInstructions").first()),
     ).toMatchObject({
-        status: coverageRole ? "waiting" : "limited",
+        status: "limited",
         ...(coverageRole ? { coverageRole } : {}),
     });
     expect(await t.run((ctx) => ctx.db.get(runId))).toMatchObject({
         executionStatus: "paused",
         executionGeneration: 2,
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
         taskKey: "documentary-confirmation",
@@ -116,35 +122,21 @@ test.each([
             text: "Switching restrictions deserve inspection.",
         },
     });
-    const page = await client.query(api.execution.conversations.listMessages, {
+    const page = await readConversationPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
     const text = page.page.find((item) => item.role === "assistant")?.text;
     expect(text).toContain("Switching restrictions deserve inspection.");
     expect(text).toContain(
-        coverageRole
-            ? "Your request is recorded. Transmission waits for the applicable documentary phase and remaining capacity."
-            : "This request is recorded, but it cannot be executed through the documentary operations currently available.",
+        "This request is recorded, but it cannot be executed through the documentary operations currently available.",
     );
     expect(text).not.toContain("transmit_source_request");
 });
 
 test("a control and an independent question retain the explanation and the actual control confirmation", async () => {
     const { t, client, runId } = await seedWorkbench(true);
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
+    await removeSeededOpeningMessage({ t, client, runId });
     await client.mutation(api.execution.conversations.submit, {
         runId,
         requestKey: "start-command",
@@ -167,7 +159,7 @@ test("a control and an independent question retain the explanation and the actua
         },
     );
     assert(active);
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
         taskKey: "mixed-publication",
@@ -183,14 +175,14 @@ test("a control and an independent question retain the explanation and the actua
             text: "Switching costs can constrain substitution.",
         },
     });
-    const page = await client.query(api.execution.conversations.listMessages, {
+    const page = await readConversationPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
     expect(
         page.page.find((message) => message.role === "assistant")?.text,
     ).toBe(
-        "Switching costs can constrain substitution.\n\nResearch has not started. Review the research program and choose Start research when ready.",
+        "Switching costs can constrain substitution.\n\nResearch has not started.",
     );
 });
 
@@ -213,7 +205,7 @@ test.each([
         action: "pause",
         effective: true,
         thenResume: false,
-        expected: "Research is paused.",
+        expected: "Research is paused. Resume research to continue.",
     },
     {
         mode: "resume at source review",
@@ -300,7 +292,7 @@ test.each([
     });
     expect(
         (
-            await t.action(internal.execution.operations.dispatch, {
+            await dispatchFixtureOperation(t, {
                 requestId,
                 expectedGeneration: 1,
             })
@@ -322,7 +314,7 @@ test.each([
         );
         expect(
             (
-                await t.action(internal.execution.operations.dispatch, {
+                await dispatchFixtureOperation(t, {
                     requestId: resumeId,
                     expectedGeneration: 1,
                 })
@@ -333,7 +325,7 @@ test.each([
         await t.mutation(internal.execution.researchControl.checkpoint, {
             runId,
         });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         nativeInput: await workbenchAdmissionInput(t, active.missionId),
         missionId: active.missionId,
         expectedGeneration: 1,
@@ -351,7 +343,7 @@ test.each([
             },
         }),
     ).toMatchObject({ kind: "completed" });
-    const page = await client.query(api.execution.conversations.listMessages, {
+    const page = await readConversationPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
     });

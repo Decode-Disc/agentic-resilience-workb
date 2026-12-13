@@ -1,37 +1,109 @@
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
+import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
+import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import {
+    secSubmissions,
+    simulatePublisher,
+    simulateSec,
+} from "@/__tests__/setup/framing-publisher";
+import {
+    createAdmittedPreflight,
+    seedHistoricalResearch,
+} from "@/__tests__/setup/research-launch";
+import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
 
 const modules = import.meta.glob("/convex/**/*.ts");
 const originalFetch = globalThis.fetch;
 const originalSecUserAgent = process.env.SEC_USER_AGENT;
+const researchProgram = {
+    scope: "Auto claims coordination",
+    questions: [
+        {
+            id: "coordination",
+            text: "Who controls claims coordination?",
+            shortLabel: "Coordination",
+            rationale: "Distinguish orchestration from supplying modules.",
+        },
+    ],
+};
+const malformedSecSubmission = {
+    cik: "0001818201",
+    name: "CCC Intelligent Solutions Inc.",
+    tickers: ["CCCX"],
+    exchanges: ["NYSE"],
+    filings: { recent: { accessionNumber: ["0001"] } },
+};
 
-test("invalid preparation concurrency rejects launch before reserving quota or calling providers", async () => {
+test("confirmation refuses a reservation key belonging to a historical dossier", async () => {
+    const t = convexTest(schema, modules);
+
+    workflowTest.register(t);
+    const { userId, preflightId } = await createAdmittedPreflight(t);
+    const analyst = t.withIdentity({ subject: userId });
+    const args = {
+        preflightId,
+        idempotencyKey: "mode-specific-replay",
+        coveragePreset: "balanced" as const,
+    };
+    await seedHistoricalResearch(t, args);
+    const snapshot = () =>
+        t.run(async (ctx) => ({
+            runs: await ctx.db.query("researchRuns").collect(),
+            visitors: await ctx.db.query("visitors").collect(),
+            framing: await ctx.db.query("framingRevisions").collect(),
+            events: await ctx.db.query("runEvents").collect(),
+            scheduled: await ctx.db.system
+                .query("_scheduled_functions")
+                .collect(),
+        }));
+    const before = await snapshot();
+    await expect(
+        analyst.mutation(api.framing.confirmCompany, args),
+    ).rejects.toThrow("Idempotency key belongs to another company preflight");
+    expect(await snapshot()).toEqual(before);
+});
+
+test("invalid preparation concurrency rejects explicit research start before reserving quota or calling providers", async () => {
+    activateSourcesMission();
     vi.stubEnv("SOURCE_QUALIFICATION_ENABLED", "true");
     vi.stubEnv("SOURCE_PREPARATION_MAX_CONCURRENCY", "0");
     try {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         const { userId, preflightId } = await createAdmittedPreflight(t);
+
+        const analyst = t.withIdentity({ subject: userId });
+        const { runId } = await analyst.mutation(api.framing.confirmCompany, {
+            preflightId,
+            idempotencyKey: "invalid-concurrency",
+            coveragePreset: "balanced",
+        });
+        const revision = await analyst.mutation(api.framing.save, {
+            runId,
+            expectedRevision: 1,
+            requestKey: "prepare-start",
+            content: researchProgram,
+        });
+        const before = await t.run((ctx) => ctx.db.get(runId));
         const request = vi.fn<typeof fetch>(async () => {
             throw new Error("Unexpected provider call");
         });
         globalThis.fetch = request;
         await expect(
-            t.withIdentity({ subject: userId }).action(confirmAndStart, {
-                preflightId,
-                idempotencyKey: "invalid-concurrency",
-                coveragePreset: "balanced",
+            analyst.mutation(api.framing.startResearch, {
+                runId,
+                expectedRevision: revision,
+                requestKey: "start-invalid-concurrency",
             }),
         ).rejects.toThrow("preparation_configuration_invalid");
-        expect(
-            await t.run((ctx) => ctx.db.query("researchRuns").take(1)),
-        ).toEqual([]);
+        expect(await t.run((ctx) => ctx.db.get(runId))).toEqual(before);
         expect(
             await t.run((ctx) => ctx.db.query("visitors").first()),
         ).toMatchObject({ analysesReserved: 0 });
@@ -46,6 +118,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    vi.unstubAllGlobals();
     globalThis.fetch = originalFetch;
     if (originalSecUserAgent === undefined) {
         delete process.env.SEC_USER_AGENT;
@@ -53,36 +126,8 @@ afterEach(() => {
         process.env.SEC_USER_AGENT = originalSecUserAgent;
     }
     vi.useRealTimers();
+    vi.unstubAllEnvs();
 });
-const confirmAndStart = makeFunctionReference<
-    "action",
-    {
-        preflightId: Id<"companyPreflights">;
-        idempotencyKey: string;
-        coveragePreset:
-            | "balanced"
-            | "first_party_depth"
-            | "independent_scrutiny";
-        researchAngle?: string;
-        manualSourcePreparationIds?: Array<Id<"manualSourcePreparations">>;
-    },
-    { runId: Id<"researchRuns">; remainingAnalyses: number }
->("researchLaunch:confirmAndStart");
-const confirmAndStartReserved = makeFunctionReference<
-    "mutation",
-    {
-        preflightId: Id<"companyPreflights">;
-        idempotencyKey: string;
-        coveragePreset: "balanced";
-        manualSourcePreparationIds: Array<Id<"manualSourcePreparations">>;
-    },
-    { runId: Id<"researchRuns">; remainingAnalyses: number }
->("researchLaunch:confirmAndStartReserved");
-const getRun = makeFunctionReference<
-    "query",
-    { runId: Id<"researchRuns"> },
-    unknown
->("researchRuns:get");
 const getMine = makeFunctionReference<
     "query",
     { runId: Id<"researchRuns"> },
@@ -101,67 +146,16 @@ const transition = makeFunctionReference<
     },
     null
 >("researchRuns:transition");
-const decideSufficiency = makeFunctionReference<
-    "mutation",
-    {
-        runId: Id<"researchRuns">;
-        decision:
-            | { kind: "recheck"; decisionKey: string }
-            | {
-                  kind: "force_continue";
-                  decisionKey: string;
-                  reason: string;
-              }
-            | {
-                  kind: "complete_insufficient";
-                  decisionKey: string;
-                  reason: string;
-              };
-    },
-    { accepted: boolean }
->("evidenceSufficiency:decide");
-
-test("confirms a preflight and starts workflow version 2 once", async () => {
+test("keeps the confirmed company snapshot when canonical SEC metadata changes", async () => {
     const t = convexTest(schema, modules);
-    rateLimiterTest.register(t);
-    workflowTest.register(t);
+
     const { userId, preflightId } = await createAdmittedPreflight(t);
-    const analyst = t.withIdentity({ subject: `${userId}|launch-session` });
-
-    const first = await analyst.action(confirmAndStart, {
+    const analyst = t.withIdentity({ subject: userId });
+    const first = await analyst.mutation(api.framing.confirmCompany, {
         preflightId,
-        idempotencyKey: "launch-cccs",
+        idempotencyKey: "company-snapshot",
         coveragePreset: "balanced",
-        researchAngle: "Focus on claims workflow control.",
     });
-    const replay = await analyst.action(confirmAndStart, {
-        preflightId,
-        idempotencyKey: "launch-cccs",
-        coveragePreset: "balanced",
-        researchAngle: "Focus on claims workflow control.",
-    });
-
-    expect(replay).toEqual(first);
-    await expect(
-        t.query(getRun, { runId: first.runId }),
-    ).resolves.toMatchObject({
-        companyPreflightId: preflightId,
-        coveragePreset: "balanced",
-        researchAngle: "Focus on claims workflow control.",
-        reservationStatus: "consumed",
-        executionStatus: "running",
-        executionGeneration: 1,
-        workflowVersion: 2,
-    });
-    await expect(
-        t.run(async (ctx) => ctx.db.query("corpusRevisions").collect()),
-    ).resolves.toEqual([
-        expect.objectContaining({
-            runId: first.runId,
-            revision: 1,
-            status: "draft",
-        }),
-    ]);
     await t.run(async (ctx) => {
         const run = await ctx.db.get(first.runId);
         if (!run?.companyId) {
@@ -206,7 +200,7 @@ test("persists validated launch references as pending sources in corpus revision
         }),
     );
 
-    const { runId } = await analyst.mutation(confirmAndStartReserved, {
+    const { runId } = await analyst.mutation(api.framing.confirmCompany, {
         preflightId,
         idempotencyKey: "launch-with-public-reference",
         coveragePreset: "balanced",
@@ -295,8 +289,8 @@ test("replays a launch after its preparation receipt was consumed", async () => 
         manualSourcePreparationIds: [preparationId],
     };
 
-    const first = await analyst.action(confirmAndStart, args);
-    const replay = await analyst.action(confirmAndStart, args);
+    const first = await analyst.mutation(api.framing.confirmCompany, args);
+    const replay = await analyst.mutation(api.framing.confirmCompany, args);
 
     expect(replay).toEqual(first);
     await expect(
@@ -317,7 +311,7 @@ test("replays a launch after its preparation receipt was consumed", async () => 
                 canonicalUrl: "https://example.com/replay-report",
             }),
         ],
-        visitor: { analysesReserved: 1 },
+        visitor: { analysesReserved: 0 },
     });
 });
 
@@ -344,7 +338,7 @@ test("rejects an expired launch preparation without creating a run or reserving 
     });
 
     await expect(
-        analyst.action(confirmAndStart, {
+        analyst.mutation(api.framing.confirmCompany, {
             preflightId,
             idempotencyKey: "launch-with-expired-reference",
             coveragePreset: "balanced",
@@ -400,7 +394,7 @@ test("rejects a foreign launch preparation without creating a run or reserving q
     });
 
     await expect(
-        analyst.action(confirmAndStart, {
+        analyst.mutation(api.framing.confirmCompany, {
             preflightId,
             idempotencyKey: "launch-with-foreign-reference",
             coveragePreset: "balanced",
@@ -467,13 +461,14 @@ test("adopts a pre-admission preflight for the admitted session", async () => {
             analysesReserved: 0,
             admittedAt: 1,
         });
+        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
         return { userId, visitorId, preflightId };
     });
     const admittedSession = t.withIdentity({
         subject: `${userId}|pre-admission-session`,
     });
 
-    const result = await admittedSession.action(confirmAndStart, {
+    const result = await admittedSession.mutation(api.framing.confirmCompany, {
         preflightId,
         idempotencyKey: "launch-after-admission",
         coveragePreset: "balanced",
@@ -493,8 +488,10 @@ test("adopts a pre-admission preflight for the admitted session", async () => {
     });
 });
 
-test("allows exactly one running workflow per visitor", async () => {
+test("explicit research start atomically admits one workflow per visitor and permits another after pause", async () => {
+    activateSourcesMission();
     const t = convexTest(schema, modules);
+
     rateLimiterTest.register(t);
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);
@@ -515,33 +512,42 @@ test("allows exactly one running workflow per visitor", async () => {
     });
     const analyst = t.withIdentity({ subject: `${userId}|concurrent-session` });
 
-    const starts = await Promise.allSettled([
-        analyst.action(confirmAndStart, {
-            preflightId,
-            idempotencyKey: "concurrent-a",
+    const programs = [];
+    for (const [index, candidate] of [
+        preflightId,
+        secondPreflightId,
+    ].entries()) {
+        const { runId } = await analyst.mutation(api.framing.confirmCompany, {
+            preflightId: candidate,
+            idempotencyKey: `concurrent-${index}`,
             coveragePreset: "balanced",
-        }),
-        analyst.action(confirmAndStart, {
-            preflightId: secondPreflightId,
-            idempotencyKey: "concurrent-b",
-            coveragePreset: "balanced",
-        }),
-    ]);
-
-    const fulfilled = starts.filter(
-        (
-            result,
-        ): result is PromiseFulfilledResult<{
-            runId: Id<"researchRuns">;
-            remainingAnalyses: number;
-        }> => result.status === "fulfilled",
+        });
+        const expectedRevision = await analyst.mutation(api.framing.save, {
+            runId,
+            expectedRevision: 1,
+            requestKey: "prepare-start",
+            content: researchProgram,
+        });
+        programs.push({
+            runId,
+            expectedRevision,
+            requestKey: `start-${index}`,
+        });
+    }
+    const starts = await Promise.allSettled(
+        programs.map((args) =>
+            analyst.mutation(api.framing.startResearch, args),
+        ),
     );
+    const fulfilled = starts.filter((result) => result.status === "fulfilled");
     expect(fulfilled).toHaveLength(1);
-    expect(starts.filter(({ status }) => status === "rejected")).toHaveLength(
-        1,
-    );
-
-    const runningRunId = fulfilled[0]?.value.runId;
+    const rejected = starts.filter((result) => result.status === "rejected");
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.reason.message).toContain("execution_slot_unavailable");
+    expect(
+        await t.run((ctx) => ctx.db.query("visitors").first()),
+    ).toMatchObject({ analysesReserved: 1 });
+    const runningRunId = fulfilled[0]?.value;
     if (!runningRunId) {
         throw new Error("Expected one running research run");
     }
@@ -560,16 +566,130 @@ test("allows exactly one running workflow per visitor", async () => {
         stepKey: "evidence_sufficiency_review",
     });
 
+    const waiting = programs.find(({ runId }) => runId !== runningRunId);
+    if (!waiting) throw new Error("Expected a waiting research program");
+    expect(await t.run((ctx) => ctx.db.get(waiting.runId))).toMatchObject({
+        lifecycleState: "framing",
+        executionStatus: "idle",
+    });
     await expect(
-        analyst.action(confirmAndStart, {
-            preflightId: secondPreflightId,
-            idempotencyKey: "concurrent-b-retry",
-            coveragePreset: "balanced",
-        }),
-    ).resolves.toMatchObject({ remainingAnalyses: 1 });
+        analyst.mutation(api.framing.startResearch, waiting),
+    ).resolves.toBe(waiting.runId);
+    expect(
+        await t.run((ctx) => ctx.db.query("visitors").first()),
+    ).toMatchObject({ analysesReserved: 2 });
 });
 
-test("revalidates the confirmed CIK before evidence checks", async () => {
+test.each([
+    "valid",
+    "malformed",
+] as const)("research start carries SEC filing provenance through the durable workflow with %s filings", async (filings) => {
+    activateSourcesMission();
+    vi.stubEnv("SEC_USER_AGENT", "Evidence Workbench test@example.com");
+    if (filings === "valid") {
+        simulateSec();
+    } else {
+        simulatePublisher((url) => {
+            expect(url).toBe(secSubmissions);
+            return Response.json(malformedSecSubmission);
+        });
+    }
+    const t = convexTest(schema, modules);
+    rateLimiterTest.register(t);
+    workflowTest.register(t);
+    const { userId, preflightId } = await createAdmittedPreflight(t);
+    const analyst = t.withIdentity({ subject: userId });
+    const { runId } = await analyst.mutation(api.framing.confirmCompany, {
+        preflightId,
+        idempotencyKey: "sec-filing-discovery",
+        coveragePreset: "balanced",
+    });
+    const expectedRevision = await analyst.mutation(api.framing.save, {
+        runId,
+        expectedRevision: 1,
+        requestKey: "prepare-sec-discovery",
+        content: researchProgram,
+    });
+    await analyst.mutation(api.framing.startResearch, {
+        runId,
+        expectedRevision,
+        requestKey: "start-sec-discovery",
+    });
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(100), 100);
+    const { sources, receipt, fetches, rows, run } = await t.run(
+        async ({ db }) => ({
+            sources: await db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) => q.eq("runId", runId))
+                .collect(),
+            receipt: (
+                await db
+                    .query("providerCalls")
+                    .withIndex("by_run", (q) => q.eq("runId", runId))
+                    .collect()
+            ).find(({ stepKey }) => stepKey === "filing_index_revalidation"),
+            fetches: await db.query("secFilingIndexFetches").collect(),
+            rows: await db
+                .query("secFilingIndexRows")
+                .withIndex("by_cik_and_accession", (q) =>
+                    q.eq("cik", "1818201"),
+                )
+                .collect(),
+            run: await db.get(runId),
+        }),
+    );
+    assert(receipt);
+    if (filings === "malformed") {
+        expect(sources).toEqual([]);
+        expect(fetches).toEqual([]);
+        expect(rows).toEqual([]);
+        expect(run?.companySnapshot).toMatchObject({
+            cik: "1818201",
+            ticker: "CCCX",
+        });
+        return;
+    }
+
+    const fetch = fetches.find(
+        ({ providerCallId }) => providerCallId === receipt._id,
+    );
+    assert(fetch);
+    expect(fetch).toMatchObject({ cik: "1818201", rowCount: 2 });
+    const expectedFilings = [
+        ["0000950170-25-000001", "2025-04-15"],
+        ["0000950170-25-000002", "2025-05-01"],
+    ] as const;
+    expect(rows).toMatchObject(
+        expectedFilings.map(([accessionNumber, filingDate]) => ({
+            accessionNumber,
+            filingDate,
+            fetchId: fetch._id,
+            primaryDocument: "filing.htm",
+        })),
+    );
+    expect(sources).toMatchObject(
+        expectedFilings.map(([secAccessionNumber, day]) => ({
+            origin: "sec",
+            secAccessionNumber,
+            secPrimaryDocument: "filing.htm",
+            dateEvidence: [
+                {
+                    kind: "filing",
+                    value: day,
+                    precision: "day",
+                    origin: {
+                        kind: "sec_field",
+                        label: "filingDate",
+                        raw: day,
+                        fetchId: fetch._id,
+                    },
+                },
+            ],
+        })),
+    );
+});
+
+test("revalidates the confirmed CIK with an SEC identity request", async () => {
     process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
     const fetchImplementation = vi.fn(async () =>
         Promise.resolve(
@@ -579,25 +699,67 @@ test("revalidates the confirmed CIK before evidence checks", async () => {
                     name: "CCC Intelligent Solutions Holdings Inc.",
                     tickers: ["CCCS"],
                     exchanges: ["Nasdaq"],
-                    filings: { recent: { accessionNumber: ["0001"] } },
+                    filings: {
+                        recent: {
+                            accessionNumber: ["0000950170-25-000001"],
+                            form: ["8-K"],
+                            filingDate: ["2025-04-15"],
+                            primaryDocument: ["filing.htm"],
+                        },
+                    },
                 }),
-                { status: 200 },
+                { headers: { "content-type": "application/json" } },
             ),
         ),
     );
-    globalThis.fetch = fetchImplementation;
+    simulatePublisher(fetchImplementation);
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     workflowTest.register(t);
-    const { userId, preflightId } = await createAdmittedPreflight(t);
-    const analyst = t.withIdentity({ subject: `${userId}|revalidate-session` });
+    const { preflightId } = await createAdmittedPreflight(t);
 
-    const { runId } = await analyst.action(confirmAndStart, {
+    const { runId } = await seedHistoricalResearch(t, {
         preflightId,
         idempotencyKey: "revalidate-cccs",
         coveragePreset: "balanced",
     });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const result = await t.action(
+        internal.companyResolutionActions.revalidateRun,
+        { runId },
+    );
+    expect(result).toMatchObject({
+        cik: "1818201",
+        secFilingCount: 1,
+        filings: [
+            {
+                accessionNumber: "0000950170-25-000001",
+                primaryDocument: "filing.htm",
+            },
+        ],
+    });
+    const receipt = await t.run((ctx) =>
+        ctx.db
+            .query("providerCalls")
+            .withIndex("by_run", (q) => q.eq("runId", runId))
+            .unique(),
+    );
+    expect(receipt).toMatchObject({
+        operation: "refresh_filing_index",
+        stepKey: "filing_index_revalidation",
+        runId,
+        operationKey: `run:${runId}:workflow:2:generation:${receipt?.executionGeneration}:revalidate:refresh_filing_index:https://data.sec.gov/submissions/CIK0001818201.json`,
+    });
+    assert(receipt);
+    const fetch = await t.run((ctx) =>
+        ctx.db
+            .query("secFilingIndexFetches")
+            .withIndex("by_provider_call", (q) =>
+                q.eq("providerCallId", receipt._id),
+            )
+            .unique(),
+    );
+    assert(fetch);
+    expect(result).toHaveProperty("fetchId", fetch._id);
 
     expect(fetchImplementation).toHaveBeenCalledWith(
         "https://data.sec.gov/submissions/CIK0001818201.json",
@@ -607,28 +769,11 @@ test("revalidates the confirmed CIK before evidence checks", async () => {
             }),
         }),
     );
-    await expect(t.query(getRun, { runId })).resolves.toMatchObject({
-        lifecycleState: "awaiting_source_review",
-        executionStatus: "paused",
-    });
 });
 
 test("accepts mutable SEC metadata for the same confirmed CIK", async () => {
     process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
-    globalThis.fetch = vi.fn(async () =>
-        Promise.resolve(
-            new Response(
-                JSON.stringify({
-                    cik: "0001818201",
-                    name: "CCC Intelligent Solutions Inc.",
-                    tickers: ["CCCX"],
-                    exchanges: ["NYSE"],
-                    filings: { recent: { accessionNumber: ["0001"] } },
-                }),
-                { status: 200 },
-            ),
-        ),
-    );
+    simulatePublisher(() => Response.json(malformedSecSubmission));
     const t = convexTest(schema, modules);
     rateLimiterTest.register(t);
     workflowTest.register(t);
@@ -657,16 +802,24 @@ test("accepts mutable SEC metadata for the same confirmed CIK", async () => {
         subject: `${userId}|mutable-metadata-session`,
     });
 
-    const { runId } = await analyst.action(confirmAndStart, {
+    const { runId } = await seedHistoricalResearch(t, {
         preflightId,
         idempotencyKey: "revalidate-mutable-metadata",
         coveragePreset: "balanced",
     });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await expect(
+        t.action(internal.companyResolutionActions.revalidateRun, { runId }),
+    ).resolves.toEqual({
+        cik: "1818201",
+        secFilingCount: 0,
+        investorRelationsPresent: false,
+        filings: [],
+    });
+    expect(
+        await t.run((ctx) => ctx.db.query("secFilingIndexFetches").collect()),
+    ).toEqual([]);
 
     await expect(analyst.query(getMine, { runId })).resolves.toMatchObject({
-        lifecycleState: "awaiting_source_review",
-        executionStatus: "paused",
         company: {
             cik: "1818201",
             legalName: "CCC Intelligent Solutions Inc.",
@@ -675,115 +828,5 @@ test("accepts mutable SEC metadata for the same confirmed CIK", async () => {
             websiteUrl: "https://www.cccis.com/",
             websiteUrlSource: "exa",
         },
-    });
-});
-
-test("pauses when revalidation finds no public evidence", async () => {
-    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
-    globalThis.fetch = vi.fn(async () =>
-        Promise.resolve(
-            new Response(
-                JSON.stringify({
-                    cik: "0001818201",
-                    name: "CCC Intelligent Solutions Holdings Inc.",
-                    tickers: ["CCCS"],
-                    exchanges: ["Nasdaq"],
-                    filings: { recent: { accessionNumber: [] } },
-                }),
-                { status: 200 },
-            ),
-        ),
-    );
-    const t = convexTest(schema, modules);
-    rateLimiterTest.register(t);
-    workflowTest.register(t);
-    const { userId, preflightId } = await createAdmittedPreflight(t);
-    const analyst = t.withIdentity({
-        subject: `${userId}|insufficient-session`,
-    });
-
-    const { runId } = await analyst.action(confirmAndStart, {
-        preflightId,
-        idempotencyKey: "insufficient-cccs",
-        coveragePreset: "balanced",
-    });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-
-    await expect(t.query(getRun, { runId })).resolves.toMatchObject({
-        lifecycleState: "awaiting_evidence_sufficiency_review",
-        executionStatus: "paused",
-        pauseReason: "evidence_sufficiency_review",
-    });
-    await expect(
-        analyst.mutation(decideSufficiency, {
-            runId,
-            decision: {
-                kind: "complete_insufficient",
-                decisionKey: "complete-insufficient-cccs",
-                reason: "Public evidence cannot support a credible assessment.",
-            },
-        }),
-    ).resolves.toEqual({ accepted: true });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    await expect(t.query(getRun, { runId })).resolves.toMatchObject({
-        lifecycleState: "completed",
-        executionStatus: "completed",
-        executionGeneration: 1,
-    });
-});
-
-test("requires a justified force-continuation decision", async () => {
-    process.env.SEC_USER_AGENT = "Evidence Workbench test@example.com";
-    globalThis.fetch = vi.fn(async () =>
-        Promise.resolve(
-            new Response(
-                JSON.stringify({
-                    cik: "0001818201",
-                    name: "CCC Intelligent Solutions Holdings Inc.",
-                    tickers: ["CCCS"],
-                    exchanges: ["Nasdaq"],
-                    filings: { recent: { accessionNumber: [] } },
-                }),
-                { status: 200 },
-            ),
-        ),
-    );
-    const t = convexTest(schema, modules);
-    rateLimiterTest.register(t);
-    workflowTest.register(t);
-    const { userId, preflightId } = await createAdmittedPreflight(t);
-    const analyst = t.withIdentity({ subject: `${userId}|force-session` });
-    const { runId } = await analyst.action(confirmAndStart, {
-        preflightId,
-        idempotencyKey: "force-cccs",
-        coveragePreset: "balanced",
-    });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-
-    await expect(
-        analyst.mutation(decideSufficiency, {
-            runId,
-            decision: {
-                kind: "force_continue",
-                decisionKey: "force-short",
-                reason: "too short",
-            },
-        }),
-    ).rejects.toThrow("12 characters");
-    await expect(
-        analyst.mutation(decideSufficiency, {
-            runId,
-            decision: {
-                kind: "force_continue",
-                decisionKey: "force-valid",
-                reason: "Proceed with explicitly limited public evidence.",
-            },
-        }),
-    ).resolves.toEqual({ accepted: true });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    await expect(t.query(getRun, { runId })).resolves.toMatchObject({
-        lifecycleState: "awaiting_source_review",
-        executionStatus: "paused",
-        executionGeneration: 2,
     });
 });

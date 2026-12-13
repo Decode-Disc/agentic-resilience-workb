@@ -31,6 +31,8 @@ export type ConversationThreadVariant =
     (typeof CONVERSATION_THREAD_VARIANTS)[number];
 export type ConversationThreadProps = ComponentProps<"section"> & {
     variant?: ConversationThreadVariant;
+    /** Opt into an anchored dock and reserve its measured height in the log. */
+    dockLayout?: "centered" | "inset";
     runtime: AssistantRuntime;
     header?: ReactNode;
     visible?: boolean;
@@ -54,6 +56,7 @@ function useThread(part: string) {
 /** A conversation column with a scrollable log and a separately anchored composer. */
 export function ConversationThread({
     variant = "chat",
+    dockLayout,
     runtime,
     header,
     visible = true,
@@ -69,6 +72,7 @@ export function ConversationThread({
                         aria-label="Conversation"
                         data-slot="conversation-thread"
                         data-variant={variant}
+                        data-dock-layout={dockLayout}
                         className={cn(
                             "relative box-border @container flex min-h-0 flex-1 flex-col min-w-0 text-[13px]/[18px] text-foreground",
                             className,
@@ -142,8 +146,13 @@ export function ConversationThreadDock({
 export function ConversationThreadLog({
     className,
     children,
+    scrollToBottomOnInitialize = true,
     ...props
-}: Omit<ComponentProps<"div">, "ref">) {
+}: Omit<ComponentProps<"div">, "ref"> &
+    Pick<
+        ComponentProps<typeof ThreadPrimitive.Viewport>,
+        "scrollToBottomOnInitialize" | "autoScroll"
+    >) {
     const { variant } = useThread("ConversationThreadLog");
     const reduceMotion = useReducedMotion();
     const viewportRef = useRef<HTMLDivElement>(null);
@@ -196,7 +205,7 @@ export function ConversationThreadLog({
                     tabIndex={0}
                     data-slot="conversation-thread-log"
                     scrollToBottomOnRunStart={false}
-                    scrollToBottomOnInitialize
+                    scrollToBottomOnInitialize={scrollToBottomOnInitialize}
                     className={cn(
                         "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain",
                         className,

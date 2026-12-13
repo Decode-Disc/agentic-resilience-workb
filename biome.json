@@ -11,6 +11,8 @@
             "src/**",
             "convex/**",
             "scripts/**",
+            "services/playwright-browser/src/**",
+            "services/playwright-browser/vitest.config.ts",
             "!scripts/evaluations/source-selection/runs",
             "!scripts/evaluations/source-selection/fixtures",
             "*.ts",
@@ -92,8 +94,15 @@
             "plugins": ["./tools/biome/no-chained-type-assertions-error.grit"]
         },
         {
+            "includes": ["convex/**", "!convex/runWorkspace.ts"],
+            "plugins": ["./tools/biome/no-inline-visitor-lookup.grit"]
+        },
+        {
             "includes": ["src/__tests__/**"],
-            "plugins": ["./tools/biome/no-chained-type-assertions.grit"]
+            "plugins": [
+                "./tools/biome/no-chained-type-assertions.grit",
+                "./tools/biome/no-current-definition-version-literal.grit"
+            ]
         },
         {
             "includes": ["src/**/*.{js,jsx,ts,tsx}"],
@@ -127,6 +136,43 @@
                                     {
                                         "group": ["../**", "!../_generated/**"],
                                         "message": "Use '@convex/' alias."
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "includes": [
+                "convex/execution/piStore.ts",
+                "convex/execution/piControl.ts",
+                "convex/execution/piControlReads.ts",
+                "convex/execution/providerCallReceipts.ts"
+            ],
+            "linter": {
+                "rules": {
+                    "style": {
+                        "noRestrictedImports": {
+                            "level": "error",
+                            "options": {
+                                "patterns": [
+                                    {
+                                        "group": ["../**", "!../_generated/**"],
+                                        "message": "Use '@convex/' alias."
+                                    },
+                                    {
+                                        "group": [
+                                            "**",
+                                            "!convex/server",
+                                            "!convex/values",
+                                            "!convex-helpers/validators",
+                                            "!@convex/**",
+                                            "!./**",
+                                            "!../_generated/**"
+                                        ],
+                                        "message": "Tier 1 hot-path execution modules may only import convex/server, convex/values, convex-helpers/validators, and lightweight local @convex/* helpers. See scripts/check-execution-boundaries.ts."
                                     }
                                 ]
                             }

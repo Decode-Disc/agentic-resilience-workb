@@ -1,13 +1,10 @@
+import { getAgentAuthority } from "@convex/execution/agentAuthorityCatalog";
 import {
     type AgentDefinition,
     domainSnapshot,
 } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
 import { missionScope, missionState } from "@convex/execution/missionData";
-import {
-    requireBrowserFixtureContext,
-    requireBrowserTestRunOwner,
-} from "@convex/runWorkspace";
 import { validate } from "convex-helpers/validators";
 import {
     validationCompletionValidator,
@@ -17,7 +14,7 @@ import {
 } from "./executionValidationContracts";
 import { validationOperations } from "./executionValidationOperations";
 
-export const executionValidationDefinition: AgentDefinition & {
+export const executionValidationV2Definition: AgentDefinition & {
     id: "execution_validation_v1";
 } = {
     id: "execution_validation_v1",
@@ -45,21 +42,12 @@ export const executionValidationDefinition: AgentDefinition & {
         )
             throw executionError("validation_scope_invalid");
         return {
-            objectiveKey: `validation:${JSON.stringify(scope.values)}`,
             state: { kind: "execution_validation_v1", checkedIndices: [] },
             obligations: ["check_all_values"],
         };
     },
-    async requireAuthority(ctx, mission, run) {
-        const visitor = await requireBrowserTestRunOwner(ctx, run);
-        const contextId = await requireBrowserFixtureContext(ctx, visitor);
-        if (
-            run.purpose !== "browser_test" ||
-            mission.ownerVisitorId !== visitor._id ||
-            run.browserTestContextId !== contextId
-        )
-            throw executionError("simulation_not_authorized");
-    },
+    requireAuthority: getAgentAuthority("execution_validation_v1", 2)
+        .requireAuthority,
     async context(_ctx, mission) {
         const scope = missionScope(mission);
         const state = missionState(mission);
@@ -157,3 +145,15 @@ export const executionValidationDefinition: AgentDefinition & {
         };
     },
 };
+
+export const executionValidationV3Definition: AgentDefinition & {
+    id: "execution_validation_v1";
+} = {
+    ...executionValidationV2Definition,
+    version: 3,
+    completionTransport: "native_tool",
+    instructions:
+        "Simulation only. Check each supplied fixture value, then call submit_completion alone with their total.",
+};
+
+export const executionValidationDefinition = executionValidationV3Definition;

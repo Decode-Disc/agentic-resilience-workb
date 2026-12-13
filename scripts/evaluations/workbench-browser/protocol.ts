@@ -1,10 +1,34 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import {
+    closeSync,
+    constants,
+    existsSync,
+    fstatSync,
+    lstatSync,
+    mkdirSync,
+    mkdtempSync,
+    openSync,
+    readFileSync,
+    readlinkSync,
+    renameSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { reasoningPreferenceValues } from "../../../convex/modelConfigurationValues.ts";
+import {
+    type CampaignManifest,
+    framingReplayDocumentsContent,
+    framingReplayDocumentsSchema,
+    sourcesReplayContent,
+    sourcesReplaySchema,
+} from "../../../convex/qualificationCampaignPolicy.ts";
+
 import { QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY } from "../../../convex/resourcePolicy.ts";
 import { qualificationDecision } from "./qualification.ts";
 
@@ -163,49 +187,86 @@ export function planQualification(
     };
 }
 
-/** Canonical source and configuration scope shared by both browser runners and campaigns. */
-export function qualificationFingerprints() {
-    const result = spawnSync(
-        "git",
-        [
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "convex",
-            "src",
-            "e2e",
-            "scripts/evaluations/workbench-browser",
-            "scripts/evaluations/workbench/continuity-cases.json",
-            "scripts/check-imports.ts",
-            "scripts/check-execution-boundaries.ts",
-            "scripts/check-resource-policy.ts",
-            "scripts/sync-resource-policy.ts",
-            "services/playwright-browser/src/resource-policy.generated.json",
-            "scripts/archive-evaluation.ts",
-            "scripts/local-runtime.ts",
-            "package.json",
-            "pnpm-lock.yaml",
-            "tsconfig.json",
-            "biome.json",
-            "vitest.config.ts",
-            "vite.config.ts",
-        ],
-        { encoding: "utf8" },
-    );
-    assert.equal(result.status, 0, "Candidate listing failed");
+function checkoutFingerprints(
+    paths: readonly string[] = [],
+    outputDirectories: readonly (string | undefined)[] = [],
+) {
+    const list = (flags: string[], excludedPaths: string[] = []) => {
+        const result = spawnSync(
+            "git",
+            ["ls-files", "-z", ...flags, "--", ...paths, ...excludedPaths],
+            { encoding: "utf8" },
+        );
+        assert.equal(result.status, 0, "Candidate listing failed");
+        return result.stdout.split("\0");
+    };
+    const exclusions = outputDirectories.flatMap((directory) => {
+        if (!directory) return [];
+        const path = relative(process.cwd(), resolve(directory));
+        return path &&
+            !isAbsolute(path) &&
+            path !== ".." &&
+            !path.startsWith(`..${sep}`)
+            ? [`:(exclude,literal)${path.replaceAll(sep, "/")}`]
+            : [];
+    });
+    const inputs = exclusions.length
+        ? [
+              ...list(["--cached"]),
+              ...list(["--others", "--exclude-standard"], exclusions),
+          ]
+        : list(["--cached", "--others", "--exclude-standard"]);
     return Object.fromEntries(
-        result.stdout
-            .split("\0")
-            .filter((path) => path && existsSync(path))
-            .map((path) => [path, sha256(readFileSync(path))]),
+        [...new Set(inputs)].flatMap((path) => {
+            if (!path) return [];
+            const entry = lstatSync(path, { throwIfNoEntry: false });
+            if (!entry) return [];
+            if (
+                entry.isFile() ||
+                (entry.isSymbolicLink() &&
+                    statSync(path, { throwIfNoEntry: false })?.isFile())
+            )
+                return [[path, sha256(readFileSync(path))]];
+            return entry.isSymbolicLink()
+                ? [[path, sha256(readlinkSync(path))]]
+                : [];
+        }),
     );
 }
+
+/** Canonical archive scope shared by both browser runners and campaigns. */
+export function qualificationFingerprints() {
+    return checkoutFingerprints([
+        // Reviewers judge declared checks against the product contract and the runtime methods the agents receive.
+        "PRODUCT.md",
+        "agent-skills",
+        "convex",
+        "src",
+        "e2e",
+        "scripts/evaluations/workbench-browser",
+        "scripts/evaluations/workbench/continuity-cases.json",
+        "scripts/check-imports.ts",
+        "scripts/check-execution-boundaries.ts",
+        "scripts/check-resource-policy.ts",
+        "scripts/sync-resource-policy.ts",
+        "services/playwright-browser/src/resource-policy.generated.json",
+        "scripts/archive-evaluation.ts",
+        "scripts/local-runtime.ts",
+        "package.json",
+        "pnpm-lock.yaml",
+        "tsconfig.json",
+        "biome.json",
+        "vitest.config.ts",
+        "vite.config.ts",
+    ]);
+}
 /** Retains the real modules rather than reconstructing their behavior in an evaluation script. */
-export function preserveQualificationCandidate(root: string) {
+export function preserveQualificationCandidate(
+    root: string,
+    { preserveCode = true } = {},
+) {
     const fingerprints = qualificationFingerprints();
-    for (const path of Object.keys(fingerprints)) {
+    for (const path of preserveCode ? Object.keys(fingerprints) : []) {
         const target = join(root, "code", path);
         mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
         writeFileSync(target, readFileSync(path), { mode: 0o600 });
@@ -217,6 +278,21 @@ export function preserveQualificationCandidate(root: string) {
     );
     return fingerprints;
 }
+
+/** Campaign suites run under Node's test runner and are linted by the same preflight. */
+const campaignSuitePaths = [
+    "src/__tests__/config/qualification-campaign.test.mjs",
+    "src/__tests__/config/qualification-campaign-evidence.test.mjs",
+    "src/__tests__/config/qualification-campaign-reviewer.test.mjs",
+    "src/__tests__/config/qualification-campaign-environment.test.mjs",
+    "src/__tests__/config/qualification-v2.test.mjs",
+];
+const extractedCampaignSupportPaths = [
+    "scripts/evaluations/workbench-browser/campaign-assessment.ts",
+    "src/__tests__/config/qualification-campaign-setup.mjs",
+    "convex/execution/fixtureQualificationInspection.ts",
+    "convex/execution/fixtureRunScope.ts",
+];
 
 const checks = [
     { id: "types", args: ["typecheck"] },
@@ -231,8 +307,7 @@ const checks = [
             "src/__tests__/config/workbench-qualification.test.mjs",
             "src/__tests__/config/workbench-relay.test.mjs",
             "src/__tests__/config/workbench-model-preparation.test.mjs",
-            "src/__tests__/config/qualification-campaign.test.mjs",
-            "src/__tests__/config/qualification-v2.test.mjs",
+            ...campaignSuitePaths,
         ],
     },
     {
@@ -273,8 +348,8 @@ const checks = [
             "src/__tests__/config/workbench-qualification.test.mjs",
             "src/__tests__/config/workbench-relay.test.mjs",
             "src/__tests__/config/workbench-model-preparation.test.mjs",
-            "src/__tests__/config/qualification-campaign.test.mjs",
-            "src/__tests__/config/qualification-v2.test.mjs",
+            ...campaignSuitePaths,
+            ...extractedCampaignSupportPaths,
             "src/__tests__/config/qualification-backend-keys.test.ts",
             "convex/qualificationCampaignPolicy.ts",
             "convex/qualificationCampaigns.ts",
@@ -287,7 +362,7 @@ const checks = [
             "convex/domain/sourceUsage.ts",
             "convex/domain/sources.ts",
             "convex/domain/sourcesAgent.ts",
-            "convex/execution/schema.ts",
+            "convex/execution/tableValidators.ts",
             "convex/runWorkspace.ts",
             "src/__tests__/setup/qualification-v2.ts",
             "convex/sourcesSimulation.ts",
@@ -314,27 +389,247 @@ const checks = [
         ],
     },
 ];
-type CheckExecutor = (
-    binary: string,
-    args: string[],
-) => {
+type CheckResult = {
     status: number | null;
     stdout?: string | null;
     stderr?: string | null;
     error?: Error | undefined;
 };
-const executeCheck: CheckExecutor = (binary, args) =>
-    spawnSync(binary, args, {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: TOOLING_POLICY.candidateValidationTimeoutMs,
+export type CheckExecutor = (
+    binary: string,
+    args: string[],
+    signal: AbortSignal,
+    env?: Record<string, string>,
+) => CheckResult | Promise<CheckResult>;
+const executeCheck: CheckExecutor = (binary, args, signal, env) =>
+    new Promise((resolve) => {
+        const timeout = AbortSignal.timeout(
+            TOOLING_POLICY.candidateValidationTimeoutMs,
+        );
+        const effectiveSignal = signal
+            ? AbortSignal.any([signal, timeout])
+            : timeout;
+        const child = spawn(binary, args, {
+            stdio: ["ignore", "pipe", "pipe"],
+            signal: effectiveSignal,
+            env,
+        });
+        let stdout = "";
+        let stderr = "";
+        let settled = false;
+        const finish = (result: CheckResult) => {
+            if (settled) return;
+            settled = true;
+            resolve(result);
+        };
+        child.stdout?.setEncoding("utf8");
+        child.stderr?.setEncoding("utf8");
+        child.stdout?.on("data", (chunk: string) => {
+            stdout += chunk;
+        });
+        child.stderr?.on("data", (chunk: string) => {
+            stderr += chunk;
+        });
+        child.on("error", (error) =>
+            finish({ status: null, stdout, stderr, error }),
+        );
+        child.on("close", (status) => finish({ status, stdout, stderr }));
     });
 
-/** No setup or paid admission may follow unless every sequential check passed on these exact source bytes. */
-export function verifyQualificationCandidate(
+export const PREFLIGHT_ENV_ALLOWLIST = [
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "USER",
+    "SHELL",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CONFIG_HOME",
+    "NODE_ENV",
+    "NODE_OPTIONS",
+    "TZ",
+    "LC_ALL",
+    "LANG",
+    "CI",
+    "SOURCES_PREPARATION_WINDOW_MINUTES",
+    "SOURCES_MISSION_ENABLED",
+    "SOURCES_REPLAY_INPUT",
+    "SOURCES_REPLAY_METRICS",
+    "WORKBENCH_REVIEW_REASONING",
+    "PI_CODING_AGENT_DIR",
+] as const;
+const preflightEnvKeys = new Set<string>(PREFLIGHT_ENV_ALLOWLIST);
+const preflightEnvPrefixes = ["VITEST_", "PNPM_", "npm_config_"];
+
+export function buildPreflightChildEnv(
+    source = process.env,
+): Record<string, string> {
+    const selected: [string, string][] = [];
+    for (const [key, value] of Object.entries(source)) {
+        if (
+            value !== undefined &&
+            (preflightEnvKeys.has(key) ||
+                preflightEnvPrefixes.some(
+                    (prefix) =>
+                        key.startsWith(prefix) &&
+                        (prefix === "VITEST_" ||
+                            !/(auth|token|password|secret|key|cert|userconfig|globalconfig)/i.test(
+                                key,
+                            )),
+                ))
+        )
+            selected.push([key, value]);
+    }
+    return Object.fromEntries(
+        selected.sort(([left], [right]) => left.localeCompare(right)),
+    );
+}
+
+export function defaultPreflightCacheRoot(env = process.env): string {
+    const safeBase = (base?: string) => {
+        const path = base?.trim();
+        if (!path || !isAbsolute(path)) return undefined;
+        const normalized = resolve(path);
+        return ["/tmp", "/var/tmp", resolve(tmpdir())].some(
+            (directory) =>
+                normalized === directory ||
+                normalized.startsWith(directory + sep),
+        )
+            ? undefined
+            : normalized;
+    };
+    const home = safeBase(env.HOME) ?? safeBase(homedir());
+    const base = safeBase(env.XDG_CACHE_HOME) ?? (home && join(home, ".cache"));
+    assert(
+        base,
+        "Preflight cache requires a non-temporary home or cache directory",
+    );
+    return join(
+        base,
+        "agentic-resilience-workbench",
+        "qualification-preflight",
+    );
+}
+
+type ValidationRecord = {
+    status: "running" | "passed" | "failed";
+    candidateHash: string;
+    fingerprintsSha256: string;
+    validationIdentity: string;
+    checks: Array<{ id: string; status: "passed" | "failed" }>;
+};
+
+function isDirectory(path: string) {
+    return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+function isPrivateDirectory(path: string) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    return (
+        stat?.isDirectory() &&
+        (stat.mode & 0o077) === 0 &&
+        (process.getuid === undefined || stat.uid === process.getuid())
+    );
+}
+
+function readRegularFile(path: string) {
+    const fd = openSync(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+        if (!fstatSync(fd).isFile())
+            throw new Error("Invalid validation artifact");
+        return readFileSync(fd);
+    } finally {
+        closeSync(fd);
+    }
+}
+
+function readVerifiedCacheHit(directory: string, expected: ValidationRecord) {
+    try {
+        const logs = join(directory, "checks");
+        if (!isDirectory(directory) || !isDirectory(logs)) return undefined;
+        const record: ValidationRecord = JSON.parse(
+            readRegularFile(join(directory, "validation.json")).toString(
+                "utf8",
+            ),
+        );
+        if (
+            record.status !== "passed" ||
+            record.candidateHash !== expected.candidateHash ||
+            record.fingerprintsSha256 !== expected.fingerprintsSha256 ||
+            record.validationIdentity !== expected.validationIdentity ||
+            !Array.isArray(record.checks) ||
+            record.checks.length !== checks.length ||
+            !checks.every(({ id }) =>
+                record.checks.some(
+                    (check) => check.id === id && check.status === "passed",
+                ),
+            )
+        )
+            return undefined;
+        const accepted: ValidationRecord = {
+            ...expected,
+            status: "passed",
+            checks: checks.map(({ id }) => ({ id, status: "passed" })),
+        };
+        return {
+            record: accepted,
+            logs: new Map(
+                checks.map(({ id }) => [
+                    id,
+                    readRegularFile(join(logs, `${id}.log`)),
+                ]),
+            ),
+        };
+    } catch {
+        return undefined;
+    }
+}
+
+function writeValidationArtifacts(
+    root: string,
+    record: ValidationRecord,
+    logs: ReadonlyMap<string, Buffer>,
+) {
+    const logDirectory = join(root, "checks");
+    if (lstatSync(logDirectory, { throwIfNoEntry: false })?.isSymbolicLink())
+        rmSync(logDirectory);
+    mkdirSync(logDirectory, { recursive: true, mode: 0o700 });
+    const replace = (path: string, body: string | Buffer) => {
+        const temporary = join(
+            dirname(path),
+            `.tmp-${process.pid}-${randomUUID()}`,
+        );
+        try {
+            writeFileSync(temporary, body, { flag: "wx", mode: 0o600 });
+            renameSync(temporary, path);
+        } finally {
+            rmSync(temporary, { force: true });
+        }
+    };
+    for (const { id } of record.checks) {
+        const log = logs.get(id);
+        if (record.status === "passed")
+            assert(log, `Missing ${id} validation log`);
+        if (log) replace(join(logDirectory, `${id}.log`), log);
+    }
+    replace(
+        join(root, "validation.json"),
+        `${JSON.stringify(record, null, 2)}\n`,
+    );
+}
+
+/** No setup or paid admission may follow unless every read-only check passed on these exact source bytes. */
+export async function verifyQualificationCandidate(
     root: string,
     fingerprints: Record<string, string>,
     execute: CheckExecutor = executeCheck,
+    { sharedCacheRoot }: { sharedCacheRoot?: string } = {},
 ) {
     const verify = () => {
         for (const [file, hash] of Object.entries(fingerprints))
@@ -344,89 +639,158 @@ export function verifyQualificationCandidate(
                 "Candidate changed during validation",
             );
     };
-    const path = join(root, "validation.json");
-    const record = {
+    verify();
+    // Project-wide prerequisites may read authored files outside the retained campaign archive.
+    const checkoutHash = () =>
+        candidateHash(checkoutFingerprints([], [root, sharedCacheRoot]));
+    const validationInputs = checkoutHash();
+    const verifyInputs = () => {
+        verify();
+        assert.equal(
+            checkoutHash(),
+            validationInputs,
+            "Candidate changed during validation",
+        );
+    };
+    const childEnv = buildPreflightChildEnv();
+    const candidate = candidateHash(fingerprints);
+    const fingerprintsSha256 = sha256(
+        readFileSync(join(root, "fingerprints.json")),
+    );
+    const record: ValidationRecord = {
         status: "running",
-        candidateHash: candidateHash(fingerprints),
-        fingerprintsSha256: sha256(
-            readFileSync(join(root, "fingerprints.json")),
-        ),
+        candidateHash: candidate,
+        fingerprintsSha256,
+        checks: [],
         validationIdentity: sha256(
             JSON.stringify({
-                candidate: candidateHash(fingerprints),
+                candidate,
+                fingerprintsSha256,
+                validationInputs,
                 checks,
                 node: process.version,
                 executable: process.execPath,
-                environment: sha256(
-                    JSON.stringify(
-                        Object.entries(process.env).sort(([left], [right]) =>
-                            left.localeCompare(right),
-                        ),
-                    ),
-                ),
+                childEnv,
                 tools: [
-                    "typescript",
-                    "@biomejs/biome",
-                    "vitest",
-                    "convex",
-                    ".modules.yaml",
-                ].map((name) => {
-                    const path =
-                        name === ".modules.yaml"
-                            ? "node_modules/.modules.yaml"
-                            : `node_modules/${name}/package.json`;
-                    return [
-                        path,
-                        existsSync(path) ? sha256(readFileSync(path)) : null,
-                    ];
-                }),
+                    "node_modules/typescript/package.json",
+                    "node_modules/@biomejs/biome/package.json",
+                    "node_modules/vitest/package.json",
+                    "node_modules/convex/package.json",
+                    "node_modules/.modules.yaml",
+                    "package.json",
+                ].map((path) => [
+                    path,
+                    existsSync(path) ? sha256(readFileSync(path)) : null,
+                ]),
             }),
         ),
-        checks: [] as Array<{ id: string; status: "passed" | "failed" }>,
     };
-    const persist = () =>
-        writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, {
-            mode: 0o600,
-        });
-    mkdirSync(join(root, "checks"), { recursive: true, mode: 0o700 });
-    try {
-        verify();
-        if (existsSync(path)) {
-            const cached = JSON.parse(readFileSync(path, "utf8"));
-            if (
-                cached.status === "passed" &&
-                cached.validationIdentity === record.validationIdentity &&
-                cached.checks?.length === checks.length &&
-                cached.checks.every(
-                    (c: { status: string }) => c.status === "passed",
-                )
-            )
-                return cached as typeof record;
+    const local = readVerifiedCacheHit(root, record);
+    if (local) return local.record;
+
+    let candidateDir: string | undefined;
+    if (sharedCacheRoot) {
+        if (!lstatSync(sharedCacheRoot, { throwIfNoEntry: false }))
+            mkdirSync(sharedCacheRoot, { recursive: true, mode: 0o700 });
+        if (isPrivateDirectory(sharedCacheRoot)) {
+            const path = join(sharedCacheRoot, candidate);
+            if (!lstatSync(path, { throwIfNoEntry: false }))
+                mkdirSync(path, { recursive: true, mode: 0o700 });
+            if (isPrivateDirectory(path)) candidateDir = path;
         }
-        persist();
-        for (const check of checks) {
-            const result = execute("pnpm", check.args);
-            writeFileSync(
-                join(root, "checks", `${check.id}.log`),
-                `${result.stdout ?? ""}\n${result.stderr ?? ""}`,
-                { mode: 0o600 },
-            );
-            const passed = result.status === 0 && !result.error;
-            record.checks.push({
-                id: check.id,
-                status: passed ? "passed" : "failed",
-            });
-            persist();
-            assert(passed, `Qualification prerequisite failed: ${check.id}`);
-            verify();
+    }
+    const cache = candidateDir && join(candidateDir, record.validationIdentity);
+    const hit = cache ? readVerifiedCacheHit(cache, record) : undefined;
+    if (hit) {
+        writeValidationArtifacts(root, hit.record, hit.logs);
+        return hit.record;
+    }
+
+    const staging = mkdtempSync(
+        join(candidateDir ?? root, `.tmp-${process.pid}-`),
+    );
+    try {
+        const logs = join(staging, "checks");
+        mkdirSync(logs, { mode: 0o700 });
+        const controller = new AbortController();
+        const outcomes = new Map<string, "passed" | "failed">();
+        const logBodies = new Map<string, Buffer>();
+        let firstError: unknown;
+        const runCheck = async (check: (typeof checks)[number]) => {
+            try {
+                const result = await execute(
+                    "pnpm",
+                    check.args,
+                    controller.signal,
+                    childEnv,
+                );
+                const log = Buffer.from(
+                    `${result.stdout ?? ""}\n${result.stderr ?? ""}`,
+                );
+                logBodies.set(check.id, log);
+                writeFileSync(join(logs, `${check.id}.log`), log, {
+                    mode: 0o600,
+                });
+                if (result.status !== 0 || result.error)
+                    throw new assert.AssertionError({
+                        message: `Qualification prerequisite failed: ${check.id}`,
+                    });
+                verify();
+                outcomes.set(check.id, "passed");
+            } catch (error) {
+                outcomes.set(check.id, "failed");
+                if (!firstError) firstError = error;
+                controller.abort();
+            }
+        };
+        // Run the five lighter checks concurrently, then run Vitest domain-tests without CPU/I/O contention.
+        await Promise.all(
+            checks.filter((check) => check.id !== "domain-tests").map(runCheck),
+        );
+        if (!firstError) {
+            for (const check of checks.filter(
+                (check) => check.id === "domain-tests",
+            )) {
+                await runCheck(check);
+                if (firstError) break;
+            }
+        }
+        for (const { id } of checks) {
+            const status = outcomes.get(id);
+            if (status) record.checks.push({ id, status });
+        }
+        try {
+            if (firstError) throw firstError;
+            verifyInputs();
+        } catch (error) {
+            record.status = "failed";
+            writeValidationArtifacts(root, record, logBodies);
+            throw error;
         }
         record.status = "passed";
-        persist();
+        if (cache) {
+            writeFileSync(
+                join(staging, "validation.json"),
+                `${JSON.stringify(record, null, 2)}\n`,
+                { mode: 0o600 },
+            );
+            try {
+                renameSync(staging, cache);
+            } catch (error) {
+                const collision = (error as NodeJS.ErrnoException).code;
+                if (
+                    collision !== "EEXIST" &&
+                    collision !== "ENOTEMPTY" &&
+                    collision !== "ENOTDIR"
+                )
+                    throw error;
+            }
+        }
+        writeValidationArtifacts(root, record, logBodies);
+        verifyInputs();
         return record;
-    } catch (error) {
-        record.status = "failed";
-        persist();
-        throw error;
+    } finally {
+        rmSync(staging, { recursive: true, force: true });
     }
 }
 
@@ -648,4 +1012,213 @@ export function assessQualification(root: string, input: unknown) {
         { flag: "wx", mode: 0o600 },
     );
     return { file: join(root, name), ...assessment };
+}
+
+/** Keeps repeated full replay documents once in the immutable mandate, without changing scenario identity. */
+export function compactFramingReplayDocuments(
+    manifest: CampaignManifest,
+): CampaignManifest {
+    if (manifest.version === 1) return manifest;
+    const shared = { ...manifest.sharedFramingDocuments };
+    for (const [key, documents] of Object.entries(shared))
+        assert.equal(
+            sha256(framingReplayDocumentsContent(documents)),
+            key,
+            "Frozen framing documents hash changed",
+        );
+    const counts = new Map<string, number>();
+    for (const scenario of manifest.scenarios) {
+        const replay = scenario.framingReplay;
+        if (!replay || !("documents" in replay) || !replay.documents.length)
+            continue;
+        const key = sha256(framingReplayDocumentsContent(replay.documents));
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const scenarios = manifest.scenarios.map((scenario) => {
+        const replay = scenario.framingReplay;
+        if (!replay || !("documents" in replay)) return scenario;
+        const key = sha256(framingReplayDocumentsContent(replay.documents));
+        if ((counts.get(key) ?? 0) < 2) return scenario;
+        shared[key] = replay.documents;
+        const { documents: _documents, ...metadata } = replay;
+        return {
+            ...scenario,
+            framingReplay: { ...metadata, documentsRef: key },
+        };
+    });
+    return Object.keys(shared).length
+        ? { ...manifest, scenarios, sharedFramingDocuments: shared }
+        : manifest;
+}
+
+/** Resolves and hash-checks replay bytes before the immutable mandate is prepared; assessor judgments never enter model context. */
+export function prepareFramingReplay(input: unknown) {
+    if (!input || typeof input !== "object" || !("materialPath" in input))
+        return input;
+    const descriptor = z
+        .object({
+            materialPath: z.string().min(1),
+            materialHash: z.string().regex(/^[a-f0-9]{64}$/),
+            case: z.enum([
+                "nvidia",
+                "ccc",
+                "lookupUnavailable",
+                "insufficientDatedSupport",
+            ]),
+        })
+        .strict()
+        .parse(input);
+    const path = resolve(descriptor.materialPath);
+    const bytes = readFileSync(path);
+    assert.equal(
+        sha256(bytes),
+        descriptor.materialHash,
+        "Frozen framing material hash changed",
+    );
+    const parsed: unknown = JSON.parse(bytes.toString("utf8"));
+    if (parsed && typeof parsed === "object" && "format" in parsed) {
+        const material = z
+            .object({
+                format: z.literal("dated-framing-documents"),
+                documents: z.array(
+                    framingReplayDocumentsSchema.element.extend({
+                        publishedAt: z.iso.datetime().nullable(),
+                    }),
+                ),
+            })
+            .strict()
+            .parse(parsed);
+        assert.equal(descriptor.case, "ccc");
+        return {
+            materialHash: descriptor.materialHash,
+            case: descriptor.case,
+            unavailable: false,
+            documents: material.documents.map(({ publishedAt, ...doc }) =>
+                publishedAt ? { ...doc, publishedAt } : doc,
+            ),
+        };
+    }
+    const material = z
+        .object({
+            documents: z.array(
+                z.object({
+                    id: z.string(),
+                    url: z.url(),
+                    file: z.string(),
+                    sha256: z.string(),
+                    publishedAt: z.iso.datetime(),
+                }),
+            ),
+            ccc: z.object({
+                results: z.array(
+                    z.object({
+                        url: z.url(),
+                        title: z.string(),
+                        text: z.string(),
+                        publishedDate: z.string().optional(),
+                    }),
+                ),
+            }),
+            failures: z.object({
+                lookupUnavailable: z.object({
+                    status: z.literal("missing_configuration"),
+                }),
+                insufficientDatedSupport: z.object({
+                    results: z.array(
+                        z.object({
+                            url: z.url(),
+                            title: z.string(),
+                            text: z.string(),
+                        }),
+                    ),
+                }),
+            }),
+        })
+        .parse(parsed);
+    const documents =
+        descriptor.case === "nvidia"
+            ? material.documents.map((doc) => {
+                  assert(
+                      !isAbsolute(doc.file) &&
+                          !doc.file.split(/[\\/]/u).includes(".."),
+                      "Replay document path must stay in corpus",
+                  );
+                  const raw = readFileSync(join(dirname(path), doc.file));
+                  assert.equal(
+                      sha256(raw),
+                      doc.sha256,
+                      "Frozen document hash changed",
+                  );
+                  return {
+                      url: doc.url,
+                      title: `NVIDIA SEC filing: ${doc.id}`,
+                      text: raw.toString("utf8"),
+                      publishedAt: doc.publishedAt,
+                  };
+              })
+            : (descriptor.case === "ccc"
+                  ? material.ccc.results
+                  : descriptor.case === "insufficientDatedSupport"
+                    ? material.failures.insufficientDatedSupport.results
+                    : []
+              ).map((doc) => ({
+                  url: doc.url,
+                  title: doc.title,
+                  text: doc.text,
+                  ...("publishedDate" in doc &&
+                  typeof doc.publishedDate === "string"
+                      ? {
+                            publishedAt: new Date(
+                                doc.publishedDate,
+                            ).toISOString(),
+                        }
+                      : {}),
+              }));
+    return {
+        materialHash: descriptor.materialHash,
+        case: descriptor.case,
+        unavailable: descriptor.case === "lookupUnavailable",
+        documents,
+    };
+}
+
+/** Freezes documentary replay at preparation; source files and canonical bytes are both checked. */
+export function prepareSourcesReplay(input: unknown) {
+    if (!input || typeof input !== "object") return input;
+    let replay = input;
+    if ("materialPath" in input) {
+        const descriptor = z
+            .object({
+                materialPath: z.string().min(1),
+                materialHash: z.string().regex(/^[a-f0-9]{64}$/),
+            })
+            .strict()
+            .parse(input);
+        const bytes = readFileSync(resolve(descriptor.materialPath));
+        assert.equal(
+            sha256(bytes),
+            descriptor.materialHash,
+            "Frozen Sources material hash changed",
+        );
+        const material = z
+            .object({ documents: sourcesReplaySchema.shape.documents })
+            .strict()
+            .parse(JSON.parse(bytes.toString("utf8")));
+        replay = {
+            ...material,
+            materialHash: sha256(
+                sourcesReplayContent({
+                    ...material,
+                    materialHash: "0".repeat(64),
+                }),
+            ),
+        };
+    }
+    const parsed = sourcesReplaySchema.parse(replay);
+    assert.equal(
+        sha256(sourcesReplayContent(parsed)),
+        parsed.materialHash,
+        "Frozen Sources content hash changed",
+    );
+    return parsed;
 }

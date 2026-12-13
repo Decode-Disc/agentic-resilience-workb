@@ -1,7 +1,11 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { afterEach, expect, test, vi } from "vitest";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
+import {
+    seedCapturedSources,
+    startSourcesOperation,
+} from "@/__tests__/setup/sources-mission";
 
 afterEach(() => vi.useRealTimers());
 
@@ -14,6 +18,7 @@ test("native acquisition shares the persisted preparation concurrency limit and 
     for (let i = 0; i < 3; i++) {
         const sourceId = await f.t.run((ctx) =>
             ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/concurrent-${i}`,
                 title: `Candidate ${i}`,
@@ -36,15 +41,16 @@ test("native acquisition shares the persisted preparation concurrency limit and 
             },
         );
         expect(
-            await f.t.mutation(internal.execution.operations.claim, {
+            await startSourcesOperation(f.t, {
                 requestId,
                 expectedGeneration: 4,
             }),
-        ).toMatchObject({ kind: "execute" });
+        ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
         requests.push(requestId);
     }
     for (const requestId of requests.slice(0, 2))
         await f.t.mutation(internal.sourcesMission.reserve, {
+            epoch: 1,
             requestId,
             expectedGeneration: 4,
         });
@@ -52,6 +58,7 @@ test("native acquisition shares the persisted preparation concurrency limit and 
     if (!third) throw new Error("Missing third acquisition");
     await expect(
         f.t.mutation(internal.sourcesMission.reserve, {
+            epoch: 1,
             requestId: third,
             expectedGeneration: 4,
         }),
@@ -69,6 +76,7 @@ test("native acquisition shares the persisted preparation concurrency limit and 
         }),
     );
     await f.t.mutation(internal.sourcesMission.reserve, {
+        epoch: 1,
         requestId: third,
         expectedGeneration: 4,
     });
@@ -116,7 +124,7 @@ test("a framed research pause is applied before admitting Sources' next operatio
             },
         },
     );
-    const claim = await f.t.mutation(internal.execution.operations.claim, {
+    const claim = await startSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -159,12 +167,13 @@ test("a framed research pause is applied before admitting Sources' next operatio
         cursor: null,
     });
     expect(
-        await f.t.mutation(internal.execution.operations.claim, {
+        await startSourcesOperation(f.t, {
             requestId,
             expectedGeneration: generation,
         }),
-    ).toMatchObject({ kind: "execute" });
+    ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
     const reserved = await f.t.mutation(internal.sourcesMission.reserve, {
+        epoch: 1,
         requestId,
         expectedGeneration: generation,
     });
@@ -200,7 +209,7 @@ test("a pending analyst pause also blocks the next research model invocation", a
             expectedGeneration: 4,
         });
     expect(
-        await f.t.mutation(internal.execution.invocations.begin, {
+        await beginFixtureInvocation(f.t, {
             missionId: f.missionId,
             expectedGeneration: 4,
             taskKey: "after-pause",
@@ -246,11 +255,16 @@ test("a requested pause refuses new native research dispatch while an engaged op
     const engagedId = await enqueue("engaged-search");
     const nextId = await enqueue("next-search");
     expect(
-        await f.t.mutation(internal.execution.operations.claim, {
+        await startSourcesOperation(f.t, {
             requestId: engagedId,
             expectedGeneration: 4,
         }),
-    ).toMatchObject({ kind: "execute" });
+    ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
+    await f.t.mutation(internal.execution.piStore.claim, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        writer: "pause-writer",
+    });
     await f.t
         .withIdentity({ subject: f.userId })
         .mutation(api.execution.researchControl.pause, {
@@ -258,7 +272,7 @@ test("a requested pause refuses new native research dispatch while an engaged op
             expectedGeneration: 4,
         });
     expect(
-        await f.t.mutation(internal.execution.operations.claim, {
+        await startSourcesOperation(f.t, {
             requestId: nextId,
             expectedGeneration: 4,
         }),
@@ -289,6 +303,7 @@ test("a requested pause refuses new native research dispatch while an engaged op
     await f.t.mutation(internal.execution.operations.recordResult, {
         requestId: engagedId,
         expectedGeneration: 4,
+        epoch: 1,
         outcome: { kind: "unavailable", code: "missing_configuration" },
     });
     expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({

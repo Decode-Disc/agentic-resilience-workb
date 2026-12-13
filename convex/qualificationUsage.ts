@@ -1,24 +1,107 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
 import {
+    PREPARATION_BUDGET_VERSION,
     preparationBudgetOutcome,
     preparationFailureClass,
     readPreparationBudget,
     sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
-import {
-    type CampaignLimits,
-    emptyCampaignLimits,
-} from "@convex/qualificationCampaignPolicy";
+import type { CampaignLimits } from "@convex/qualificationCampaignPolicy";
+import { SOURCES_MAX_EVIDENCE_REFERENCES } from "@convex/resourcePolicy";
 
-export const qualificationCategory = (
-    call: Pick<Doc<"providerCalls">, "service" | "operation">,
-) =>
+export { qualificationModelReservationUsd } from "./modelRequestPolicy";
+
+import { emptyCampaignLimits } from "./qualificationLimits";
+
+export function qualificationModelScopes(
+    lot: { model?: number; costUsd: number },
+    grant: { model?: number; costUsd: number },
+) {
+    const model =
+        lot.model === undefined && grant.model === undefined
+            ? undefined
+            : Math.min(lot.model ?? Infinity, grant.model ?? Infinity);
+    return {
+        model,
+        costUsd: Math.min(lot.costUsd, grant.costUsd),
+    };
+}
+
+/** Remaining headroom is tested the same way during planning and atomic dispatch. */
+export function exceededQualificationAllowance(
+    limits: Partial<CampaignLimits>,
+    usage: CampaignLimits,
+    kind: keyof Omit<CampaignLimits, "costUsd"> | "technical",
+    reservationUsd: number,
+) {
+    if (kind !== "technical" && usage[kind] + 1 > (limits[kind] ?? Infinity))
+        return {
+            resource: kind,
+            required: usage[kind] + 1,
+            available: limits[kind] ?? Infinity,
+        };
+    const required = usage.costUsd + reservationUsd;
+    const available = limits.costUsd ?? Infinity;
+    if (required > available)
+        return { resource: "costUsd" as const, required, available };
+}
+
+type QualificationCall = Pick<Doc<"providerCalls">, "service" | "operation">;
+
+/** Only model and Exa calls are billed; SEC, publisher and PDF reads cost nothing whatever their outcome. */
+function billedQualificationCall(call: Pick<QualificationCall, "service">) {
+    return call.service === "model" || call.service === "exa";
+}
+
+/** The worst-case charge an admitted attempt holds against the qualification grant. */
+export function qualificationAttemptReservationUsd(
+    call: QualificationCall,
+    modelReservationUsd: number,
+) {
+    if (!billedQualificationCall(call)) return 0;
+    if (call.service === "model") return modelReservationUsd;
+    return ["source_need_search", "framing_context_search"].includes(
+        call.operation,
+    )
+        ? 0.007
+        : call.operation === "framing_context_read"
+          ? 0.001 * SOURCES_MAX_EVIDENCE_REFERENCES
+          : 0.001;
+}
+
+/** An unknown outcome leaves accounting open only when the attempt could have been billed. */
+export function qualificationOutcomeUnknown(
+    call: Pick<QualificationCall, "service"> &
+        Parameters<typeof preparationFailureClass>[0],
+) {
+    return (
+        call.status !== "started" &&
+        billedQualificationCall(call) &&
+        preparationFailureClass(call) === "unknown"
+    );
+}
+
+/** A dispatch whose outcome is unknown stops further spending only when it could have been billed. */
+export function qualificationDispatchUnknown(
+    call: Pick<Doc<"providerCalls">, "service" | "dispatchOutcome">,
+) {
+    return call.dispatchOutcome === "unknown" && billedQualificationCall(call);
+}
+
+export const qualificationCategory = (call: QualificationCall) =>
     call.service === "model"
         ? "model"
-        : call.operation === "source_need_search"
+        : ["source_need_search", "framing_context_search"].includes(
+                call.operation,
+            )
           ? "search"
-          : ["get_contents", "retrieve_filing_html"].includes(call.operation)
+          : [
+                  "get_contents",
+                  "retrieve_filing_html",
+                  "retrieve_public_document",
+                  "framing_context_read",
+              ].includes(call.operation)
             ? "acquisition"
             : "technical";
 const empty = () => ({
@@ -27,9 +110,20 @@ const empty = () => ({
     pending: 0,
     unknown: 0,
     overruns: 0,
+    conflicts: 0,
 });
+
+export function isUndispatchedFilingIndexReceipt(call: Doc<"providerCalls">) {
+    return (
+        call.operation === "refresh_filing_index" &&
+        call.status !== "started" &&
+        call.dispatchOutcome === "not_dispatched"
+    );
+}
+
 export function qualificationReceiptUsage(call: Doc<"providerCalls">) {
     const value = empty();
+    if (isUndispatchedFilingIndexReceipt(call)) return value;
     const kind = qualificationCategory(call);
     if (kind === "technical") value.technical++;
     else value.usage[kind]++;
@@ -45,10 +139,10 @@ export function qualificationReceiptUsage(call: Doc<"providerCalls">) {
     )
         value.usage.costUsd = call.reportedCost;
     value.pending = call.status === "started" ? 1 : 0;
-    value.unknown =
-        call.status !== "started" && preparationFailureClass(call) === "unknown"
-            ? 1
-            : 0;
+    if (call.status !== "started" && call.dispatchOutcome === "not_dispatched")
+        value.usage.costUsd = 0;
+    value.conflicts = call.billing?.state === "conflict" ? 1 : 0;
+    value.unknown = qualificationOutcomeUnknown(call) ? 1 : 0;
     value.overruns =
         (call.reportedCost ?? 0) > (call.qualificationReservationUsd ?? 0)
             ? 1
@@ -66,6 +160,7 @@ export async function initializeQualificationUsage(
             await ctx.db.insert("qualificationUsage", {
                 contextId,
                 runId,
+                projectionVersion: PREPARATION_BUDGET_VERSION,
                 ...empty(),
             });
     }
@@ -110,22 +205,26 @@ export async function updateQualificationUsage(
             pending: row.pending + next.pending - previous.pending,
             unknown: row.unknown + next.unknown - previous.unknown,
             overruns: row.overruns + next.overruns - previous.overruns,
+            conflicts:
+                row.conflicts === undefined
+                    ? undefined
+                    : row.conflicts + next.conflicts - previous.conflicts,
         });
     }
 }
-/** Reservation, including an optional case cap, is atomic with the actual provider receipt. */
-export async function assertQualificationAllowance(
-    ctx: MutationCtx,
-    contextId: Id<"browserTestContexts">,
-    runId: Id<"researchRuns">,
-    call: Pick<Doc<"providerCalls">, "service" | "operation">,
-    reservationUsd: number,
+/** Missing legacy conflict counters preserve uncertainty until an explicit reconciliation. */
+export function qualificationUsageResolved(
+    row: Doc<"qualificationUsage"> | null,
 ) {
-    const context = await ctx.db.get(contextId);
-    const lot = context?.campaignLotId
-        ? await ctx.db.get(context.campaignLotId)
-        : null;
-    const campaign = lot ? await ctx.db.get(lot.campaignId) : null;
+    return !!row && row.unknown === 0 && row.conflicts === 0;
+}
+
+export function qualificationAllowanceScopes(
+    context: Doc<"browserTestContexts"> | null,
+    lot: Doc<"qualificationLots"> | null,
+    campaign: Doc<"qualificationCampaigns"> | null,
+    runId: Id<"researchRuns">,
+) {
     if (
         !context ||
         !lot ||
@@ -133,14 +232,47 @@ export async function assertQualificationAllowance(
         campaign.manifest.version === 1 ||
         !context.paidQualification?.scenarios
     )
-        throw new Error("Configurable qualification grant required");
+        return null;
     const binding = context.paidQualification.scenarios.find(
         (s) => s.runId === runId,
     );
     const scenario = campaign.manifest.scenarios.find(
         (s) => s.id === binding?.id,
     );
-    if (!scenario) throw new Error("Campaign scenario binding unavailable");
+    if (!scenario) return null;
+    return [
+        [
+            undefined,
+            {
+                ...lot.allocation,
+                ...qualificationModelScopes(lot.allocation, {
+                    model: context.paidQualification.maximumRequests,
+                    costUsd: context.paidQualification.maximumCostUsd,
+                }),
+            },
+        ],
+        [runId, scenario.limits ?? {}],
+    ] as const;
+}
+
+/** Reservation, including an optional case cap, is atomic with the actual provider receipt. */
+export async function assertQualificationAllowance(
+    ctx: MutationCtx,
+    contextId: Id<"browserTestContexts">,
+    runId: Id<"researchRuns">,
+    call: QualificationCall,
+    reservationUsd: number,
+) {
+    const context = await ctx.db.get(contextId);
+    const lot = context?.campaignLotId
+        ? await ctx.db.get(context.campaignLotId)
+        : null;
+    const campaign = lot ? await ctx.db.get(lot.campaignId) : null;
+    const scopes = qualificationAllowanceScopes(context, lot, campaign, runId);
+    if (!scopes)
+        throw new Error(
+            "Configurable qualification grant and scenario binding required",
+        );
     const expired = await ctx.db
         .query("providerCalls")
         .withIndex("by_qualification_context_and_status_and_lease", (q) =>
@@ -153,33 +285,19 @@ export async function assertQualificationAllowance(
     if (expired)
         throw sourcePreparationError("qualification_outcome_unresolved");
     const kind = qualificationCategory(call);
-    for (const [scopedRunId, limits] of [
-        [
-            undefined,
-            {
-                ...lot.allocation,
-                model: Math.min(
-                    lot.allocation.model,
-                    context.paidQualification.maximumRequests,
-                ),
-                costUsd: Math.min(
-                    lot.allocation.costUsd,
-                    context.paidQualification.maximumCostUsd,
-                ),
-            },
-        ],
-        [runId, scenario.limits ?? {}],
-    ] as const) {
+    for (const [scopedRunId, limits] of scopes) {
         const row = await readQualificationUsage(ctx, contextId, scopedRunId);
         if (!row) throw new Error("Qualification usage unavailable");
-        if (row.unknown)
+        if (!qualificationUsageResolved(row))
             throw sourcePreparationError("qualification_outcome_unresolved");
-        const ceiling: Partial<CampaignLimits> = limits;
         if (
             row.overruns ||
-            (kind !== "technical" &&
-                row.usage[kind] + 1 > (ceiling[kind] ?? Infinity)) ||
-            row.usage.costUsd + reservationUsd > (ceiling.costUsd ?? Infinity)
+            exceededQualificationAllowance(
+                limits,
+                row.usage,
+                kind,
+                reservationUsd,
+            )
         )
             throw sourcePreparationError("qualification_budget_exhausted");
     }
@@ -197,36 +315,42 @@ export async function patchQualificationReceipt(
     if (
         call.service === "model" &&
         (call.preparationId || call.missionId) &&
-        call.operation !== "source_embedding" &&
-        before !== after
+        call.operation !== "source_embedding"
     ) {
         const run = call.runId ? await ctx.db.get(call.runId) : null;
-        const preparation = call.preparationId
-            ? await ctx.db.get(call.preparationId)
-            : null;
-        if (!run || (!preparation && !call.missionId))
-            throw sourcePreparationError("stale_execution");
-        const budget = await readPreparationBudget(
-            ctx.db,
-            run,
-            preparation ?? undefined,
-        );
-        if (before !== "released") budget[before]--;
-        if (after !== "released") budget[after]++;
-        else {
-            budget.dispatches--;
-            if (preparation)
-                await ctx.db.patch(preparation._id, {
-                    modelAttemptCount: Math.max(
-                        0,
-                        (preparation.modelAttemptCount ?? 0) - 1,
-                    ),
-                });
+        if (!run) throw sourcePreparationError("stale_execution");
+        if (!run.sourcePreparationBudget)
+            throw sourcePreparationError(
+                "preparation_budget_conversion_required",
+            );
+        if (before !== after) {
+            const preparation = call.preparationId
+                ? await ctx.db.get(call.preparationId)
+                : null;
+            if (!preparation && !call.missionId)
+                throw sourcePreparationError("stale_execution");
+            const budget = await readPreparationBudget(
+                ctx.db,
+                run,
+                preparation ?? undefined,
+            );
+            if (before !== "released") budget[before]--;
+            if (after !== "released") budget[after]++;
+            else {
+                budget.dispatches--;
+                if (preparation)
+                    await ctx.db.patch(preparation._id, {
+                        modelAttemptCount: Math.max(
+                            0,
+                            (preparation.modelAttemptCount ?? 0) - 1,
+                        ),
+                    });
+            }
+            await ctx.db.patch(run._id, {
+                sourcePreparationBudget: budget,
+                sourceQualificationAttemptCount: budget.dispatches,
+            });
         }
-        await ctx.db.patch(run._id, {
-            sourcePreparationBudget: budget,
-            sourceQualificationAttemptCount: budget.dispatches,
-        });
     }
     await updateQualificationUsage(ctx, call, next);
     await ctx.db.patch(call._id, patch);

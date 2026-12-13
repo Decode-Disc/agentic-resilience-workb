@@ -1,29 +1,54 @@
-import { readQualificationUsage } from "@convex/qualificationUsage";
+import {
+    ownedCampaign as owned,
+    requireCampaignLot,
+} from "./qualificationCampaignAccess";
+
+export { requireCampaignLot } from "./qualificationCampaignAccess";
+
+import { readResponseControlPolicy } from "@convex/execution/modelConfigurationCore";
+import {
+    exceededQualificationAllowance,
+    isUndispatchedFilingIndexReceipt,
+    qualificationCategory,
+    qualificationModelReservationUsd,
+    qualificationModelScopes,
+    qualificationOutcomeUnknown,
+    readQualificationUsage,
+} from "@convex/qualificationUsage";
 import { PERSISTENCE_PAGE_SIZE } from "@convex/resourcePolicy";
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod4";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
-    env,
     internalMutation,
     internalQuery,
     type QueryCtx,
 } from "./_generated/server";
 import { sha256Hex, stableStringify } from "./domain/sourcePassages";
-import { preparationFailureClass } from "./domain/sourcePreparationAuthority";
-import { resolveReasoningPreference } from "./integrations/modelRouting";
-import { readResponseControlPolicy } from "./modelConfiguration";
+import { getAgentDefinition } from "./execution/agentCatalog";
+import { agentToolSchemas } from "./execution/agentDefinition";
+import { piInputProfileKey } from "./integrations/modelInput";
+import {
+    modelConfigurationKey,
+    resolveReasoningPreference,
+} from "./integrations/modelRouting";
+import { selectedTaskMethodVersion } from "./qualificationAgentMethods";
 import {
     analysisPricingAuthority,
     analysisProviderSchema,
     analysisReceiptSchema,
+    analysisUsageChargeMicros,
+    type CampaignManifest,
     campaignConfiguration,
     campaignConfigurations,
     campaignLimitsSchema,
     campaignManifestSchema,
     emptyCampaignLimits,
+    framingReplayDocumentsContent,
+    newAnalysisFailureSchema,
     newCampaignManifestSchema,
+    qualificationPrerequisiteFailureSchema,
 } from "./qualificationCampaignPolicy";
 import {
     MAX_SOURCES_QUALIFICATION_RECEIPTS,
@@ -34,35 +59,220 @@ import schema from "./schema";
 
 const hash = (value: unknown) => sha256Hex(stableStringify(value));
 const keys = ["model", "search", "acquisition", "costUsd"] as const;
-async function owned(ctx: QueryCtx, campaignId: Id<"qualificationCampaigns">) {
-    // Status and cleanup remain available after temporary fixture flags are restored.
-    let hostname: string;
-    try {
-        hostname = new URL(env.CONVEX_CLOUD_URL).hostname;
-    } catch {
-        throw new Error("Local campaign configuration invalid");
+type CampaignProfile = ReturnType<typeof campaignConfiguration>;
+type ConfigurableCampaign = Exclude<CampaignManifest, { version: 1 }>;
+type CampaignModel = Pick<
+    Doc<"modelRevisions">,
+    "model" | "provider" | "descriptor"
+> & {
+    role: "workbench" | "sources";
+    effort?: Doc<"modelRevisions">["reasoningEffort"];
+};
+
+export function campaignConfigurationHash(
+    configurations: CampaignModel[],
+    controllerModel: string | undefined,
+    policy: Awaited<ReturnType<typeof readResponseControlPolicy>>,
+) {
+    return hash({
+        configurations,
+        controller: controllerModel
+            ? {
+                  enabled: true,
+                  model: controllerModel,
+                  contradictionThreshold: policy.contradictionThreshold,
+                  supportThreshold: policy.supportThreshold,
+              }
+            : { enabled: false },
+    });
+}
+
+async function campaignModelBinding(
+    ctx: QueryCtx,
+    manifest: CampaignManifest,
+    profile: CampaignProfile,
+) {
+    const configurations = [];
+    for (const role of manifest.capability === "sources"
+        ? (["workbench", "sources"] as const)
+        : (["workbench"] as const)) {
+        const choice = profile.models[role];
+        if (!choice) throw new Error("Campaign model required");
+        const catalog = await ctx.db
+            .query("modelCatalog")
+            .withIndex("by_model_and_provider", (q) =>
+                q.eq("model", choice.model).eq("provider", choice.provider),
+            )
+            .unique();
+        const model = catalog?.currentRevisionId
+            ? await ctx.db.get(catalog.currentRevisionId)
+            : null;
+        if (!catalog?.enabled || catalog.status !== "ready" || !model)
+            throw new Error("Prepare the campaign model before authorization");
+        configurations.push({
+            role,
+            model: model.model,
+            provider: model.provider,
+            descriptor: model.descriptor,
+            effort: resolveReasoningPreference(
+                model.descriptor,
+                choice.reasoning,
+            ),
+        });
     }
-    if (!["localhost", "127.0.0.1"].includes(hostname))
-        throw new Error("Local campaign required");
-    const campaign = await ctx.db.get(campaignId);
-    const invitation = await ctx.db
-        .query("invitations")
-        .withIndex("by_slot_key", (q) => q.eq("slotKey", BROWSER_TEST_SLOT))
-        .unique();
-    const owner = campaign ? await ctx.db.get(campaign.ownerVisitorId) : null;
-    if (
-        !campaign ||
-        invitation?.claimedByVisitorId !== owner?._id ||
-        owner?.status !== "active"
-    )
-        throw new Error("Campaign owner unavailable");
-    return campaign;
+    const profileHash = campaignConfigurationHash(
+        configurations,
+        profile.controllerModel,
+        await readResponseControlPolicy(ctx),
+    );
+    return { configurations, profileHash };
+}
+
+/** Checks the declared startup reservation before granting campaign or context authority. */
+export async function checkPrerequisiteReservations(
+    ctx: QueryCtx,
+    manifest: ConfigurableCampaign,
+    profile: CampaignProfile,
+    configurations: CampaignModel[],
+    grant: { model?: number; costUsd: number },
+) {
+    const global = qualificationModelScopes(manifest.perLot, grant);
+    const capacities = new Map<string, number | undefined>();
+    for (const scenario of manifest.scenarios) {
+        // The runner activates fresh Workbench even without an explicit framing request.
+        // A warm correction fixture instead starts Sources. Other retained fixtures
+        // are free until a scenario explicitly sends another message.
+        const role = !scenario.initialFixture
+            ? "workbench"
+            : scenario.initialFixture.id === "sources_correction"
+              ? "sources"
+              : scenario.steps.some(({ action }) => action === "send_message")
+                ? "workbench"
+                : null;
+        if (!role) continue;
+        const model = configurations.find((entry) => entry.role === role);
+        if (!model) throw new Error("Campaign model required");
+        if (!capacities.has(role)) {
+            const definitionId =
+                role === "workbench" ? "workbench_v1" : "sources_v1";
+            const definition = getAgentDefinition(
+                definitionId,
+                selectedTaskMethodVersion(profile.taskMethods, definitionId),
+            );
+            const variants = definition.nativeToolSets?.(
+                definition.operations,
+            ) ?? [undefined];
+            const outputs = await Promise.all(
+                variants.map(async (variant) => {
+                    const key = await piInputProfileKey({
+                        instructions: definition.instructions,
+                        operations: agentToolSchemas(
+                            definition,
+                            undefined,
+                            variant,
+                        ),
+                        prompt: "",
+                        nativeConversation: definition.nativeConversation,
+                        contextRendering: definition.contextRendering,
+                        completionTransport: definition.completionTransport,
+                        definitionVersion: definition.version,
+                        nativeRoute: {
+                            model: model.model,
+                            provider: model.provider,
+                            descriptor: model.descriptor,
+                            profileKey: modelConfigurationKey(model.descriptor),
+                            reasoningEffort: model.effort,
+                        },
+                    });
+                    return (
+                        await ctx.db
+                            .query("nativeInputProfiles")
+                            .withIndex("by_key", (q) => q.eq("key", key))
+                            .unique()
+                    )?.effectiveMaxOutputTokens;
+                }),
+            );
+            const [output] = outputs;
+            capacities.set(
+                role,
+                output !== undefined &&
+                    outputs.every((entry) => entry === output)
+                    ? output
+                    : undefined,
+            );
+        }
+        const output = capacities.get(role);
+        const reservation = qualificationModelReservationUsd({
+            contextWindow: model.descriptor.contextWindow,
+            // A native receipt requires a positive wire output capacity.
+            maxTokens: output ?? 1,
+        });
+        const caseLimits = scenario.limits;
+        const effectiveModelLimit =
+            global.model === undefined && caseLimits?.model === undefined
+                ? undefined
+                : Math.min(
+                      global.model ?? Infinity,
+                      caseLimits?.model ?? Infinity,
+                  );
+        const violation = exceededQualificationAllowance(
+            {
+                model: effectiveModelLimit,
+                costUsd: Math.min(
+                    global.costUsd,
+                    caseLimits?.costUsd ?? Infinity,
+                ),
+            },
+            emptyCampaignLimits(),
+            "model",
+            reservation,
+        );
+        if (violation) {
+            const { resource, required, available } = violation;
+            if (resource !== "model" && resource !== "costUsd")
+                throw new Error("Unexpected prerequisite resource");
+            throw new ConvexError(
+                qualificationPrerequisiteFailureSchema.parse({
+                    code: "qualification_prerequisite_unfunded",
+                    configuration: profile.id,
+                    scenario: scenario.id,
+                    role,
+                    scope:
+                        (caseLimits?.[resource] ?? Infinity) <
+                        (global[resource] ?? Infinity)
+                            ? "case"
+                            : (grant[resource] ?? Infinity) <
+                                (manifest.perLot[resource] ?? Infinity)
+                              ? "grant"
+                              : "lot",
+                    resource,
+                    basis:
+                        resource === "model"
+                            ? "request_count"
+                            : output === undefined
+                              ? "minimum"
+                              : "startup_profile",
+                    required,
+                    available,
+                }),
+            );
+        }
+    }
 }
 export const authorize = internalMutation({
     args: { manifest: zodToConvex(campaignManifestSchema) },
     returns: v.id("qualificationCampaigns"),
     handler: async (ctx, { manifest: input }) => {
         const manifest = campaignManifestSchema.parse(input);
+        if (manifest.version !== 1)
+            for (const [digest, documents] of Object.entries(
+                manifest.sharedFramingDocuments ?? {},
+            ))
+                if (
+                    sha256Hex(framingReplayDocumentsContent(documents)) !==
+                    digest
+                )
+                    throw new Error("Frozen framing documents hash changed");
         const owner = await requireBrowserTestOwner(ctx, BROWSER_TEST_SLOT);
         const previous = await ctx.db
             .query("qualificationCampaigns")
@@ -87,55 +297,16 @@ export const authorize = internalMutation({
         const configurationHashes: { id: string; hash: string }[] = [];
         if (manifest.mode === "live")
             for (const profile of campaignConfigurations(manifest)) {
-                const configurations = [];
-                for (const role of manifest.capability === "sources"
-                    ? (["workbench", "sources"] as const)
-                    : (["workbench"] as const)) {
-                    const choice = profile.models[role];
-                    if (!choice) throw new Error("Campaign model required");
-                    const catalog = await ctx.db
-                        .query("modelCatalog")
-                        .withIndex("by_model_and_provider", (q) =>
-                            q
-                                .eq("model", choice.model)
-                                .eq("provider", choice.provider),
-                        )
-                        .unique();
-                    const model = catalog?.currentRevisionId
-                        ? await ctx.db.get(catalog.currentRevisionId)
-                        : null;
-                    if (
-                        !catalog?.enabled ||
-                        catalog.status !== "ready" ||
-                        !model
-                    )
-                        throw new Error(
-                            "Prepare the campaign model before authorization",
-                        );
-                    configurations.push({
-                        role,
-                        model: model.model,
-                        provider: model.provider,
-                        descriptor: model.descriptor,
-                        effort: resolveReasoningPreference(
-                            model.descriptor,
-                            choice.reasoning,
-                        ),
-                    });
-                }
-                const policy = await readResponseControlPolicy(ctx);
-                const profileHash = hash({
-                    configurations,
-                    controller: profile.controllerModel
-                        ? {
-                              enabled: true,
-                              model: profile.controllerModel,
-                              contradictionThreshold:
-                                  policy.contradictionThreshold,
-                              supportThreshold: policy.supportThreshold,
-                          }
-                        : { enabled: false },
-                });
+                const { configurations, profileHash } =
+                    await campaignModelBinding(ctx, manifest, profile);
+                if (manifest.version !== 1)
+                    await checkPrerequisiteReservations(
+                        ctx,
+                        manifest,
+                        profile,
+                        configurations,
+                        manifest.perLot,
+                    );
                 configurationHashes.push({ id: profile.id, hash: profileHash });
             }
         const configurationHash =
@@ -282,12 +453,38 @@ export const admit = internalMutation({
             throw new Error("Correction outside campaign scope");
         const allocated = { ...campaign.allocated };
         for (const key of keys) {
-            allocated[key] += m.perLot[key];
-            if (allocated[key] > m.total[key] + (key === "costUsd" ? 1e-10 : 0))
+            const lotLimit = m.perLot[key];
+            const totalLimit = m.total[key];
+            if (lotLimit !== undefined) allocated[key] += lotLimit;
+            if (
+                totalLimit !== undefined &&
+                allocated[key] > totalLimit + (key === "costUsd" ? 1e-10 : 0)
+            )
                 throw new Error("Campaign budget exhausted");
         }
         if (campaign.lots >= m.maximumLots)
             throw new Error("Campaign lot allowance exhausted");
+        if (m.mode === "live" && m.version !== 1) {
+            const profile = campaignConfiguration(m, configurationId);
+            const { configurations, profileHash } = await campaignModelBinding(
+                ctx,
+                m,
+                profile,
+            );
+            if (
+                campaign.configurationHashes?.find(
+                    (entry) => entry.id === profile.id,
+                )?.hash !== profileHash
+            )
+                throw new Error("Campaign route or price drift");
+            await checkPrerequisiteReservations(
+                ctx,
+                m,
+                profile,
+                configurations,
+                m.perLot,
+            );
+        }
         const lotId = await ctx.db.insert("qualificationLots", {
             campaignId: campaign._id,
             key: args.key,
@@ -323,22 +520,6 @@ export const admit = internalMutation({
     },
 });
 /** Shared by lot binding and the final provider authority check. */
-export async function requireCampaignLot(
-    ctx: QueryCtx,
-    lotId: Id<"qualificationLots">,
-) {
-    const lot = await ctx.db.get(lotId);
-    if (!lot) throw new Error("Campaign lot unavailable");
-    const campaign = await owned(ctx, lot.campaignId);
-    if (
-        campaign.status !== "active" ||
-        campaign.manifest.expiresAt <= Date.now() ||
-        campaign.activeLotId !== lotId ||
-        lot.status !== "running"
-    )
-        throw new Error("Campaign lot is not active");
-    return { lot, campaign };
-}
 export const bind = internalMutation({
     args: {
         lotId: v.id("qualificationLots"),
@@ -385,7 +566,7 @@ export const reserveAnalysis = internalMutation({
                 "OpenCode Go subscription-only guarantee unverified",
             );
         if (
-            manifest.version !== 3 ||
+            !("analysis" in manifest) ||
             campaign.status !== "active" ||
             manifest.expiresAt <= Date.now() ||
             campaign.activeLotId !== lot._id ||
@@ -424,18 +605,30 @@ export const reserveAnalysis = internalMutation({
             )
             .unique();
         if (existing) throw new Error("Analysis attempt already reserved");
-        const attempts = await ctx.db
-            .query("qualificationAnalysisAttempts")
-            .withIndex("by_lot_and_attempt", (q) => q.eq("lotId", lot._id))
-            .take(manifest.analysis.perLot.requests + 1);
-        if (
-            attempts.some(
-                (attempt) =>
-                    attempt.status === "reserved" &&
-                    attempt.provider === args.provider &&
-                    attempt.model === args.model,
-            )
-        )
+        const unresolved =
+            manifest.analysis.settlementPolicy === "verified_usage_v1"
+                ? await ctx.db
+                      .query("qualificationAnalysisAttempts")
+                      .withIndex("by_campaign_and_status", (q) =>
+                          q
+                              .eq("campaignId", lot.campaignId)
+                              .eq("status", "reserved"),
+                      )
+                      .first()
+                : (
+                      await ctx.db
+                          .query("qualificationAnalysisAttempts")
+                          .withIndex("by_lot_and_attempt", (q) =>
+                              q.eq("lotId", lot._id),
+                          )
+                          .take(manifest.analysis.perLot.requests + 1)
+                  ).some(
+                      (attempt) =>
+                          attempt.status === "reserved" &&
+                          attempt.provider === args.provider &&
+                          attempt.model === args.model,
+                  );
+        if (unresolved)
             throw new Error("Prior analysis dispatch outcome unknown");
         const total = campaign.analysisAllocated ?? {
             requests: 0,
@@ -469,6 +662,62 @@ export const reserveAnalysis = internalMutation({
         return null;
     },
 });
+const analysisKey = {
+    lotId: v.id("qualificationLots"),
+    attemptKey: v.string(),
+};
+function analysisAttempt(
+    ctx: QueryCtx,
+    key: { lotId: Id<"qualificationLots">; attemptKey: string },
+) {
+    return ctx.db
+        .query("qualificationAnalysisAttempts")
+        .withIndex("by_lot_and_attempt", (q) =>
+            q.eq("lotId", key.lotId).eq("attemptKey", key.attemptKey),
+        )
+        .unique();
+}
+export const inspectAnalysisAttempt = internalQuery({
+    args: analysisKey,
+    handler: async (ctx, args) => {
+        const lot = await ctx.db.get(args.lotId);
+        if (!lot) throw new Error("Campaign lot unavailable");
+        await owned(ctx, lot.campaignId);
+        const row = await analysisAttempt(ctx, args);
+        return row
+            ? { status: row.status, failureDiagnostic: row.failureDiagnostic }
+            : null;
+    },
+});
+export const recordAnalysisFailure = internalMutation({
+    args: {
+        ...analysisKey,
+        failureDiagnostic: zodToConvex(newAnalysisFailureSchema),
+    },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const lot = await ctx.db.get(args.lotId);
+        if (!lot) throw new Error("Campaign lot unavailable");
+        await owned(ctx, lot.campaignId);
+        const attempt = await analysisAttempt(ctx, args);
+        const diagnostic = newAnalysisFailureSchema.parse(
+            args.failureDiagnostic,
+        );
+        if (
+            !attempt ||
+            attempt.status === "settled" ||
+            (attempt.status === "failed_reserved" &&
+                hash(attempt.failureDiagnostic) !== hash(diagnostic))
+        )
+            throw new Error("Analysis failure conflict");
+        if (attempt.status === "reserved")
+            await ctx.db.patch(attempt._id, {
+                status: "failed_reserved",
+                failureDiagnostic: diagnostic,
+            });
+        return null;
+    },
+});
 export const settleAnalysis = internalMutation({
     args: {
         lotId: v.id("qualificationLots"),
@@ -481,15 +730,12 @@ export const settleAnalysis = internalMutation({
         const lot = await ctx.db.get(args.lotId);
         if (!lot) throw new Error("Campaign lot unavailable");
         const campaign = await owned(ctx, lot.campaignId);
-        const attempt = await ctx.db
-            .query("qualificationAnalysisAttempts")
-            .withIndex("by_lot_and_attempt", (q) =>
-                q.eq("lotId", lot._id).eq("attemptKey", args.attemptKey),
-            )
-            .unique();
+        const attempt = await analysisAttempt(ctx, args);
         if (!attempt) throw new Error("Invalid analysis settlement");
+        if (attempt.status === "failed_reserved")
+            throw new Error("Cannot settle failed analysis");
         const analysis =
-            campaign.manifest.version === 3
+            "analysis" in campaign.manifest
                 ? campaign.manifest.analysis
                 : undefined;
         if (analysis?.accounting !== undefined) {
@@ -519,17 +765,50 @@ export const settleAnalysis = internalMutation({
                     throw new Error("Analysis settlement conflict");
                 return null;
             }
+            const charge =
+                analysis.settlementPolicy === "verified_usage_v1" &&
+                analysis.pricing
+                    ? analysisUsageChargeMicros(analysis.pricing, receipt)
+                    : receipt.costMicros;
             if (
                 api &&
                 (attempt.reservationMicros === undefined ||
-                    receipt.costMicros === undefined ||
-                    receipt.costMicros > attempt.reservationMicros)
+                    charge === undefined ||
+                    charge > attempt.reservationMicros)
             )
                 throw new Error("Analysis reservation overrun");
+            if (
+                analysis.settlementPolicy === "verified_usage_v1" &&
+                attempt.reservationMicros !== undefined &&
+                charge !== undefined
+            ) {
+                const released = attempt.reservationMicros - charge;
+                const total = campaign.analysisAllocated;
+                const used = lot.analysisAllocated;
+                if (
+                    !total ||
+                    !used ||
+                    total.costMicros < attempt.reservationMicros ||
+                    used.costMicros < attempt.reservationMicros
+                )
+                    throw new Error("Analysis allocation unavailable");
+                await ctx.db.patch(campaign._id, {
+                    analysisAllocated: {
+                        ...total,
+                        costMicros: total.costMicros - released,
+                    },
+                });
+                await ctx.db.patch(lot._id, {
+                    analysisAllocated: {
+                        ...used,
+                        costMicros: used.costMicros - released,
+                    },
+                });
+            }
             await ctx.db.patch(attempt._id, {
                 status: "settled",
                 receipt,
-                ...(api ? { costMicros: receipt.costMicros } : {}),
+                ...(api ? { costMicros: charge } : {}),
             });
             return null;
         }
@@ -568,12 +847,16 @@ export const reconcile = internalMutation({
     handler: async (ctx, args) => {
         const lot = await ctx.db.get(args.lotId);
         if (!lot) throw new Error("Campaign lot unavailable");
+        const lotUsageSnapshot = {
+            ...lot.allocation,
+            model: lot.allocation.model ?? 0,
+        };
         const campaign = await owned(ctx, lot.campaignId);
         if (lot.status !== "running" && lot.status !== "closing")
-            return { reconciled: true, usage: lot.allocation };
+            return { reconciled: true, usage: lotUsageSnapshot };
         const context = lot.contextId ? await ctx.db.get(lot.contextId) : null;
         if (!args.cleanupCompleted || (context && context.status !== "closed"))
-            return { reconciled: false, usage: lot.allocation };
+            return { reconciled: false, usage: lotUsageSnapshot };
         const usage = emptyCampaignLimits();
         if (
             campaign.manifest.version !== 1 &&
@@ -586,7 +869,7 @@ export const reconcile = internalMutation({
                 retained.unknown ||
                 retained.overruns
             )
-                return { reconciled: false, usage: lot.allocation };
+                return { reconciled: false, usage: lotUsageSnapshot };
             Object.assign(usage, retained.usage);
         } else {
             const runIds =
@@ -602,22 +885,16 @@ export const reconcile = internalMutation({
                 if (receipts.length > MAX_SOURCES_QUALIFICATION_RECEIPTS)
                     throw new Error("Campaign receipt capacity exceeded");
                 for (const call of receipts) {
+                    if (isUndispatchedFilingIndexReceipt(call)) continue;
                     if (
                         call.status === "started" ||
-                        preparationFailureClass(call) === "unknown" ||
+                        qualificationOutcomeUnknown(call) ||
                         (call.reportedCost ?? 0) >
                             (call.qualificationReservationUsd ?? 0)
                     )
-                        return { reconciled: false, usage: lot.allocation };
-                    if (call.service === "model") usage.model++;
-                    else if (call.operation === "source_need_search")
-                        usage.search++;
-                    else if (
-                        ["get_contents", "retrieve_filing_html"].includes(
-                            call.operation,
-                        )
-                    )
-                        usage.acquisition++;
+                        return { reconciled: false, usage: lotUsageSnapshot };
+                    const category = qualificationCategory(call);
+                    if (category !== "technical") usage[category]++;
                     usage.costUsd += Math.max(
                         call.qualificationReservationUsd ?? 0,
                         call.reportedCost ?? 0,
@@ -627,9 +904,10 @@ export const reconcile = internalMutation({
         }
         const allocated = { ...campaign.allocated };
         for (const key of keys) {
-            if (usage[key] > lot.allocation[key] + 1e-10)
+            const reserved = lot.allocation[key];
+            if (reserved !== undefined && usage[key] > reserved + 1e-10)
                 throw new Error("Campaign usage exceeds reservation");
-            allocated[key] += usage[key] - lot.allocation[key];
+            allocated[key] += usage[key] - (reserved ?? 0);
         }
         await ctx.db.patch(lot._id, { status: "review", allocation: usage });
         await ctx.db.patch(campaign._id, { allocated });

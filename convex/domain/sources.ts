@@ -1,72 +1,84 @@
+import { requireSourcesPreparation } from "./sourcesAuthority";
+
+export { requireSourcesPreparation } from "./sourcesAuthority";
+
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
 import {
     requireRunAuthority,
     requireSettlementAuthority,
 } from "@convex/execution/authority";
-import { executionError } from "@convex/execution/errors";
+import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { operationHistoryReference } from "@convex/execution/journal";
+import { missionObjectiveKey } from "@convex/execution/missionData";
 import {
+    CONVEX_MAX_DOCUMENT_BYTES,
+    DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
     MAX_OPERATION_RESULT_BYTES,
-    SOURCES_ENVELOPE_MAX_ACQUISITIONS,
-    SOURCES_ENVELOPE_MAX_COUNT,
+    MAX_POLICY_REASON_CODE_CHARS,
     SOURCES_HANDOFF_BASE_READ_RESERVE_BYTES,
     SOURCES_HANDOFF_READ_CAPACITY,
     SOURCES_MAX_EVIDENCE_REFERENCES,
     SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
     SOURCES_WORK_ENTRY_CAPACITY,
 } from "@convex/resourcePolicy";
-import { getDocumentSize, type Infer, v } from "convex/values";
-import { validate } from "convex-helpers/validators";
+import { SOURCES_START_SETTINGS } from "@convex/sourcesStartSettings";
+import { getConvexSize, getDocumentSize, type Infer } from "convex/values";
 import { agentName } from "./agentIdentities";
+import { reusableFramingCaptureIds } from "./documentaryAccess";
+import {
+    controlledDocumentaryUses,
+    documentaryFindingFor,
+} from "./documentaryUsePolicy";
+import {
+    formatConditionalQuestion,
+    framingQuestionCondition,
+} from "./framingCondition";
 import { readResearchContext } from "./researchContext";
-import { MAX_RESEARCH_PLAN_QUESTIONS } from "./researchPlan";
+import {
+    type CoveragePreset,
+    MAX_RESEARCH_PLAN_QUESTIONS,
+} from "./researchPlan";
+import type { ResearchState } from "./researchStateContracts";
+import { captureAvailability } from "./sourceCaptureState";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import {
     assertPreparationExecutionFence,
-    assertPreparationObservationFence,
-    assertPreparationSettlementFence,
     preparationBudgetBlock,
     readPreparationBudget,
     readPreparationLimits,
 } from "./sourcePreparationAuthority";
 import { SourceReviewReads } from "./sourceReviewReads";
-import { controlledDocumentaryUse } from "./sourceSelectionPolicy";
 import {
+    type authorizedDiscovery,
     type DocumentaryContribution,
+    type DocumentaryContributionTally,
     type documentaryAssessmentAuthorValidator,
+    documentaryExplanation,
     type materializedQualificationInput,
+    type preparedMaterialValidator,
+    retainedDocumentaryControl,
     SOURCES_PROTOCOL,
+    type SourceCaptureIdentity,
+    type SourceDocumentState,
     type SourcesPreparation,
+    type SourcesPreparationProgress,
     type sourcesCompletionValidator,
-    sourcesEnvelopeValidator,
+    type sourcesCoverage,
 } from "./sourcesContracts";
 import {
     admittedDocumentaryReading,
     documentaryContributionEvidenceAvailable,
 } from "./sourceUsage";
 import { isDocumentaryResearchPhase } from "./transitions";
+import type { sourcesPhaseValidator } from "./validators";
 
 /** A missing or malformed envelope disables this protocol; historical defaults are not activation consent. */
 export function sourcesEnvelope() {
-    let value: unknown;
-    try {
-        value = JSON.parse(process.env.SOURCES_MISSION_ENVELOPE ?? "null");
-    } catch {
-        throw executionError("sources_configuration_unavailable");
-    }
-    if (
-        !validate(sourcesEnvelopeValidator, value) ||
-        Object.entries(value).some(
-            ([key, count]) =>
-                key !== "version" &&
-                (!Number.isSafeInteger(count) ||
-                    count < 1 ||
-                    count > SOURCES_ENVELOPE_MAX_COUNT),
-        ) ||
-        value.acquisitions > SOURCES_ENVELOPE_MAX_ACQUISITIONS
-    )
-        throw executionError("sources_configuration_unavailable");
+    const value = SOURCES_START_SETTINGS.SOURCES_MISSION_ENVELOPE(
+        process.env.SOURCES_MISSION_ENVELOPE,
+    );
+    if (!value) throw executionError("sources_configuration_unavailable");
     return value;
 }
 
@@ -78,28 +90,6 @@ export function activatedSourcesEnvelope() {
     } catch {
         return undefined;
     }
-}
-
-/** Execution admits paid work before the deadline; observation retains results during a pause; settlement hands off existing material at any time. */
-export async function requireSourcesPreparation(
-    ctx: Pick<QueryCtx, "db">,
-    preparationId: Id<"sourceSelectionProposalRebuilds">,
-    mode: "execution" | "observation" | "settlement" = "execution",
-) {
-    const { preparation, run, revision } =
-        mode === "observation"
-            ? await assertPreparationObservationFence(ctx.db, { preparationId })
-            : mode === "settlement"
-              ? await assertPreparationSettlementFence(ctx.db, {
-                    preparationId,
-                })
-              : await assertPreparationExecutionFence(ctx.db, {
-                    preparationId,
-                    now: Date.now(),
-                });
-    if (!preparation.sourcesMission || run.sourcesProtocol !== SOURCES_PROTOCOL)
-        throw executionError("sources_scope_invalid");
-    return { preparation, run, revision, data: preparation.sourcesMission };
 }
 
 export const SOURCES_RESOURCE_LIMIT_CODES = {
@@ -151,25 +141,15 @@ export function sourcesResourceStatus(data: SourcesPreparation) {
     };
 }
 
-export const sourcesPhaseValidator = v.union(
-    v.literal("collecting"),
-    v.literal("waiting"),
-    v.literal("paused"),
-    v.literal("time_limit"),
-    v.literal("completed"),
-    v.literal("completed_with_limits"),
-    v.literal("ended_without_material"),
-    v.literal("interrupted"),
-    v.literal("failed"),
-    v.literal("insufficient_evidence"),
-);
+export { sourcesPhaseValidator } from "./validators";
 export type SourcesPhase = Infer<typeof sourcesPhaseValidator>;
 
 export type SourcesSettlementCause =
     | "decision"
     | "allowance_exhausted"
     | "outcome_unknown"
-    | "window_ended";
+    | "window_ended"
+    | "execution_interrupted";
 
 /** Explains why documentary work stopped on an unfinished need, naming the Sources Agent consistently. */
 export function sourcesSettlementNote(cause: SourcesSettlementCause): string {
@@ -183,7 +163,30 @@ export function sourcesSettlementNote(cause: SourcesSettlementCause): string {
             return `${actor} stopped here because the outcome of its last check is unknown.`;
         case "window_ended":
             return `${actor} stopped here because its time window ended.`;
+        case "execution_interrupted":
+            return `${actor} stopped here because of a technical interruption. Retained material remains available.`;
     }
+}
+
+/** Display outcome of a recorded modern handoff, without reading its mission or history. */
+export function settledSourcesPhase(
+    preparation:
+        | (Pick<Doc<"sourceSelectionProposalRebuilds">, "status"> &
+              Partial<
+                  Pick<Doc<"sourceSelectionProposalRebuilds">, "sourcesMission">
+              >)
+        | null,
+):
+    | "completed"
+    | "completed_with_limits"
+    | "ended_without_material"
+    | undefined {
+    const result = preparation?.sourcesMission?.result;
+    if (!preparation || !result || preparation.status === "started")
+        return undefined;
+    if (!result.documents.length || result.outcome === "blocked")
+        return "ended_without_material";
+    return result.outcome === "partial" ? "completed_with_limits" : "completed";
 }
 
 /** The single reading of Sources progress for the workspace and Workbench. A settled preparation keeps its outcome when later work starts or fails; a limit never reads as interruption once material is handed off. */
@@ -195,16 +198,24 @@ export function sourcesPreparationPhase(
         | "pauseReason"
         | "completionOutcome"
     >,
-    preparation: Pick<Doc<"sourceSelectionProposalRebuilds">, "status"> | null,
+    preparation:
+        | (Pick<Doc<"sourceSelectionProposalRebuilds">, "status"> &
+              Partial<
+                  Pick<Doc<"sourceSelectionProposalRebuilds">, "sourcesMission">
+              >)
+        | null,
     mission: Pick<Doc<"agentMissions">, "status" | "blockCode"> | null,
 ): SourcesPhase {
     if (run.completionOutcome === "insufficient_public_evidence")
         return "insufficient_evidence";
     if (run.lifecycleState === "framing") return "waiting";
+    const modernHandoff = settledSourcesPhase(preparation);
+    if (modernHandoff) return modernHandoff;
     const settled =
         preparation &&
         preparation.status !== "started" &&
-        (run.lifecycleState === "sources_prepared" ||
+        (!!preparation.sourcesMission?.result ||
+            run.lifecycleState === "sources_prepared" ||
             mission?.status === "completed");
     if (settled)
         return preparation.status === "complete"
@@ -212,7 +223,8 @@ export function sourcesPreparationPhase(
             : preparation.status === "blocked"
               ? "ended_without_material"
               : "completed_with_limits";
-    if (mission?.status === "completed") return "completed";
+    if (mission?.status === "completed" && !preparation?.sourcesMission)
+        return "completed";
     // A later analytical stage, including its failure, does not rewrite documentary preparation.
     if (
         !isDocumentaryResearchPhase(run.lifecycleState) &&
@@ -243,6 +255,8 @@ export function sourcesPreparationPhase(
               ? "completed_with_limits"
               : "completed";
     if (run.pauseReason === "analyst") return "paused";
+    if (preparation?.status === "started" && mission?.status === "completed")
+        return "waiting";
     if (run.executionStatus === "running") return "collecting";
     return "waiting";
 }
@@ -280,6 +294,7 @@ export async function sourcesContinuationAvailable(
 export function initialDocumentaryNeeds(
     scope: string | undefined,
     questions: readonly { id: string; text: string }[],
+    eventBasis?: Doc<"framingRevisions">["eventBasis"],
 ) {
     return [
         {
@@ -292,7 +307,10 @@ export function initialDocumentaryNeeds(
         ...questions.map((question) => ({
             id: `question:${question.id}`,
             version: 1,
-            information: question.text,
+            information: formatConditionalQuestion(
+                question.text,
+                framingQuestionCondition(eventBasis, question.id)?.hypothesis,
+            ),
             questionIds: [question.id],
             commonContext: false,
         })),
@@ -324,6 +342,7 @@ export async function initializeSources(
     const needs = initialDocumentaryNeeds(
         research.scope ?? run.researchAngle,
         research.framing?.content.questions ?? [],
+        research.framing?.eventBasis,
     );
     if (needs.length > envelope.maxNeeds)
         throw executionError("sources_need_capacity");
@@ -333,16 +352,70 @@ export async function initializeSources(
         needsRevision: 1,
         needs,
         envelope,
+        ...(run.sourcesCoveragePolicyVersion && run.coveragePreset
+            ? {
+                  coveragePolicy: {
+                      version: run.sourcesCoveragePolicyVersion,
+                      preset: run.coveragePreset,
+                  },
+              }
+            : {}),
         searches: 0,
         acquisitions: 0,
         controls: 0,
         restrictedContributions: [],
-        captureIds: [],
+        captureIds: await reusableFramingCaptureIds(
+            ctx,
+            run,
+            preparation.corpusRevisionId,
+        ),
         qualifications: [],
         work: [],
     };
     await ctx.db.patch(preparationId, { sourcesMission: data });
     return data;
+}
+
+const presetFocus = {
+    balanced: "mixed",
+    first_party_depth: "official",
+    independent_scrutiny: "independent",
+} as const;
+
+const discoveryOrientation = {
+    mixed: "Seek official material and independent sources that can challenge it.",
+    official: "Prioritize relevant issuer and regulatory publications.",
+    independent: "Prioritize independent material that can test the account.",
+};
+
+/** Coverage priorities have the same meaning during framing and documentary discovery. */
+export function coveragePresetGuidance(preset?: CoveragePreset) {
+    return preset
+        ? discoveryOrientation[presetFocus[preset]]
+        : "Coverage priority is unknown for this historical dossier.";
+}
+
+/** Resolve the exact provider input before reserving shared search capacity. */
+export function authorizeDocumentaryDiscovery(
+    preset: CoveragePreset | undefined,
+    input: Infer<typeof authorizedDiscovery>,
+): Infer<typeof authorizedDiscovery> {
+    const focus = preset ? (input.focus ?? presetFocus[preset]) : undefined;
+    const query = focus
+        ? `${input.query.trim()}
+${discoveryOrientation[focus]}`
+        : input.query;
+    if (
+        !input.query.trim() ||
+        query.length > DOCUMENTARY_SEARCH_QUERY_MAX_CHARS
+    )
+        throw executionError("discovery_query_invalid", [
+            {
+                path: "query",
+                expected: `Use a nonblank query that fits within ${DOCUMENTARY_SEARCH_QUERY_MAX_CHARS} characters including the selected search orientation.`,
+            },
+        ]);
+    return { query, ...(focus ? { focus } : {}) };
 }
 
 /** Reconstruct an entire qualification while preserving independently identified contributions. */
@@ -462,7 +535,7 @@ export function sourcesInstructionTreatment(
         return {
             status: "closed" as const,
             description:
-                "This preparation cannot treat additional documentary instructions. Recording a request cannot reopen it or start another documentary phase. Existing material remains available for inspection.",
+                "This preparation is not accepting additional documentary requests. Existing material remains available for inspection. Recording a request does not authorize further preparation.",
         };
     if (data.needs.length >= data.envelope.maxNeeds)
         return {
@@ -477,13 +550,6 @@ export function sourcesInstructionTreatment(
     };
 }
 
-/** The objective identity is shared by mission admission and lookup across resumes. */
-export function sourcesMissionKey(
-    preparationId: Id<"sourceSelectionProposalRebuilds">,
-) {
-    return `sources:${preparationId}`;
-}
-
 export async function readSourcesMission(
     ctx: QueryCtx,
     run: Doc<"researchRuns">,
@@ -496,7 +562,10 @@ export async function readSourcesMission(
         .withIndex("by_run_and_objective_key", (q) =>
             q
                 .eq("runId", run._id)
-                .eq("objectiveKey", sourcesMissionKey(preparationId)),
+                .eq(
+                    "objectiveKey",
+                    missionObjectiveKey({ kind: "sources_v1", preparationId }),
+                ),
         )
         .order("desc")
         .first();
@@ -513,7 +582,7 @@ export async function readSourcesMission(
 /** Required conversational state stays bounded; exact source material remains available through saved-material reads. */
 export function summarizeSourcesPreparation(
     preparation: Doc<"sourceSelectionProposalRebuilds">,
-    missionStatus?: Doc<"agentMissions">["status"],
+    observation?: ResearchState["sources"],
 ) {
     const data = preparation.sourcesMission;
     if (!data) return null;
@@ -521,7 +590,7 @@ export function summarizeSourcesPreparation(
         value ? Array.from(value).slice(0, limit).join("") : null;
     return {
         preparationId: preparation._id,
-        ...(missionStatus ? { missionStatus } : {}),
+        executionStop: observation?.executionStop ?? null,
         needsRevision: data.needsRevision,
         phase: data.phase,
         detailsHash: sha256Hex(
@@ -533,6 +602,7 @@ export function summarizeSourcesPreparation(
         ),
         needCount: data.needs.length,
         needReferences: data.needs.map(({ id, version }) => ({ id, version })),
+        settledNeedIds: data.result?.needs.map(({ needId }) => needId) ?? [],
         instructionTreatment: sourcesInstructionTreatment(preparation),
         needsPreviewComplete: data.needs.length <= 8,
         needs: data.needs.slice(0, 8).map((need) => {
@@ -565,6 +635,10 @@ export function summarizeSourcesPreparation(
                   documentCount: data.result.documents.length,
                   documents: data.result.documents.map((document) => ({
                       sourceId: document.sourceId,
+                      title:
+                          observation?.retainedDocuments.find(
+                              (entry) => entry.sourceId === document.sourceId,
+                          )?.title ?? null,
                       captureId: document.captureId,
                       contentHash: document.contentHash,
                       qualificationTaskId: document.qualificationTaskId,
@@ -576,6 +650,91 @@ export function summarizeSourcesPreparation(
         inspection:
             "Use saved-material search and contextual reading for exact passages and current contribution permissions. Previews are incomplete status, not evidence.",
         nextCapability: "investigation_unavailable",
+    };
+}
+
+type CoverageSearch = NonNullable<
+    Infer<typeof preparedMaterialValidator>["coverageSearches"]
+>[number];
+
+async function observeCoverageSearch(
+    reads: SourceReviewReads,
+    requestId: Id<"agentOperationRequests">,
+): Promise<CoverageSearch> {
+    const request = await reads.request(requestId);
+    if (
+        request?.status === "completed" &&
+        request.adoptedAt !== undefined &&
+        request.outcome?.kind === "success" &&
+        !request.adoptionRefusalCode
+    )
+        return { requestId, outcome: "performed" };
+    const reasonCode =
+        request?.adoptionRefusalCode ??
+        (request?.outcome && "code" in request.outcome
+            ? request.outcome.code
+            : undefined) ??
+        (request?.status === "unknown"
+            ? "operation_outcome_unknown"
+            : undefined);
+    return {
+        requestId,
+        outcome: "unfinished",
+        ...(reasonCode && reasonCode.length <= MAX_POLICY_REASON_CODE_CHARS
+            ? { reasonCode }
+            : {}),
+    };
+}
+
+/** A settled preparation reports the snapshot it handed off even if a receipt arrives later. */
+export async function readSourcesCoverage(
+    ctx: QueryCtx,
+    preparation: Doc<"sourceSelectionProposalRebuilds">,
+    reads = new SourceReviewReads(
+        ctx.db,
+        preparation.runId,
+        SOURCES_HANDOFF_READ_CAPACITY,
+    ),
+): Promise<Infer<typeof sourcesCoverage> | undefined> {
+    const data = preparation.sourcesMission;
+    const policy = data?.result
+        ? data.result.coveragePolicy
+        : data?.coveragePolicy;
+    if (!data || !policy) return undefined;
+    const searches = new Map(data.work.map((work) => [work.requestId, work]));
+    const observations = data.result
+        ? (data.result.coverageSearches ?? [])
+        : await Promise.all(
+              data.work.flatMap((work) =>
+                  work.discovery
+                      ? [observeCoverageSearch(reads, work.requestId)]
+                      : [],
+              ),
+          );
+    const author = data.result?.documentaryAssessment?.author;
+    return {
+        policy,
+        assessments:
+            author?.type === "agent"
+                ? (data.result?.needs ?? []).flatMap((need) =>
+                      need.gap && need.coverageReadings?.length
+                          ? [
+                                {
+                                    needId: need.needId,
+                                    statement: need.gap,
+                                    author,
+                                    readings: need.coverageReadings,
+                                },
+                            ]
+                          : [],
+                  )
+                : [],
+        searches: observations.flatMap((observation) => {
+            const work = searches.get(observation.requestId);
+            return work?.discovery
+                ? [{ ...observation, ...work.discovery, needIds: work.needIds }]
+                : [];
+        }),
     };
 }
 
@@ -668,21 +827,40 @@ export async function readPreparedNeed(
         )
             .map((qualification) => ({
                 ...qualification,
-                contributions: qualification.contributions.filter(
-                    (contribution) => contribution.needIds.includes(needId),
-                ),
+                contributions: qualification.contributions
+                    .filter((contribution) =>
+                        contribution.needIds.includes(needId),
+                    )
+                    .map((contribution) => ({
+                        ...contribution,
+                        permittedUse:
+                            contribution.needs[needId] ?? ("blocked" as const),
+                        objections: contribution.objections.filter(
+                            (objection) =>
+                                objection.needIds.includes(null) ||
+                                objection.needIds.includes(needId),
+                        ),
+                        useStatus:
+                            contribution.needs[needId] &&
+                            contribution.needs[needId] !== "blocked"
+                                ? ("support_with_restrictions" as const)
+                                : ("inspection_only" as const),
+                    })),
             }))
             .filter((qualification) => qualification.contributions.length),
         documents: prepared.material.documents.filter((document) =>
             qualifications.has(document.qualificationTaskId),
         ),
-        restrictions: prepared.restrictions.filter((restriction) =>
-            restrictedVersions.has(
-                JSON.stringify([
-                    restriction.contributionId,
-                    restriction.version,
-                ]),
-            ),
+        restrictions: prepared.restrictions.filter(
+            (restriction) =>
+                (restriction.needId === undefined ||
+                    restriction.needId === needId) &&
+                restrictedVersions.has(
+                    JSON.stringify([
+                        restriction.contributionId,
+                        restriction.version,
+                    ]),
+                ),
         ),
         nextCapability: prepared.nextCapability,
     };
@@ -722,14 +900,14 @@ export async function readEngagedSourcesWork(
 export async function sourcesTaskObservations(
     ctx: QueryCtx,
     preparation: Doc<"sourceSelectionProposalRebuilds">,
-) {
-    const { runId, sourcesMission: data } = preparation;
-    if (!data) throw executionError("sources_mission_unavailable");
-    const reads = new SourceReviewReads(
+    reads = new SourceReviewReads(
         ctx.db,
-        runId,
+        preparation.runId,
         SOURCES_HANDOFF_READ_CAPACITY,
-    );
+    ),
+) {
+    const { sourcesMission: data } = preparation;
+    if (!data) throw executionError("sources_mission_unavailable");
     const workOutcomes = await Promise.all(
         data.work.map(async (work) => {
             const request = await reads.request(work.requestId);
@@ -777,7 +955,8 @@ export async function controlledSourcesContributions(
             if (
                 !task ||
                 task.runId !== runId ||
-                task.output.kind !== "documentary_qualification"
+                task.output.kind !== "documentary_qualification" ||
+                task.output.preparationId !== preparation._id
             )
                 throw executionError("qualification_invalid");
             const qualification = task.output;
@@ -787,7 +966,11 @@ export async function controlledSourcesContributions(
                 controlTask.output.kind !== "documentary_control"
             )
                 throw executionError("documentary_control_unavailable");
-            const control = controlTask.output.control;
+            const control = retainedDocumentaryControl(controlTask.output);
+            const historicalExamination =
+                controlTask.output.examination.state === "not_examined"
+                    ? controlTask.output.examination
+                    : null;
             const capture = await reads.capture(qualification.captureId);
             if (
                 !capture ||
@@ -798,6 +981,7 @@ export async function controlledSourcesContributions(
             const sourceDecision = await reads.decision(
                 preparation.corpusRevisionId,
                 capture.sourceId,
+                true,
             );
             return {
                 taskId,
@@ -807,21 +991,54 @@ export async function controlledSourcesContributions(
                 contentHash: qualification.contentHash,
                 version: qualification.version,
                 controlTaskId: qualification.controlTaskId,
-                coherence: control.coherence,
-                limitations: control.limitations,
+                limitations: [],
+                ...(control
+                    ? { objectionCount: control.objections.length }
+                    : {}),
+                ...(historicalExamination
+                    ? { examination: historicalExamination }
+                    : {}),
                 contributions: qualification.contributions.map(
                     ({ evidence, ...contribution }) => {
-                        const permittedUse =
-                            sourceDecision === "rejected"
-                                ? ("blocked" as const)
-                                : controlledDocumentaryUse(
-                                      { ...contribution, evidence },
-                                      control,
-                                      data.restrictedContributions,
-                                  );
-                        const finding = control.findings.find(
-                            (item) => item.contributionId === contribution.id,
+                        const { permittedUse, needs } =
+                            controlledDocumentaryUses(
+                                contribution,
+                                sourceDecision === "rejected" ? null : control,
+                                data.restrictedContributions,
+                            );
+                        const finding = documentaryFindingFor(
+                            control,
+                            contribution.id,
                         );
+                        const objections =
+                            control?.objections.flatMap((objection) => {
+                                const needIds = objection.targets.flatMap(
+                                    (target) =>
+                                        target.contributionId ===
+                                        contribution.id
+                                            ? [target.needId]
+                                            : [],
+                                );
+                                if (!needIds.length) return [];
+                                const reason = documentaryExplanation(
+                                    objection.diagnostic,
+                                );
+                                const diagnosticPreview =
+                                    reason === null
+                                        ? null
+                                        : Array.from(reason)
+                                              .slice(0, 96)
+                                              .join("");
+                                return [
+                                    {
+                                        needIds,
+                                        maximumUse: objection.maximumUse,
+                                        diagnosticPreview,
+                                        diagnosticComplete:
+                                            diagnosticPreview === reason,
+                                    },
+                                ];
+                            }) ?? [];
                         return {
                             ...contribution,
                             evidence: evidence.map(
@@ -831,15 +1048,19 @@ export async function controlledSourcesContributions(
                                 }),
                             ),
                             permittedUse,
+                            needs,
+                            objections,
                             useStatus:
                                 permittedUse === "blocked"
                                     ? ("inspection_only" as const)
                                     : ("support_with_restrictions" as const),
                             finding: finding
                                 ? {
-                                      contributionId: finding.contributionId,
+                                      contributionId: contribution.id,
                                       conclusion: finding.conclusion,
-                                      diagnostic: finding.diagnostic,
+                                      diagnostic: documentaryExplanation(
+                                          finding.diagnostic,
+                                      ),
                                       reportedUse: finding.permittedUse,
                                   }
                                 : null,
@@ -857,25 +1078,34 @@ export async function controlledSourcesContributions(
     );
 }
 
-/** Current evidence handles remain available when Pi compacts its conversation history. */
-export async function sourcesReadingReferences(
+export const SOURCES_READING_REFERENCE_LIMIT = 32;
+
+/** Reads the bounded admitted reading window once for both detailed handles and compact counts. */
+export async function sourcesReadingReferenceWindow(
     ctx: QueryCtx,
     mission: Doc<"agentMissions">,
     data: SourcesPreparation,
+    reads?: SourceReviewReads,
 ) {
-    const limit = 32;
-    const pages = await Promise.all(
-        (["search_available_material", "read_in_context"] as const).map(
-            (kind) =>
-                ctx.db
-                    .query("agentOperationRequests")
-                    .withIndex("by_mission_and_input_kind", (q) =>
-                        q.eq("missionId", mission._id).eq("input.kind", kind),
-                    )
-                    .order("desc")
-                    .take(limit + 1),
-        ),
-    );
+    if (!data.captureIds.length)
+        return { references: [], referencesComplete: true };
+    const limit = SOURCES_READING_REFERENCE_LIMIT;
+    const pages = reads
+        ? await reads.readingRequests(mission._id, limit)
+        : await Promise.all(
+              (["search_available_material", "read_in_context"] as const).map(
+                  (kind) =>
+                      ctx.db
+                          .query("agentOperationRequests")
+                          .withIndex("by_mission_and_input_kind", (q) =>
+                              q
+                                  .eq("missionId", mission._id)
+                                  .eq("input.kind", kind),
+                          )
+                          .order("desc")
+                          .take(limit + 1),
+              ),
+          );
     const references = pages
         .flat()
         .sort(
@@ -904,8 +1134,25 @@ export async function sourcesReadingReferences(
                 : [];
         });
     return {
+        references: references.slice(0, limit),
+        referencesComplete:
+            references.length <= limit &&
+            pages.every((page) => page.length <= limit),
+    };
+}
+
+/** Current evidence handles remain available when Pi compacts its conversation history. */
+export async function sourcesReadingReferences(
+    ctx: QueryCtx,
+    mission: Doc<"agentMissions">,
+    data: SourcesPreparation,
+    reads?: SourceReviewReads,
+) {
+    const { references, referencesComplete } =
+        await sourcesReadingReferenceWindow(ctx, mission, data, reads);
+    return {
         readingReferences: await Promise.all(
-            references.slice(0, limit).map(async (reference) => ({
+            references.map(async (reference) => ({
                 ...reference,
                 historyReference: await operationHistoryReference(
                     ctx,
@@ -913,9 +1160,7 @@ export async function sourcesReadingReferences(
                 ),
             })),
         ),
-        readingReferencesComplete:
-            references.length <= limit &&
-            pages.every((page) => page.length <= limit),
+        readingReferencesComplete: referencesComplete,
     };
 }
 
@@ -957,16 +1202,6 @@ export async function assertSourcesCompletionCapacity(
             .filter((work) => work.needIds.includes(need.id))
             .map((work) => work.requestId),
     }));
-    // Keep room for a short gap or unfinished-work explanation for each need.
-    const responseBytes = new TextEncoder().encode(
-        stableStringify({
-            kind: "complete",
-            needsRevision: data.needsRevision,
-            needs: needOutcomes,
-        }),
-    ).byteLength;
-    if (responseBytes + data.needs.length * 256 > MAX_OPERATION_RESULT_BYTES)
-        throw executionError("sources_response_capacity");
     let bytes =
         getDocumentSize({
             ...preparation,
@@ -977,7 +1212,37 @@ export async function assertSourcesCompletionCapacity(
     bytes += getDocumentSize({
         needs: needOutcomes.map((need) => ({ ...need, contributions: [] })),
     });
-    if (bytes > 1_048_576) throw executionError("sources_result_capacity");
+    if (data.coveragePolicy) {
+        // Convex IDs share the deployment's encoding. Use an existing ID to size the two reference fields.
+        const readingReference = {
+            sourceId: preparation._id,
+            captureId: preparation._id,
+            passageOrder: 0,
+        };
+        const coverageReadings = Array.from(
+            { length: SOURCES_MAX_EVIDENCE_REFERENCES },
+            () => readingReference,
+        );
+        bytes += data.needs.length * getConvexSize({ coverageReadings });
+        bytes += getDocumentSize({
+            coveragePolicy: data.coveragePolicy,
+            coverageSearches: data.work.flatMap((work) =>
+                work.discovery
+                    ? [
+                          {
+                              requestId: work.requestId,
+                              outcome: "unfinished",
+                              reasonCode: "x".repeat(
+                                  MAX_POLICY_REASON_CODE_CHARS,
+                              ),
+                          },
+                      ]
+                    : [],
+            ),
+        });
+    }
+    if (bytes > CONVEX_MAX_DOCUMENT_BYTES)
+        throw executionError("sources_result_capacity");
     const count = (
         taskKey: string,
         sourceId: Id<"sources">,
@@ -1001,7 +1266,8 @@ export async function assertSourcesCompletionCapacity(
                     contributionId: item.id,
                     version: item.version,
                 }) * item.needIds.length;
-        if (bytes > 1_048_576) throw executionError("sources_result_capacity");
+        if (bytes > CONVEX_MAX_DOCUMENT_BYTES)
+            throw executionError("sources_result_capacity");
     };
     for (const id of data.qualifications) {
         const task = await reads.task(id);
@@ -1077,7 +1343,9 @@ export async function assertSourcesCompletionCapacity(
     // The qualification is known; its future control is bounded by the storage document limit.
     reads.requireCapacity(
         (qualification
-            ? getDocumentSize({ contributions }) + 1024 + 1_048_576
+            ? getDocumentSize({ contributions }) +
+              1024 +
+              CONVEX_MAX_DOCUMENT_BYTES
             : 0) + pendingReceiptBytes,
         8,
     );
@@ -1087,7 +1355,10 @@ export async function assertSourcesCompletionCapacity(
 export function sourcesCompletionAccounting(
     data: SourcesPreparation,
     response: Infer<typeof sourcesCompletionValidator>,
-    admittedWork: SourcesPreparation["work"] = data.work,
+    admittedWork: readonly Pick<
+        SourcesPreparation["work"][number],
+        "requestId"
+    >[] = data.work,
 ) {
     const issues: { path: string; expected: string; code: string }[] = [];
     const add = (path: string, expected: string, code: string) =>
@@ -1158,7 +1429,7 @@ export function sourcesCompletionAccounting(
         if (known.length)
             add(
                 `${path}.workRequestIds`,
-                `Include all ${known.length} omitted work references for this need from activeWork.work. Preserve failed or unknown work as unfinished.`,
+                `Include all ${known.length} omitted work references for this need from activeWork.work, including failed work. Completion names any failed or unknown work that still needs an unfinished explanation.`,
                 "sources_work_unaccounted",
             );
     }
@@ -1168,6 +1439,25 @@ export function sourcesCompletionAccounting(
 /** Completion resolves persisted work and current restrictions; it never adopts model-authored source membership. */
 export async function completeSources(
     ctx: MutationCtx,
+    preparationId: Id<"sourceSelectionProposalRebuilds">,
+    response: Infer<typeof sourcesCompletionValidator>,
+    sharedReads?: SourceReviewReads,
+    assessmentAuthor?: Infer<typeof documentaryAssessmentAuthorValidator>,
+) {
+    const prepared = await prepareSourcesMaterial(
+        ctx,
+        preparationId,
+        response,
+        sharedReads,
+        assessmentAuthor,
+    );
+    await prepared.adopt(ctx);
+    return prepared.material;
+}
+
+/** Computes material without publishing it; completion builds a fresh candidate before adopting it. */
+export async function prepareSourcesMaterial(
+    ctx: QueryCtx,
     preparationId: Id<"sourceSelectionProposalRebuilds">,
     response: Infer<typeof sourcesCompletionValidator>,
     sharedReads?: SourceReviewReads,
@@ -1235,25 +1525,26 @@ export async function completeSources(
             preparation.corpusRevisionId,
             q.contributions.flatMap((c) => c.evidence),
         );
-        for (const contribution of q.contributions)
+        const examination = retainedDocumentaryControl(control.output);
+        for (const contribution of q.contributions) {
+            const uses = controlledDocumentaryUses(
+                contribution,
+                examination,
+                data.restrictedContributions,
+            );
             if (
-                controlledDocumentaryUse(
-                    contribution,
-                    control.output.kind === "documentary_control"
-                        ? control.output.control
-                        : null,
-                    data.restrictedContributions,
-                ) !== "blocked" &&
-                (await documentaryContributionEvidenceAvailable(
+                uses.permittedUse === "blocked" ||
+                !(await documentaryContributionEvidenceAvailable(
                     reads,
                     run._id,
                     preparation.corpusRevisionId,
                     contribution,
                 ))
             )
-                permitted.push(contribution);
-        for (const contribution of permitted)
+                continue;
+            permitted.push(contribution);
             for (const id of contribution.needIds) {
+                if (uses.needs[id] === "blocked") continue;
                 const references = coveredNeeds.get(id) ?? [];
                 references.push({
                     qualificationTaskId: task._id,
@@ -1262,6 +1553,7 @@ export async function completeSources(
                 });
                 coveredNeeds.set(id, references);
             }
+        }
         if (permitted.length)
             documents.push({
                 sourceId: capture.sourceId,
@@ -1275,6 +1567,14 @@ export async function completeSources(
                 })),
             });
     }
+    const coverageReadings = new Map<
+        string,
+        NonNullable<
+            Infer<
+                typeof preparedMaterialValidator
+            >["needs"][number]["coverageReadings"]
+        >
+    >();
     const issues = [...accounting.issues];
     const invalid = (
         outcome: (typeof response.needs)[number],
@@ -1290,18 +1590,65 @@ export async function completeSources(
         const work = data.work.filter((w) =>
             w.needIds.includes(outcome.needId),
         );
-        let completedSearch = false;
+        const submissions = await Promise.all(
+            work
+                .filter(
+                    (w) =>
+                        w.kind === "submit_documentary_qualification" &&
+                        outcome.workRequestIds.includes(w.requestId),
+                )
+                .map((w) => reads.request(w.requestId)),
+        );
+        /** A refused or unavailable qualification leaves no material, so a later success on its capture for this need replaces it. */
+        const recoveredSubmission = (
+            request: Doc<"agentOperationRequests">,
+        ) => {
+            const { input } = request;
+            return (
+                input.kind === "submit_documentary_qualification" &&
+                request.status === "completed" &&
+                (request.outcome?.kind === "unavailable" ||
+                    request.outcome?.kind === "refused") &&
+                submissions.some(
+                    (later) =>
+                        later?.input.kind ===
+                            "submit_documentary_qualification" &&
+                        later.input.captureId === input.captureId &&
+                        later._creationTime > request._creationTime &&
+                        later.runId === run._id &&
+                        later.pin?.kind === "sources_v1" &&
+                        later.pin.preparationId === preparationId &&
+                        later.status === "completed" &&
+                        later.outcome?.kind === "success",
+                )
+            );
+        };
+        const unfinishedRequestIds: Id<"agentOperationRequests">[] = [];
+        let examinedNeed = false;
+        const readings: NonNullable<
+            Infer<
+                typeof preparedMaterialValidator
+            >["needs"][number]["coverageReadings"]
+        > = [];
         for (const requestId of outcome.workRequestIds) {
             const request = await reads.request(requestId);
             if (!work.some((w) => w.requestId === requestId)) {
+                const pin = request?.pin;
+                const readingBelongsToPreparation =
+                    pin?.kind === "saved_material_inspection_v1"
+                        ? !!pin.expectedCaptureId &&
+                          data.captureIds.includes(pin.expectedCaptureId)
+                        : pin?.kind === "documentary_v1" &&
+                          pin.scope.kind === "sources" &&
+                          pin.scope.preparationId === preparationId &&
+                          !!request?.missionId &&
+                          !!admittedDocumentaryReading(request, request, data);
                 if (
                     !request ||
                     !["search_available_material", "read_in_context"].includes(
                         request.input.kind,
                     ) ||
-                    request.pin?.kind !== "saved_material_inspection_v1" ||
-                    !request.pin.expectedCaptureId ||
-                    !data.captureIds.includes(request.pin.expectedCaptureId)
+                    !readingBelongsToPreparation
                 )
                     invalid(
                         outcome,
@@ -1328,6 +1675,53 @@ export async function completeSources(
                         "Use only work belonging to this need and preparation, or exact saved-material reads within its retained captures.",
                     );
             }
+            if (
+                outcome.gap &&
+                assessmentAuthor?.type === "agent" &&
+                request?.input.kind === "read_in_context"
+            ) {
+                let read: ReturnType<typeof admittedDocumentaryReading>;
+                try {
+                    read = admittedDocumentaryReading(
+                        request,
+                        {
+                            runId: run._id,
+                            missionId: assessmentAuthor.missionId,
+                        },
+                        data,
+                    );
+                } catch (error) {
+                    if (
+                        executionFailureCode(error) !==
+                        "documentary_quote_invalid"
+                    )
+                        throw error;
+                    invalid(
+                        outcome,
+                        "documentary_quote_invalid",
+                        "Use an adopted contextual reading matching its immutable capture. Recover a valid reading or record unfinished work instead of a gap.",
+                    );
+                    continue;
+                }
+                const passage = read?.passages[0];
+                if (read && passage) {
+                    examinedNeed = true;
+                    if (
+                        data.coveragePolicy &&
+                        readings.length < SOURCES_MAX_EVIDENCE_REFERENCES &&
+                        !readings.some(
+                            (entry) =>
+                                entry.captureId === read.captureId &&
+                                entry.passageOrder === passage.passageOrder,
+                        )
+                    )
+                        readings.push({
+                            sourceId: read.sourceId,
+                            captureId: read.captureId,
+                            passageOrder: passage.passageOrder,
+                        });
+                }
+            }
             if (!request || request.runId !== run._id)
                 invalid(
                     outcome,
@@ -1338,12 +1732,8 @@ export async function completeSources(
                 request?.status !== "completed" ||
                 request.outcome?.kind !== "success"
             ) {
-                if (!outcome.unfinished.length)
-                    invalid(
-                        outcome,
-                        "sources_work_unfinished",
-                        "Explain unfinished work explicitly; unperformed, failed or unknown work is not a documentary gap.",
-                    );
+                if (!request || !recoveredSubmission(request))
+                    unfinishedRequestIds.push(requestId);
             } else if (
                 [
                     "discover_sources_for_need",
@@ -1353,8 +1743,14 @@ export async function completeSources(
                 "query" in request.input &&
                 request.input.query.trim().length > 0
             )
-                completedSearch = true;
+                examinedNeed = true;
         }
+        if (unfinishedRequestIds.length && !outcome.unfinished.length)
+            invalid(
+                outcome,
+                "sources_work_unfinished",
+                `Explain unfinished work for request IDs ${unfinishedRequestIds.join(", ")} explicitly; unperformed, failed or unknown work is not a documentary gap.`,
+            );
         if (
             !coveredNeeds.has(outcome.needId) &&
             !outcome.gap &&
@@ -1365,11 +1761,12 @@ export async function completeSources(
                 "sources_need_unresolved",
                 "Provide usable controlled material, a supported examined gap, or an explicit unfinished explanation.",
             );
-        if (outcome.gap && !completedSearch)
+        if (readings.length) coverageReadings.set(outcome.needId, readings);
+        if (outcome.gap && !examinedNeed)
             invalid(
                 outcome,
                 "documentary_gap_not_examined",
-                "Omit gap unless a successful nonblank discovery/search examined this need. Record unfinished work instead.",
+                "Omit gap unless a successful nonblank discovery/search or an adopted contextual reading examined this need. Scope the gap to the examined material; otherwise record unfinished work.",
             );
         if (!outcome.workRequestIds.length && !outcome.unfinished.length)
             invalid(
@@ -1393,7 +1790,7 @@ export async function completeSources(
             })),
             {
                 path: "needs",
-                expected: `Outcome indexes identify these need IDs: ${JSON.stringify(response.needs.map((outcome) => outcome.needId))}`,
+                expected: `Outcome indexes identify these need IDs: ${JSON.stringify(response.needs.slice(0, 8).map((outcome) => outcome.needId.slice(0, 32)))}${response.needs.length > 8 ? ` ... (+${response.needs.length - 8} more)` : ""}`,
             },
         ]);
     }
@@ -1411,6 +1808,9 @@ export async function completeSources(
         needs: response.needs.map((need) => ({
             ...need,
             contributions: coveredNeeds.get(need.needId) ?? [],
+            ...(coverageReadings.has(need.needId)
+                ? { coverageReadings: coverageReadings.get(need.needId) }
+                : {}),
         })),
         ...(assessmentAuthor
             ? {
@@ -1420,6 +1820,18 @@ export async function completeSources(
                   },
               }
             : {}),
+        ...(data.coveragePolicy
+            ? {
+                  coveragePolicy: data.coveragePolicy,
+                  coverageSearches: await Promise.all(
+                      data.work.flatMap((work) =>
+                          work.discovery
+                              ? [observeCoverageSearch(reads, work.requestId)]
+                              : [],
+                      ),
+                  ),
+              }
+            : {}),
         retentionAuthority: "system_mandate" as const,
         policyVersion: SOURCES_PROTOCOL as typeof SOURCES_PROTOCOL,
     };
@@ -1427,9 +1839,316 @@ export async function completeSources(
         getDocumentSize({
             ...preparation,
             sourcesMission: { ...data, result },
-        }) > 1_048_576
+        }) > CONVEX_MAX_DOCUMENT_BYTES
     )
         throw executionError("sources_result_capacity");
-    await ctx.db.patch(preparationId, { sourcesMission: { ...data, result } });
-    return result;
+    return {
+        material: result,
+        async adopt(writer: MutationCtx) {
+            await writer.db.patch(preparationId, {
+                sourcesMission: { ...data, result },
+            });
+        },
+    };
+}
+
+type ControlledSourceQualification = Awaited<
+    ReturnType<typeof controlledSourcesContributions>
+>[number];
+/** The latest qualification per source; earlier versions stay with their owners. */
+export function latestSourceQualifications(
+    controlled: readonly ControlledSourceQualification[],
+) {
+    const bySource = new Map<Id<"sources">, ControlledSourceQualification>();
+    for (const qualification of controlled) {
+        const current = bySource.get(qualification.sourceId);
+        if (!current || current.version < qualification.version)
+            bySource.set(qualification.sourceId, qualification);
+    }
+    return bySource;
+}
+
+/** Counts effective permissions independently from the control's evidentiary conclusions. */
+export function tallyDocumentaryContributions(
+    contributions: ControlledSourceQualification["contributions"],
+): DocumentaryContributionTally {
+    const into: DocumentaryContributionTally = {
+        total: 0,
+        kinds: {
+            asserted_fact: 0,
+            attributed_argument: 0,
+            forecast: 0,
+            context: 0,
+        },
+        supported: 0,
+        conflict: 0,
+        notEstablished: 0,
+        unchecked: 0,
+        restricted: 0,
+        effectiveUses: {
+            documentary: 0,
+            attributed_argument_only: 0,
+            context_only: 0,
+            blocked: 0,
+        },
+        inspectionOnly: 0,
+    };
+    for (const contribution of contributions) {
+        into.total++;
+        into.kinds[contribution.kind]++;
+        const found = contribution.finding?.conclusion;
+        if (found === "supported") into.supported++;
+        else if (found === "documentary_conflict") into.conflict++;
+        else if (found === "not_established") into.notEstablished++;
+        else into.unchecked++;
+        if (contribution.restrictions.length) into.restricted++;
+        into.effectiveUses[contribution.permittedUse]++;
+        if (contribution.permittedUse === "blocked") into.inspectionOnly++;
+    }
+    return into;
+}
+
+/** Qualification belongs to one saved representation; retention separately describes the frozen handoff. */
+export function projectSourceDocumentState(input: {
+    preparationId: Id<"sourceSelectionProposalRebuilds">;
+    sourceId: Id<"sources">;
+    capture: SourceCaptureIdentity | null;
+    result: SourcesPreparation["result"] | undefined;
+    decision: ControlledSourceQualification["sourceDecision"] | null;
+    qualifications: readonly ControlledSourceQualification[];
+}): SourceDocumentState {
+    const {
+        preparationId,
+        sourceId,
+        capture,
+        result,
+        decision,
+        qualifications,
+    } = input;
+    const retained = result?.documents.find(
+        (document) => document.sourceId === sourceId,
+    );
+    const qualification = latestSourceQualifications(
+        qualifications.filter(
+            (item) =>
+                item.sourceId === sourceId &&
+                capture?.contentHash !== null &&
+                item.captureId === capture?.captureId &&
+                item.contentHash === capture?.contentHash,
+        ),
+    ).get(sourceId);
+    return {
+        preparationId,
+        capture,
+        membership:
+            decision === "rejected"
+                ? "excluded"
+                : !result
+                  ? "pending"
+                  : retained
+                    ? "retained"
+                    : "not_retained",
+        retainedSnapshot:
+            retained && result
+                ? {
+                      needsRevision: result.needsRevision,
+                      captureId: retained.captureId,
+                      contentHash: retained.contentHash,
+                      qualificationTaskId: retained.qualificationTaskId,
+                      qualificationVersion: retained.qualificationVersion,
+                  }
+                : null,
+        qualification: qualification
+            ? {
+                  status: "recorded",
+                  taskId: qualification.taskId,
+                  version: qualification.version,
+                  captureId: qualification.captureId,
+                  contentHash: qualification.contentHash,
+              }
+            : { status: "not_recorded" },
+        contextOnly:
+            !!qualification?.contributions.some(
+                (item) => item.permittedUse === "context_only",
+            ) &&
+            qualification.contributions.every(
+                (item) =>
+                    item.permittedUse === "context_only" ||
+                    item.permittedUse === "blocked",
+            ),
+        contributions: qualification
+            ? tallyDocumentaryContributions(qualification.contributions)
+            : null,
+        limitations: qualification?.limitations ?? [],
+    };
+}
+
+/** Compact ongoing preparation progress derived from current capture, qualification and reading owners without hydrating passages. */
+export async function projectSourcesPreparationProgress(
+    ctx: QueryCtx,
+    args: {
+        preparation: Doc<"sourceSelectionProposalRebuilds">;
+        mission: Doc<"agentMissions"> | null;
+        reads?: SourceReviewReads;
+        controlled?: ControlledSourceQualification[];
+        readings?: SourcesPreparationProgress["readings"];
+    },
+): Promise<SourcesPreparationProgress> {
+    const { preparation, mission } = args;
+    const data = preparation.sourcesMission;
+    if (!data) throw executionError("sources_mission_unavailable");
+    const reads =
+        args.reads ??
+        new SourceReviewReads(
+            ctx.db,
+            preparation.runId,
+            SOURCES_HANDOFF_READ_CAPACITY,
+        );
+    const controlled =
+        args.controlled ??
+        (await controlledSourcesContributions(ctx, preparation, reads));
+
+    const admittedCaptureIds = new Set(data.captureIds);
+    const admittedCaptures = await Promise.all(
+        data.captureIds.map(async (captureId) => {
+            const capture = await reads.capture(captureId);
+            if (!capture || capture.runId !== preparation.runId)
+                throw executionError("capture_unavailable");
+            return capture;
+        }),
+    );
+
+    const latestCommittedBySource = new Map<
+        Id<"sources">,
+        Doc<"sourceCaptures">
+    >();
+    const sourceIds = new Set<Id<"sources">>();
+    for (const capture of admittedCaptures) {
+        sourceIds.add(capture.sourceId);
+        if (capture.status !== "committed") continue;
+        const previous = latestCommittedBySource.get(capture.sourceId);
+        if (
+            !previous ||
+            capture.updatedAt > previous.updatedAt ||
+            (capture.updatedAt === previous.updatedAt &&
+                (capture._creationTime > previous._creationTime ||
+                    (capture._creationTime === previous._creationTime &&
+                        capture._id > previous._id)))
+        )
+            latestCommittedBySource.set(capture.sourceId, capture);
+    }
+    for (const work of data.work)
+        if (work.sourceId) sourceIds.add(work.sourceId);
+    for (const qualification of controlled)
+        sourceIds.add(qualification.sourceId);
+    for (const document of data.result?.documents ?? [])
+        sourceIds.add(document.sourceId);
+
+    const captures: SourcesPreparationProgress["captures"] = {
+        full: 0,
+        partial: 0,
+        unknown: 0,
+        capturing: 0,
+        unavailable: 0,
+        notCaptured: 0,
+    };
+    const effectiveUses: SourcesPreparationProgress["qualifications"]["effectiveUses"] =
+        {
+            documentary: 0,
+            attributed_argument_only: 0,
+            context_only: 0,
+            blocked: 0,
+        };
+    let recordedSources = 0;
+
+    const pendingCaptureStates = new Map(
+        await Promise.all(
+            [...sourceIds]
+                .filter((id) => !latestCommittedBySource.has(id))
+                .map(
+                    async (id) =>
+                        [
+                            id,
+                            await reads.captureState(id, admittedCaptureIds),
+                        ] as const,
+                ),
+        ),
+    );
+    for (const sourceId of sourceIds) {
+        const committed = latestCommittedBySource.get(sourceId) ?? null;
+        let state: {
+            committed: Doc<"sourceCaptures"> | null;
+            capturing: boolean;
+            unavailable: boolean;
+        };
+        if (committed) {
+            state = { committed, capturing: false, unavailable: false };
+        } else {
+            const observed = pendingCaptureStates.get(sourceId);
+            if (!observed) throw executionError("capture_unavailable");
+            state = observed;
+        }
+        const availability = captureAvailability(state);
+        if (availability === "not_captured") captures.notCaptured++;
+        else captures[availability]++;
+
+        const docState = projectSourceDocumentState({
+            preparationId: preparation._id,
+            sourceId,
+            capture: state.committed
+                ? {
+                      captureId: state.committed._id,
+                      contentHash: state.committed.contentHash ?? null,
+                  }
+                : null,
+            result: data.result,
+            decision:
+                controlled.find((item) => item.sourceId === sourceId)
+                    ?.sourceDecision ?? null,
+            qualifications: controlled,
+        });
+        if (
+            docState.qualification.status === "recorded" &&
+            docState.contributions
+        ) {
+            recordedSources++;
+            effectiveUses.documentary +=
+                docState.contributions.effectiveUses.documentary;
+            effectiveUses.attributed_argument_only +=
+                docState.contributions.effectiveUses.attributed_argument_only;
+            effectiveUses.context_only +=
+                docState.contributions.effectiveUses.context_only;
+            effectiveUses.blocked +=
+                docState.contributions.effectiveUses.blocked;
+        }
+    }
+
+    let readings: SourcesPreparationProgress["readings"];
+    if (args.readings) {
+        readings = args.readings;
+    } else if (mission) {
+        const window = await sourcesReadingReferenceWindow(
+            ctx,
+            mission,
+            data,
+            reads,
+        );
+        readings = {
+            visibleReferenceCount: window.references.length,
+            referencesComplete: window.referencesComplete,
+        };
+    } else {
+        readings = { visibleReferenceCount: 0, referencesComplete: true };
+    }
+
+    return {
+        version: 1,
+        handoff: data.result ? "settled" : "pending",
+        captures,
+        qualifications: {
+            recordedSources,
+            effectiveUses,
+        },
+        readings,
+    };
 }

@@ -40,6 +40,7 @@ test("capture finalization refuses oversized destination metadata and preserves 
     };
     await expect(
         f.t.mutation(internal.sourceCaptures.finalize, {
+            dateEvidence: [],
             ...args,
             observedDestinations: links.map((link) => ({
                 ...link,
@@ -51,6 +52,7 @@ test("capture finalization refuses oversized destination metadata and preserves 
         "uploaded",
     );
     await f.t.mutation(internal.sourceCaptures.finalize, {
+        dateEvidence: [],
         ...args,
         observedDestinations: links,
     });

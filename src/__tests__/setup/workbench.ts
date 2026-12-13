@@ -7,31 +7,81 @@ import { conversationInstructions } from "@convex/execution/conversations";
 import { agentToolSetKey } from "@convex/integrations/modelInput";
 import type { ModelRoute } from "@convex/integrations/modelRouting";
 import schema from "@convex/schema";
-import agentTest from "@convex-dev/agent/test";
 import { convexTest } from "convex-test";
 import { assert, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { installModel } from "./model-configuration";
+import { nativePiFixtureRoute } from "./pi-native";
 import { createAdmittedPreflight } from "./research-launch";
-import { SOURCES_TEST_WINDOW_MINUTES } from "./sources-mission";
+import {
+    activateSourcesMission,
+    SOURCES_TEST_WINDOW_MINUTES,
+} from "./sources-mission";
 
 /** A real admitted framing dossier, with scheduled execution controlled by each test. */
 export async function seedWorkbench(
     local = false,
     route?: ModelRoute,
     contextDurationMs = 60000,
+    researchAngle?: string,
+    company?: Parameters<typeof createAdmittedPreflight>[1],
+    definitionVersion:
+        | 4
+        | 5
+        | 6
+        | 7
+        | 10
+        | 11
+        | 14
+        | 15
+        | 16
+        | 17
+        | 18
+        | 19
+        | 20
+        | 21
+        | null = 5,
+    coveragePreset:
+        | "balanced"
+        | "first_party_depth"
+        | "independent_scrutiny" = "balanced",
+    transactionLimits: NonNullable<
+        Parameters<typeof convexTest>[0]["transactionLimits"]
+    > = false,
 ) {
     vi.useFakeTimers();
-    const t = convexTest(schema, import.meta.glob("/convex/**/*.ts"));
-    agentTest.register(t);
+    const t = convexTest({
+        schema,
+        modules: import.meta.glob("/convex/**/*.ts"),
+        transactionLimits,
+    });
+
     workflowTest.register(t);
-    const { userId, preflightId } = await createAdmittedPreflight(t);
+    const { userId, preflightId } = await createAdmittedPreflight(t, company);
     const client = t.withIdentity({ subject: userId });
     const { runId } = await client.mutation(api.framing.confirmCompany, {
         preflightId,
         idempotencyKey: "native-workbench",
-        coveragePreset: "balanced",
+        coveragePreset,
+        ...(researchAngle ? { researchAngle } : {}),
     });
+    if (definitionVersion) {
+        await t.run(async (ctx) => {
+            const conversation = await ctx.db
+                .query("agentConversations")
+                .withIndex("by_run", (q) => q.eq("runId", runId))
+                .unique();
+            assert(conversation);
+            await ctx.db.patch(conversation._id, { definitionVersion });
+            for (const mission of await ctx.db
+                .query("agentMissions")
+                .filter((q) => q.eq(q.field("runId"), runId))
+                .collect()) {
+                if (mission.definitionId === "workbench_v1")
+                    await ctx.db.patch(mission._id, { definitionVersion });
+            }
+        });
+    }
     if (local) {
         vi.stubEnv(
             "SOURCES_PREPARATION_WINDOW_MINUTES",
@@ -58,6 +108,7 @@ export async function seedWorkbench(
         await t.run((ctx) =>
             ctx.db.patch(runId, {
                 purpose: "browser_test",
+                framingSecReads: undefined,
                 browserTestContextId: contextId,
             }),
         );
@@ -92,9 +143,97 @@ export async function workbenchAdmissionInput(
                         mission.definitionId,
                         mission.definitionVersion,
                     ),
-                    JSON.parse(context.inputJson),
+                    context.workbenchOperationAdmission ??
+                        JSON.parse(context.inputJson),
                 ),
             ),
         };
     });
+}
+
+export async function removeSeededOpeningMessage({
+    t,
+    client,
+    runId,
+}: Awaited<ReturnType<typeof seedWorkbench>>) {
+    const queued = await t.run((ctx) =>
+        ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_run_and_status", (q) =>
+                q.eq("runId", runId).eq("status", "queued"),
+            )
+            .first(),
+    );
+    assert(queued);
+    await client.mutation(api.execution.conversations.removeQueued, {
+        runId,
+        messageId: queued._id,
+    });
+}
+
+/** Claims a real Workbench turn with its owned scope for executable harness fixtures. */
+export async function startWorkbenchTurn(
+    f: Pick<Awaited<ReturnType<typeof seedWorkbench>>, "t" | "runId">,
+    simulation = false,
+) {
+    const active = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation,
+        },
+    );
+    assert(active);
+    return active;
+}
+
+/** Starts and pauses a real modern research run before testing its conversation boundary. */
+export async function seedPausedWorkbench(contextWindow?: number) {
+    activateSourcesMission();
+    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
+    const f = await seedWorkbench(
+        false,
+        undefined,
+        60000,
+        "Check insurer validation rights.",
+        undefined,
+        null,
+    );
+    await installModel(
+        f.t,
+        nativePiFixtureRoute,
+        "workbench",
+        contextWindow === undefined ? {} : { contextWindow },
+    );
+    await f.client.mutation(api.framing.save, {
+        runId: f.runId,
+        expectedRevision: 1,
+        requestKey: "modern-program",
+        content: {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Locate retained rights.",
+                },
+            ],
+        },
+    });
+    await f.client.mutation(api.framing.startResearch, {
+        runId: f.runId,
+        expectedRevision: 2,
+        requestKey: "modern-start",
+    });
+    await f.client.mutation(api.execution.researchControl.pause, {
+        runId: f.runId,
+        expectedGeneration: 1,
+    });
+    await f.t.mutation(internal.execution.researchControl.checkpoint, {
+        runId: f.runId,
+    });
+    return f;
 }

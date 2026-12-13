@@ -1,38 +1,143 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
+import {
+    type DateEvidence,
+    type DocumentDates,
+    dateEvidenceKey,
+    documentDates,
+    documentDatesValidator,
+    flattenDateEvidence,
+    modelDateEvidence,
+    modelDocumentDates,
+    modelDocumentDatesValidator,
+    unambiguousDocumentTime,
+} from "@convex/domain/documentDates";
+import {
+    CONVEX_MAX_ARRAY_VALUES,
+    CONVEX_MAX_DOCUMENT_BYTES,
+} from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
-import { v } from "convex/values";
-import { zodToConvex } from "convex-helpers/server/zod4";
-import { z } from "zod";
+import { getDocumentSize, type Infer, v } from "convex/values";
 /** Persisted embedding format identity; changing it requires rebuilding derived indexes. */
 export const SOURCE_EMBEDDING_PROFILE_VERSION = "evidence-embedding-v1";
 export const SOURCE_RETRIEVAL_VERSION = "structured-v1";
 export const SOURCE_RETRIEVAL_RANKING_POLICY = "stable-passages-v1";
+export const sourceCaptureScopeKey = (runId: Id<"researchRuns">) =>
+    `${runId}:document:${SOURCE_RETRIEVAL_VERSION}`;
 
-export const sourceDocumentMetadataValidator = v.object({
+const sourceDocumentFields = {
     title: v.string(),
     publishedAt: v.union(v.number(), v.null()),
     date: v.union(v.string(), v.null()),
     dateKind: v.union(v.literal("filing"), v.literal("publication"), v.null()),
     form: v.union(v.string(), v.null()),
+};
+
+export const storedCaptureDocumentValidator = v.object({
+    title: sourceDocumentFields.title,
+    form: sourceDocumentFields.form,
 });
 
-/** Preserve recorded document dates without inferring them from titles or acquisition times. */
-export function sourceDocumentMetadata(source: Doc<"sources">) {
+export const documentMetadataValidator = v.object({
+    dates: documentDatesValidator,
+    ...sourceDocumentFields,
+});
+
+export const modelSourceDocumentMetadataValidator = v.object({
+    dates: v.optional(modelDocumentDatesValidator),
+    ...sourceDocumentFields,
+});
+
+/** Projects computed metadata to the shape retained by documentary operations. */
+export function modelSourceDocumentMetadata({
+    dates,
+    ...document
+}: Infer<typeof documentMetadataValidator>) {
+    return { ...document, dates: modelDocumentDates(dates) };
+}
+
+/** Check capture metadata before serialization and again before persistence. */
+export function captureDateEvidenceFits(
+    dateEvidence: DateEvidence[],
+    displayedDateEvidence: DateEvidence[] = [],
+) {
+    return (
+        dateEvidence.length <= CONVEX_MAX_ARRAY_VALUES &&
+        displayedDateEvidence.length <= CONVEX_MAX_ARRAY_VALUES &&
+        getDocumentSize({ dateEvidence, displayedDateEvidence }) <=
+            CONVEX_MAX_DOCUMENT_BYTES
+    );
+}
+
+function documentDateTime(dates: DocumentDates) {
+    const kind: "publication" | "filing" =
+        dates.filing.status === "unknown" ? "publication" : "filing";
+    return { kind, timestamp: unambiguousDocumentTime(dates[kind]) };
+}
+
+function documentDateAliases(dates: DocumentDates) {
+    const { kind, timestamp } = documentDateTime(dates);
     return {
-        title: source.title,
-        publishedAt: source.publishedAt ?? null,
+        publishedAt: timestamp ?? null,
         date:
-            source.publishedAt === undefined
-                ? null
-                : new Date(source.publishedAt).toISOString(),
-        dateKind:
-            source.publishedAt === undefined
-                ? null
-                : source.origin === "sec"
-                  ? ("filing" as const)
-                  : ("publication" as const),
-        form: source.secForm ?? null,
+            timestamp === undefined ? null : new Date(timestamp).toISOString(),
+        dateKind: timestamp === undefined ? null : kind,
+    } as const;
+}
+
+/** All readers share the source row's dates. A capture can identify its title and form. */
+export function documentMetadata(
+    source: Pick<Doc<"sources">, "title" | "secForm" | "dateEvidence">,
+    capture?: Pick<Doc<"sourceCaptures">, "document">,
+): Infer<typeof documentMetadataValidator> {
+    const dates = documentDates(source.dateEvidence);
+    return {
+        title: capture?.document?.title ?? source.title,
+        form: capture?.document
+            ? capture.document.form
+            : (source.secForm ?? null),
+        dates,
+        ...documentDateAliases(dates),
     };
+}
+
+export function sourcePublishedAt(
+    source: Pick<Doc<"sources">, "dateEvidence">,
+) {
+    return documentDateTime(documentDates(source.dateEvidence)).timestamp;
+}
+
+/** A settled result is a projection of the evidence it displayed at the time. */
+export function shownDatesValid(
+    shown: Infer<typeof modelSourceDocumentMetadataValidator>,
+    recorded: readonly DateEvidence[],
+): boolean {
+    const shownEvidence = flattenDateEvidence(shown.dates);
+    const recordedKeys = new Set(
+        recorded.map((item) => dateEvidenceKey(modelDateEvidence(item))),
+    );
+    if (shownEvidence.some((item) => !recordedKeys.has(dateEvidenceKey(item))))
+        return false;
+
+    const dates = documentDates(shownEvidence);
+    const aliases = documentDateAliases(dates);
+    if (
+        shown.publishedAt !== aliases.publishedAt ||
+        shown.date !== aliases.date ||
+        shown.dateKind !== aliases.dateKind
+    )
+        return false;
+
+    return (["publication", "filing", "event"] as const).every((kind) => {
+        const displayed = shown.dates?.[kind];
+        const projected = dates[kind];
+        const projectedKeys = new Set(projected.evidence.map(dateEvidenceKey));
+        return (
+            (displayed?.status ?? "unknown") === projected.status &&
+            (displayed?.evidence ?? []).every((item) =>
+                projectedKeys.has(dateEvidenceKey(item)),
+            )
+        );
+    });
 }
 
 export type SourcePassageRankIdentity = {
@@ -68,18 +173,15 @@ export const retrievalModeValidator = v.union(
     v.literal("lexical"),
     v.literal("hybrid"),
 );
-export const retrievalMetadataSchema = z
-    .object({
-        version: z.literal(SOURCE_RETRIEVAL_VERSION),
-        rankingPolicy: z.literal(SOURCE_RETRIEVAL_RANKING_POLICY).optional(),
-        requestedMode: z.enum(["lexical", "hybrid"]),
-        effectiveMode: z.enum(["lexical", "hybrid"]),
-        degradationReason: z.string().optional(),
-        selectedPassageKeys: z.array(z.string()),
-        omittedCandidateCount: z.number().int().nonnegative(),
-    })
-    .strict();
-export const retrievalMetadataValidator = zodToConvex(retrievalMetadataSchema);
+export const retrievalMetadataValidator = v.object({
+    version: v.literal(SOURCE_RETRIEVAL_VERSION),
+    rankingPolicy: v.optional(v.literal(SOURCE_RETRIEVAL_RANKING_POLICY)),
+    requestedMode: retrievalModeValidator,
+    effectiveMode: retrievalModeValidator,
+    degradationReason: v.optional(v.string()),
+    selectedPassageKeys: v.array(v.string()),
+    omittedCandidateCount: v.number(),
+});
 const STOP_WORDS = new Set(
     "the and for from with this that was were are is its not into about after also because their through within millionth".split(
         " ",
@@ -159,6 +261,44 @@ export function fuseRetrievalRanks(
         .map(([id]) => id);
 }
 
+/** Resolves a published index for a retained capture in its authorized corpus. */
+export function captureIndexAtScope(
+    db: GenericDatabaseReader<DataModel>,
+    scopeKey: string,
+    captureId: Id<"sourceCaptures">,
+) {
+    return db
+        .query("sourceSearchCaptures")
+        .withIndex("by_scope_and_capture", (q) =>
+            q.eq("scopeKey", scopeKey).eq("captureId", captureId),
+        )
+        .unique();
+}
+
+export async function findCaptureIndex(
+    db: GenericDatabaseReader<DataModel>,
+    revision: {
+        runId: Id<"researchRuns">;
+        corpusRevisionId: Id<"corpusRevisions">;
+    },
+    captureId: Id<"sourceCaptures">,
+    observe?: (
+        read: () => Promise<Doc<"sourceSearchCaptures"> | null>,
+    ) => Promise<Doc<"sourceSearchCaptures"> | null>,
+) {
+    const atScope = async (scopeKey: string) => {
+        const read = () => captureIndexAtScope(db, scopeKey, captureId);
+        const state = await (observe ? observe(read) : read());
+        return state?.building ? null : state;
+    };
+    return (
+        (await atScope(sourceCaptureScopeKey(revision.runId))) ??
+        atScope(
+            `${revision.runId}:${revision.corpusRevisionId}:${SOURCE_RETRIEVAL_VERSION}`,
+        )
+    );
+}
+
 /** Reads completion and validates vector scope without loading document bodies. */
 export async function readCaptureIndexState(
     db: GenericDatabaseReader<DataModel>,
@@ -168,17 +308,7 @@ export async function readCaptureIndexState(
     },
     captureId: Id<"sourceCaptures">,
 ) {
-    const state = await db
-        .query("sourceSearchCaptures")
-        .withIndex("by_scope_and_capture", (q) =>
-            q
-                .eq(
-                    "scopeKey",
-                    `${revision.runId}:${revision.corpusRevisionId}:${SOURCE_RETRIEVAL_VERSION}`,
-                )
-                .eq("captureId", captureId),
-        )
-        .unique();
+    const state = await findCaptureIndex(db, revision, captureId);
     if (state?.embeddingProfile && state.candidateCount > 0) {
         // finishIndex publishes completion only after every batch has been linked.
         const first = await db

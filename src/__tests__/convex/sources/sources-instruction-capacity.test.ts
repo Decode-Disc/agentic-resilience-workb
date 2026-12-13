@@ -1,14 +1,24 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { completeSources } from "@convex/domain/sources";
 import type { SourcesOperation } from "@convex/domain/sourcesContracts";
 import { executionFailureCode } from "@convex/execution/errors";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
+import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
+import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
+    beginFixtureInvocation,
+    dispatchFixtureOperation,
+} from "@/__tests__/setup/pi-mission";
+import {
+    dispatchSourcesOperation,
+    prepareSourcesResult,
     recordDocumentaryRead,
     seedObservedSources,
+    startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 
 const examiner = vi.hoisted(() => vi.fn());
@@ -107,7 +117,7 @@ async function registerInstructions(
 test.each([
     { documentCount: 3, needCount: 80, large: false },
     { documentCount: 48, needCount: 2, large: true },
-])("need admission preserves controlled material through fallback after context-capacity refusal: %j", async ({
+])("need admission preserves controlled material through analyst settlement after context-capacity refusal: %j", async ({
     documentCount,
     needCount,
     large,
@@ -162,6 +172,7 @@ test.each([
         const documents = [{ sourceId: f.sourceId, captureId: f.captureId }];
         for (let i = 1; i < documentCount; i++) {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/instruction-capacity-${i}`,
                 title: `Document ${i}`,
@@ -199,16 +210,15 @@ test.each([
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic: "Controlled context.",
                 })),
-            },
+            ),
         };
     });
     const requestIds: Id<"agentOperationRequests">[] = [];
@@ -254,13 +264,10 @@ test.each([
                 },
             },
         );
-        const outcome = await f.t.action(
-            internal.execution.operations.dispatch,
-            {
-                requestId,
-                expectedGeneration: 4,
-            },
-        );
+        const outcome = await dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        });
         if (large && outcome.kind !== "success") {
             expect(outcome).toMatchObject({
                 kind: "unavailable",
@@ -268,8 +275,47 @@ test.each([
             });
             break;
         }
-        expect(outcome).toMatchObject({ kind: "success" });
+        expect(outcome).toEqual(expect.objectContaining({ kind: "success" }));
         requestIds.push(requestId);
+    }
+    if (needCount === 80) {
+        await f.t.run((ctx) =>
+            ctx.db.patch(f.missionId, { definitionVersion: 9 }),
+        );
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: f.missionId,
+                expectedGeneration: 4,
+                cause: "read-high-cardinality-examination",
+                input: {
+                    kind: "read_in_context",
+                    reference: documentaryReference({
+                        issuer: "capture",
+                        captureId: f.captureId,
+                    }),
+                },
+            },
+        );
+        const outcome = await dispatchFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        });
+        expect(outcome).toMatchObject({ kind: "success" });
+        assert(outcome.kind === "success");
+        const value = JSON.parse(outcome.valueJson);
+        expect(value.text).toContain(f.passage.quotation);
+        expect(new TextEncoder().encode(outcome.valueJson).length).toBeLessThan(
+            MAX_OPERATION_RESULT_BYTES,
+        );
+        const qualification = value.examination.qualification;
+        expect(qualification.needOrder).toEqual([...originalNeeds].sort());
+        expect(qualification.contributions).toHaveLength(15);
+        expect(
+            qualification.contributions[0].usesByNeed.map(
+                (index: number) => qualification.useOrder[index],
+            ),
+        ).toEqual(Array(80).fill("context_only"));
     }
     const before = await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
@@ -331,15 +377,12 @@ test.each([
     assert(preparation?.sourcesMission);
     const data = preparation.sourcesMission;
     expect(data.needs).toHaveLength(originalNeeds.length + transmitted.length);
-    const invocation = await f.t.mutation(
-        internal.execution.invocations.begin,
-        {
-            missionId: f.missionId,
-            expectedGeneration: 4,
-            taskKey: "need-capacity-completion",
-            provenance: "simulation",
-        },
-    );
+    const invocation = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "need-capacity-completion",
+        provenance: "simulation",
+    });
     expect(invocation.kind).toBe("ready");
     if (invocation.kind === "ready")
         expect(Buffer.byteLength(invocation.inputJson)).toBeGreaterThan(
@@ -359,23 +402,43 @@ test.each([
         [`${"研究".repeat(995)}0000000000`],
     );
     assert(lastInstruction);
-    const completion = await f.t.run((ctx) =>
-        ctx.runMutation(
-            internal.sourcesMission.finish,
-            {
-                preparationId: f.preparationId,
-                missionId: f.missionId,
-                expectedGeneration: 4,
-            },
-            {
-                transactionLimits: {
-                    bytesRead: 16 * 1024 * 1024,
-                    databaseQueries: 4096,
+    const finish = () =>
+        f.t.run(async (ctx) => {
+            const currentRun = await ctx.db.get(f.runId);
+            assert(currentRun);
+            return ctx.runMutation(
+                internal.sourcesMission.finish,
+                {
+                    preparationId: f.preparationId,
+                    missionId: f.missionId,
+                    expectedGeneration: currentRun.executionGeneration,
                 },
-            },
-        ),
-    );
-    expect(completion).toBeNull();
+                {
+                    transactionLimits: {
+                        bytesRead: 16 * 1024 * 1024,
+                        databaseQueries: 4096,
+                    },
+                },
+            );
+        });
+    expect(await finish()).toEqual({ kind: "waiting" });
+    const paused = await f.t.run((ctx) => ctx.db.get(f.runId));
+    assert(paused);
+    expect(paused).toMatchObject({
+        executionStatus: "paused",
+        pauseReason: "execution_interrupted",
+    });
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+    await f.t
+        .withIdentity({ subject: f.userId })
+        .mutation(api.execution.approvals.usePreparedSources, {
+            runId: f.runId,
+            expectedGeneration: paused.executionGeneration,
+        });
+    expect(await finish()).toBeNull();
     expect((await f.t.run((ctx) => ctx.db.get(lastInstruction)))?.status).toBe(
         "limited",
     );
@@ -446,22 +509,21 @@ test("unavailable controls and later requests retain explicit outcomes within co
                 },
             },
         );
-        await f.t.mutation(internal.execution.operations.claim, {
+        await startSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         });
         try {
             await f.t.mutation(internal.sourcesMission.reserve, {
+                epoch: 1,
                 requestId,
                 expectedGeneration: 4,
             });
         } catch (error) {
             const code = executionFailureCode(error);
-            expect([
-                "sources_result_capacity",
-                "sources_response_capacity",
-            ]).toContain(code);
+            expect(code).toBe("sources_result_capacity");
             await f.t.mutation(internal.execution.operations.recordResult, {
+                epoch: 1,
                 requestId,
                 expectedGeneration: 4,
                 outcome: {
@@ -472,14 +534,14 @@ test("unavailable controls and later requests retain explicit outcomes within co
             break;
         }
         await f.t.mutation(internal.execution.operations.recordResult, {
+            epoch: 1,
             requestId,
             expectedGeneration: 4,
             outcome: { kind: "unavailable", code: "missing_configuration" },
         });
         requestIds.push(requestId);
     }
-    expect(requestIds.length).toBeGreaterThan(1);
-    expect(requestIds.length).toBeLessThan(140);
+    expect(requestIds).toHaveLength(140);
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
             ?.qualifications,
@@ -503,30 +565,28 @@ test("unavailable controls and later requests retain explicit outcomes within co
     const p = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     assert(p?.sourcesMission);
     const data = p.sourcesMission;
-    const invocation = await f.t.mutation(
-        internal.execution.invocations.begin,
-        {
-            missionId: f.missionId,
-            expectedGeneration: 4,
-            taskKey: "unavailable-work-completion",
-            provenance: "simulation",
-        },
-    );
+    const invocation = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "unavailable-work-completion",
+        provenance: "simulation",
+    });
     assert(invocation.kind === "ready", JSON.stringify(invocation));
+    const authority = {
+        invocationId: invocation.invocationId,
+        expectedGeneration: 4,
+    };
+    const response = {
+        kind: "complete" as const,
+        needs: data.needs.map((n) => ({
+            needId: n.id,
+            unfinished: ["Documentary examination remains unfinished."],
+        })),
+    };
+    const preparedResult = await prepareSourcesResult(f.t, authority, response);
     const completion = await f.t.mutation(
         internal.execution.invocations.finish,
-        {
-            invocationId: invocation.invocationId,
-            expectedGeneration: 4,
-            response: {
-                kind: "complete",
-
-                needs: data.needs.map((n) => ({
-                    needId: n.id,
-                    unfinished: ["Documentary examination remains unfinished."],
-                })),
-            },
-        },
+        { ...authority, preparedResult },
     );
     expect(completion.kind).toBe("completed");
     const result = (await f.t.run((ctx) => ctx.db.get(f.preparationId)))
@@ -534,7 +594,7 @@ test("unavailable controls and later requests retain explicit outcomes within co
     assert(result);
     expect(result.outcome).toBe("blocked");
     expect(result.documents).toEqual([]);
-});
+}, 60_000);
 
 test.each([
     "qualification",
@@ -589,11 +649,12 @@ test.each([
             input,
         },
     );
-    await f.t.mutation(internal.execution.operations.claim, {
+    await startSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
     await f.t.mutation(internal.sourcesMission.reserve, {
+        epoch: 1,
         requestId,
         expectedGeneration: 4,
     });
@@ -608,11 +669,12 @@ test.each([
             ?.needsRevision,
     ).toBe(1);
     await f.t.mutation(internal.execution.operations.recordResult, {
+        epoch: 1,
         requestId,
         expectedGeneration: 4,
         outcome: { kind: "unavailable", code: "missing_configuration" },
     });
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "after-control",

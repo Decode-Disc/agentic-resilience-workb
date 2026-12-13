@@ -1,13 +1,55 @@
+import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import type { ActionCtx } from "@convex/_generated/server";
+import {
+    filingIndexInputHash,
+    readingStepIdentity,
+} from "@convex/domain/documentReadingPlan";
 import schema from "@convex/schema";
-import { makeFunctionReference } from "convex/server";
+import {
+    filingIndexRequestIdentity,
+    filingIndexScope,
+} from "@convex/secFilingIndex";
+import { framingProviderInputHash } from "@convex/workbenchPublicContext";
+import { execute as executePublicContext } from "@convex/workbenchPublicContextActions";
+import {
+    type FunctionArgs,
+    getFunctionName,
+    makeFunctionReference,
+} from "convex/server";
 import { convexTest } from "convex-test";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
+import {
+    enqueueLookup,
+    providerReceipts,
+} from "@/__tests__/setup/framing-lookup";
+import { secFiling, secSubmissions } from "@/__tests__/setup/framing-publisher";
+import {
+    claimFixtureOperation,
+    claimFixturePiLease,
+    dispatchFixtureOperation,
+    recordFixtureAttempt,
+} from "@/__tests__/setup/pi-mission";
+import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
+import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
+import { seedWorkbench } from "@/__tests__/setup/workbench";
 import rateLimiterTest from "./rate-limiter-test-register.js";
+
+vi.mock("node:dns/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:dns/promises")>();
+    const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
+    return { ...actual, default: { ...actual, lookup }, lookup };
+});
 
 const modules = import.meta.glob("/convex/**/*.ts");
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+});
 const reserveSecRateLimit = makeFunctionReference<
     "mutation",
     Record<string, never>,
@@ -119,7 +161,51 @@ test("completes one persisted provider attempt", async () => {
     });
 });
 
+test("a preparation capture cannot admit SEC work for an Exa source", async () => {
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    const { capture } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    const preparation = await t.run(({ db }) => db.get(preparationId));
+    assert(preparation);
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            runId,
+            corpusRevisionId,
+            sourceId,
+            preparationId,
+            executionGeneration: 3,
+            workflowVersion: preparation.workflowVersion,
+            ...readingStepIdentity(
+                {
+                    preparationKey: preparation.operationKey,
+                    sourceId,
+                    captureId: capture._id,
+                },
+                "sec_filing_read",
+                capture.requestedUrl,
+            ),
+            status: "started",
+            attempt: 1,
+            inputHash: capture.requestInputHash,
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(
+        await t.run(({ db }) => db.query("providerCalls").collect()),
+    ).toEqual([]);
+});
+
 test("separates runs and retry attempts", async () => {
+    vi.useFakeTimers();
     const t = convexTest(schema, modules);
     const [runA, runB] = await t.run(async (ctx) =>
         Promise.all([
@@ -149,7 +235,7 @@ test("separates runs and retry attempts", async () => {
             runId: runA,
             executionGeneration: 1,
             service: "sec",
-            operation: "revalidate_company",
+            operation: "resolve_company",
             operationKey: "shared-logical-key",
             status: "started",
             attempt: 1,
@@ -158,21 +244,38 @@ test("separates runs and retry attempts", async () => {
             runId: runB,
             executionGeneration: 1,
             service: "sec",
-            operation: "revalidate_company",
+            operation: "resolve_company",
             operationKey: "shared-logical-key",
             status: "started",
             attempt: 1,
         }),
-        t.mutation(recordAttempt, {
+    ]);
+    const settlement = await t.mutation(internal.providerCalls.recordAttempt, {
+        runId: runA,
+        executionGeneration: 1,
+        service: "sec",
+        operation: "resolve_company",
+        operationKey: "shared-logical-key",
+        status: "failed",
+        attempt: 1,
+        httpStatus: 503,
+        dispatchOutcome: "response_received",
+    });
+    expect(settlement.retryAt).toBeDefined();
+    if (settlement.retryAt === undefined)
+        throw new Error("Missing SEC cooldown");
+    vi.setSystemTime(settlement.retryAt);
+    starts.push(
+        await t.mutation(recordAttempt, {
             runId: runA,
             executionGeneration: 1,
             service: "sec",
-            operation: "revalidate_company",
+            operation: "resolve_company",
             operationKey: "shared-logical-key",
             status: "started",
             attempt: 2,
         }),
-    ]);
+    );
 
     expect(
         new Set(starts.map(({ providerCallId }) => providerCallId)).size,
@@ -207,7 +310,7 @@ test("refuses a new provider lease after execution cancellation", async () => {
     ).rejects.toThrow("no longer active");
 });
 
-test("reclaims an expired provider lease without creating a duplicate", async () => {
+test("settles an expired SEC attempt without granting another dispatch", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-08-06T00:00:00.000Z"));
     const t = convexTest(schema, modules);
@@ -225,17 +328,172 @@ test("reclaims an expired provider lease without creating a duplicate", async ()
 
     expect(reclaimed).toEqual({
         providerCallId: first.providerCallId,
-        shouldExecute: true,
-        status: "started",
+        shouldExecute: false,
+        status: "failed",
+        errorCode: "attempt_outcome_unknown",
     });
     await expect(
         t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).resolves.toEqual([
         expect.objectContaining({
             _id: first.providerCallId,
-            leaseExpiresAt: Date.parse("2026-08-06T00:00:30.001Z"),
+            status: "failed",
+            errorCode: "attempt_outcome_unknown",
+            retryable: false,
         }),
     ]);
+});
+
+test.each([
+    {
+        httpStatus: 503,
+        dispatchOutcome: "response_received",
+        errorCode: "http_503",
+        retryAfter: 19_750,
+        retryDelay: 19_750,
+    },
+    {
+        httpStatus: 408,
+        dispatchOutcome: "response_received",
+        errorCode: "http_408",
+        retryDelay: 15_000,
+    },
+    {
+        httpStatus: 501,
+        dispatchOutcome: "response_received",
+        errorCode: "http_501",
+    },
+    {
+        httpStatus: undefined,
+        dispatchOutcome: "unknown",
+        errorCode: "request_timeout",
+    },
+] as const)("SEC retry admission honors the persisted failure $errorCode", async ({
+    httpStatus,
+    dispatchOutcome,
+    errorCode,
+    ...timing
+}) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-06T00:00:00.000Z"));
+    const t = convexTest(schema, modules);
+    const receipt = {
+        service: "sec" as const,
+        operation: "resolve_company",
+        operationKey: "retry:resolve:CCCS",
+    };
+    await t.mutation(internal.providerCalls.recordAttempt, {
+        ...receipt,
+        attempt: 1,
+        status: "started",
+    });
+    const settledAt = Date.now();
+    const settlement = await t.mutation(internal.providerCalls.recordAttempt, {
+        ...receipt,
+        attempt: 1,
+        status: "failed",
+        httpStatus,
+        dispatchOutcome,
+        errorCode,
+        retryAfterAt:
+            typeof timing.retryAfter === "number"
+                ? settledAt + timing.retryAfter
+                : undefined,
+    });
+    const admitRetry = () =>
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...receipt,
+            attempt: 2,
+            status: "started",
+        });
+    if (typeof timing.retryDelay !== "number") {
+        vi.setSystemTime(settledAt + 30_000);
+        await expect(admitRetry()).rejects.toThrow("sec_retry_not_admitted");
+        return;
+    }
+    const retryAt = settledAt + timing.retryDelay;
+    expect(settlement).toMatchObject({ retryAt });
+    vi.setSystemTime(retryAt - 1);
+    await expect(admitRetry()).rejects.toThrow("recovery_cooldown");
+    vi.setSystemTime(retryAt);
+    await expect(admitRetry()).resolves.toMatchObject({ shouldExecute: true });
+});
+
+test.each([
+    { service: "sec", rejectsEarly: true },
+    { service: "exa", rejectsEarly: false },
+] as const)("preparation retry applies the SEC cooldown only to $service", async ({
+    service,
+    rejectsEarly,
+}) => {
+    vi.useFakeTimers();
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation();
+    if (service === "sec") {
+        await t.run(({ db }) =>
+            db.patch(sourceId, {
+                origin: "sec",
+                canonicalUrl:
+                    "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/filing.htm",
+            }),
+        );
+    }
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        {
+            runId,
+            corpusRevisionId,
+            expectedExecutionGeneration: 3,
+        },
+    );
+    const preparation = await t.run((ctx) => ctx.db.get(preparationId));
+    assert(preparation);
+    const { capture } = await t.mutation(
+        internal.sourceCaptures.reserveUpload,
+        {
+            preparationId,
+            sourceId,
+        },
+    );
+    const args = {
+        ...readingStepIdentity(
+            {
+                preparationKey: preparation.operationKey,
+                sourceId,
+                captureId: capture._id,
+            },
+            service === "sec" ? "sec_filing_read" : "exa_contents",
+            capture.requestedUrl,
+        ),
+        runId,
+        corpusRevisionId,
+        sourceId,
+        preparationId,
+        executionGeneration: 3,
+        workflowVersion: preparation.workflowVersion,
+        inputHash: capture.requestInputHash,
+    };
+    const admit = (attempt: number) =>
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...args,
+            attempt,
+            status: "started",
+        });
+    await admit(1);
+    const failedAt = Date.now();
+    await t.mutation(internal.providerCalls.recordAttempt, {
+        ...args,
+        attempt: 1,
+        status: "failed",
+        dispatchOutcome: "response_received",
+        httpStatus: 503,
+    });
+    if (rejectsEarly) {
+        vi.setSystemTime(failedAt + 14_999);
+        await expect(admit(2)).rejects.toThrow("recovery_cooldown");
+        vi.setSystemTime(failedAt + 15_000);
+    }
+    await expect(admit(2)).resolves.toMatchObject({ shouldExecute: true });
 });
 
 test("limits Exa website enrichment to twelve calls per session window", async () => {
@@ -381,11 +639,10 @@ test("H1: recordAttempt atomically enforces execution fence for extracting_evide
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -419,6 +676,7 @@ test("H1: recordAttempt atomically enforces execution fence for extracting_evide
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/item",
             title: "Test Item",
@@ -515,11 +773,10 @@ test("Task5: recordAttempt runs execution fence BEFORE paidWorkControls check an
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -553,6 +810,7 @@ test("Task5: recordAttempt runs execution fence BEFORE paidWorkControls check an
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/item",
             title: "Test Item",
@@ -594,6 +852,7 @@ test("Task5: recordAttempt runs execution fence BEFORE paidWorkControls check an
 
         // An unauthorized / rejected source
         const rejectedSourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/rejected",
             title: "Rejected Item",
@@ -699,11 +958,10 @@ test("Task5: recordAttempt prevents expired-lease reclaim on unauthorized or rev
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -737,6 +995,7 @@ test("Task5: recordAttempt prevents expired-lease reclaim on unauthorized or rev
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/reclaim-item",
             title: "Reclaim Item",
@@ -862,11 +1121,10 @@ test("Task5 defect 1: terminal telemetry unchanged after run cancellation", asyn
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -900,6 +1158,7 @@ test("Task5 defect 1: terminal telemetry unchanged after run cancellation", asyn
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/cancel-item",
             title: "Cancel Item",
@@ -1009,11 +1268,10 @@ test("Task5 defect 1: terminal telemetry unchanged after decision revocation", a
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -1047,6 +1305,7 @@ test("Task5 defect 1: terminal telemetry unchanged after decision revocation", a
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
 
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://example.com/revoke-item",
             title: "Revoke Item",
@@ -1156,4 +1415,453 @@ test("Task5 defect 1: terminal telemetry unchanged after decision revocation", a
     expect(callAfter?.status).toBe("started");
     expect(callAfter?.completedAt).toBeUndefined();
     expect(callAfter?.errorCode).toBeUndefined();
+});
+
+test.each([
+    "verify_public_context",
+    "search_public_context",
+    "read_public_context",
+] as const)("%s with a settled receipt and lost acknowledgement does not repeat dispatch", async (kind) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    vi.stubEnv(
+        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
+        JSON.stringify({ searches: 1, readings: 1 }),
+    );
+    const paidFetch = vi.fn(async () =>
+        Response.json({
+            results: [
+                {
+                    id: "lead",
+                    url: "https://example.com/lead",
+                    title: "Observed lead",
+                    text: "Retained source text.",
+                },
+            ],
+            costDollars: { total: 0.01 },
+        }),
+    );
+    vi.stubGlobal("fetch", paidFetch);
+    const { t, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        60000,
+        "Read the public announcement.",
+        undefined,
+        kind === "verify_public_context" ? 4 : 5,
+    );
+    const active = await t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: false,
+        },
+    );
+    assert(active);
+    const message = await t.run((ctx) =>
+        ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_turn", (q) => q.eq("turnId", active.turnId))
+            .first(),
+    );
+    assert(message);
+    let searchId: Id<"agentOperationRequests"> | undefined;
+    if (kind === "read_public_context") {
+        searchId = await t.mutation(internal.execution.operations.enqueue, {
+            missionId: active.missionId,
+            expectedGeneration: 1,
+            cause: "lead-for-ack-test",
+            input: {
+                kind: "search_public_context",
+                messageId: message._id,
+                query: "public event",
+            },
+        });
+        expect(
+            await dispatchFixtureOperation(t, {
+                requestId: searchId,
+                expectedGeneration: 1,
+            }),
+        ).toMatchObject({ kind: "success" });
+        paidFetch.mockClear();
+    }
+    const input = (() => {
+        if (kind === "read_public_context") {
+            assert(searchId);
+            return {
+                kind,
+                messageId: message._id,
+                target: { kind: "candidate" as const, searchId, index: 0 },
+            };
+        }
+        return { kind, messageId: message._id, query: "public event" };
+    })();
+    const requestId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId: active.missionId,
+        expectedGeneration: 1,
+        cause: "lost-framing-lookup-ack",
+        input,
+    });
+    const piLease = await claimFixturePiLease(t, active.missionId, 1);
+    const args = { requestId, expectedGeneration: 1, piLease };
+    expect(await claimFixtureOperation(t, args)).toMatchObject({
+        kind: "execute",
+    });
+
+    const registered = executePublicContext as typeof executePublicContext & {
+        _handler(
+            ctx: ActionCtx,
+            args: FunctionArgs<
+                typeof internal.workbenchPublicContextActions.execute
+            >,
+        ): Promise<unknown>;
+    };
+    await expect(
+        t.action((ctx) =>
+            registered._handler(
+                {
+                    ...ctx,
+                    runMutation: async (reference, values) => {
+                        const result = await ctx.runMutation(reference, values);
+                        if (
+                            getFunctionName(reference) ===
+                                "providerCalls:recordAttempt" &&
+                            values &&
+                            typeof values === "object" &&
+                            "status" in values &&
+                            values.status === "succeeded"
+                        )
+                            throw Error(
+                                "lost provider receipt acknowledgement",
+                            );
+                        return result;
+                    },
+                },
+                args,
+            ),
+        ),
+    ).rejects.toThrow("lost provider receipt acknowledgement");
+
+    const receipts = await t.run((ctx) =>
+        ctx.db
+            .query("providerCalls")
+            .withIndex("by_run", (q) => q.eq("runId", runId))
+            .collect(),
+    );
+    expect(
+        receipts.filter((receipt) => receipt.operationRequestId === requestId),
+    ).toEqual([
+        expect.objectContaining({
+            status: "succeeded",
+            operation:
+                kind === "read_public_context"
+                    ? "framing_context_read"
+                    : "framing_context_search",
+            reportedCost: 0.01,
+            operationRequestId: requestId,
+        }),
+    ]);
+    await expect(
+        t.action(internal.workbenchPublicContextActions.execute, args),
+    ).resolves.toEqual({
+        kind: "unavailable",
+        code: "operation_outcome_unknown",
+    });
+    expect(paidFetch).toHaveBeenCalledTimes(1);
+    expect(
+        await t.run((ctx) =>
+            ctx.db
+                .query("providerCalls")
+                .withIndex("by_run", (q) => q.eq("runId", runId))
+                .collect(),
+        ),
+    ).toEqual(receipts);
+});
+
+test.each([
+    ["exa", "sec_submissions"],
+    ["sec", "unrecognized"],
+] as const)("SEC filing read admission refuses %s / %s", async (service, stepKey) => {
+    const f = await enqueueLookup(secFiling);
+    await f.t.run((ctx) => ctx.db.patch(f.requestId, { status: "running" }));
+    const authority = await f.t.query(
+        internal.workbenchPublicContext.forExecution,
+        { requestId: f.requestId, expectedGeneration: 1 },
+    );
+    await expect(
+        recordFixtureAttempt(f.t, {
+            service,
+            stepKey,
+            operation: "framing_context_read",
+            operationKey: `workbench:${f.requestId}:${stepKey}`,
+            status: "started",
+            attempt: 1,
+            executionGeneration: 1,
+            operationRequestId: f.requestId,
+            missionId: f.missionId,
+            runId: f.runId,
+            inputHash: framingProviderInputHash(
+                {
+                    cik: "1818201",
+                    accession: "000095017025000001",
+                    url: "https://data.sec.gov/submissions/CIK0001818201.json",
+                },
+                authority.acquisitionInputHash,
+            ),
+            workflowVersion: authority.workflowVersion,
+            corpusRevisionId: authority.corpusRevisionId,
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(await providerReceipts(f)).toEqual([]);
+});
+
+const indexCik = "1818201";
+const filingIndexAttempt = {
+    service: "sec" as const,
+    operation: "refresh_filing_index",
+    attempt: 1,
+};
+
+test("SEC index preflight authenticates the receipt key before admitting a dispatch", async () => {
+    const t = convexTest(schema, modules);
+    const { userId } = await createAdmittedPreflight(t);
+    const actor = t.withIdentity({ subject: `${userId}|index-preflight` });
+    const started = {
+        ...filingIndexAttempt,
+        stepKey: "filing_index_preflight",
+        ...filingIndexRequestIdentity(
+            filingIndexScope({
+                kind: "preflight",
+                authUserId: userId,
+                cik: indexCik,
+                startedAt: "11",
+            }),
+            indexCik,
+            secSubmissions,
+        ),
+        status: "started" as const,
+    };
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, started),
+    ).rejects.toThrow("Not authenticated");
+    await expect(
+        actor.mutation(internal.providerCalls.recordAttempt, {
+            ...started,
+            operationKey: started.operationKey.replace(
+                userId,
+                "different-user",
+            ),
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    const anonymousId = await t.run((ctx) =>
+        ctx.db.insert("users", { isAnonymous: true }),
+    );
+    const anonymous = t.withIdentity({
+        subject: `${anonymousId}|index-preflight`,
+    });
+    await expect(
+        anonymous.mutation(internal.providerCalls.recordAttempt, {
+            ...started,
+            operationKey: started.operationKey.replace(userId, anonymousId),
+        }),
+    ).rejects.toThrow("not_authorized");
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
+    const admitted = await actor.mutation(
+        internal.providerCalls.recordAttempt,
+        started,
+    );
+    expect(admitted).toMatchObject({ shouldExecute: true });
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toMatchObject([
+        {
+            _id: admitted.providerCallId,
+            stepKey: "filing_index_preflight",
+            status: "started",
+        },
+    ]);
+});
+
+test("SEC index revalidation rejects mixed authority and settles one immutable receipt", async () => {
+    const { t, runId, companyId, corpusRevisionId } =
+        await seedSourcePreparation();
+    await t.run((ctx) => ctx.db.patch(companyId, { cik: "1818201" }));
+    vi.useFakeTimers();
+    const started = {
+        ...filingIndexAttempt,
+        stepKey: "filing_index_revalidation",
+        ...filingIndexRequestIdentity(
+            filingIndexScope({
+                kind: "revalidation",
+                runId,
+                executionGeneration: 3,
+            }),
+            indexCik,
+            secSubmissions,
+        ),
+        status: "started" as const,
+        runId,
+        executionGeneration: 3,
+        workflowVersion: 2,
+    };
+    const admitted = await t.mutation(
+        internal.providerCalls.recordAttempt,
+        started,
+    );
+    const mixed = {
+        ...started,
+        stepKey: "filing_index_preflight",
+        corpusRevisionId,
+    };
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, mixed),
+    ).rejects.toThrow("attempt_identity_conflict");
+    const settled = {
+        ...started,
+        status: "succeeded" as const,
+        dispatchOutcome: "response_received" as const,
+        httpStatus: 200,
+    };
+    await t.mutation(internal.providerCalls.recordAttempt, settled);
+    const before = await t.run((ctx) => ctx.db.get(admitted.providerCallId));
+    vi.setSystemTime(Date.now() + 1);
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, settled),
+    ).resolves.toMatchObject({
+        providerCallId: admitted.providerCallId,
+        shouldExecute: false,
+    });
+    expect(await t.run((ctx) => ctx.db.get(admitted.providerCallId))).toEqual(
+        before,
+    );
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...settled,
+            httpStatus: 201,
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(await t.run((ctx) => ctx.db.get(admitted.providerCallId))).toEqual(
+        before,
+    );
+});
+
+test("SEC index revalidation refuses an unqualified browser dossier", async () => {
+    const { t, runId, companyId } = await seedSourcePreparation();
+    await t.run(async (ctx) => {
+        await ctx.db.patch(runId, { purpose: "browser_test" });
+        await ctx.db.patch(companyId, { cik: "1818201" });
+    });
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...filingIndexAttempt,
+            stepKey: "filing_index_revalidation",
+            ...filingIndexRequestIdentity(
+                filingIndexScope({
+                    kind: "revalidation",
+                    runId,
+                    executionGeneration: 3,
+                }),
+                indexCik,
+                secSubmissions,
+            ),
+            runId,
+            executionGeneration: 3,
+            workflowVersion: 2,
+            status: "started",
+        }),
+    ).rejects.toThrow("paid_work_disabled");
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
+});
+
+test.each([
+    {
+        changed: "generation",
+        companyCik: indexCik,
+        executionGeneration: 2,
+        code: "stale_execution",
+    },
+    {
+        changed: "CIK",
+        companyCik: "320193",
+        executionGeneration: 3,
+        code: "attempt_identity_conflict",
+    },
+])("SEC index revalidation refuses a mismatched $changed before recording an attempt", async ({
+    companyCik,
+    executionGeneration,
+    code,
+}) => {
+    const { t, runId, companyId } = await seedSourcePreparation();
+    await t.run((ctx) => ctx.db.patch(companyId, { cik: companyCik }));
+    const identity = filingIndexRequestIdentity(
+        filingIndexScope({ kind: "revalidation", runId, executionGeneration }),
+        indexCik,
+        secSubmissions,
+    );
+    await expect(
+        t.mutation(internal.providerCalls.recordAttempt, {
+            ...filingIndexAttempt,
+            ...identity,
+            stepKey: "filing_index_revalidation",
+            runId,
+            executionGeneration,
+            workflowVersion: 2,
+            status: "started",
+        }),
+    ).rejects.toThrow(code);
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
+});
+
+test("a framing miss can settle under its mission and cannot take a second SEC attempt", async () => {
+    const f = await enqueueLookup(secFiling, 2, "read_public_context");
+    await f.t.run((ctx) => ctx.db.patch(f.requestId, { status: "running" }));
+    const piLease = await claimFixturePiLease(f.t, f.missionId, 1);
+    const authority = await f.t.query(
+        internal.workbenchPublicContext.forExecution,
+        {
+            requestId: f.requestId,
+            expectedGeneration: 1,
+        },
+    );
+    const started = {
+        ...filingIndexAttempt,
+        ...readingStepIdentity(f, "index_download_on_miss", secSubmissions),
+        inputHash: filingIndexInputHash(indexCik, secSubmissions),
+        status: "started" as const,
+        operationRequestId: f.requestId,
+        runId: f.runId,
+        missionId: f.missionId,
+        corpusRevisionId: authority.corpusRevisionId,
+        executionGeneration: 1,
+        workflowVersion: authority.workflowVersion,
+    };
+    const admitted = await f.t.mutation(internal.providerCalls.recordAttempt, {
+        ...started,
+        piLease,
+    });
+    expect(admitted).toMatchObject({ shouldExecute: true });
+    await f.t.mutation(internal.providerCalls.recordAttempt, {
+        ...started,
+        status: "failed",
+        httpStatus: 503,
+        dispatchOutcome: "response_received",
+    });
+    vi.setSystemTime(Date.now() + 15_000);
+    await expect(
+        f.t.mutation(internal.providerCalls.recordAttempt, {
+            ...started,
+            piLease,
+            attempt: 2,
+        }),
+    ).rejects.toThrow("attempt_identity_conflict");
+    expect(await providerReceipts(f)).toMatchObject([
+        { _id: admitted.providerCallId, status: "failed", httpStatus: 503 },
+    ]);
 });

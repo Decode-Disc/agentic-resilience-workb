@@ -1,6 +1,12 @@
 "use node";
 
+import { executionError } from "@convex/execution/errors";
+import {
+    modelPrepared,
+    revisionRoute,
+} from "@convex/execution/modelConfigurationCore";
 import { browserModelMetadata } from "@convex/fixtures/browserModelMetadata";
+import { verifyResponseControlModel as verifyDecisionsModel } from "@convex/integrations/responseCoherence";
 import {
     MODEL_CATALOG_MAX_ENDPOINTS,
     MODEL_CATALOG_MAX_RESPONSE_BYTES,
@@ -9,6 +15,7 @@ import {
     MODEL_MAX_INPUT_PRICE_PER_MILLION,
     MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
     MODEL_METADATA_REQUEST_TIMEOUT_MS,
+    NATIVE_PROFILE_BATCH_SIZE,
     NATIVE_PROFILE_PREPARATION_TIMEOUT_MS,
 } from "@convex/resourcePolicy";
 import type { FunctionReturnType } from "convex/server";
@@ -22,9 +29,10 @@ import {
     recommendedReasoningEffort,
 } from "./integrations/modelRouting";
 import { prepareNativeProfiles } from "./integrations/piModelProfiles";
-import { modelPrepared, revisionRoute } from "./modelConfiguration";
 import {
+    type modelDescriptor,
     modelPreparationInput,
+    type nativeProfile,
     reasoningEffortValues,
 } from "./modelConfigurationSchema";
 
@@ -78,6 +86,48 @@ function object(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
 }
 
+async function readProfileBatches(
+    ctx: ActionCtx,
+    keys: string[],
+): Promise<Infer<typeof nativeProfile>[]> {
+    const profiles: Infer<typeof nativeProfile>[] = [];
+    for (
+        let offset = 0;
+        offset < keys.length;
+        offset += NATIVE_PROFILE_BATCH_SIZE
+    ) {
+        profiles.push(
+            ...(await ctx.runQuery(internal.modelConfiguration.profiles, {
+                keys: keys.slice(offset, offset + NATIVE_PROFILE_BATCH_SIZE),
+            })),
+        );
+    }
+    return profiles;
+}
+async function stageProfilePrefixBatches(
+    ctx: ActionCtx,
+    profiles: Infer<typeof nativeProfile>[],
+): Promise<Infer<typeof nativeProfile>[]> {
+    let offset = 0;
+    for (
+        ;
+        offset + NATIVE_PROFILE_BATCH_SIZE < profiles.length;
+        offset += NATIVE_PROFILE_BATCH_SIZE
+    ) {
+        await ctx.runMutation(
+            internal.modelConfiguration.retainNativeProfileBatch,
+            {
+                profileCatalog: NATIVE_PROFILE_CATALOG,
+                profiles: profiles.slice(
+                    offset,
+                    offset + NATIVE_PROFILE_BATCH_SIZE,
+                ),
+            },
+        );
+    }
+    return profiles.slice(offset);
+}
+
 async function prepareModel(
     ctx: ActionCtx,
     args: Infer<typeof modelPreparationInput>,
@@ -108,23 +158,22 @@ async function prepareModel(
             .map(object)
             .find((row) => row.id === args.model);
         if (!model) throw new Error("model_unavailable");
+        const metadata = object(
+            await readMetadata(
+                `https://openrouter.ai/api/v1/models/${args.model.split("/").map(encodeURIComponent).join("/")}/endpoints`,
+                signal,
+            ),
+        );
+        const data = object(metadata.data);
+        if (
+            data.id !== args.model ||
+            !Array.isArray(data.endpoints) ||
+            data.endpoints.length > MODEL_CATALOG_MAX_ENDPOINTS
+        )
+            throw new Error("catalog_invalid");
+        const endpoints = data.endpoints.map(object);
         if (args.provider) {
-            const metadata = object(
-                await readMetadata(
-                    `https://openrouter.ai/api/v1/models/${args.model.split("/").map(encodeURIComponent).join("/")}/endpoints`,
-                    signal,
-                ),
-            );
-            const data = object(metadata.data);
-            if (
-                data.id !== args.model ||
-                !Array.isArray(data.endpoints) ||
-                data.endpoints.length > MODEL_CATALOG_MAX_ENDPOINTS
-            )
-                throw new Error("catalog_invalid");
-            const endpoint = data.endpoints
-                .map(object)
-                .find((row) => row.tag === args.provider);
+            const endpoint = endpoints.find((row) => row.tag === args.provider);
             if (endpoint?.status !== 0) throw new Error("provider_unavailable");
             model = {
                 ...model,
@@ -183,7 +232,7 @@ async function prepareModel(
                 effort === reasoning.default_effort &&
                 reasoningEfforts.includes(effort),
         );
-        const descriptor = {
+        const descriptor: Infer<typeof modelDescriptor> = {
             contextWindow: Number(model.context_length),
             maxTokens: Number(top.max_completion_tokens),
             reasoning: parameters.includes("reasoning"),
@@ -208,6 +257,31 @@ async function prepareModel(
             descriptor.maxTokens < 1
         )
             throw new Error("model_not_compatible");
+        if (!args.provider) {
+            const active = endpoints.filter(
+                (endpoint) => endpoint.status === 0,
+            );
+            const bounds = active.map((endpoint) => {
+                const context = endpoint.context_length;
+                const maximum = endpoint.max_completion_tokens ?? context;
+                return typeof context === "number" &&
+                    Number.isSafeInteger(context) &&
+                    context >= 1 &&
+                    typeof maximum === "number" &&
+                    Number.isSafeInteger(maximum) &&
+                    maximum >= 1
+                    ? Math.min(context, maximum)
+                    : undefined;
+            });
+            if (
+                bounds.length > 0 &&
+                bounds.every((bound): bound is number => bound !== undefined)
+            )
+                descriptor.verifiedRouteMaxOutputTokens = Math.max(
+                    Math.min(descriptor.maxTokens, descriptor.contextWindow),
+                    ...bounds,
+                );
+        }
         const profiles = await prepareNativeProfiles(
             {
                 model: args.model,
@@ -216,6 +290,7 @@ async function prepareModel(
             },
             descriptor,
             signal,
+            (keys) => readProfileBatches(ctx, keys),
         );
         return await ctx.runMutation(
             internal.modelConfiguration.finishPreparation,
@@ -223,7 +298,7 @@ async function prepareModel(
                 catalogId: pending.catalogId,
                 revision: pending.revision,
                 descriptor,
-                profiles,
+                profiles: await stageProfilePrefixBatches(ctx, profiles),
                 profileCatalog: NATIVE_PROFILE_CATALOG,
             },
         );
@@ -255,23 +330,60 @@ export const prepare = action({
     handler: prepareModel,
 });
 
+/** Verifies a response-controller model against OpenRouter's Decisions catalogue before campaign admission. */
+export const verifyResponseControlModel = action({
+    args: { model: v.string() },
+    returns: v.object({
+        model: v.string(),
+        contextWindowTokens: v.number(),
+    }),
+    handler: async (
+        ctx,
+        { model },
+    ): Promise<{ model: string; contextWindowTokens: number }> => {
+        await ctx.runQuery(internal.modelConfiguration.authorize, {});
+        const verified = await verifyDecisionsModel({ model });
+        if (!verified.ok) throw executionError(verified.reason);
+        return {
+            model: verified.model,
+            contextWindowTokens: verified.contextWindowTokens,
+        };
+    },
+});
+
 async function refreshRevision(
     ctx: ActionCtx,
     revision: Doc<"modelRevisions">,
+    needsCatalogStamp: boolean,
 ) {
+    const retainedKeys = new Set<string>();
     const profiles = await prepareNativeProfiles(
         revisionRoute(revision),
         revision.descriptor,
         AbortSignal.timeout(NATIVE_PROFILE_PREPARATION_TIMEOUT_MS),
+        async (keys) => {
+            const existing = await readProfileBatches(ctx, keys);
+            for (const profile of existing)
+                if (profile.effectiveMaxOutputTokens !== undefined)
+                    retainedKeys.add(profile.key);
+            return existing;
+        },
     );
+    const missing = profiles.filter(
+        (profile) => !retainedKeys.has(profile.key),
+    );
+    if (missing.length === 0 && !needsCatalogStamp) return;
     await ctx.runMutation(internal.modelConfiguration.retainRefreshedProfiles, {
         revisionId: revision._id,
         profileCatalog: NATIVE_PROFILE_CATALOG,
-        profiles,
+        profiles:
+            missing.length > 0
+                ? await stageProfilePrefixBatches(ctx, missing)
+                : [],
     });
 }
 
-/** Recalibrates one retained revision per call; the caller follows the bounded continuation to include old pins. */
+/** Recalibrates one distinct retained revision per call; the caller follows the bounded continuation to include old pins. */
 export const refreshProfiles = action({
     args: {
         catalogId: v.id("modelCatalog"),
@@ -289,7 +401,13 @@ export const refreshProfiles = action({
             internal.modelConfiguration.profileRevisions,
             args,
         );
-        for (const revision of page.page) await refreshRevision(ctx, revision);
+        for (const revision of page.page)
+            await refreshRevision(
+                ctx,
+                revision,
+                revision._id === page.currentRevisionId &&
+                    !page.catalogPrepared,
+            );
         return {
             isDone: page.isDone,
             continueCursor: page.isDone ? null : page.continueCursor,
@@ -319,7 +437,7 @@ export const initialize = action({
                 const revision = page.page[0];
                 if (!revision || revision._id !== existing.currentRevisionId)
                     return { ready: false };
-                await refreshRevision(ctx, revision);
+                await refreshRevision(ctx, revision, true);
             }
             const outcome =
                 existing?.status === "ready"

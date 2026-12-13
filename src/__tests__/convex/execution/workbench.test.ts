@@ -1,9 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
 import schema from "@convex/schema";
-import agentTest from "@convex-dev/agent/test";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
+import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 
@@ -18,7 +18,7 @@ afterEach(() => {
 async function seed() {
     vi.useFakeTimers();
     const t = convexTest(schema, modules);
-    agentTest.register(t);
+
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);
     const client = t.withIdentity({ subject: userId });
@@ -259,7 +259,7 @@ test("Workbench retains an analyst's documentary request separately from its eve
             interpretedNeed: "Independent assessment of switching constraints",
         },
     });
-    const outcome = await t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });

@@ -8,6 +8,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { getFunctionName } from "convex/server";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import {
     client,
@@ -39,9 +40,13 @@ test("a slash command records the actual unstarted status without a response mis
     });
     expect(result).toMatchObject({
         outcome: "refused",
-        text: "Research has not started. Review the research program and choose Start research when ready.",
+        text: "Research has not started.",
     });
-    const page = await client.query(api.execution.conversations.listMessages, {
+    expect(
+        (await client.query(api.workbench.snapshot, { runId })).research.actions
+            .start.applicable,
+    ).toBe(false);
+    const page = await readConversationPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
@@ -153,10 +158,10 @@ test("replaying a command retains its original receipt and never repeats a later
             expectedGeneration: 2,
         }),
     ).rejects.toThrow("message_identity_conflict");
-    const messages = await client.query(
-        api.execution.conversations.listMessages,
-        { runId, paginationOpts: { numItems: 20, cursor: null } },
-    );
+    const messages = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
     expect(messages.page.filter((m) => m.text === "/pause")).toHaveLength(1);
 });
 
@@ -233,7 +238,7 @@ test("authentication and the native conversation contract are required before re
     );
     expect(
         (
-            await client.query(api.execution.conversations.listMessages, {
+            await readConversationPageWithBodies(client, {
                 runId,
                 paginationOpts: { numItems: 20, cursor: null },
             })
@@ -264,8 +269,15 @@ test.each([
     ).toEqual([]);
 });
 
-async function startedWorkbench(local = true) {
-    const setup = await seedWorkbench(local);
+async function startedWorkbench(local = true, version?: 4 | 5) {
+    const setup = await seedWorkbench(
+        local,
+        undefined,
+        60000,
+        undefined,
+        undefined,
+        version,
+    );
     await setup.client.mutation(api.framing.save, {
         runId: setup.runId,
         expectedRevision: 1,
@@ -688,10 +700,31 @@ test("an approval decision is recorded as a control exchange for the native hist
     expect(pending.entries).toHaveLength(1);
     const entry = pending.entries[0];
     assert(entry);
-    expect(entry).toMatchObject({
-        command: "Continue preparation: always for this dossier",
-        text: approvalOutcomeText(view),
-    });
+    const fragments = internal.execution.piStore.nativeInputFragment;
+    for (const [body, expected] of [
+        [entry.command, "Continue preparation: always for this dossier"],
+        [entry.confirmation, approvalOutcomeText(view)],
+    ] as const) {
+        assert("contentHash" in body);
+        await expect(
+            f.t.query(fragments, {
+                ...lease,
+                ...body,
+                controlMessageId: entry.messageId,
+                index: 0,
+            }),
+        ).resolves.toMatchObject({ content: expected, fragmentCount: 1 });
+    }
+    const confirmation = entry.confirmation;
+    assert("contentHash" in confirmation);
+    await expect(
+        f.t.query(fragments, {
+            ...lease,
+            ...confirmation,
+            controlMessageId: confirmation.messageId,
+            index: 0,
+        }),
+    ).rejects.toThrow("native_control_unavailable");
 
     await f.t.mutation(internal.execution.piStore.recordControlInputs, {
         ...lease,
@@ -700,4 +733,73 @@ test("an approval decision is recorded as a control exchange for the native hist
     expect(await f.t.run((ctx) => ctx.db.get(entry.messageId))).toMatchObject({
         nativeControlStatus: "recorded",
     });
+});
+
+test.each([
+    4, 5,
+] as const)("supported pinned v%s retains slash commands and exactly-once effects across default changes", async (version) => {
+    const { t, client, runId } = await startedWorkbench(true, version);
+    expect(
+        (await client.query(api.workbench.snapshot, { runId }))
+            .availableCommands,
+    ).toContain("/pause");
+    const pauseInput = {
+        runId,
+        requestKey: "pinned-pause",
+        command: "/pause" as const,
+        expectedGeneration: 1,
+    };
+    const pause = await client.mutation(api.workbench.command, pauseInput);
+    expect(pause.outcome).toBe("applied");
+    await t.mutation(internal.execution.researchControl.checkpoint, { runId });
+    expect(
+        (await client.query(api.workbench.snapshot, { runId }))
+            .availableCommands,
+    ).toContain("/resume");
+    const resumeInput = {
+        runId,
+        requestKey: "pinned-resume",
+        command: "/resume" as const,
+        expectedGeneration: 2,
+    };
+    const resume = await client.mutation(api.workbench.command, resumeInput);
+    expect(resume.outcome).toBe("applied");
+    expect(await client.mutation(api.workbench.command, pauseInput)).toEqual(
+        pause,
+    );
+    expect(await client.mutation(api.workbench.command, resumeInput)).toEqual(
+        resume,
+    );
+    expect(await t.run((ctx) => ctx.db.get(runId))).toMatchObject({
+        executionGeneration: 3,
+        executionStatus: "running",
+    });
+    expect(
+        await t.run((ctx) =>
+            ctx.db
+                .query("agentConversations")
+                .withIndex("by_run", (q) => q.eq("runId", runId))
+                .unique(),
+        ),
+    ).toMatchObject({
+        definitionId: "workbench_v1",
+        definitionVersion: version,
+    });
+    const messages = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(
+        messages.page.filter(
+            (message) => message.role === "user" && message.text === "/pause",
+        ),
+    ).toHaveLength(1);
+    expect(
+        messages.page.filter(
+            (message) => message.role === "user" && message.text === "/resume",
+        ),
+    ).toHaveLength(1);
+    expect(
+        await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+    ).toEqual([]);
 });

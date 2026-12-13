@@ -1,9 +1,10 @@
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import type { CompletionTransport } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import { operationResultKey } from "@convex/execution/operationResults";
-import { type TranscriptContext, Type } from "@earendil-works/pi-ai";
-import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { nativeOutputPolicy } from "@convex/modelRequestPolicy";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { asSchema, type JSONSchema7, jsonSchema, type ToolSet, tool } from "ai";
 import { convexToZod } from "convex-helpers/server/zod4";
 import { z } from "zod";
@@ -17,21 +18,13 @@ import inputProfiles from "./piInputProfiles.json";
 export const PI_MISSION_EXTENSION = "workbench";
 export const PI_MISSION_INPUT =
     "Continue the authorized mission using its current required state. Return its domain completion JSON when its work is complete.";
+export const PI_NATIVE_COMPLETION_MISSION_INPUT =
+    "Continue the authorized mission using its current required state. Call submit_completion alone when its work is complete.";
 
-/** Native execution and offline calibration use the same tool metadata. */
-export async function piToolMetadata(
-    name: string,
-    operation: Pick<AgentOperationDefinition, "description" | "inputValidator">,
-) {
-    return {
-        name,
-        description: operation.description,
-        replay: "safe" as const,
-        executionMode: "sequential" as const,
-        parameters: Type.Unsafe<Record<string, unknown>>(
-            await asSchema(agentOperationInputSchema(operation)).jsonSchema,
-        ),
-    };
+export function piMissionInput(completionTransport?: CompletionTransport) {
+    return completionTransport === "native_tool"
+        ? PI_NATIVE_COMPLETION_MISSION_INPUT
+        : PI_MISSION_INPUT;
 }
 
 /** Pins the effective model tool declarations independently of object-key order and SDK metadata. */
@@ -111,32 +104,6 @@ export function piInstructionSection(instructions: string) {
 
 export const PI_STATE_SECTION = "workbench_current_state";
 
-/** Uses Pi's estimator for the non-lossy section, actual declarations and an optional initial analyst lot. */
-export function piRequiredContextTokens(
-    instructions: string,
-    state: string,
-    tools: NonNullable<
-        Extract<
-            TranscriptContext["messages"][number],
-            { role: "system" }
-        >["toolsAdded"]
-    >,
-    initialInput?: string,
-) {
-    return estimateContextTokens([
-        {
-            role: "system",
-            content: piInstructionSection(instructions),
-            toolsAdded: tools,
-            timestamp: 0,
-        },
-        { role: "system", content: state, timestamp: 0 },
-        ...(initialInput
-            ? [{ role: "user" as const, content: initialInput, timestamp: 0 }]
-            : []),
-    ]).tokens;
-}
-
 /** Shared native section rendering for runtime and offline wire calibration. */
 export function piMissionStateText(
     instructions: string,
@@ -198,42 +165,31 @@ export function preparePiSimulationRequest(
 }
 
 /** Routing and the serialized journal envelope are shared with native preflight calibration. */
-export function preparePiModelPayload(payload: object, route: ModelRoute) {
+export function preparePiModelPayload(
+    payload: object,
+    route: ModelRoute,
+    options?: { explicitMaxTokens?: number },
+) {
     const { request, generation } = modelCallSettings(route);
-    const outputLimit = route.descriptor?.maxTokens;
     const native = payload as {
         max_tokens?: number;
         max_completion_tokens?: number;
+        temperature?: number;
     };
-    const prepared = {
-        ...payload,
-        ...(outputLimit === undefined
-            ? {}
-            : {
-                  ...(native.max_tokens === undefined
-                      ? {}
-                      : {
-                            max_tokens: Math.min(
-                                native.max_tokens,
-                                outputLimit,
-                            ),
-                        }),
-                  ...(native.max_completion_tokens === undefined
-                      ? {}
-                      : {
-                            max_completion_tokens: Math.min(
-                                native.max_completion_tokens,
-                                outputLimit,
-                            ),
-                        }),
-              }),
-        temperature: generation.temperature,
-        ...request,
-    };
+    const prepared = { ...native, ...request };
+    if (generation.temperature === undefined) delete prepared.temperature;
+    else prepared.temperature = generation.temperature;
+    const policy = nativeOutputPolicy(route, native, options);
+    const effectiveMaxOutputTokens = policy.effectiveMaxOutputTokens;
+    if (policy.wire !== "native") {
+        delete prepared.max_tokens;
+        delete prepared.max_completion_tokens;
+        if (policy.wire !== "omit")
+            prepared[policy.wire] = policy.effectiveMaxOutputTokens;
+    }
     return {
         payload: prepared,
-        effectiveMaxOutputTokens:
-            prepared.max_completion_tokens ?? prepared.max_tokens,
+        effectiveMaxOutputTokens,
         json: JSON.stringify({
             version: 1,
             backend: "pi-durable",
@@ -246,9 +202,13 @@ function modelInputSchema<Schema extends z.ZodObject>(
     validator: Schema,
     convexIdPaths: readonly { path: string; table: string }[] = [],
 ) {
-    const strictValidator = validator.strict();
+    const strictValidator = validator.description
+        ? validator.strict().describe(validator.description)
+        : validator.strict();
     type Input = z.output<typeof strictValidator>;
+    let cachedSchema: JSONSchema7 | undefined;
     const createJsonSchema = () => {
+        if (cachedSchema) return cachedSchema;
         const convertedIdPaths = new Set<string>();
         const schema = z.toJSONSchema(strictValidator, {
             target: "draft-7",
@@ -266,7 +226,9 @@ function modelInputSchema<Schema extends z.ZodObject>(
                     );
                 convertedIdPaths.add(fieldPath);
                 jsonSchema.type = "string";
-                jsonSchema.description = `Id<${identity.table}>: copy an observed identifier of this type; identifiers from other tables are invalid.`;
+                jsonSchema.description =
+                    zodSchema.description ??
+                    `Id<${identity.table}>: copy an observed identifier of this type; identifiers from other tables are invalid.`;
             },
         });
         if (
@@ -275,7 +237,8 @@ function modelInputSchema<Schema extends z.ZodObject>(
         )
             throw new Error("Canonical Convex ID schema was not converted");
         // Zod declares a cross-draft union; the explicit target above produces draft-7.
-        return schema as JSONSchema7;
+        cachedSchema = schema as JSONSchema7;
+        return cachedSchema;
     };
 
     return jsonSchema<Input>(createJsonSchema, {
@@ -326,20 +289,54 @@ function convexIdPaths(
     return [];
 }
 
-/** Both generation engines derive model schemas from the canonical operation validator. */
+const canonicalInputSchemas = new WeakMap<
+    AgentOperationDefinition["inputValidator"],
+    ReturnType<typeof modelInputSchema>
+>();
+const authoredInputSchemas = new WeakMap<
+    AgentOperationDefinition["inputValidator"],
+    WeakMap<z.ZodObject, ReturnType<typeof modelInputSchema>>
+>();
+
+/** Immutable canonical validators share their converted schema across calibration and both generation engines. */
 export function agentOperationInputSchema(
-    operation: Pick<AgentOperationDefinition, "inputValidator">,
+    operation: Pick<
+        AgentOperationDefinition,
+        "inputValidator" | "inputZodSchema"
+    >,
 ) {
-    return modelInputSchema(
-        convexToZod(operation.inputValidator),
+    if (!operation.inputZodSchema) {
+        let schema = canonicalInputSchemas.get(operation.inputValidator);
+        if (schema) return schema;
+        schema = modelInputSchema(
+            convexToZod(operation.inputValidator),
+            convexIdPaths(operation.inputValidator),
+        );
+        canonicalInputSchemas.set(operation.inputValidator, schema);
+        return schema;
+    }
+    let cache = authoredInputSchemas.get(operation.inputValidator);
+    if (!cache) {
+        cache = new WeakMap();
+        authoredInputSchemas.set(operation.inputValidator, cache);
+    }
+    let schema = cache.get(operation.inputZodSchema);
+    if (schema) return schema;
+    schema = modelInputSchema(
+        operation.inputZodSchema,
         convexIdPaths(operation.inputValidator),
     );
+    cache.set(operation.inputZodSchema, schema);
+    return schema;
 }
 
 export function createAgentTools(
     operations: Record<
         string,
-        Pick<AgentOperationDefinition, "description" | "inputValidator">
+        Pick<
+            AgentOperationDefinition,
+            "description" | "inputValidator" | "inputZodSchema"
+        >
     >,
 ): ToolSet {
     return Object.fromEntries(
@@ -358,7 +355,10 @@ type AgentInput = {
     prompt: string;
     operations: Record<
         string,
-        Pick<AgentOperationDefinition, "description" | "inputValidator"> &
+        Pick<
+            AgentOperationDefinition,
+            "description" | "inputValidator" | "inputZodSchema"
+        > &
             Partial<Pick<AgentOperationDefinition, "resultValidator">> & {
                 resultContractKey?: string;
             }
@@ -367,6 +367,7 @@ type AgentInput = {
     definitionVersion?: number;
     nativeConversation?: boolean;
     contextRendering?: "separated_v1";
+    completionTransport?: CompletionTransport;
 };
 
 /** Fingerprints every application-owned part of the required native request. SDK versions are checked by calibration. */
@@ -382,6 +383,9 @@ export async function piInputProfileKey(args: AgentInput): Promise<string> {
                 : {}),
             ...(args.nativeConversation
                 ? { nativeInstructions: args.instructions }
+                : {}),
+            ...(args.completionTransport
+                ? { completionTransport: args.completionTransport }
                 : {}),
             requiredMessage: piMissionMessages(
                 args.instructions,
@@ -404,7 +408,7 @@ export async function piInputProfileKey(args: AgentInput): Promise<string> {
                     ]),
             ),
             resultRendering: 2,
-            continuation: PI_MISSION_INPUT,
+            continuation: piMissionInput(args.completionTransport),
             extension: PI_MISSION_EXTENSION,
             route: args.nativeRoute
                 ? {
@@ -418,7 +422,14 @@ export async function piInputProfileKey(args: AgentInput): Promise<string> {
             settings: args.nativeRoute
                 ? modelCallSettings(args.nativeRoute).request
                 : null,
-            nativeOutputPolicy: "model_context_v1",
+            temperature: args.nativeRoute
+                ? (modelCallSettings(args.nativeRoute).generation.temperature ??
+                  null)
+                : null,
+            verifiedRouteMaxOutputTokens:
+                args.nativeRoute?.descriptor?.verifiedRouteMaxOutputTokens ??
+                null,
+            nativeOutputPolicy: "model_context_v2",
             maxTokens: args.nativeRoute?.descriptor?.maxTokens ?? null,
             simulationEnvelope:
                 args.nativeRoute?.model === SIMULATION_MODEL_ROUTE.model &&
@@ -462,7 +473,12 @@ export async function agentInputByteLength(
         const key = await piInputProfileKey(args);
         const overhead = args.nativeRoute.profileKey
             ? await lookupProfile?.(key)
-            : profiles[key];
+            : (profiles[key] ??
+              (
+                  inputProfiles.retainedProfiles as
+                      | Record<string, number>
+                      | undefined
+              )?.[key]);
         if (overhead === undefined)
             throw executionError("model_input_profile_unavailable");
         return (
@@ -473,8 +489,9 @@ export async function agentInputByteLength(
                 ? new TextEncoder().encode(
                       JSON.stringify(requiredAnalystInput(args.prompt)),
                   ).length -
-                  new TextEncoder().encode(JSON.stringify(PI_MISSION_INPUT))
-                      .length
+                  new TextEncoder().encode(
+                      JSON.stringify(piMissionInput(args.completionTransport)),
+                  ).length
                 : 0)
         );
     }

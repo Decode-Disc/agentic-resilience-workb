@@ -1,13 +1,25 @@
-import { framingContentValidator } from "@convex/domain/framingContracts";
-import { coverageRoleValidator } from "@convex/domain/sourceDiscoveryRecovery";
+import { dateEvidenceValidator } from "@convex/domain/documentDates";
+import { providerCallsTable } from "./execution/providerReceiptValidators";
+
+export { providerStreamTerminationValidator } from "./execution/providerReceiptValidators";
+
+import {
+    framingCitationPolicy,
+    framingContentValidator,
+    framingEventBasis,
+} from "@convex/domain/framingContracts";
+import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
+import { sourceCoverageRoleValidator as coverageRoleValidator } from "@convex/domain/sourceCoverageRole";
 import {
     retrievalMetadataValidator,
     SOURCE_RETRIEVAL_RANKING_POLICY,
+    storedCaptureDocumentValidator,
 } from "@convex/domain/sourceRetrievalPolicy";
 import {
     documentaryControlOutput,
     documentaryQualificationOutput,
     observedDestinationValidator,
+    sourcesCoverageVersion,
     sourcesEnvelopeValidator,
     sourcesPreparationValidator,
 } from "@convex/domain/sourcesContracts";
@@ -30,19 +42,15 @@ import {
     sourceComparisonOutcomesSchema,
     sourceComparisonOutputSchema,
 } from "./domain/sourceComparison";
-import {
-    recoveryReasonValidator,
-    recoveryTargetValidator,
-} from "./domain/sourceDiscoveryRecovery";
 import { sourceLocatorValidator } from "./domain/sourcePassages";
 import {
     preparationBudgetValidator,
-    preparationDispatchOutcomeValidator,
     preparationModelLimitsValidator,
     sourcePreparationExecutionPlanValidator,
     sourcePreparationOutcomeValidator,
     sourcePreparationProgressValidator,
     sourcePreparationStopCodeValidator,
+    structuredOutputPolicyValidator,
 } from "./domain/sourcePreparationAuthority";
 import {
     qualificationSelectionStrategyValidator,
@@ -73,18 +81,23 @@ import {
     workflowStepKeyValidator,
     workflowStepStateValidator,
 } from "./domain/validators";
-import { workbenchInstructionTransmissionStatus } from "./domain/workbenchContracts";
-import { protectedDiagnosticValidator } from "./execution/operationContracts";
-import { executionTables } from "./execution/schema";
+import {
+    documentaryRequestTarget,
+    publicContextAllowanceValidator,
+    workbenchInstructionTransmissionStatus,
+} from "./domain/workbenchContracts";
+import { executionTables } from "./execution/tableValidators";
 import {
     modelConfigurationTables,
     qualificationReasoningSelection,
 } from "./modelConfigurationSchema";
 import {
+    analysisFailureSchema,
     analysisProviderSchema,
     analysisReceiptSchema,
     campaignLimitsSchema,
     campaignManifestSchema,
+    configurableCampaignLimitsSchema,
 } from "./qualificationCampaignPolicy";
 import { SOURCE_EMBEDDING_DIMENSIONS } from "./resourcePolicy";
 import { preparationStudyEnvelopeValidator } from "./sourcePreparationStudyPolicy";
@@ -103,6 +116,11 @@ export default defineSchema({
     ...authTables,
     ...executionTables,
     ...modelConfigurationTables,
+    framingCitationSettings: defineTable({
+        ...framingCitationPolicy.fields,
+        key: v.literal("global"),
+        updatedAt: v.number(),
+    }).index("by_key", ["key"]),
     invitations: defineTable({
         slotKey: v.string(),
         role: visitorRoleValidator,
@@ -146,6 +164,7 @@ export default defineSchema({
         companyId: v.id("companies"),
         companySnapshot: v.optional(companySnapshotValidator),
         resolverVersion: v.string(),
+        filingIndexDeferred: v.optional(v.boolean()),
         status: v.union(v.literal("resolved"), v.literal("consumed")),
         expiresAt: v.number(),
         createdAt: v.number(),
@@ -194,6 +213,8 @@ export default defineSchema({
         activeLotId: v.optional(v.id("qualificationLots")),
     }).index("by_owner_and_key", ["ownerVisitorId", "key"]),
     qualificationUsage: defineTable({
+        projectionVersion: v.literal(2),
+        conflicts: v.optional(v.number()),
         contextId: v.id("browserTestContexts"),
         runId: v.optional(v.id("researchRuns")),
         usage: zodToConvex(campaignLimitsSchema),
@@ -210,11 +231,18 @@ export default defineSchema({
         provider: zodToConvex(analysisProviderSchema),
         model: v.string(),
         reservationMicros: v.optional(v.number()),
-        status: v.union(v.literal("reserved"), v.literal("settled")),
+        status: v.union(
+            v.literal("reserved"),
+            v.literal("settled"),
+            v.literal("failed_reserved"),
+        ),
+        failureDiagnostic: v.optional(zodToConvex(analysisFailureSchema)),
         costMicros: v.optional(v.number()),
         receipt: v.optional(zodToConvex(analysisReceiptSchema)),
         createdAt: v.number(),
-    }).index("by_lot_and_attempt", ["lotId", "attemptKey"]),
+    })
+        .index("by_lot_and_attempt", ["lotId", "attemptKey"])
+        .index("by_campaign_and_status", ["campaignId", "status"]),
     qualificationCoverage: defineTable({
         campaignId: v.id("qualificationCampaigns"),
         candidateHash: v.string(),
@@ -239,7 +267,7 @@ export default defineSchema({
             v.literal("review"),
             v.literal("finished"),
         ),
-        allocation: zodToConvex(campaignLimitsSchema),
+        allocation: zodToConvex(configurableCampaignLimitsSchema),
         analysisAllocated: v.optional(
             v.object({ requests: v.number(), costMicros: v.number() }),
         ),
@@ -279,7 +307,7 @@ export default defineSchema({
                         v.literal("known_final_v1"),
                     ),
                 ),
-                maximumRequests: v.number(),
+                maximumRequests: v.optional(v.number()),
                 maximumCostUsd: v.number(),
                 authorizedAt: v.number(),
                 sourcesLot: v.optional(v.array(v.id("researchRuns"))),
@@ -311,6 +339,7 @@ export default defineSchema({
         messageId: v.id("agentMessageDeliveries"),
         interpretedNeed: v.string(),
         framingRevisionId: v.id("framingRevisions"),
+        target: v.optional(documentaryRequestTarget),
         coverageRole: v.optional(coverageRoleValidator),
         status: workbenchInstructionTransmissionStatus,
         outcome: v.string(),
@@ -324,6 +353,17 @@ export default defineSchema({
         runId: v.id("researchRuns"),
         revision: v.number(),
         content: framingContentValidator,
+        eventBasis: v.optional(framingEventBasis),
+        eventChoice: v.optional(
+            v.object({
+                baseRevisionId: v.id("framingRevisions"),
+                alternativesRevisionId: v.id("framingRevisions"),
+                candidateId: v.string(),
+                label: v.string(),
+                visitorId: v.id("visitors"),
+                chosenAt: v.number(),
+            }),
+        ),
         requestKey: v.string(),
         contentHash: v.string(),
         origin: v.union(
@@ -339,6 +379,8 @@ export default defineSchema({
         sourcesProtocol: v.optional(v.literal("sources_mission_v1")),
         sourcesEnvelope: v.optional(sourcesEnvelopeValidator),
         currentFramingRevisionId: v.optional(v.id("framingRevisions")),
+        framingSecReads: v.optional(v.literal("within_mission")),
+        publicContextAllowance: v.optional(publicContextAllowanceValidator),
         fixedFramingRevisionId: v.optional(v.id("framingRevisions")),
         researchStartRequestKey: v.optional(v.string()),
         agentExecutionVersion: v.optional(v.literal(3)),
@@ -359,6 +401,7 @@ export default defineSchema({
         companySnapshot: v.optional(companySnapshotValidator),
         companyPreflightId: v.optional(v.id("companyPreflights")),
         coveragePreset: v.optional(coveragePresetValidator),
+        sourcesCoveragePolicyVersion: v.optional(sourcesCoverageVersion),
         researchAngle: v.optional(v.string()),
         activeCorpusRevisionId: v.optional(v.id("corpusRevisions")),
         completionOutcome: v.optional(
@@ -380,9 +423,6 @@ export default defineSchema({
         sourceEmbeddingReservedBytes: v.optional(v.number()),
         sourceEmbeddingAttemptCount: v.optional(v.number()),
         sourcePreparationId: v.optional(
-            v.id("sourceSelectionProposalRebuilds"),
-        ),
-        automaticSupplementOperationId: v.optional(
             v.id("sourceSelectionProposalRebuilds"),
         ),
         evidenceStartRequestKey: v.optional(v.string()),
@@ -460,14 +500,13 @@ export default defineSchema({
             v.literal("analyst_url"),
         ),
         category: v.string(),
-        publishedAt: v.optional(v.number()),
+        dateEvidence: v.array(dateEvidenceValidator),
         providerReference: v.optional(v.string()),
         secForm: v.optional(v.string()),
         secAccessionNumber: v.optional(v.string()),
         secPrimaryDocument: v.optional(v.string()),
         providerResultPosition: v.optional(v.number()),
         discoveryQueryIndex: v.optional(v.number()),
-        reviewSearchId: v.optional(v.id("sourceSelectionProposalRebuilds")),
         createdAt: v.number(),
     }).index("by_run_and_url", ["runId", "canonicalUrl"]),
     previewCaches: defineTable({
@@ -484,6 +523,7 @@ export default defineSchema({
         captureId: v.id("sourceCaptures"),
         contentHash: v.string(),
         candidateCount: v.number(),
+        building: v.optional(v.literal(true)),
         embeddedCount: v.optional(v.number()),
         embeddingDegradationReason: v.optional(v.string()),
         embeddingProfile: v.optional(v.string()),
@@ -511,6 +551,11 @@ export default defineSchema({
         embeddingScopeKey: v.optional(v.string()),
     })
         .index("by_scope_capture_order", ["scopeKey", "captureId", "order"])
+        .index("by_scope_capture_offset", [
+            "scopeKey",
+            "captureId",
+            "startOffset",
+        ])
         .searchIndex("search_text", {
             searchField: "searchText",
             filterFields: ["scopeKey", "captureId"],
@@ -523,7 +568,16 @@ export default defineSchema({
     sourceCaptures: defineTable({
         observedDestinations: v.optional(v.array(observedDestinationValidator)),
         representationCompleteness: v.optional(
-            v.union(v.literal("complete"), v.literal("partial")),
+            captureRepresentationCompleteness,
+        ),
+        document: v.optional(storedCaptureDocumentValidator),
+        protocol: v.optional(v.literal("documentary_v1")),
+        operationRequestId: v.optional(v.id("agentOperationRequests")),
+        retainedImport: v.optional(
+            v.object({
+                rootOperationId: v.id("agentOperationRequests"),
+                attemptRevision: v.number(),
+            }),
         ),
         qualificationInputPolicy: v.optional(
             v.literal(SOURCE_QUALIFICATION_INPUT_POLICY),
@@ -531,7 +585,7 @@ export default defineSchema({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
         sourceId: v.id("sources"),
-        preparationId: v.id("sourceSelectionProposalRebuilds"),
+        preparationId: v.optional(v.id("sourceSelectionProposalRebuilds")),
         executionGeneration: v.number(),
         captureKey: v.string(),
         requestInputHash: v.string(),
@@ -562,6 +616,7 @@ export default defineSchema({
         updatedAt: v.number(),
     })
         .index("by_capture_key", ["captureKey"])
+        .index("by_run_and_status", ["runId", "status"])
         .index("by_source_and_input_hash_and_status", [
             "sourceId",
             "requestInputHash",
@@ -613,7 +668,6 @@ export default defineSchema({
                 v.literal("blocked"),
             ),
         ),
-        failedDiscoveryFamilies: v.optional(v.array(sourceFamilyValidator)),
         candidateFingerprint: v.string(),
         status: v.union(v.literal("ready"), v.literal("failed")),
         failureCode: v.optional(v.string()),
@@ -631,6 +685,7 @@ export default defineSchema({
     ]),
     sourceSelectionProposalRebuilds: defineTable({
         resourcePolicy: v.optional(v.string()),
+        structuredOutputPolicy: v.optional(structuredOutputPolicyValidator),
         /** The analyst chose to use prepared material after a Sources time limit. */
         settlementRequestedAt: v.optional(v.number()),
         sourcesMission: v.optional(sourcesPreparationValidator),
@@ -692,11 +747,7 @@ export default defineSchema({
         deadlineAt: v.optional(v.number()),
         asOfTime: v.optional(v.number()),
         manualSourceIds: v.optional(v.array(v.id("sources"))),
-        readingSourceIds: v.optional(v.array(v.id("sources"))),
         documentaryNeed: v.optional(v.string()),
-        supplementQueries: v.optional(sourceDiscoveryQueriesValidator),
-        supplementClaimedQueryIndexes: v.optional(v.array(v.number())),
-        supplementSourceIds: v.optional(v.array(v.id("sources"))),
         modelAttemptCount: v.optional(v.number()),
         modelLimits: v.optional(preparationModelLimitsValidator),
         sourceOutcomes: v.optional(v.array(sourcePreparationOutcomeValidator)),
@@ -704,18 +755,12 @@ export default defineSchema({
         executionGeneration: v.number(),
         policyVersion: v.string(),
         operationKey: v.string(),
-        cycle: v.optional(v.number()),
-        requestId: v.optional(v.string()),
-        target: v.optional(recoveryTargetValidator),
-        reason: v.optional(recoveryReasonValidator),
-        insertedCount: v.optional(v.number()),
         status: v.union(
             v.literal("started"),
             v.literal("complete"),
             v.literal("partial"),
             v.literal("blocked"),
         ),
-        failedDiscoveryFamilies: v.array(sourceFamilyValidator),
         proposalId: v.optional(v.id("sourceSelectionProposals")),
         proposalVersion: v.optional(v.number()),
         leaseExpiresAt: v.number(),
@@ -976,123 +1021,28 @@ export default defineSchema({
             "quotationHash",
         ])
         .index("by_passage_key", ["passageKey"]),
-    providerCalls: defineTable({
-        modelContextWindowTokens: v.optional(v.number()),
-        reservedMaxOutputTokens: v.optional(v.number()),
-        operationRequestId: v.optional(v.id("agentOperationRequests")),
-        qualificationReservationUsd: v.optional(v.number()),
-        costAccountingPolicy: v.optional(
-            v.union(v.literal("conservative_v1"), v.literal("known_final_v1")),
-        ),
-        reportedCostFinal: v.optional(v.boolean()),
-        qualificationContextId: v.optional(v.id("browserTestContexts")),
-        missionId: v.optional(v.id("agentMissions")),
-        invocationId: v.optional(v.id("agentInvocations")),
-        inputHash: v.optional(v.string()),
-        runId: v.optional(v.id("researchRuns")),
-        corpusRevisionId: v.optional(v.id("corpusRevisions")),
-        sourceId: v.optional(v.id("sources")),
-        preparationId: v.optional(v.id("sourceSelectionProposalRebuilds")),
-        executionGeneration: v.optional(v.number()),
-        workflowVersion: v.optional(v.number()),
-        stepKey: v.optional(v.string()),
-        service: v.union(
-            v.literal("model"),
-            v.literal("sec"),
-            v.literal("exa"),
-            v.literal("url_metadata"),
-            v.literal("pdf"),
-        ),
-        operation: v.string(),
-        operationKey: v.string(),
-        status: v.union(
-            v.literal("started"),
-            v.literal("succeeded"),
-            v.literal("partial"),
-            v.literal("failed"),
-        ),
-        attempt: v.number(),
-        latencyMs: v.optional(v.number()),
-        usage: v.optional(v.any()),
-        reportedCost: v.optional(v.number()),
-        providerObservation: v.optional(
-            v.object({
-                cancelled: v.optional(v.literal(true)),
-                generationId: v.optional(v.string()),
-                observedAt: v.number(),
-                httpStatus: v.optional(v.number()),
-                requestId: v.optional(v.string()),
-            }),
-        ),
-        transportDiagnostic: v.optional(protectedDiagnosticValidator),
-        billing: v.optional(
-            v.object({
-                state: v.union(
-                    v.literal("pending"),
-                    v.literal("checking"),
-                    v.literal("confirmed"),
-                    v.literal("unavailable"),
-                    v.literal("conflict"),
-                ),
-                attempt: v.number(),
-                updatedAt: v.number(),
-                reason: v.optional(
-                    v.union(
-                        v.literal("missing_configuration"),
-                        v.literal("not_found"),
-                        v.literal("http_error"),
-                        v.literal("timeout"),
-                        v.literal("response_too_large"),
-                        v.literal("invalid_response"),
-                        v.literal("transport_error"),
-                        v.literal("amount_conflict"),
-                    ),
-                ),
-                retryAt: v.optional(v.number()),
-                httpStatus: v.optional(v.number()),
-                latencyMs: v.optional(v.number()),
-            }),
-        ),
-        errorCode: v.optional(v.string()),
-        diagnostic: v.optional(
-            v.object({
-                reason: v.string(),
-                finishReason: v.optional(v.string()),
-                output: v.optional(v.string()),
-                originalBytes: v.number(),
-                truncated: v.boolean(),
-            }),
-        ),
-        retryable: v.optional(v.boolean()),
-        dispatchOutcome: v.optional(preparationDispatchOutcomeValidator),
-        httpStatus: v.optional(v.number()),
-        retryAfterAt: v.optional(v.number()),
-        recoveryOfProviderCallId: v.optional(v.id("providerCalls")),
-        leaseExpiresAt: v.optional(v.number()),
-        createdAt: v.number(),
-        completedAt: v.optional(v.number()),
+    providerCalls: providerCallsTable,
+    secFilingIndexRows: defineTable({
+        cik: v.string(),
+        accessionNumber: v.string(),
+        form: v.string(),
+        filingDate: v.string(),
+        primaryDocument: v.string(),
+        fetchId: v.id("secFilingIndexFetches"),
+        settledAt: v.number(),
+    }).index("by_cik_and_accession", ["cik", "accessionNumber"]),
+    secFilingIndexFetches: defineTable({
+        providerCallId: v.optional(v.id("providerCalls")),
+        cik: v.string(),
+        source: v.union(v.literal("recent"), v.literal("annex")),
+        url: v.string(),
+        parentFetchId: v.optional(v.id("secFilingIndexFetches")),
+        annexNames: v.optional(v.array(v.string())),
+        rowCount: v.number(),
+        settledAt: v.number(),
     })
-        .index("by_operation_key", ["operationKey"])
-        .index("by_qualification_context_and_status_and_lease", [
-            "qualificationContextId",
-            "status",
-            "leaseExpiresAt",
-        ])
-        .index("by_qualification_context", ["qualificationContextId"])
-        .index("by_run_operation_input_and_attempt", [
-            "runId",
-            "operation",
-            "inputHash",
-            "attempt",
-        ])
-        .index("by_run", ["runId"])
-        .index("by_run_and_status_and_created_at", [
-            "runId",
-            "status",
-            "createdAt",
-        ])
-        .index("by_run_source_operation", ["runId", "sourceId", "operation"])
-        .index("by_created_at", ["createdAt"]),
+        .index("by_provider_call", ["providerCallId"])
+        .index("by_cik_and_url_and_settled_at", ["cik", "url", "settledAt"]),
     paidWorkControls: defineTable({
         key: v.literal("global"),
         enabled: v.boolean(),
@@ -1220,6 +1170,11 @@ export default defineSchema({
         providerCallId: v.optional(v.id("providerCalls")),
         createdAt: v.number(),
     })
+        .index("by_preparation_and_capture_and_task_type", [
+            "output.preparationId",
+            "output.captureId",
+            "taskType",
+        ])
         .index("by_run_and_task_type_and_input_hash", [
             "runId",
             "taskType",

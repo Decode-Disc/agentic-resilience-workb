@@ -4,6 +4,7 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 const modules = import.meta.glob("/convex/**/*.ts");
 const getMine = makeFunctionReference<
@@ -31,19 +32,17 @@ test("projects only the current visitor runs with canonical company data", async
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
-        const otherVisitorId = await ctx.db.insert("visitors", {
+        const otherVisitorId = await seedAdmittedVisitor(ctx, {
             authUserId: otherUserId,
             invitationId: otherInvitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });

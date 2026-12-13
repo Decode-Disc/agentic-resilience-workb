@@ -4,6 +4,11 @@ import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { validate } from "convex-helpers/validators";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
+    beginFixtureInvocation,
+    dispatchFixtureOperation,
+} from "@/__tests__/setup/pi-mission";
+import {
+    removeSeededOpeningMessage,
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
@@ -48,19 +53,7 @@ test("native documentary registration requires an explicit routing choice", () =
 
 test("native research actions use approval requests bound to active messages", async () => {
     const { t, client, runId } = await seedWorkbench(true);
-    const queued = await t.run((ctx) =>
-        ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_status", (q) =>
-                q.eq("runId", runId).eq("status", "queued"),
-            )
-            .first(),
-    );
-    assert(queued);
-    await client.mutation(api.execution.conversations.removeQueued, {
-        runId,
-        messageId: queued._id,
-    });
+    await removeSeededOpeningMessage({ t, client, runId });
     await client.mutation(api.execution.conversations.submit, {
         runId,
         requestKey: "documentary",
@@ -247,16 +240,13 @@ test.each([
     const missionId = active.missionId;
     const activeMessageId = message._id;
     async function edit(content: typeof proposal, taskKey: string) {
-        const invocation = await t.mutation(
-            internal.execution.invocations.begin,
-            {
-                missionId: missionId,
-                expectedGeneration: 1,
-                taskKey,
-                provenance: "simulation",
-                nativeInput: await workbenchAdmissionInput(t, missionId),
-            },
-        );
+        const invocation = await beginFixtureInvocation(t, {
+            missionId: missionId,
+            expectedGeneration: 1,
+            taskKey,
+            provenance: "simulation",
+            nativeInput: await workbenchAdmissionInput(t, missionId),
+        });
         assert(invocation.kind === "ready");
         const result = await t.mutation(internal.execution.invocations.finish, {
             invocationId: invocation.invocationId,
@@ -280,7 +270,7 @@ test.each([
         expect(result.requestIds).toHaveLength(1);
         const requestId = result.requestIds[0];
         assert(requestId);
-        return t.action(internal.execution.operations.dispatch, {
+        return dispatchFixtureOperation(t, {
             requestId,
             expectedGeneration: 1,
         });

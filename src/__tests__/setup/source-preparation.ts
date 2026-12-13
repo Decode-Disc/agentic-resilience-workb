@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { textDateEvidence } from "@convex/domain/documentDates";
 import {
     SOURCE_COMPARISON_VERSION,
     type SourceComparisonOutput,
@@ -10,9 +11,8 @@ import {
 } from "@convex/domain/sourceQualification";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import schema from "@convex/schema";
-import agentTest from "@convex-dev/agent/test";
-import { defineSchema } from "convex/server";
-import { convexTest } from "convex-test";
+import type { FunctionArgs } from "convex/server";
+import { convexTest, type TestConvex } from "convex-test";
 import { vi } from "vitest";
 import { installModel } from "./model-configuration";
 import { SOURCES_TEST_WINDOW_MINUTES } from "./sources-mission";
@@ -21,22 +21,20 @@ const modules = import.meta.glob("/convex/**/*.ts");
 
 /** Creates owned public candidates without corpus approval or analytical artifacts. */
 export async function seedSourcePreparation(
-    options: { legacyRunPurposes?: boolean; models?: boolean } = {},
+    options: { models?: boolean } = {},
+    existing?: TestConvex<typeof schema>,
 ) {
     vi.stubEnv(
         "SOURCES_PREPARATION_WINDOW_MINUTES",
         String(SOURCES_TEST_WINDOW_MINUTES),
     );
-    const t = convexTest(
-        options.legacyRunPurposes
-            ? defineSchema(schema.tables, { schemaValidation: false })
-            : schema,
-        modules,
-    );
+    const t = existing ?? convexTest(schema, modules);
     const fixture = await t.run(async (ctx) => {
         const userId = await ctx.db.insert("users", { isAnonymous: true });
         const invitationId = await ctx.db.insert("invitations", {
-            slotKey: "source-preparation-test",
+            slotKey: existing
+                ? `source-preparation-test:${userId}`
+                : "source-preparation-test",
             role: "analyst",
             codeDigest: "source-preparation-test-digest",
             status: "claimed",
@@ -80,6 +78,7 @@ export async function seedSourcePreparation(
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://www.servicenow.com/products/workflows.html",
             title: "Workflow products",
@@ -134,9 +133,9 @@ export async function seedInspectedEvidence(
         text?: string;
         comparison?: boolean;
     } = {},
+    existing?: TestConvex<typeof schema>,
 ) {
-    const fixture = await seedSourcePreparation();
-    agentTest.register(fixture.t);
+    const fixture = await seedSourcePreparation({}, existing);
     const { t, runId, corpusRevisionId, sourceId, userId } = fixture;
     await t.mutation(internal.researchPlanning.createForRun, {
         runId,
@@ -153,7 +152,7 @@ export async function seedInspectedEvidence(
         const storageId = await ctx.storage.store(
             new Blob([text], { type: "text/plain" }),
         );
-        return ctx.db.insert("sourceCaptures", {
+        const captureId = await ctx.db.insert("sourceCaptures", {
             runId,
             corpusRevisionId,
             sourceId,
@@ -176,6 +175,13 @@ export async function seedInspectedEvidence(
             createdAt: Date.now(),
             updatedAt: Date.now(),
         });
+        const evidence = textDateEvidence(text);
+        if (evidence.length) {
+            await ctx.db.patch(sourceId, {
+                dateEvidence: evidence.map((item) => ({ ...item, captureId })),
+            });
+        }
+        return captureId;
     });
     const qualification = options.qualification;
     let qualificationTaskId: string | undefined;
@@ -217,6 +223,7 @@ export async function seedInspectedEvidence(
             const primaryText =
                 "The annual report says the company competes with enterprise software providers that bundle workflow applications into broader subscriptions.";
             const primarySourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId,
                 canonicalUrl:
                     "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000005/annual-report.htm",
@@ -436,4 +443,20 @@ export async function seedInspectedEvidence(
             executionGeneration: 4,
         },
     };
+}
+
+/** Assigns a retained inspection binding for fixtures that send the sourceId/passageOrder contract. */
+export async function startRetainedInspection(
+    t: Awaited<ReturnType<typeof seedInspectedEvidence>>["t"],
+    args: Omit<
+        FunctionArgs<typeof internal.execution.missions.start>,
+        "definitionId"
+    >,
+) {
+    const missionId = await t.mutation(internal.execution.missions.start, {
+        ...args,
+        definitionId: "saved_material_inspection_v1",
+    });
+    await t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 2 }));
+    return missionId;
 }

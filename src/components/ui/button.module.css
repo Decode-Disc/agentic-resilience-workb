@@ -14,5 +14,5 @@
     @apply bg-fill-quiet bg-none;
 }
 .compact {
-    @apply h-[32px] py-0 px-[12px] rounded-[9px] text-[13px] font-medium gap-1.5;
+    @apply h-[32px] py-0 px-[12px] radius-9 text-[13px] font-medium gap-1.5;
 }

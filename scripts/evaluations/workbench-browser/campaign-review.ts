@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { SseDecoder } from "@earendil-works/pi-ai/utils/sse";
 import {
     createAgentSession,
     createExtensionRuntime,
@@ -26,24 +27,27 @@ import { z } from "zod";
 import { internal } from "../../../convex/_generated/api.js";
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
+    type AnalysisFailure,
     analysisPricingAuthority,
+    analysisProviderErrorCode,
     analysisReceiptSchema,
     type CampaignManifest,
     campaignManifestSchema,
+    newAnalysisFailureSchema,
 } from "../../../convex/qualificationCampaignPolicy.ts";
 import {
     GIT_METADATA_TIMEOUT_MS,
+    MODEL_NON_STREAMING_RESPONSE_MAX_BYTES,
     RESOURCE_POLICY_VERSION,
-    REVIEW_CACHED_RESPONSE_MAX_CHARACTERS,
     REVIEW_EVIDENCE_POLICY,
     REVIEW_REPORT_MAX_BYTES,
-    REVIEW_WIRE_RESPONSE_MAX_BYTES,
     resolveGenerationAuthority,
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
 import {
     CAMPAIGN_REVIEW_REPORT_PATH,
     CampaignReviewFormatError,
+    campaignReviewNavigation,
     type campaignReviewTemplate,
     campaignReviewVerdicts,
     listCampaignReviewEvidence,
@@ -52,16 +56,39 @@ import {
     retainCampaignReviewReport,
     searchCampaignReviewEvidence,
     validateCampaignReview,
-} from "./campaign.ts";
+} from "./campaign-assessment.ts";
 import {
     type AnalysisCallPurpose,
     analysisCallPurposes,
     openQualificationJournal,
 } from "./journal.ts";
 import { sha256 } from "./protocol.ts";
+import {
+    classifyProviderReviewError,
+    type ReviewDispatchDiagnostic,
+    retainedDiagnostic,
+} from "./review-dispatch-diagnostic.ts";
 
 type Template = ReturnType<typeof campaignReviewTemplate>;
 type Model = NonNullable<ReturnType<ModelRuntime["getModel"]>>;
+
+/**
+ * Reviewer-facing scenarios. Historical v1 manifests already carry their
+ * expectations directly; current manifests project each scenario's declared
+ * checks beside its identity so the independent reviewer receives the same
+ * per-scenario criteria the campaign was authorized with.
+ */
+export function reviewerScenarioContext(manifest: CampaignManifest) {
+    if (manifest.version === 1) return manifest.expectations;
+    return manifest.scenarios.map(({ id, company, framing }) => ({
+        id,
+        company,
+        framing,
+        checks:
+            manifest.expectations.find((expectation) => expectation.id === id)
+                ?.checks ?? [],
+    }));
+}
 export type CampaignReviewTransport = {
     kind: "mock-openai";
     fetch: (
@@ -70,6 +97,83 @@ export type CampaignReviewTransport = {
         purpose?: AnalysisCallPurpose,
     ) => ReturnType<typeof globalThis.fetch>;
 };
+
+export {
+    classifyProviderReviewError,
+    type ReviewDispatchDiagnostic,
+    type ReviewDispatchPhase,
+} from "./review-dispatch-diagnostic.ts";
+
+function failureReason(diagnostic: AnalysisFailure) {
+    if (diagnostic.code === "mandate_expired") return "execution_deadline";
+    if (diagnostic.httpStatus === 401) return "provider_authentication_failed";
+    if (diagnostic.code === "rate_limited") return "provider_rate_limited";
+    return diagnostic.code;
+}
+
+function sanitizeDiagnosticText(
+    value: string,
+    secrets: readonly string[],
+    limit = 512,
+) {
+    let redacted = value;
+    for (const secret of secrets)
+        if (secret.length > 0)
+            redacted = redacted.replaceAll(secret, "[redacted]");
+    return redacted
+        .replace(/\bBearer\s+[^\s;,]+/gi, "Bearer [redacted]")
+        .replace(/\b(?:sk|pk|rk)-[a-z0-9_-]+/gi, "[redacted]")
+        .replace(
+            /(["']?(?:api[_-]?key|token|secret|password|authorization)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s;,]+)/gi,
+            "$1[redacted]",
+        )
+        .replace(/https?:\/\/[^\s]+/gi, "[url redacted]")
+        .slice(0, limit);
+}
+
+function sanitizeTransportError(error: unknown, secrets: readonly string[]) {
+    const name =
+        typeof error === "object" &&
+        error !== null &&
+        "name" in error &&
+        typeof error.name === "string"
+            ? error.name
+            : "UnknownError";
+    const code =
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        typeof error.code === "string"
+            ? error.code
+            : undefined;
+    const cause =
+        typeof error === "object" && error !== null && "cause" in error
+            ? error.cause
+            : undefined;
+    const causeCode =
+        typeof cause === "object" &&
+        cause !== null &&
+        "code" in cause &&
+        typeof cause.code === "string"
+            ? cause.code
+            : undefined;
+    const message =
+        typeof error === "object" &&
+        error !== null &&
+        "message" in error &&
+        typeof error.message === "string"
+            ? error.message
+            : "Non-Error exception";
+    return {
+        name: sanitizeDiagnosticText(name, secrets, 80),
+        ...(code ? { code: sanitizeDiagnosticText(code, secrets, 80) } : {}),
+        ...(causeCode
+            ? { causeCode: sanitizeDiagnosticText(causeCode, secrets, 80) }
+            : {}),
+        message: sanitizeDiagnosticText(message, secrets, 512),
+        causeHash: sha256(`${name}\n${message}`),
+    };
+}
 
 function readReviewJson<S extends z.ZodType>(
     path: string,
@@ -157,7 +261,7 @@ async function reviewerRuntime(
 
 /** Resolve fresh route preference before immutable authorization; existing mandates never pass here. */
 export async function prepareCampaignReviewer(
-    manifest: Extract<CampaignManifest, { version: 3 }>,
+    manifest: Extract<CampaignManifest, { version: 3 | 4 }>,
     runtime?: ModelRuntime,
 ) {
     const selected = await reviewerRuntime(runtime);
@@ -203,7 +307,10 @@ export async function prepareCampaignReviewer(
 
 function verifiedPricingHash(
     model: Model | undefined,
-    pricing: Extract<CampaignManifest, { version: 3 }>["analysis"]["pricing"],
+    pricing: Extract<
+        CampaignManifest,
+        { version: 3 | 4 }
+    >["analysis"]["pricing"],
 ) {
     assert(model && pricing, "Reviewer model pricing is unavailable");
     assert(
@@ -229,8 +336,13 @@ function verifiedPricingHash(
 const apiTokenCounter = z.number().int().nonnegative().safe();
 // Validate provider counters before Pi normalizes absent/negative values; Pi still calculates cost.
 const apiUsageEventSchema = z.object({
-    type: z.enum(["response.completed", "response.incomplete"]),
+    type: z.enum([
+        "response.completed",
+        "response.done",
+        "response.incomplete",
+    ]),
     response: z.object({
+        service_tier: z.string().optional(),
         usage: z
             .object({
                 input_tokens: apiTokenCounter,
@@ -240,6 +352,12 @@ const apiUsageEventSchema = z.object({
                     .object({
                         cached_tokens: apiTokenCounter.optional(),
                         cache_write_tokens: apiTokenCounter.optional(),
+                        cache_write_tokens_details: z
+                            .object({
+                                ttl_30m_tokens: apiTokenCounter.optional(),
+                                ttl_12h_tokens: apiTokenCounter.optional(),
+                            })
+                            .nullish(),
                     })
                     .nullish(),
                 output_tokens_details: z
@@ -273,9 +391,252 @@ const responseRecord = z
         requestHash: z.string().regex(/^[a-f0-9]{64}$/),
         status: z.number().int().min(200).max(599),
         contentType: z.string().max(200),
-        body: z.string().max(REVIEW_CACHED_RESPONSE_MAX_CHARACTERS),
+        body: z.string(),
     })
     .strict();
+
+function isReviewerEventStream(status: number, contentType: string) {
+    return (
+        status === 200 &&
+        contentType.split(";", 1)[0]?.trim().toLowerCase() ===
+            "text/event-stream"
+    );
+}
+
+function readRetainedReviewerResponse(path: string) {
+    const record = readReviewJson(path, responseRecord);
+    assert(
+        isReviewerEventStream(record.status, record.contentType),
+        "Retained analysis response has an invalid status or media type",
+    );
+    return record;
+}
+
+function createSseStreamObserver(
+    secrets: readonly string[],
+    requireVerifiedUsage: boolean,
+) {
+    let lastEventType: string | undefined;
+    let responseId: string | undefined;
+    let responseStatus: string | undefined;
+    let completedUsageSeen = false;
+    let providerError:
+        | { type?: string; code?: string; message?: string }
+        | undefined;
+    let utf8Invalid = false;
+    let terminalReached = false;
+    let terminalFrame = false;
+    let pendingLineParts: Uint8Array[] = [];
+    const acceptedLines: Uint8Array[] = [];
+    const decoder = new SseDecoder();
+
+    const extractError = (candidate: unknown) => {
+        if (
+            !candidate ||
+            typeof candidate !== "object" ||
+            Array.isArray(candidate)
+        )
+            return false;
+        const record = candidate as Record<string, unknown>;
+        const type =
+            typeof record.type === "string"
+                ? sanitizeDiagnosticText(record.type, secrets, 80)
+                : undefined;
+        const code =
+            typeof record.code === "string"
+                ? sanitizeDiagnosticText(record.code, secrets, 80)
+                : undefined;
+        const message =
+            typeof record.message === "string"
+                ? sanitizeDiagnosticText(record.message, secrets, 512)
+                : undefined;
+        if (!type && !code && !message) return false;
+        providerError ??= {
+            ...(type ? { type } : {}),
+            ...(code ? { code } : {}),
+            ...(message ? { message } : {}),
+        };
+        return true;
+    };
+
+    const inspectFrame = (data: string) => {
+        if (data === "[DONE]") {
+            lastEventType = "DONE";
+            return false;
+        }
+        let frame: unknown;
+        try {
+            frame = JSON.parse(data);
+        } catch {
+            return false;
+        }
+        if (!frame || typeof frame !== "object" || Array.isArray(frame))
+            return false;
+        const record = frame as Record<string, unknown>;
+        if (typeof record.type === "string")
+            lastEventType = sanitizeDiagnosticText(record.type, secrets, 80);
+        let sawError = extractError(record.error);
+        if (record.type === "error" && !sawError)
+            sawError = extractError(record);
+        const isTerminalType = apiUsageEventSchema.shape.type.safeParse(
+            record.type,
+        ).success;
+        if (requireVerifiedUsage && record.type === "response.done")
+            sawError = extractError({ code: "invalid_request_error" });
+        let hasResponseObject = false;
+        if (
+            record.response &&
+            typeof record.response === "object" &&
+            !Array.isArray(record.response)
+        ) {
+            hasResponseObject = true;
+            const resp = record.response as Record<string, unknown>;
+            if (typeof resp.id === "string")
+                responseId = sanitizeDiagnosticText(resp.id, secrets, 128);
+            if (typeof resp.status === "string")
+                responseStatus = sanitizeDiagnosticText(
+                    resp.status,
+                    secrets,
+                    80,
+                );
+            if (isTerminalType && resp.usage && typeof resp.usage === "object")
+                completedUsageSeen = true;
+            if (extractError(resp.error)) sawError = true;
+            if (
+                !sawError &&
+                (resp.status === "failed" ||
+                    resp.status === "cancelled" ||
+                    (resp.incomplete_details &&
+                        typeof resp.incomplete_details === "object" &&
+                        "reason" in resp.incomplete_details &&
+                        resp.incomplete_details.reason !== "max_output_tokens"))
+            ) {
+                sawError = extractError({
+                    code:
+                        resp.incomplete_details &&
+                        typeof resp.incomplete_details === "object" &&
+                        "reason" in resp.incomplete_details &&
+                        resp.incomplete_details.reason === "content_filter"
+                            ? "content_filter"
+                            : "response_failed",
+                });
+            }
+        }
+        if (record.type === "response.failed" && !sawError)
+            sawError = extractError({ code: "response_failed" });
+        if (isTerminalType && hasResponseObject && !sawError)
+            terminalFrame = true;
+        const isValidTerminal =
+            isTerminalType &&
+            !sawError &&
+            !utf8Invalid &&
+            (requireVerifiedUsage
+                ? apiUsageEventSchema.safeParse(frame).success
+                : hasResponseObject);
+        return isValidTerminal;
+    };
+
+    return {
+        get hasError() {
+            return Boolean(providerError);
+        },
+        get complete() {
+            return terminalFrame && !utf8Invalid && !providerError;
+        },
+        pushChunk(chunk: Uint8Array, filterForSse200: boolean): Uint8Array[] {
+            if (!filterForSse200) {
+                acceptedLines.push(chunk);
+                return [chunk];
+            }
+            const toEmit: Uint8Array[] = [];
+            let lineStart = 0;
+            for (let i = 0; i < chunk.byteLength; i++) {
+                if (chunk[i] !== 0x0a && chunk[i] !== 0x0d) continue;
+                const slice = chunk.subarray(lineStart, i + 1);
+                const lineBytes =
+                    pendingLineParts.length === 0
+                        ? slice
+                        : new Uint8Array(
+                              Buffer.concat([...pendingLineParts, slice]),
+                          );
+                pendingLineParts = [];
+                lineStart = i + 1;
+                if (terminalReached) continue;
+                try {
+                    new TextDecoder("utf-8", { fatal: true }).decode(lineBytes);
+                } catch {
+                    utf8Invalid = true;
+                }
+                acceptedLines.push(lineBytes);
+                toEmit.push(lineBytes);
+                for (const event of decoder.push(lineBytes)) {
+                    if (event.event)
+                        lastEventType = sanitizeDiagnosticText(
+                            event.event,
+                            secrets,
+                            80,
+                        );
+                    if (inspectFrame(event.data)) terminalReached = true;
+                }
+            }
+            if (lineStart < chunk.byteLength)
+                pendingLineParts.push(chunk.subarray(lineStart));
+            return toEmit;
+        },
+        flushNormalEnd(): Uint8Array[] {
+            const flushed: Uint8Array[] = [];
+            if (pendingLineParts.length && !terminalReached) {
+                const tail = Buffer.concat(pendingLineParts);
+                pendingLineParts = [];
+                for (const event of decoder.push(tail))
+                    inspectFrame(event.data);
+                acceptedLines.push(tail);
+                flushed.push(tail);
+            }
+            for (const event of decoder.end())
+                if (inspectFrame(event.data)) terminalReached = true;
+            return flushed;
+        },
+        canRecoverPostTerminal(isSse200: boolean, aborted: boolean) {
+            return (
+                !aborted &&
+                isSse200 &&
+                terminalReached &&
+                !utf8Invalid &&
+                !providerError
+            );
+        },
+        observeHttpError(body: string) {
+            try {
+                extractError(JSON.parse(body)?.error);
+            } catch {
+                /* Some providers return plain text. HTTP status still applies. */
+            }
+        },
+        decodeAcceptedBody(): string {
+            return new TextDecoder("utf-8", { fatal: true }).decode(
+                Buffer.concat(acceptedLines),
+            );
+        },
+        summary(): ReviewDispatchDiagnostic["sseSummary"] {
+            if (
+                !lastEventType &&
+                !responseId &&
+                !responseStatus &&
+                !completedUsageSeen &&
+                !providerError
+            )
+                return undefined;
+            return {
+                ...(lastEventType ? { lastEventType } : {}),
+                ...(responseId ? { responseId } : {}),
+                ...(responseStatus ? { responseStatus } : {}),
+                completedUsageSeen,
+                ...(providerError ? { providerError } : {}),
+            };
+        },
+    };
+}
 
 /** Connects native Pi review to immutable campaign authority, observations and per-request accounting. */
 export async function runAccountableCampaignReview(options: {
@@ -285,12 +646,12 @@ export async function runAccountableCampaignReview(options: {
     manifest: CampaignManifest;
     campaignId: Id<"qualificationCampaigns">;
     lotId: Id<"qualificationLots">;
-    client: Pick<ConvexHttpClient, "mutation">;
+    client: Pick<ConvexHttpClient, "query" | "mutation">;
     modelRuntime?: ModelRuntime;
     transport?: CampaignReviewTransport;
 }) {
     const { root, manifest, template, client } = options;
-    if (manifest.version !== 3)
+    if (!("analysis" in manifest))
         return {
             status: "pending" as const,
             reason: "analysis_not_authorized",
@@ -327,6 +688,20 @@ export async function runAccountableCampaignReview(options: {
             root,
             `automated-review-response-${identity(attempt).attemptKey}.json`,
         );
+    const inspectAttempt = makeFunctionReference<
+        "query",
+        FunctionArgs<
+            typeof internal.qualificationCampaigns.inspectAnalysisAttempt
+        >,
+        { status: string; failureDiagnostic?: AnalysisFailure } | null
+    >(getFunctionName(internal.qualificationCampaigns.inspectAnalysisAttempt));
+    const failAttempt = makeFunctionReference<
+        "mutation",
+        FunctionArgs<
+            typeof internal.qualificationCampaigns.recordAnalysisFailure
+        >,
+        null
+    >(getFunctionName(internal.qualificationCampaigns.recordAnalysisFailure));
     const settleRef = makeFunctionReference<
         "mutation",
         FunctionArgs<typeof internal.qualificationCampaigns.settleAnalysis>,
@@ -367,6 +742,33 @@ export async function runAccountableCampaignReview(options: {
             bound,
             "Analysis attempt identity changed",
         );
+        if (entry.status === "unknown") {
+            const row = await client.query(inspectAttempt, {
+                lotId: options.lotId,
+                attemptKey: bound.attemptKey,
+            });
+            if (row?.status === "failed_reserved" && row.failureDiagnostic) {
+                // Older settlements can contain free-form diagnostics. Reconcile their classified outcome only.
+                const {
+                    providerMessage: _message,
+                    requestId,
+                    errorCode,
+                    ...fields
+                } = row.failureDiagnostic;
+                const safeCode = analysisProviderErrorCode.safeParse(errorCode);
+                journal.recordAnalysisFailure(bound, {
+                    ...fields,
+                    ...(requestId
+                        ? {
+                              requestId: /^[a-f0-9]{64}$/.test(requestId)
+                                  ? requestId
+                                  : sha256(requestId),
+                          }
+                        : {}),
+                    ...(safeCode.success ? { errorCode: safeCode.data } : {}),
+                });
+            }
+        }
         if (entry.status !== "completed" || entry.settled) continue;
         const receipt = analysisReceiptSchema.parse(entry.receipt);
         assert.equal(
@@ -380,7 +782,7 @@ export async function runAccountableCampaignReview(options: {
             receipt.observationHash,
             "Retained analysis observation changed",
         );
-        readReviewJson(path, responseRecord);
+        readRetainedReviewerResponse(path);
         completed.push({ bound, receipt });
     }
     for (const entry of completed)
@@ -456,13 +858,21 @@ export async function runAccountableCampaignReview(options: {
             };
         }
     }
+    const configuredApiKey = apiCost
+        ? reviewerSetting("OPENAI_API_KEY")
+        : undefined;
+    const diagnosticSecrets = configuredApiKey ? [configuredApiKey] : [];
     const reserveRef = makeFunctionReference<
         "mutation",
         FunctionArgs<typeof internal.qualificationCampaigns.reserveAnalysis>,
         null
     >(getFunctionName(internal.qualificationCampaigns.reserveAnalysis));
-    let responseStatus: number | undefined;
-    const usageEvidence = new Map<number, string | null>();
+    let pendingResponse: { attempt: number; persist: () => void } | undefined;
+    let latestTransport: ReviewDispatchDiagnostic | undefined;
+    const usageEvidence = new Map<
+        number,
+        z.output<typeof apiUsageEventSchema> | null
+    >();
     const result = await runPiCampaignReview({
         root: options.evidenceRoot,
         reportRoot: root,
@@ -470,6 +880,9 @@ export async function runAccountableCampaignReview(options: {
         runtime,
         model,
         limits: manifest.analysis,
+        diagnosticSecrets,
+        getAttemptDiagnostic: (attempt) =>
+            latestTransport?.attempt === attempt ? latestTransport : undefined,
         ...(apiCost
             ? {
                   serviceTier: "default" as const,
@@ -483,14 +896,14 @@ export async function runAccountableCampaignReview(options: {
                       )
                           return;
                       const parsed = apiUsageEventSchema.safeParse(event);
-                      const fingerprint = parsed.success
-                          ? sha256(JSON.stringify(parsed.data))
-                          : null;
+                      const observation = parsed.success ? parsed.data : null;
                       const previous = usageEvidence.get(attempt);
                       usageEvidence.set(
                           attempt,
-                          previous === undefined || previous === fingerprint
-                              ? fingerprint
+                          previous === undefined ||
+                              JSON.stringify(previous) ===
+                                  JSON.stringify(observation)
+                              ? observation
                               : null,
                       );
                   },
@@ -499,75 +912,252 @@ export async function runAccountableCampaignReview(options: {
         transport: {
             kind: "metered-openai",
             fetch: (attempt, purpose) => async (input, init) => {
-                const request = new Request(input, init);
-                const body = new Uint8Array(await request.arrayBuffer());
-                const requestHash = sha256(body);
-                const path = responsePath(attempt);
-                if (existsSync(path)) {
-                    const record = readReviewJson(path, responseRecord);
-                    assert.equal(
-                        record.requestHash,
-                        requestHash,
-                        "Retained analysis request changed",
-                    );
-                    responseStatus = record.status;
-                    return new Response(record.body, {
-                        status: record.status,
-                        headers: { "content-type": record.contentType },
-                    });
-                }
-                const requestOptions = {
-                    method: request.method,
-                    headers: request.headers,
-                    body,
-                    signal: request.signal,
-                };
-                const response = options.transport
-                    ? await options.transport.fetch(
-                          request.url,
-                          requestOptions,
-                          purpose,
-                      )
-                    : await transport.fetch(request.url, requestOptions);
-                const chunks: Uint8Array[] = [];
-                let bytes = 0;
-                if (response.body) {
-                    const reader = response.body.getReader();
-                    try {
-                        for (;;) {
-                            const next = await reader.read();
-                            if (next.done) break;
-                            bytes += next.value.byteLength;
-                            if (bytes > REVIEW_WIRE_RESPONSE_MAX_BYTES)
-                                throw new Error(
-                                    "Analysis response limit exceeded",
-                                );
-                            chunks.push(next.value);
-                        }
-                    } finally {
-                        await reader.cancel();
-                    }
-                }
-                const record = responseRecord.parse({
+                const transportState: ReviewDispatchDiagnostic = {
+                    attempt,
                     purpose,
-                    requestHash,
-                    status: response.status,
-                    contentType: response.headers.get("content-type") ?? "",
-                    body: new TextDecoder("utf-8", { fatal: true }).decode(
-                        Buffer.concat(chunks),
-                    ),
-                });
-                writeFileSync(path, `${JSON.stringify(record)}\n`, {
-                    flag: "wx",
-                    mode: 0o600,
-                    flush: true,
-                });
-                responseStatus = record.status;
-                return new Response(record.body, {
-                    status: record.status,
-                    headers: { "content-type": record.contentType },
-                });
+                    phase: "request_dispatch",
+                    bytesRead: 0,
+                    chunksRead: 0,
+                };
+                latestTransport = transportState;
+                pendingResponse = undefined;
+                const observer = createSseStreamObserver(
+                    diagnosticSecrets,
+                    apiCost,
+                );
+                try {
+                    const request = new Request(input, init);
+                    const body = new Uint8Array(await request.arrayBuffer());
+                    const requestHash = sha256(body);
+                    const path = responsePath(attempt);
+                    if (existsSync(path)) {
+                        transportState.phase = "response_persist";
+                        const record = readRetainedReviewerResponse(path);
+                        assert.equal(
+                            record.requestHash,
+                            requestHash,
+                            "Retained analysis request changed",
+                        );
+                        transportState.httpStatus = record.status;
+                        transportState.contentType =
+                            record.contentType.slice(0, 128) || undefined;
+                        transportState.bytesRead = Buffer.byteLength(
+                            record.body,
+                        );
+                        transportState.chunksRead = 1;
+                        return new Response(record.body, {
+                            status: record.status,
+                            headers: { "content-type": record.contentType },
+                        });
+                    }
+                    const requestOptions = {
+                        method: request.method,
+                        headers: request.headers,
+                        body,
+                        signal: request.signal,
+                    };
+                    const response = options.transport
+                        ? await options.transport.fetch(
+                              request.url,
+                              requestOptions,
+                              purpose,
+                          )
+                        : await transport.fetch(request.url, requestOptions);
+                    transportState.phase = "response_headers";
+                    transportState.httpStatus = response.status;
+                    const retryAfter = response.headers.get("retry-after");
+                    if (retryAfter && response.status === 429) {
+                        const delay = /^\d+$/.test(retryAfter)
+                            ? Number(retryAfter) * 1000
+                            : Date.parse(retryAfter) - Date.now();
+                        if (Number.isSafeInteger(delay))
+                            transportState.retryAfterMs = Math.max(0, delay);
+                    }
+                    const rawContentType =
+                        response.headers.get("content-type") ?? "";
+                    transportState.contentType =
+                        rawContentType.slice(0, 128) || undefined;
+                    const requestId =
+                        response.headers.get("x-request-id") ??
+                        response.headers.get("openai-request-id");
+                    if (requestId)
+                        transportState.requestId = sanitizeDiagnosticText(
+                            requestId,
+                            diagnosticSecrets,
+                            128,
+                        );
+                    const isSse200 = isReviewerEventStream(
+                        response.status,
+                        rawContentType,
+                    );
+                    if (response.ok && !isSse200) {
+                        transportState.unexpectedResponseType = true;
+                        void response.body?.cancel().catch(() => {});
+                        return new Response(null, {
+                            status: response.status,
+                            headers: { "content-type": rawContentType },
+                        });
+                    }
+                    const stageAcceptedResponse = () => {
+                        transportState.sseSummary = observer.summary();
+                        if (isSse200 && !observer.complete) {
+                            if (!transportState.sseSummary?.providerError) {
+                                // Preserve local decode errors separately from a verified pre-terminal EOF.
+                                transportState.phase = "response_decode";
+                                observer.decodeAcceptedBody();
+                                transportState.phase = "stream_read";
+                                transportState.incompleteStream = true;
+                            }
+                            return;
+                        }
+                        transportState.phase = "response_decode";
+                        const body = observer.decodeAcceptedBody();
+                        if (!isSse200) observer.observeHttpError(body);
+                        transportState.sseSummary = observer.summary();
+                        if (
+                            !isSse200 ||
+                            transportState.sseSummary?.providerError
+                        )
+                            return;
+
+                        const record = responseRecord.parse({
+                            purpose,
+                            requestHash,
+                            status: response.status,
+                            contentType: rawContentType,
+                            body,
+                        });
+                        pendingResponse = {
+                            attempt,
+                            persist() {
+                                transportState.phase = "response_persist";
+                                writeFileSync(
+                                    path,
+                                    `${JSON.stringify(record)}\n`,
+                                    { flag: "wx", mode: 0o600, flush: true },
+                                );
+                            },
+                        };
+                    };
+                    if (!response.body) {
+                        stageAcceptedResponse();
+                        return new Response(null, {
+                            status: response.status,
+                            headers: { "content-type": rawContentType },
+                        });
+                    }
+                    transportState.phase = "stream_read";
+                    const reader = response.body.getReader();
+                    const stream = new ReadableStream<Uint8Array>({
+                        async pull(controller) {
+                            try {
+                                for (;;) {
+                                    const next = await reader.read();
+                                    if (next.done) {
+                                        for (const part of observer.flushNormalEnd())
+                                            controller.enqueue(part);
+                                        stageAcceptedResponse();
+                                        await reader.cancel().catch(() => {});
+                                        controller.close();
+                                        return;
+                                    }
+                                    transportState.chunksRead++;
+                                    transportState.bytesRead +=
+                                        next.value.byteLength;
+                                    if (
+                                        !isSse200 &&
+                                        transportState.bytesRead >
+                                            MODEL_NON_STREAMING_RESPONSE_MAX_BYTES
+                                    ) {
+                                        transportState.nonStreamingBodyExceeded = true;
+                                        throw new Error(
+                                            "Non-streaming reviewer response exceeded its byte allowance",
+                                        );
+                                    }
+                                    const emitted = observer.pushChunk(
+                                        next.value,
+                                        isSse200,
+                                    );
+                                    if (observer.hasError)
+                                        transportState.sseSummary =
+                                            observer.summary();
+                                    if (
+                                        observer.canRecoverPostTerminal(
+                                            isSse200,
+                                            Boolean(request.signal?.aborted),
+                                        )
+                                    ) {
+                                        stageAcceptedResponse();
+                                        for (const part of emitted)
+                                            controller.enqueue(part);
+                                        controller.close();
+                                        void reader.cancel().catch(() => {});
+                                        return;
+                                    }
+                                    if (emitted.length > 0) {
+                                        for (const part of emitted)
+                                            controller.enqueue(part);
+                                        return;
+                                    }
+                                }
+                            } catch (error) {
+                                const streamError: unknown = error;
+                                await reader.cancel().catch(() => {});
+                                transportState.transportError =
+                                    sanitizeTransportError(
+                                        streamError,
+                                        diagnosticSecrets,
+                                    );
+                                const sseSummary = observer.summary();
+                                if (sseSummary)
+                                    transportState.sseSummary = sseSummary;
+                                controller.error(streamError);
+                            }
+                        },
+                        async cancel() {
+                            await reader.cancel().catch(() => {});
+                        },
+                    });
+                    return new Response(stream, {
+                        status: response.status,
+                        headers: { "content-type": rawContentType },
+                    });
+                } catch (error) {
+                    transportState.transportError = sanitizeTransportError(
+                        error,
+                        diagnosticSecrets,
+                    );
+                    const sseSummary = observer.summary();
+                    if (sseSummary) transportState.sseSummary = sseSummary;
+                    throw error;
+                }
             },
+        },
+        retainedFailure: (attempt, purpose) => {
+            const previous = journal
+                .analysisAttempts()
+                .find(
+                    (entry) =>
+                        entry.identity.attemptKey ===
+                        identity(attempt).attemptKey,
+                );
+            if (previous?.failureDiagnostic && previous.purpose !== undefined)
+                assert.equal(
+                    previous.purpose,
+                    purpose,
+                    "Retained analysis purpose changed",
+                );
+            return previous?.failureDiagnostic;
+        },
+        recordFailure: async (attempt, failureDiagnostic) => {
+            const bound = identity(attempt);
+            await client.mutation(failAttempt, {
+                lotId: options.lotId,
+                attemptKey: bound.attemptKey,
+                failureDiagnostic:
+                    newAnalysisFailureSchema.parse(failureDiagnostic),
+            });
+            journal.recordAnalysisFailure(bound, failureDiagnostic);
         },
         reserve: async (attempt, purpose) => {
             if (apiCost)
@@ -624,6 +1214,11 @@ export async function runAccountableCampaignReview(options: {
             });
         },
         settle: async (attempt, usage) => {
+            // Pi has accepted the terminal frame. Failed responses never reach this persistence boundary.
+            if (pendingResponse?.attempt === attempt) {
+                pendingResponse.persist();
+                pendingResponse = undefined;
+            }
             assert(
                 Number.isSafeInteger(usage.input) &&
                     usage.input >= 0 &&
@@ -632,10 +1227,8 @@ export async function runAccountableCampaignReview(options: {
                 "Invalid analysis usage",
             );
             if (apiCost) {
-                assert(
-                    usageEvidence.get(attempt),
-                    "Native API usage incomplete or invalid",
-                );
+                const observation = usageEvidence.get(attempt);
+                assert(observation, "Native API usage incomplete or invalid");
                 assert(
                     usage.input +
                         usage.output +
@@ -644,6 +1237,27 @@ export async function runAccountableCampaignReview(options: {
                         0,
                     "Native API usage unavailable",
                 );
+                if (
+                    manifest.analysis.settlementPolicy === "verified_usage_v1"
+                ) {
+                    const { usage: raw, service_tier: tier } =
+                        observation.response;
+                    const cache = raw.input_tokens_details;
+                    const writes = cache?.cache_write_tokens_details;
+                    assert(
+                        (tier === undefined || tier === "default") &&
+                            (writes?.ttl_12h_tokens ?? 0) === 0 &&
+                            (writes?.ttl_30m_tokens ?? 0) ===
+                                usage.cacheWrite &&
+                            usage.cacheRead === (cache?.cached_tokens ?? 0) &&
+                            usage.cacheWrite ===
+                                (cache?.cache_write_tokens ?? 0) &&
+                            usage.input + usage.cacheRead + usage.cacheWrite ===
+                                raw.input_tokens &&
+                            usage.output === raw.output_tokens,
+                        "Native API usage does not match the pinned billing terms",
+                    );
+                }
             }
             const bound = identity(attempt);
             // Only the injected mock has a known zero charge; native subscriptions retain usage without dollar settlement.
@@ -676,9 +1290,9 @@ export async function runAccountableCampaignReview(options: {
         result.status === "pending" &&
         result.reason === "unknown_dispatch_outcome"
     ) {
-        if (responseStatus === 401)
+        if (latestTransport?.httpStatus === 401)
             return { ...result, reason: "provider_authentication_failed" };
-        if (responseStatus === 429)
+        if (latestTransport?.httpStatus === 429)
             return { ...result, reason: "provider_rate_limited" };
     }
     return result;
@@ -704,10 +1318,22 @@ export async function runPiCampaignReview(options: {
         maxOutputTokens?: number;
         timeoutMs: number;
     };
+    diagnosticSecrets?: readonly string[];
+    getAttemptDiagnostic?: (
+        attempt: number,
+    ) => ReviewDispatchDiagnostic | undefined;
     reserve: (
         attempt: number,
         purpose: AnalysisCallPurpose,
     ) => Promise<unknown>;
+    recordFailure?: (
+        attempt: number,
+        diagnostic: AnalysisFailure,
+    ) => Promise<unknown>;
+    retainedFailure?: (
+        attempt: number,
+        purpose: AnalysisCallPurpose,
+    ) => AnalysisFailure | undefined;
     serviceTier?: "default";
     onProviderStreamEvent?: (
         attempt: number,
@@ -783,7 +1409,7 @@ export async function runPiCampaignReview(options: {
     const captured = z
         .object({ manifest: campaignManifestSchema })
         .parse(contextFile("campaign-lot.json"));
-    const context = {
+    const baseContext = {
         objective: captured.manifest.objective,
         capability: captured.manifest.capability,
         mode: captured.manifest.mode,
@@ -791,12 +1417,30 @@ export async function runPiCampaignReview(options: {
             captured.manifest.version === 1
                 ? "browser"
                 : (captured.manifest.executionSurface ?? "browser"),
-        scenarios:
+        scenarios: reviewerScenarioContext(captured.manifest),
+        milestoneEvidence:
             captured.manifest.version === 1
-                ? captured.manifest.expectations
-                : captured.manifest.scenarios.map(
-                      ({ id, company, framing }) => ({ id, company, framing }),
-                  ),
+                ? []
+                : captured.manifest.scenarios.map(({ id }) => ({
+                      scenario: id,
+                      savedFraming: existsSync(
+                          join(root, id, "agent-saved-framing.json"),
+                      )
+                          ? `${id}/agent-saved-framing.json`
+                          : null,
+                      firstSourcesInput: existsSync(
+                          join(root, id, "actual-start-input.json"),
+                      )
+                          ? `${id}/actual-start-input.json`
+                          : null,
+                      sourcesPrepared: existsSync(
+                          join(root, id, "sources-prepared-observation.json"),
+                      )
+                          ? `${id}/sources-prepared-observation.json`
+                          : null,
+                      interpretation:
+                          "Assess the saved program, confirmed dispatched input and completed preparation independently. Missing evidence is inconclusive; earlier milestones never establish completed preparation or analytical usefulness.",
+                  })),
         mechanical: contextFile("campaign-result.json"),
         reconciliation: contextFile("reconciliation.json"),
         archivedSourcePrefix: "code/",
@@ -829,6 +1473,46 @@ export async function runPiCampaignReview(options: {
         pinPath && existsSync(pinPath)
             ? readReviewJson(pinPath, missionSchema)
             : undefined;
+    const legacyMission =
+        retained &&
+        !Object.hasOwn(retained.context, "observationPrefixes") &&
+        !Object.hasOwn(retained.context, "scenarioStatuses");
+    const navigation = legacyMission
+        ? undefined
+        : campaignReviewNavigation(
+              root,
+              template.evidenceHash,
+              captured.manifest.version === 1
+                  ? []
+                  : captured.manifest.scenarios.map(({ id }) => id),
+              !retained || Object.hasOwn(retained.context, "scenarioDigests"),
+          );
+    // Pins retained before model-exchange navigation keep their original context and replay unchanged.
+    const exchangeNavigation =
+        navigation &&
+        (!retained || Object.hasOwn(retained.context, "modelExchanges"));
+    const context = navigation
+        ? exchangeNavigation
+            ? {
+                  ...baseContext,
+                  observationPrefixes: navigation.observationPrefixes,
+                  scenarioStatuses: navigation.scenarioStatuses,
+                  modelExchanges: navigation.modelExchanges,
+                  ...(!retained ||
+                  Object.hasOwn(retained.context, "scenarioDigests")
+                      ? { scenarioDigests: navigation.scenarioDigests }
+                      : {}),
+              }
+            : {
+                  ...baseContext,
+                  observationPrefixes: navigation.observationPrefixes,
+                  scenarioStatuses: navigation.scenarioStatuses,
+              }
+        : baseContext;
+    const modelResponses = exchangeNavigation
+        ? navigation.modelExchanges.map(({ response }) => response)
+        : [];
+    const consultedResponses = new Set<string>();
     if (retained) {
         if (retained.resourcePolicy !== RESOURCE_POLICY_VERSION)
             return {
@@ -885,7 +1569,10 @@ export async function runPiCampaignReview(options: {
         reviewerSetting("WORKBENCH_REVIEW_REASONING") ??
         "high";
     const protocol = retained?.protocol ?? "investigator_v2";
+    const diagnosticSecrets = options.diagnosticSecrets ?? [];
     let calls = 0;
+    let activeAttempt = 0;
+    let lastAttemptDiagnostic: ReviewDispatchDiagnostic | undefined;
     let failure: string | undefined;
     let reportError: Error | undefined;
     const loader: ResourceLoader = {
@@ -929,6 +1616,7 @@ export async function runPiCampaignReview(options: {
         },
         description: `Read untrusted indexed evidence. offset is a 1-based byte position; limit is a byte count up to ${REVIEW_EVIDENCE_POLICY.maxPageBytes}. Continue at nextOffset + 1.`,
         async execute(_id, { path, offset, limit }) {
+            if (modelResponses.includes(path)) consultedResponses.add(path);
             const window = readCampaignReviewEvidenceWindow(
                 root,
                 template.evidenceHash,
@@ -1116,7 +1804,12 @@ export async function runPiCampaignReview(options: {
         tools: ["read", "ls", "grep", ...reportTools.map((tool) => tool.name)],
         customTools: [read, list, grep, ...reportTools],
         resourceLoader: loader,
-        sessionManager: SessionManager.inMemory(root),
+        sessionManager: SessionManager.inMemory(
+            root,
+            legacyMission
+                ? undefined
+                : { id: `review-${template.evidenceHash.slice(0, 48)}` },
+        ),
         settingsManager: SettingsManager.inMemory({
             compaction: { enabled: true },
             retry: { enabled: false, provider: { maxRetries: 0 } },
@@ -1174,172 +1867,276 @@ export async function runPiCampaignReview(options: {
         const purpose: AnalysisCallPurpose = compacting
             ? "compaction"
             : "investigation";
-        const attempt = ++calls;
-        try {
-            await options.reserve(attempt, purpose);
-        } catch (error) {
-            failure = "analysis_reservation_unavailable";
-            throw error;
-        }
-        const dispatchAuthority = resolveGenerationAuthority(
-            { resourcePolicy: RESOURCE_POLICY_VERSION, deadlineAt },
-            Date.now(),
-        );
-        if (dispatchAuthority.kind === "blocked") {
-            failure = dispatchAuthority.code;
-            throw new Error(failure);
-        }
-        const requestLimit =
-            captured.manifest.version === 3
-                ? captured.manifest.analysis.perLot.requests
-                : undefined;
-        const requestContext =
-            protocol === "investigator_v2" && purpose === "investigation"
-                ? {
-                      ...context,
-                      messages: [
-                          ...context.messages,
-                          {
-                              role: "system" as const,
-                              content: `Review request ${attempt}. ${
-                                  requestLimit === undefined
-                                      ? "No request ceiling was supplied in the captured mandate."
-                                      : `Remaining calls under the original lot ceiling: ${Math.max(0, requestLimit - attempt)}.`
-                              } Absolute analysis deadline: ${new Date(deadlineAt).toISOString()}. Cumulative campaign accounting can refuse earlier; this information never grants more authority. Publish useful provisional findings before further investigation rather than waiting for assessment completion.`,
-                              // The original pin and ordinal replay without a changing wall-clock value.
-                              timestamp: 0,
-                          },
-                      ],
-                  }
-                : context;
-        const response = await original(selected, requestContext, {
-            ...streamOptions,
-            // Pi1.5.0 SimpleStreamOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
-            ...(options.serviceTier
-                ? {
-                      onPayload: async (payload: unknown, model: Model) => {
-                          const prepared =
-                              (await streamOptions?.onPayload?.(
-                                  payload,
-                                  model,
-                              )) ?? payload;
-                          assert(
-                              prepared &&
-                                  typeof prepared === "object" &&
-                                  !Array.isArray(prepared),
-                              "Invalid native review payload",
-                          );
-                          return {
-                              ...prepared,
-                              service_tier: options.serviceTier,
-                          };
-                      },
-                  }
-                : {}),
-            ...(options.onProviderStreamEvent
-                ? {
-                      onProviderStreamEvent: async (
-                          event: unknown,
-                          model: Model,
-                      ) => {
-                          await streamOptions?.onProviderStreamEvent?.(
-                              event,
-                              model,
-                          );
-                          await options.onProviderStreamEvent?.(attempt, event);
-                      },
-                  }
-                : {}),
-            ...(limits.maxOutputTokens === undefined
-                ? {}
-                : {
-                      maxTokens: Math.min(
-                          limits.maxOutputTokens,
-                          streamOptions?.maxTokens ?? selected.maxTokens,
-                      ),
-                  }),
-            maxRetries: 0,
-            timeoutMs: dispatchAuthority.timeoutMs,
-            ...(options.transport === "mock"
-                ? {}
-                : {
-                      fetch: options.transport.fetch(attempt, purpose),
-                      cacheRetention: "none",
-                      transport: "sse",
-                  }),
-        });
-        // Native compaction consumes result() without iteration; settle both paths exactly once.
-        const rawResult = response.result.bind(response);
-        let observed: ReturnType<typeof rawResult> | undefined;
-        response.result = () =>
-            (observed ??= (async () => {
-                const message = await rawResult();
-                if (
-                    message.stopReason === "error" ||
-                    message.stopReason === "aborted"
-                ) {
-                    failure = "unknown_dispatch_outcome";
-                } else {
-                    try {
-                        if (
-                            purpose === "investigation" &&
-                            (message.stopReason === "stop" ||
-                                message.stopReason === "length") &&
-                            options.reportRoot
-                        ) {
-                            const text = message.content
-                                .filter((part) => part.type === "text")
-                                .map((part) => part.text)
-                                .join("");
-                            if (
-                                text &&
-                                Buffer.byteLength(text) <=
-                                    REVIEW_REPORT_MAX_BYTES
-                            )
-                                retainCampaignReviewReport(
-                                    options.reportRoot,
-                                    template,
-                                    text,
-                                    attempt,
-                                    { complete: message.stopReason === "stop" },
-                                );
-                        }
-                    } catch (error) {
-                        reportError =
-                            error instanceof Error
-                                ? error
-                                : new Error(
-                                      "Diagnostic report persistence failed",
-                                      { cause: error },
-                                  );
-                    }
-                    const publishBeforeSettlement =
-                        protocol === "investigator_v2" &&
-                        purpose === "investigation" &&
-                        message.stopReason === "toolUse";
-                    const settlement = (async () => {
-                        try {
-                            await options.settle(attempt, message.usage);
-                        } catch (error) {
-                            failure = "analysis_settlement_unconfirmed";
-                            if (!publishBeforeSettlement) throw error;
-                        }
-                    })();
-                    // Local evidence reads/report publication can finish; no next model call escapes settlement.
-                    if (publishBeforeSettlement) pendingSettlement = settlement;
-                    else await settlement;
-                }
-                return message;
-            })());
-        const iterator = response[Symbol.asyncIterator].bind(response);
-        response[Symbol.asyncIterator] = async function* () {
-            for await (const event of { [Symbol.asyncIterator]: iterator }) {
-                if (event.type === "done" || event.type === "error")
-                    await response.result();
-                yield event;
+        const waitForRetry = async (diagnostic: AnalysisFailure) => {
+            if (
+                diagnostic.disposition === "terminal" ||
+                diagnostic.consecutiveRetryCount >=
+                    TOOLING_POLICY.reviewerRetryDelaysMs.length ||
+                (diagnostic.retryAt ?? deadlineAt) >= deadlineAt
+            ) {
+                failure = failureReason(diagnostic);
+                throw new Error(failure);
             }
+            const remainingDelay =
+                (diagnostic.retryAt ?? deadlineAt) - Date.now();
+            if (remainingDelay > 0)
+                await new Promise<void>((resolve) =>
+                    setTimeout(resolve, remainingDelay),
+                );
         };
-        return response;
+        for (let retry = 0; ; retry++) {
+            const attempt = ++calls;
+            if (Date.now() >= deadlineAt || streamOptions?.signal?.aborted) {
+                failure = "execution_deadline";
+                throw new Error(failure);
+            }
+            const previousFailure = options.retainedFailure?.(attempt, purpose);
+            if (previousFailure) {
+                assert.equal(
+                    previousFailure.consecutiveRetryCount,
+                    retry,
+                    "Retained analysis retry sequence changed",
+                );
+                await waitForRetry(previousFailure);
+                continue;
+            }
+            activeAttempt = attempt;
+            lastAttemptDiagnostic = undefined;
+            try {
+                await options.reserve(attempt, purpose);
+            } catch (error) {
+                failure = "analysis_reservation_unavailable";
+                throw error;
+            }
+            const dispatchAuthority = resolveGenerationAuthority(
+                { resourcePolicy: RESOURCE_POLICY_VERSION, deadlineAt },
+                Date.now(),
+            );
+            if (dispatchAuthority.kind === "blocked") {
+                failure = dispatchAuthority.code;
+                throw new Error(failure);
+            }
+            const requestLimit =
+                "analysis" in captured.manifest
+                    ? captured.manifest.analysis.perLot.requests
+                    : undefined;
+            const requestContext =
+                protocol === "investigator_v2" && purpose === "investigation"
+                    ? {
+                          ...context,
+                          messages: [
+                              ...context.messages,
+                              {
+                                  role:
+                                      legacyMission ||
+                                      (selected.compat &&
+                                          "supportsMidConvoSystemMessages" in
+                                              selected.compat &&
+                                          selected.compat
+                                              .supportsMidConvoSystemMessages ===
+                                              true)
+                                          ? ("system" as const)
+                                          : ("user" as const),
+                                  content: `Review request ${attempt}. ${
+                                      requestLimit === undefined
+                                          ? "No request ceiling was supplied in the captured mandate."
+                                          : `Remaining calls under the original lot ceiling: ${Math.max(0, requestLimit - attempt)}.`
+                                  } Absolute analysis deadline: ${new Date(deadlineAt).toISOString()}. Cumulative campaign accounting can refuse earlier; this information never grants more authority. Publish useful provisional findings before further investigation rather than waiting for assessment completion.`,
+                                  // The original pin and ordinal replay without a changing wall-clock value.
+                                  timestamp: 0,
+                              },
+                          ],
+                      }
+                    : context;
+            const response = await original(selected, requestContext, {
+                ...streamOptions,
+                // Pi1.5.0 SimpleStreamOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
+                ...(options.serviceTier
+                    ? {
+                          onPayload: async (payload: unknown, model: Model) => {
+                              const prepared =
+                                  (await streamOptions?.onPayload?.(
+                                      payload,
+                                      model,
+                                  )) ?? payload;
+                              assert(
+                                  prepared &&
+                                      typeof prepared === "object" &&
+                                      !Array.isArray(prepared),
+                                  "Invalid native review payload",
+                              );
+                              return {
+                                  ...prepared,
+                                  service_tier: options.serviceTier,
+                              };
+                          },
+                      }
+                    : {}),
+                ...(options.onProviderStreamEvent
+                    ? {
+                          onProviderStreamEvent: async (
+                              event: unknown,
+                              model: Model,
+                          ) => {
+                              await streamOptions?.onProviderStreamEvent?.(
+                                  event,
+                                  model,
+                              );
+                              await options.onProviderStreamEvent?.(
+                                  attempt,
+                                  event,
+                              );
+                          },
+                      }
+                    : {}),
+                ...(limits.maxOutputTokens === undefined
+                    ? {}
+                    : {
+                          maxTokens: Math.min(
+                              limits.maxOutputTokens,
+                              streamOptions?.maxTokens ?? selected.maxTokens,
+                          ),
+                      }),
+                maxRetries: 0,
+                timeoutMs: dispatchAuthority.timeoutMs,
+                ...(options.transport === "mock"
+                    ? {}
+                    : {
+                          fetch: options.transport.fetch(attempt, purpose),
+                          // Pi gives one-off compactions a fresh routing ID. Putting it in the
+                          // body would change the request hash when replaying a retained response.
+                          cacheRetention:
+                              legacyMission || purpose === "compaction"
+                                  ? "none"
+                                  : "short",
+                          transport: "sse",
+                      }),
+            });
+            // Pi queues events until iteration. Waiting on its terminal message keeps failed deltas out of both consumers.
+            const message = await response.result();
+            if (
+                message.stopReason === "error" ||
+                message.stopReason === "aborted"
+            ) {
+                const transportDiagnostic =
+                    options.getAttemptDiagnostic?.(attempt);
+                const providerMessage =
+                    "errorMessage" in message &&
+                    typeof message.errorMessage === "string" &&
+                    message.errorMessage.trim()
+                        ? sanitizeDiagnosticText(
+                              message.errorMessage,
+                              diagnosticSecrets,
+                              512,
+                          )
+                        : undefined;
+                lastAttemptDiagnostic = {
+                    attempt,
+                    purpose,
+                    phase: transportDiagnostic?.phase ?? "provider_stream",
+                    ...(transportDiagnostic?.httpStatus !== undefined
+                        ? { httpStatus: transportDiagnostic.httpStatus }
+                        : {}),
+                    ...(transportDiagnostic?.contentType
+                        ? { contentType: transportDiagnostic.contentType }
+                        : {}),
+                    ...(transportDiagnostic?.requestId
+                        ? { requestId: transportDiagnostic.requestId }
+                        : {}),
+                    bytesRead: transportDiagnostic?.bytesRead ?? 0,
+                    chunksRead: transportDiagnostic?.chunksRead ?? 0,
+                    stopReason: message.stopReason,
+                    ...(providerMessage ? { providerMessage } : {}),
+                    ...(transportDiagnostic?.transportError
+                        ? {
+                              transportError:
+                                  transportDiagnostic.transportError,
+                          }
+                        : {}),
+                    ...(transportDiagnostic?.sseSummary
+                        ? { sseSummary: transportDiagnostic.sseSummary }
+                        : {}),
+                };
+                const diagnostic = classifyProviderReviewError(
+                    { ...transportDiagnostic, ...lastAttemptDiagnostic },
+                    retry,
+                    Date.now() >= deadlineAt ||
+                        !!streamOptions?.signal?.aborted,
+                );
+                delete lastAttemptDiagnostic.providerMessage;
+                if (lastAttemptDiagnostic.sseSummary?.providerError)
+                    delete lastAttemptDiagnostic.sseSummary.providerError
+                        .message;
+                if (lastAttemptDiagnostic.transportError)
+                    lastAttemptDiagnostic.transportError.message = "[redacted]";
+                if (!diagnostic || !options.recordFailure) {
+                    failure ??= "unknown_dispatch_outcome";
+                    throw new Error(failure);
+                }
+                const backoff = TOOLING_POLICY.reviewerRetryDelaysMs[retry];
+                if (
+                    diagnostic.disposition === "transient" &&
+                    backoff !== undefined
+                )
+                    diagnostic.retryAt =
+                        Date.now() + (diagnostic.retryAfterMs ?? backoff);
+                try {
+                    await options.recordFailure(attempt, diagnostic);
+                } catch (error) {
+                    failure = "analysis_failure_unconfirmed";
+                    throw error;
+                }
+                await waitForRetry(diagnostic);
+                continue;
+            }
+            try {
+                if (
+                    purpose === "investigation" &&
+                    (message.stopReason === "stop" ||
+                        message.stopReason === "length") &&
+                    options.reportRoot
+                ) {
+                    const text = message.content
+                        .filter((part) => part.type === "text")
+                        .map((part) => part.text)
+                        .join("");
+                    if (
+                        text &&
+                        Buffer.byteLength(text) <= REVIEW_REPORT_MAX_BYTES
+                    )
+                        retainCampaignReviewReport(
+                            options.reportRoot,
+                            template,
+                            text,
+                            attempt,
+                            { complete: message.stopReason === "stop" },
+                        );
+                }
+            } catch (error) {
+                reportError =
+                    error instanceof Error
+                        ? error
+                        : new Error("Diagnostic report persistence failed", {
+                              cause: error,
+                          });
+            }
+            const publishBeforeSettlement =
+                protocol === "investigator_v2" &&
+                purpose === "investigation" &&
+                message.stopReason === "toolUse";
+            const settlement = (async () => {
+                try {
+                    await options.settle(attempt, message.usage);
+                } catch (error) {
+                    failure = "analysis_settlement_unconfirmed";
+                    if (!publishBeforeSettlement) throw error;
+                }
+            })();
+            // Local evidence reads/report publication can finish; no next model call escapes settlement.
+            if (publishBeforeSettlement) pendingSettlement = settlement;
+            else await settlement;
+            return response;
+        }
     };
     session.subscribe((event) => {
         if (event.type === "compaction_start") compacting = true;
@@ -1376,13 +2173,22 @@ export async function runPiCampaignReview(options: {
                 failure ||
                 final?.role !== "assistant" ||
                 final.stopReason !== "stop"
-            )
+            ) {
+                const diagnostic =
+                    lastAttemptDiagnostic ??
+                    (activeAttempt > 0
+                        ? options.getAttemptDiagnostic?.(activeAttempt)
+                        : undefined);
                 return {
                     status: "pending" as const,
                     reason:
                         failure ??
                         (invalid ? "invalid_review" : "review_unavailable"),
+                    ...(diagnostic
+                        ? { diagnostic: retainedDiagnostic(diagnostic) }
+                        : {}),
                 };
+            }
             const text = session.getLastAssistantText();
             if (!text || Buffer.byteLength(text) > REVIEW_REPORT_MAX_BYTES)
                 return { status: "pending" as const, reason: "invalid_review" };
@@ -1419,9 +2225,30 @@ export async function runPiCampaignReview(options: {
                         "Invalid assessment JSON; put one JSON object in a final fenced json block under ## Assessment",
                     );
                 }
+                // The session is pinned to this template, so the runner owns identity; a transcription slip is not a stale review.
+                if (input && typeof input === "object" && !Array.isArray(input))
+                    for (const key of [
+                        "candidateHash",
+                        "batteryHash",
+                        "evidenceHash",
+                    ] as const)
+                        (input as Record<string, unknown>)[key] = template[key];
                 const review = validateCampaignReview(root, input, {
                     reviewer: "automated",
                 });
+                const unresolved = review.cases.some((reviewed) =>
+                    Object.values(reviewed.checks).some(
+                        (verdict) => verdict !== "passed",
+                    ),
+                );
+                if (
+                    unresolved &&
+                    modelResponses.length > 0 &&
+                    consultedResponses.size === 0
+                )
+                    throw new CampaignReviewFormatError(
+                        `A failed or inconclusive check must be explained from the model's own decision. Read the dispatched request and the raw model response of the decisive call listed in modelExchanges (${modelResponses.join(", ")}), quote the model's stated reason and the instruction or tool result that led to it, then attribute the failure. Do not declare a missing observation for a file present in the evidence index`,
+                    );
                 return { status: "completed" as const, review };
             } catch (error) {
                 if (!(error instanceof CampaignReviewFormatError)) throw error;

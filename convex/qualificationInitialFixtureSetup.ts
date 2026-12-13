@@ -1,10 +1,16 @@
+import { textDateEvidence } from "@convex/domain/documentDates";
+import {
+    documentaryReference,
+    referencedSavedMaterialOperation,
+    savedMaterialBinding,
+    savedMaterialOperationValidator,
+} from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
     initializeSources,
     readSourcesMission,
     reconstructQualification,
-    sourcesMissionKey,
 } from "@convex/domain/sources";
 import { materializeDocumentaryEvidence } from "@convex/domain/sourceUsage";
 import {
@@ -13,10 +19,9 @@ import {
     researchSlotBlock,
 } from "@convex/execution/authority";
 import { ensureDossierConversation } from "@convex/execution/conversations";
-import {
-    initialCampaignWorkbenchModel,
-    requireLocalFixtureRun,
-} from "@convex/execution/fixtures";
+import { requireLocalFixtureRun } from "@convex/execution/fixtureRunScope";
+import { initialCampaignWorkbenchModel } from "@convex/execution/fixtures";
+import { missionObjectiveKey } from "@convex/execution/missionData";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -25,6 +30,8 @@ import {
     internalMutation,
     type QueryCtx,
 } from "./_generated/server";
+import { withFixturePiWriter } from "./execution/fixturePiWriter";
+import { piDispatchLeaseValidator } from "./execution/piSession";
 import { requireCampaignLot } from "./qualificationCampaigns";
 import {
     initialDocumentaryMaterial,
@@ -49,6 +56,10 @@ const fixtureState = v.object({
     generation: v.number(),
     normalizerVersion: v.string(),
     sourceId: v.id("sources"),
+    readingInput: v.union(
+        referencedSavedMaterialOperation,
+        savedMaterialOperationValidator,
+    ),
 });
 type FixtureState = Infer<typeof fixtureState>;
 
@@ -153,6 +164,7 @@ export const seed = internalMutation({
             },
         );
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: run._id,
             canonicalUrl: initialDocumentaryMaterial.url,
             title: initialDocumentaryMaterial.title,
@@ -189,9 +201,14 @@ export const seed = internalMutation({
                 expectedGeneration: run.executionGeneration,
                 definitionId: "sources_v1",
                 scope: { kind: "sources_v1", preparationId },
-                requestKey: sourcesMissionKey(preparationId),
+                requestKey: missionObjectiveKey({
+                    kind: "sources_v1",
+                    preparationId,
+                }),
             },
         );
+        const mission = await ctx.db.get(missionId);
+        if (!mission) throw executionError("mission_unavailable");
         return {
             preparationId,
             missionId,
@@ -199,6 +216,21 @@ export const seed = internalMutation({
             captureId: reserved.capture._id,
             generation: run.executionGeneration,
             normalizerVersion: reserved.capture.normalizerVersion,
+            readingInput: {
+                kind: "search_available_material",
+                query: "documentary workflow",
+                ...(savedMaterialBinding(
+                    mission.definitionId,
+                    mission.definitionVersion,
+                ) === "referenced"
+                    ? {
+                          reference: documentaryReference({
+                              issuer: "capture",
+                              captureId: reserved.capture._id,
+                          }),
+                      }
+                    : { sourceId }),
+            },
         };
     },
 });
@@ -283,13 +315,17 @@ export const retain = internalMutation({
         const controlTaskId = await ctx.db.insert("aiTaskResults", {
             ...base,
             taskType: "documentary_control",
-            schemaVersion: "documentary-control-v1",
+            schemaVersion: "documentary-control-v2",
             output: {
                 kind: "documentary_control",
                 preparationId: preparation._id,
                 evidence,
                 inputHash: fixture.hash,
-                control: simulatedDocumentaryControl(contributions),
+                examination: {
+                    state: "examined",
+                    contractVersion: 2,
+                    control: simulatedDocumentaryControl(contributions),
+                },
             },
         });
         const taskId = await ctx.db.insert("aiTaskResults", {
@@ -337,6 +373,7 @@ export const install = internalAction({
             storageId,
         });
         await ctx.runMutation(internal.sourceCaptures.finalize, {
+            dateEvidence: textDateEvidence(text),
             preparationId: state.preparationId,
             captureId: state.captureId,
             contentHash: sha256Hex(text),
@@ -361,26 +398,36 @@ export const install = internalAction({
                 missionId: state.missionId,
                 expectedGeneration: state.generation,
                 cause: "initial-fixture-read",
-                input: {
-                    kind: "search_available_material",
-                    sourceId: state.sourceId,
-                    query: "documentary workflow",
-                },
+                input: state.readingInput,
             },
         );
-        const outcome = await ctx.runAction(
-            internal.execution.operations.dispatch,
-            { requestId: readRequestId, expectedGeneration: state.generation },
-        );
-        if (outcome.kind !== "success")
-            throw executionError("initial_fixture_read_unavailable");
-        await ctx.runMutation(
-            internal.qualificationInitialFixtureSetup.retain,
-            { ...args, readRequestId },
-        );
-        await ctx.runMutation(
-            internal.qualificationInitialFixtureSetup.settle,
-            { ...args, readRequestId },
+        await withFixturePiWriter(
+            ctx,
+            {
+                missionId: state.missionId,
+                expectedGeneration: state.generation,
+            },
+            "fixture:qualification-install",
+            async (piLease) => {
+                const outcome = await ctx.runAction(
+                    internal.execution.operations.dispatch,
+                    {
+                        requestId: readRequestId,
+                        expectedGeneration: state.generation,
+                        piLease,
+                    },
+                );
+                if (outcome.kind !== "success")
+                    throw executionError("initial_fixture_read_unavailable");
+                await ctx.runMutation(
+                    internal.qualificationInitialFixtureSetup.retain,
+                    { ...args, readRequestId },
+                );
+                await ctx.runMutation(
+                    internal.qualificationInitialFixtureSetup.settle,
+                    { ...args, readRequestId, piLease },
+                );
+            },
         );
         return {
             preparationId: state.preparationId,
@@ -391,7 +438,11 @@ export const install = internalAction({
 });
 
 export const settle = internalMutation({
-    args: { ...scopeArgs, readRequestId: v.id("agentOperationRequests") },
+    args: {
+        ...scopeArgs,
+        readRequestId: v.id("agentOperationRequests"),
+        piLease: piDispatchLeaseValidator,
+    },
     returns: v.null(),
     handler: async (ctx, args) => {
         const { run, fixture } = await requireInitialFixture(ctx, args);
@@ -408,10 +459,11 @@ export const settle = internalMutation({
                 missionId: mission._id,
                 expectedGeneration: run.executionGeneration,
                 taskKey: `fixture:${fixture.id}`,
+                piLease: args.piLease,
                 provenance: "simulation",
             },
         );
-        if (begun.kind !== "ready") throw executionError(begun.code);
+        if (begun.kind === "blocked") throw executionError(begun.code);
         await ctx.runMutation(internal.execution.invocations.finish, {
             invocationId: begun.invocationId,
             expectedGeneration: run.executionGeneration,
@@ -432,6 +484,12 @@ export const settle = internalMutation({
                           ),
                       },
         });
+        if (fixture.id === "sources_interrupted_partial") {
+            // This labelled fixture includes the decision to hand off after interruption; it is not the pending-decision scenario.
+            await ctx.db.patch(preparation._id, {
+                settlementRequestedAt: Date.now(),
+            });
+        }
         await ctx.runMutation(internal.sourcesMission.finish, {
             preparationId: preparation._id,
             missionId: mission._id,

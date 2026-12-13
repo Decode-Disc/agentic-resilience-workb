@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
 
@@ -15,21 +16,19 @@ test("the framing dock receives pointer input beside conversation work in a shor
         exact: true,
     });
     await edit.scrollIntoViewIfNeeded();
-    const bounds = await edit.boundingBox();
-    if (!bounds) throw new Error("Missing framing edit control");
     expect(
-        await page.evaluate(
-            ({ x, y }) =>
+        await edit.evaluate((button) => {
+            const bounds = button.getBoundingClientRect();
+            return (
                 document
-                    .elementFromPoint(x, y)
-                    ?.closest("button")
-                    ?.getAttribute("aria-label"),
-            {
-                x: bounds.x + bounds.width / 2,
-                y: bounds.y + bounds.height / 2,
-            },
-        ),
-    ).toBe("Edit question");
+                    .elementFromPoint(
+                        bounds.x + bounds.width / 2,
+                        bounds.y + bounds.height / 2,
+                    )
+                    ?.closest("button") === button
+            );
+        }),
+    ).toBe(true);
     await edit.click();
     await expect(
         page.getByRole("textbox", {
@@ -42,8 +41,7 @@ test("the framing dock receives pointer input beside conversation work in a shor
 test("context navigation stays usable while details scroll under the close action", async ({
     page,
 }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
+    const errors = collectPageErrors(page);
     await page.setViewportSize({ width: 390, height: 360 });
     await page.goto("/?layout=start&screen=framing&theme=light");
     const trigger = page.getByRole("button", {
@@ -60,19 +58,14 @@ test("context navigation stays usable while details scroll under the close actio
         exact: true,
     });
     const card = page.getByRole("dialog").filter({ has: close });
-    const plan = details.getByRole("button", {
-        name: "Research program",
+    const showSources = details.getByRole("button", {
+        name: "Show sources",
         exact: true,
     });
-    await plan.focus();
+    await showSources.focus();
     await page.keyboard.press("Enter");
-    await expect(
-        details.getByRole("region", { name: "Plan", exact: true }),
-    ).toBeVisible();
-    await page
-        .getByRole("button", { name: "Back to research context", exact: true })
-        .click();
-    await expect(plan).toBeFocused();
+    await expect(showSources).toHaveAttribute("aria-expanded", "true");
+    await expect(showSources).toBeFocused();
     await expect
         .poll(() =>
             details.evaluate((node) => node.scrollHeight > node.clientHeight),

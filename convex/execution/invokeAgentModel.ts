@@ -1,45 +1,41 @@
 "use node";
 
 import { internal } from "@convex/_generated/api";
-import { type ActionCtx, internalAction } from "@convex/_generated/server";
-import { sha256Hex } from "@convex/domain/sourcePassages";
-import { resolveAgentGenerationBackend } from "@convex/integrations/agentBackends";
+import type { ActionCtx } from "@convex/_generated/server";
+import { stableStringify } from "@convex/domain/sourcePassages";
+import { revisionRoute } from "@convex/execution/modelConfigurationCore";
 import { SIMULATION_MODEL_ROUTE } from "@convex/integrations/modelRouting";
-import {
-    agentInputByteLength,
-    rejectedOutputDiagnostic,
-} from "@convex/integrations/modelTransport";
-import { revisionRoute } from "@convex/modelConfiguration";
-import {
-    MAX_CONTEXT_BYTES,
-    MAX_OPERATION_RESULT_BYTES,
-    nodeActionGenerationDeadline,
-    resolveGenerationAuthority,
-} from "@convex/resourcePolicy";
+import { rejectedOutputDiagnostic } from "@convex/integrations/modelTransport";
+import { resolveGenerationAuthority } from "@convex/resourcePolicy";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import { type Infer, v } from "convex/values";
+import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
-import { type AgentDefinition, agentToolSchemas } from "./agentDefinition";
+import {
+    type AgentDefinition,
+    agentToolSchemas,
+    SUBMIT_COMPLETION_TOOL,
+} from "./agentDefinition";
 import { executionError, executionFailureCode } from "./authority";
 import {
     type AgentGenerationBackend,
     type AgentGenerationObservation,
     type AgentGenerationResult,
-    invocationReplyValidator,
+    type invocationReplyValidator,
     invocationResponseValidator,
     invocationStructureError,
-    LEGACY_AGENT_BACKEND,
+    successfulAuxiliaryResponse,
 } from "./executionProtocol";
-
-import { retainedTextParts } from "./retainedText";
+import { admittedInputHash } from "./journal";
+import { stageObservedBody } from "./observedReply";
+import type { PiDispatchLease } from "./piSession";
+import { retainedTextParts, verifyRetainedText } from "./retainedText";
 import { simulationFetch } from "./simulation";
 
 function decodeReceivedReply(
     result: Extract<AgentGenerationResult, { status: "succeeded" }>,
-    pi = false,
-    auxiliary = false,
-    textCompletion?: AgentDefinition["textCompletion"],
+    auxiliary: boolean,
+    definition: Pick<AgentDefinition, "textCompletion" | "completionTransport">,
 ): {
     reply: Infer<typeof invocationReplyValidator>;
     errorCode?: string;
@@ -63,19 +59,28 @@ function decodeReceivedReply(
             diagnostic,
         };
     };
-    if (
-        !pi &&
-        new TextEncoder().encode(rawOutputJson).length >
-            MAX_OPERATION_RESULT_BYTES
-    )
-        return invalid("response_capacity", rawOutputJson);
     let decoded: unknown;
     if (auxiliary) {
-        decoded = { kind: "operations", requests: [] };
+        decoded = successfulAuxiliaryResponse();
+    } else if (definition.completionTransport === "native_tool") {
+        if (result.requests.length === 0) {
+            decoded = { kind: "completion_submission", call: null };
+        } else if (
+            result.requests.length === 1 &&
+            result.requests[0]?.name === SUBMIT_COMPLETION_TOOL
+        ) {
+            const [call] = result.requests;
+            decoded = {
+                kind: "completion_submission",
+                call: { callId: call.callId, inputJson: call.inputJson },
+            };
+        } else {
+            decoded = { kind: "operations", requests: result.requests };
+        }
     } else if (result.requests.length) {
         decoded = { kind: "operations", requests: result.requests };
-    } else if (textCompletion) {
-        decoded = textCompletion(result.assistantOutput);
+    } else if (definition.textCompletion) {
+        decoded = definition.textCompletion(result.assistantOutput);
     } else {
         try {
             decoded = JSON.parse(result.assistantOutput);
@@ -85,13 +90,7 @@ function decodeReceivedReply(
     }
     if (!validate(invocationResponseValidator, decoded))
         return invalid("invalid_output", result.assistantOutput);
-    if (
-        pi &&
-        new TextEncoder().encode(JSON.stringify(decoded)).length >
-            MAX_OPERATION_RESULT_BYTES
-    )
-        return invalid("response_capacity", rawOutputJson);
-    const structureError = invocationStructureError(decoded, pi);
+    const structureError = invocationStructureError(decoded, true);
     if (structureError) return invalid(structureError, rawOutputJson);
     return { reply: { response: decoded, rawOutputJson } };
 }
@@ -103,14 +102,18 @@ export async function invokeControlledGeneration(
         expectedGeneration: number;
     },
     executionDeadlineAt: number,
-    nativeBackend?: AgentGenerationBackend,
+    backend: AgentGenerationBackend,
+    piLease?: PiDispatchLease,
 ): Promise<Infer<typeof invocationReplyValidator>> {
+    const dispatchArgs = { ...args, piLease };
     const {
         invocation,
         mission,
         authority: grantedAuthority,
+        configuredModel,
+        firstFragment,
     } = await ctx.runQuery(
-        internal.execution.invocationLifecycle.forExecution,
+        internal.execution.invocationLifecycle.forExecutionBundle,
         args,
     );
     const retainReply = async (
@@ -119,7 +122,7 @@ export async function invokeControlledGeneration(
         await ctx.runMutation(
             internal.execution.invocationLifecycle.retainOutput,
             {
-                ...args,
+                ...dispatchArgs,
                 responseJson: JSON.stringify(reply.response),
                 ...(reply.rawOutputJson
                     ? { rawOutputJson: reply.rawOutputJson }
@@ -141,47 +144,7 @@ export async function invokeControlledGeneration(
         resourcePolicy: grantedAuthority.resourcePolicy,
         deadlineAt: execution.deadlineAt,
     };
-    if (
-        invocation.provenance === "simulation" &&
-        !invocation.generationBackend
-    ) {
-        const recorded = await ctx.runMutation(
-            internal.execution.invocationLifecycle.retainRequest,
-            {
-                ...args,
-                requestJson: JSON.stringify({
-                    version: 1,
-                    provenance: "simulation",
-                    input: JSON.parse(invocation.inputJson),
-                }),
-            },
-        );
-        if (recorded.kind === "blocked") throw executionError(recorded.code);
-        return retainReply({
-            response: await ctx.runQuery(
-                internal.execution.simulation.invoke,
-                args,
-            ),
-        });
-    }
     const simulated = invocation.provenance === "simulation";
-    const backend =
-        nativeBackend ??
-        resolveAgentGenerationBackend(
-            invocation.generationBackend ?? LEGACY_AGENT_BACKEND,
-        );
-    if (!backend)
-        return retainReply({
-            response: {
-                kind: "blocked",
-                code: "generation_backend_unknown",
-            },
-        });
-    const configuredModel = simulated
-        ? null
-        : await ctx.runQuery(internal.modelConfiguration.forMission, {
-              missionId: mission._id,
-          });
     const route = simulated
         ? {
               ...SIMULATION_MODEL_ROUTE,
@@ -203,34 +166,21 @@ export async function invokeControlledGeneration(
         mission.definitionId,
         mission.definitionVersion,
     );
+    const inputHash = admittedInputHash(invocation);
+    const read = internal.execution.invocationLifecycle.executionInputFragment;
+    if (firstFragment.kind === "error")
+        throw executionError(firstFragment.code);
+    const first = firstFragment.fragment;
+    const fragments = [first.content];
+    for (let index = 1; index < first.fragmentCount; index++)
+        fragments.push(
+            (await ctx.runQuery(read, { ...args, inputHash, index })).content,
+        );
+    const inputJson = verifyRetainedText(first, fragments.join(""));
     const tools = agentToolSchemas(
         definition,
-        JSON.parse(invocation.inputJson),
+        invocation.workbenchOperationAdmission ?? JSON.parse(inputJson),
     );
-    const inputBytes = await agentInputByteLength(
-        {
-            instructions: definition.instructions,
-            prompt: invocation.inputJson,
-            operations: tools,
-            nativeConversation: definition.nativeConversation,
-            contextRendering: definition.contextRendering,
-            definitionVersion: definition.version,
-            nativeRoute:
-                mission.executionRuntime === "pi-durable"
-                    ? simulated
-                        ? SIMULATION_MODEL_ROUTE
-                        : route
-                    : undefined,
-        },
-        async (key) =>
-            (await ctx.runQuery(internal.modelConfiguration.profile, {
-                key,
-            })) ?? undefined,
-    );
-    if (backend.id !== "pi-durable" && inputBytes > MAX_CONTEXT_BYTES)
-        return retainReply({
-            response: { kind: "blocked", code: "context_capacity" },
-        });
     const attempt = {
         missionId: mission._id,
         invocationId: invocation._id,
@@ -251,7 +201,7 @@ export async function invokeControlledGeneration(
                 : "agent_reasoning",
         operationKey: `mission:${mission._id}:invocation:${invocation._id}:attempt:1`,
         attempt: 1,
-        inputHash: sha256Hex(invocation.inputJson),
+        inputHash,
     };
     const recordReply = async (
         reply: Infer<typeof invocationReplyValidator>,
@@ -261,28 +211,67 @@ export async function invokeControlledGeneration(
         >,
         observableReplyJson?: string,
     ) => {
-        if (simulated) {
-            await ctx.runMutation(
-                internal.execution.invocationLifecycle.retainOutput,
-                {
-                    ...args,
-                    responseJson: JSON.stringify(reply.response),
-                    ...(reply.rawOutputJson
-                        ? { rawOutputJson: reply.rawOutputJson }
-                        : {}),
-                    ...(observableReplyJson
-                        ? {
-                              observableReplyJson: JSON.stringify({
-                                  ...JSON.parse(observableReplyJson),
-                                  provenance: "simulation",
-                              }),
-                          }
-                        : {}),
-                },
+        if (!simulated && !admitted) return retainReply(reply);
+        if (simulated || invocation.generationBackend?.id === "pi-durable") {
+            const responseJson = stableStringify(reply.response);
+            const rawOutputJson = reply.rawOutputJson;
+            const observed =
+                observableReplyJson === undefined
+                    ? undefined
+                    : JSON.parse(observableReplyJson);
+            const envelope = simulated
+                ? stableStringify({
+                      ...(observed ?? { version: 1, response: reply.response }),
+                      provenance: "simulation",
+                  })
+                : observed === undefined
+                  ? undefined
+                  : stableStringify(observed);
+            const responseTextId = await stageObservedBody(
+                ctx,
+                args,
+                "response",
+                responseJson,
             );
+            const rawOutputTextId = await stageObservedBody(
+                ctx,
+                args,
+                "raw",
+                rawOutputJson,
+            );
+            const observableReplyTextId = await stageObservedBody(
+                ctx,
+                args,
+                "reply",
+                envelope,
+            );
+            const prepared = {
+                ...(responseTextId ? { responseTextId } : { responseJson }),
+                ...(rawOutputTextId ? { rawOutputTextId } : { rawOutputJson }),
+            };
+            const observation = observableReplyTextId
+                ? { observableReplyTextId }
+                : { observableReplyJson: envelope };
+            if (simulated)
+                await ctx.runMutation(
+                    internal.execution.invocationLifecycle.retainOutput,
+                    {
+                        ...dispatchArgs,
+                        ...prepared,
+                        ...observation,
+                    },
+                );
+            else
+                await ctx.runMutation(
+                    internal.execution.invocationLifecycle.recordModelReply,
+                    {
+                        attempt: { ...attempt, ...receipt },
+                        prepared,
+                        ...observation,
+                    },
+                );
             return reply;
         }
-        if (!admitted) return retainReply(reply);
         await ctx.runMutation(
             internal.execution.invocationLifecycle.recordModelReply,
             {
@@ -296,31 +285,13 @@ export async function invokeControlledGeneration(
     let admitted:
         | FunctionReturnType<typeof internal.providerCalls.recordAttempt>
         | undefined;
-    if (!simulated && backend.id !== "pi-durable") {
-        try {
-            admitted = await ctx.runMutation(
-                internal.providerCalls.recordAttempt,
-                { ...attempt, status: "started" },
-            );
-        } catch (error) {
-            const code = executionFailureCode(error);
-            if (!code) throw error;
-            return retainReply({ response: { kind: "blocked", code } });
-        }
-        if (!admitted.shouldExecute)
-            return retainReply({
-                response: {
-                    kind: "blocked",
-                    code: admitted.errorCode ?? "attempt_already_recorded",
-                },
-            });
-    }
     // Admission and call are separate transactions; recheck the generation immediately before I/O.
     try {
-        await ctx.runQuery(
-            internal.execution.invocationLifecycle.forExecution,
-            args,
-        );
+        if (first.fragmentCount > 1)
+            await ctx.runQuery(
+                internal.execution.invocationLifecycle.forExecution,
+                { ...args, inputHash },
+            );
     } catch (error) {
         const code =
             executionFailureCode(error) ?? "execution_validation_failed";
@@ -342,9 +313,8 @@ export async function invokeControlledGeneration(
             result.status === "succeeded"
                 ? decodeReceivedReply(
                       result,
-                      backend.id === "pi-durable",
                       invocation.purpose === "compaction",
-                      definition.textCompletion,
+                      definition,
                   )
                 : {
                       reply: {
@@ -370,11 +340,7 @@ export async function invokeControlledGeneration(
                       errorCode: result.errorCode,
                       diagnostic: result.outputDiagnostic,
                   };
-        if (
-            backend.id === "pi-durable" &&
-            result.status === "failed" &&
-            result.backendOutputJson
-        )
+        if (result.status === "failed" && result.backendOutputJson)
             received.reply.rawOutputJson = JSON.stringify({
                 ...(received.reply.rawOutputJson
                     ? { diagnostic: JSON.parse(received.reply.rawOutputJson) }
@@ -415,7 +381,7 @@ export async function invokeControlledGeneration(
         return observedReply;
     };
     const simulatedResponse = simulated
-        ? await ctx.runQuery(internal.execution.simulation.invoke, args)
+        ? await ctx.runAction(internal.execution.simulation.invoke, args)
         : undefined;
     let result: AgentGenerationResult;
     let dispatchRefusal: string | undefined;
@@ -424,7 +390,7 @@ export async function invokeControlledGeneration(
             {
                 route,
                 instructions: definition.instructions,
-                prompt: invocation.inputJson,
+                prompt: inputJson,
                 operations: tools,
             },
             {
@@ -435,9 +401,8 @@ export async function invokeControlledGeneration(
                         const effectiveMaxOutputTokens =
                             metadata?.effectiveMaxOutputTokens;
                         if (
-                            backend.id === "pi-durable" &&
-                            (!Number.isSafeInteger(effectiveMaxOutputTokens) ||
-                                (effectiveMaxOutputTokens ?? 0) < 1)
+                            !Number.isSafeInteger(effectiveMaxOutputTokens) ||
+                            (effectiveMaxOutputTokens ?? 0) < 1
                         )
                             throw executionError("invalid_model_output_limit");
                         const json = simulated
@@ -450,8 +415,8 @@ export async function invokeControlledGeneration(
                             | import("@convex/_generated/dataModel").Id<"retainedTexts">
                             | undefined;
                         if (
-                            backend.id === "pi-durable" &&
-                            new TextEncoder().encode(json).length > 512 * 1024
+                            new TextEncoder().encode(json).length >
+                            512 * 1024
                         ) {
                             const { manifest, parts } = retainedTextParts(json);
                             for (const [index, content] of parts.entries())
@@ -459,7 +424,7 @@ export async function invokeControlledGeneration(
                                     internal.execution.invocationLifecycle
                                         .stageRequest,
                                     {
-                                        ...args,
+                                        ...dispatchArgs,
                                         fragment: {
                                             ...manifest,
                                             index,
@@ -472,7 +437,7 @@ export async function invokeControlledGeneration(
                             internal.execution.invocationLifecycle
                                 .retainRequest,
                             {
-                                ...args,
+                                ...dispatchArgs,
                                 ...(textId
                                     ? { textId }
                                     : { requestJson: json }),
@@ -483,10 +448,11 @@ export async function invokeControlledGeneration(
                         );
                         if (retained.kind === "blocked")
                             throw executionError(retained.code);
-                        if (!simulated && backend.id === "pi-durable") {
+                        if (!simulated) {
                             admitted = await ctx.runMutation(
-                                internal.providerCalls.recordAttempt,
-                                { ...attempt, status: "started" },
+                                internal.execution.providerCallReceipts
+                                    .recordMissionModelAttempt,
+                                { ...attempt, status: "started", piLease },
                             );
                             if (!admitted.shouldExecute)
                                 throw executionError(
@@ -497,7 +463,7 @@ export async function invokeControlledGeneration(
                         await ctx.runQuery(
                             internal.execution.invocationLifecycle
                                 .authorizeDispatch,
-                            args,
+                            dispatchArgs,
                         );
                         if (Date.now() >= executionDeadlineAt)
                             throw executionError("node_action_deadline");
@@ -513,7 +479,8 @@ export async function invokeControlledGeneration(
                     ? undefined
                     : async (observation) => {
                           await ctx.runMutation(
-                              internal.providerCalls.observeGeneration,
+                              internal.execution.providerCallReceipts
+                                  .observeGeneration,
                               { invocationId: invocation._id, ...observation },
                           );
                       },
@@ -534,7 +501,12 @@ export async function invokeControlledGeneration(
                     : { apiKey: process.env.OPENROUTER_API_KEY ?? "" },
             },
         );
-    } catch {
+    } catch (error) {
+        if (
+            dispatchRefusal === "pi_writer_fenced" ||
+            executionFailureCode(error) === "pi_writer_fenced"
+        )
+            throw executionError("pi_writer_fenced");
         if (dispatchRefusal)
             return recordReply(
                 { response: { kind: "blocked", code: dispatchRefusal } },
@@ -550,9 +522,12 @@ export async function invokeControlledGeneration(
             args,
         );
         if (!simulated)
-            await ctx.runMutation(internal.providerCalls.requestBilling, {
-                invocationId: invocation._id,
-            });
+            await ctx.runMutation(
+                internal.execution.providerCallReceipts.requestBilling,
+                {
+                    invocationId: invocation._id,
+                },
+            );
         throw executionError("generation_backend_interrupted");
     }
     if (result.status === "blocked") {
@@ -568,17 +543,3 @@ export async function invokeControlledGeneration(
     }
     return observedReply ?? recordObservation(result);
 }
-
-export const invoke = internalAction({
-    args: {
-        invocationId: v.id("agentInvocations"),
-        expectedGeneration: v.number(),
-    },
-    returns: invocationReplyValidator,
-    handler: (ctx, args) =>
-        invokeControlledGeneration(
-            ctx,
-            args,
-            nodeActionGenerationDeadline(Date.now()),
-        ),
-});

@@ -1,4 +1,9 @@
+export { emptyCampaignLimits } from "./qualificationLimits.ts";
+
 import { z } from "zod";
+export const QUALIFICATION_ACCOUNTING_POLICY = "known_final_v1" as const;
+
+import { coveragePresetValidator } from "./domain/validators.ts";
 import { reasoningPreferenceValues } from "./modelConfigurationValues.ts";
 import { initialFixtureIds } from "./qualificationInitialFixtures.ts";
 import {
@@ -16,6 +21,11 @@ export const campaignLimitsSchema = z
         costUsd: z.number().finite().nonnegative(),
     })
     .strict();
+export const configurableCampaignLimitsSchema = campaignLimitsSchema
+    .extend({
+        model: campaignLimitsSchema.shape.model.optional(),
+    })
+    .strict();
 const role = z
     .object({
         model: z.string().min(1).max(200),
@@ -27,6 +37,9 @@ const role = z
 export const legacyCampaignManifestSchema = z
     .object({
         version: z.literal(1),
+        costAccountingPolicy: z
+            .enum(["conservative_v1", "known_final_v1"])
+            .optional(),
         key: z.string().regex(/^[a-z0-9-]{1,60}$/),
         objective: z.string().min(10).max(2000),
         capability: z.enum(["workbench", "sources"]),
@@ -107,13 +120,21 @@ export const legacyCampaignManifestSchema = z
     });
 
 export type CampaignLimits = z.infer<typeof campaignLimitsSchema>;
-export const emptyCampaignLimits = (): CampaignLimits => ({
-    model: 0,
-    search: 0,
-    acquisition: 0,
-    costUsd: 0,
-});
+export type ConfigurableCampaignLimits = z.infer<
+    typeof configurableCampaignLimitsSchema
+>;
 
+export const qualificationPrerequisiteFailureSchema = z.object({
+    code: z.literal("qualification_prerequisite_unfunded"),
+    configuration: z.string(),
+    scenario: z.string(),
+    role: z.enum(["workbench", "sources"]),
+    scope: z.enum(["case", "lot", "grant"]),
+    resource: z.enum(["costUsd", "model"]),
+    basis: z.enum(["startup_profile", "minimum", "request_count"]),
+    required: z.number(),
+    available: z.number(),
+});
 const identity = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/);
 const question = z
     .object({
@@ -158,7 +179,13 @@ export const qualificationStepSchema = z.discriminatedUnion("action", [
         .object({
             id: identity,
             action: z.literal("navigate"),
-            target: z.enum(["dossier", "dossier_list", "framing", "timeline"]),
+            target: z.enum([
+                "dossier",
+                "dossier_list",
+                "sources",
+                "framing",
+                "timeline",
+            ]),
         })
         .strict(),
     z
@@ -176,6 +203,7 @@ export const qualificationStepSchema = z.discriminatedUnion("action", [
             state: z.enum([
                 "conversation_settled",
                 "sources_prepared",
+                "sources_material_available",
                 "paused",
                 "running",
             ]),
@@ -216,6 +244,98 @@ export const qualificationEnvelopeSchema = z
         controls: z.number().int().min(1).max(SOURCES_ENVELOPE_MAX_COUNT),
     })
     .strict();
+export const framingReplayDocumentsSchema = z.array(
+    z
+        .object({
+            url: z.url().startsWith("https://"),
+            title: z.string().min(1),
+            text: z.string(),
+            publishedAt: z.iso.datetime().optional(),
+        })
+        .strict(),
+);
+
+/** Stable bytes shared by preparation and server admission after database key reordering. */
+export function framingReplayDocumentsContent(
+    documents: z.infer<typeof framingReplayDocumentsSchema>,
+) {
+    return JSON.stringify(framingReplayDocumentsSchema.parse(documents));
+}
+
+export const framingReplaySchema = z
+    .object({
+        materialHash: z.string().regex(/^[a-f0-9]{64}$/),
+        case: z.enum([
+            "nvidia",
+            "ccc",
+            "lookupUnavailable",
+            "insufficientDatedSupport",
+            "heldout",
+        ]),
+        unavailable: z.boolean(),
+        documents: framingReplayDocumentsSchema,
+    })
+    .strict();
+
+const referencedFramingReplaySchema = framingReplaySchema
+    .omit({ documents: true })
+    .extend({
+        documentsRef: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict();
+
+/** Frozen acquisition outcomes; semantic controls still use the campaign's actual model route. */
+export const sourcesReplaySchema = z
+    .object({
+        materialHash: z.string().regex(/^[a-f0-9]{64}$/),
+        documents: z
+            .array(
+                z
+                    .object({
+                        url: z.url().startsWith("https://"),
+                        title: z.string().min(1),
+                        publishedAt: z.iso.datetime().optional(),
+                        acquisition: z.discriminatedUnion("status", [
+                            z
+                                .object({
+                                    status: z.enum(["complete", "partial"]),
+                                    text: z.string().min(1),
+                                })
+                                .strict(),
+                            z
+                                .object({
+                                    status: z.literal("unavailable"),
+                                    code: z.enum([
+                                        "execution_interrupted",
+                                        "retrieval_unavailable",
+                                    ]),
+                                })
+                                .strict(),
+                        ]),
+                    })
+                    .strict(),
+            )
+            .min(1),
+    })
+    .strict()
+    .superRefine((replay, ctx) => {
+        if (
+            new Set(replay.documents.map((doc) => doc.url)).size !==
+            replay.documents.length
+        )
+            ctx.addIssue({
+                code: "custom",
+                message: "Frozen Sources URLs must be unique",
+            });
+    });
+
+/** Schema order restores canonical bytes after Convex reorders persisted object keys. */
+export function sourcesReplayContent(
+    replay: z.infer<typeof sourcesReplaySchema>,
+): string {
+    return JSON.stringify(sourcesReplaySchema.parse(replay).documents);
+}
+
 export const qualificationScenarioSchema = z
     .object({
         id: identity,
@@ -228,6 +348,25 @@ export const qualificationScenarioSchema = z
             })
             .strict(),
         framing,
+        framingRequest: z
+            .object({
+                text: z
+                    .string()
+                    .min(1)
+                    .max(2000)
+                    .refine((text) => !!text.trim()),
+                receivedAt: z.iso.datetime(),
+            })
+            .strict()
+            .optional(),
+        framingPublicContext: z.literal(true).optional(),
+        framingReplay: z
+            .union([framingReplaySchema, referencedFramingReplaySchema])
+            .optional(),
+        sourcesReplay: sourcesReplaySchema.optional(),
+        coveragePreset: z
+            .enum(coveragePresetValidator.members.map((value) => value.value))
+            .optional(),
         steps: z.array(qualificationStepSchema).min(1),
         limits: campaignLimitsSchema.partial().optional(),
         sourcesEnvelope: qualificationEnvelopeSchema.optional(),
@@ -243,6 +382,7 @@ export const qualificationScenarioSchema = z
 export const qualificationConfigurationSchema = z
     .object({
         id: identity,
+        taskMethods: z.enum(["retained_control", "native_skills"]).optional(),
         purpose: z.enum(["quality", "harness_stress"]),
         models: z
             .object({ workbench: role, sources: role.optional() })
@@ -254,6 +394,8 @@ const v2 = z
     .object({
         ...legacyCampaignManifestSchema.shape,
         version: z.literal(2),
+        perLot: configurableCampaignLimitsSchema,
+        total: configurableCampaignLimitsSchema,
         costAccountingPolicy: z
             .enum(["conservative_v1", "known_final_v1"])
             .optional(),
@@ -277,6 +419,12 @@ const v2 = z
             .min(1),
         configurations: z.array(qualificationConfigurationSchema).min(1),
         scenarios: z.array(qualificationScenarioSchema).min(1),
+        sharedFramingDocuments: z
+            .record(
+                z.string().regex(/^[a-f0-9]{64}$/),
+                framingReplayDocumentsSchema,
+            )
+            .optional(),
         maximumLots: z.number().int().positive().safe(),
         repetitionsPerCandidate: z.number().int().positive().safe(),
     })
@@ -285,13 +433,61 @@ const v2 = z
 export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
     const issue = (message: string) =>
         ctx.addIssue({ code: "custom", message });
-    for (const key of ["model", "search", "acquisition", "costUsd"] as const)
+    if (m.configurations.some((profile) => profile.taskMethods)) {
+        const arms = new Set(
+            m.configurations.map((profile) => profile.taskMethods),
+        );
+        if (
+            m.configurations.length !== 2 ||
+            !arms.has("retained_control") ||
+            !arms.has("native_skills")
+        )
+            issue(
+                "Task-method comparison requires both control and native-skills arms",
+            );
+        const settings = m.configurations.map(
+            ({ id: _id, taskMethods: _methods, ...settings }) =>
+                JSON.stringify(settings),
+        );
+        if (new Set(settings).size !== 1)
+            issue(
+                "Task-method comparison requires identical models, reasoning and control settings",
+            );
+    }
+    for (const scenario of m.scenarios) {
+        if (
+            scenario.sourcesReplay &&
+            (m.capability !== "sources" || scenario.initialFixture)
+        )
+            issue(
+                "Frozen Sources replay requires a Sources campaign and genuine Start, not an initial fixture",
+            );
+    }
+    for (const key of ["search", "acquisition", "costUsd"] as const)
         if (m.perLot[key] > m.total[key])
             issue("Per-lot allowance exceeds campaign total");
     if (
+        m.mode === "live" &&
+        (m.perLot.model === undefined) !== (m.total.model === undefined)
+    )
+        issue(
+            "Per-lot and total model caps must both be set or both be omitted",
+        );
+    if (
+        m.perLot.model !== undefined &&
+        m.total.model !== undefined &&
+        m.perLot.model > m.total.model
+    )
+        issue("Per-lot allowance exceeds campaign total");
+    if (
         m.mode === "deterministic"
-            ? Object.values(m.total).some((v) => v !== 0)
-            : m.perLot.model < 1 || m.perLot.costUsd <= 0
+            ? (m.perLot.model ?? 0) !== 0 ||
+              (m.total.model ?? 0) !== 0 ||
+              m.total.search !== 0 ||
+              m.total.acquisition !== 0 ||
+              m.total.costUsd !== 0
+            : m.perLot.costUsd <= 0 ||
+              (m.perLot.model !== undefined && m.perLot.model < 1)
     )
         issue("Explicit live allowance or zero simulated allowance required");
     if (
@@ -320,6 +516,26 @@ export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
             "Browser interaction steps require the browser execution surface",
         );
     for (const s of m.scenarios) {
+        if (
+            s.framingReplay &&
+            "documentsRef" in s.framingReplay &&
+            !m.sharedFramingDocuments?.[s.framingReplay.documentsRef]
+        )
+            issue(
+                "Frozen framing documents reference is missing from the mandate",
+            );
+        if (s.framingReplay && (!s.framingRequest || !s.framingPublicContext))
+            issue(
+                "Frozen retrieval requires a fresh dated framing request and public-context scope",
+            );
+        if (
+            s.framingRequest &&
+            (s.initialFixture ||
+                s.steps.some((step) => step.action === "save_framing"))
+        )
+            issue(
+                "Fresh framing requires an agent-saved program without scripted framing or documentary seeding",
+            );
         if (s.initialFixture && m.capability !== "sources")
             issue("Documentary starting fixtures require Sources capability");
         for (const [index, step] of s.steps.entries())
@@ -377,17 +593,14 @@ export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
             "acquisition",
             "costUsd",
         ] as const)
-            if ((s.limits?.[key] ?? 0) > m.perLot[key])
+            if ((s.limits?.[key] ?? 0) > (m.perLot[key] ?? Infinity))
                 issue("Scenario limit exceeds lot allowance");
     }
     for (const c of m.configurations) {
         if (m.capability === "sources" && !c.models.sources)
             issue("Sources model required");
-        if (
-            c.controllerModel &&
-            (m.capability !== "sources" || m.mode === "deterministic")
-        )
-            issue("Response controller requires live Sources");
+        if (c.controllerModel && m.mode === "deterministic")
+            issue("Response controller requires live execution");
         if (
             c.purpose === "quality" &&
             Object.values(c.models).some((r) => r.reasoning !== "recommended")
@@ -502,6 +715,49 @@ export function analysisPricingAuthority(
     return { identity: JSON.stringify(pricing), maximumCostMicros };
 }
 
+/** Store only classified provider failures. Raw response text may contain credentials or user data. */
+export const analysisFailureSchema = z
+    .object({
+        code: z.enum([
+            "provider_unavailable",
+            "rate_limited",
+            "request_rejected",
+            "mandate_expired",
+        ]),
+        disposition: z.enum(["terminal", "transient"]),
+        consecutiveRetryCount: z.number().int().min(0).max(2),
+        httpStatus: z.number().int().min(100).max(599).optional(),
+        requestId: z.string().max(128).optional(),
+        stopReason: z.enum(["error", "aborted"]).optional(),
+        errorCode: z.string().max(512).optional(),
+        providerMessage: z.string().max(512).optional(),
+        retryAt: z.number().int().nonnegative().safe().optional(),
+        retryAfterMs: z.number().int().nonnegative().safe().optional(),
+    })
+    .strict();
+/** Archived failures retain their original shape. Fresh writes accept only non-reflective identifiers. */
+export const analysisProviderErrorCode = z.enum([
+    "network_error",
+    "server_error",
+    "stream_reset",
+    "insufficient_quota",
+    "invalid_request_error",
+    "context_length_exceeded",
+    "content_filter",
+    "rate_limit_exceeded",
+    "response_failed",
+]);
+export const newAnalysisFailureSchema = analysisFailureSchema
+    .omit({ providerMessage: true })
+    .extend({
+        requestId: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .optional(),
+        errorCode: analysisProviderErrorCode.optional(),
+    });
+export type AnalysisFailure = z.infer<typeof analysisFailureSchema>;
+
 export const analysisReceiptSchema = z
     .object({
         input: z.number().int().nonnegative().safe(),
@@ -563,6 +819,55 @@ export const analysisReceiptSchema = z
                 message: "Invalid analysis receipt accounting",
             });
     });
+
+/** Upper bound for validated OpenAI token usage at the prices pinned in the mandate. */
+export function analysisUsageChargeMicros(
+    pricing: z.infer<typeof analysisPricingSchema>,
+    receipt: z.infer<typeof analysisReceiptSchema>,
+): number {
+    const { input, output, cacheRead, cacheWrite, costMicros } = receipt;
+    if (
+        cacheRead === undefined ||
+        cacheWrite === undefined ||
+        costMicros === undefined ||
+        receipt.costBasis === undefined ||
+        receipt.observationHash === undefined
+    )
+        throw new Error("Verified analysis usage required");
+
+    const totalInput = input + cacheRead + cacheWrite;
+    if (totalInput > pricing.contextWindow || output > pricing.maxTokens)
+        throw new Error("Analysis usage exceeds the authorized capacity");
+    if (receipt.costBasis === "provider_reported") return costMicros;
+
+    const { tiers, ...base } = pricing.cost;
+    let rates = base;
+    let threshold = -1;
+    for (const tier of tiers ?? []) {
+        if (
+            totalInput > tier.inputTokensAbove &&
+            tier.inputTokensAbove > threshold
+        ) {
+            threshold = tier.inputTokensAbove;
+            rates = {
+                input: tier.input ?? base.input,
+                output: tier.output ?? base.output,
+                cacheRead: tier.cacheRead ?? base.cacheRead,
+                cacheWrite: tier.cacheWrite ?? base.cacheWrite,
+            };
+        }
+    }
+    const bound = Math.ceil(
+        input * rates.input +
+            output * rates.output +
+            cacheRead * rates.cacheRead +
+            cacheWrite * rates.cacheWrite,
+    );
+    const charged = Math.max(bound, costMicros);
+    if (!Number.isSafeInteger(charged))
+        throw new Error("Analysis usage cost is unrepresentable");
+    return charged;
+}
 export type AnalysisReceipt = z.infer<typeof analysisReceiptSchema>;
 const analysisAllowanceSchema = z
     .object({
@@ -580,6 +885,7 @@ export const analysisMandateSchema = z
     .object({
         scope: z.literal("evidence_review"),
         accounting: z.enum(["native_subscription", "api_cost"]).optional(),
+        settlementPolicy: z.literal("verified_usage_v1").optional(),
         pricing: analysisPricingSchema.optional(),
         routes: z
             .array(
@@ -605,6 +911,16 @@ export const analysisMandateSchema = z
     })
     .strict()
     .superRefine((m, ctx) => {
+        if (
+            m.settlementPolicy &&
+            (m.accounting !== "api_cost" ||
+                m.maxRequestCostMicros === undefined)
+        )
+            ctx.addIssue({
+                code: "custom",
+                message:
+                    "Verified analysis settlement requires an API request reservation",
+            });
         if (m.pricing !== undefined && m.accounting !== "api_cost")
             ctx.addIssue({
                 code: "custom",
@@ -716,10 +1032,53 @@ export const automatedCampaignManifestSchema = v2
                     path: issue.path,
                 });
     });
+const definedCampaignManifestSchema = v2
+    .extend({
+        version: z.literal(4),
+        analysis: analysisMandateSchema,
+        expectations: z
+            .array(
+                z
+                    .object({
+                        id: identity,
+                        checks: z
+                            .array(
+                                z
+                                    .object({
+                                        id: identity,
+                                        definition: z.string().trim().min(1),
+                                    })
+                                    .strict(),
+                            )
+                            .min(1),
+                    })
+                    .strict(),
+            )
+            .min(1),
+    })
+    .strict()
+    .superRefine((manifest, ctx) => {
+        const result = automatedCampaignManifestSchema.safeParse({
+            ...manifest,
+            version: 3,
+            expectations: manifest.expectations.map(({ id, checks }) => ({
+                id,
+                checks: checks.map((check) => check.id),
+            })),
+        });
+        if (!result.success)
+            for (const issue of result.error.issues)
+                ctx.addIssue({
+                    code: "custom",
+                    message: issue.message,
+                    path: issue.path,
+                });
+    });
 export const campaignManifestSchema = z.union([
     legacyCampaignManifestSchema,
     configurableCampaignManifestSchema,
     automatedCampaignManifestSchema,
+    definedCampaignManifestSchema,
 ]);
 /** Fresh Sources authority is explicit; historical manifests remain readable and replayable. */
 export const newCampaignManifestSchema = campaignManifestSchema.superRefine(
@@ -736,11 +1095,67 @@ export const newCampaignManifestSchema = campaignManifestSchema.superRefine(
             });
     },
 );
+
+/** Pin the reviewer settlement rules before presenting a new campaign for authorization. */
+export const campaignPreparationSchema = newCampaignManifestSchema.transform(
+    (manifest) => {
+        manifest = {
+            ...manifest,
+            costAccountingPolicy:
+                ("costAccountingPolicy" in manifest
+                    ? manifest.costAccountingPolicy
+                    : undefined) ?? QUALIFICATION_ACCOUNTING_POLICY,
+        };
+        if (
+            !("analysis" in manifest) ||
+            manifest.analysis.accounting !== "api_cost"
+        )
+            return manifest;
+        const { analysis } = manifest;
+        if (!analysis.pricing) throw new Error("Missing analysis pricing");
+        return {
+            ...manifest,
+            analysis: {
+                ...analysis,
+                settlementPolicy: "verified_usage_v1" as const,
+                maxRequestCostMicros:
+                    analysis.maxRequestCostMicros ??
+                    Math.max(
+                        1,
+                        analysisPricingAuthority(analysis.pricing)
+                            .maximumCostMicros,
+                    ),
+            },
+        };
+    },
+);
 export type CampaignManifest = z.infer<typeof campaignManifestSchema>;
 export type ConfigurableCampaignManifest =
     | z.infer<typeof configurableCampaignManifestSchema>
-    | z.infer<typeof automatedCampaignManifestSchema>;
+    | z.infer<typeof automatedCampaignManifestSchema>
+    | z.infer<typeof definedCampaignManifestSchema>;
 export type QualificationScenario = z.infer<typeof qualificationScenarioSchema>;
+
+/** Hydrates one scenario only; stored historical inline material keeps its original contract. */
+export function resolveFramingReplay(
+    manifest: CampaignManifest,
+    scenario: QualificationScenario,
+) {
+    const replay = scenario.framingReplay;
+    if (!replay || "documents" in replay) return replay;
+    const documents =
+        manifest.version !== 1
+            ? manifest.sharedFramingDocuments?.[replay.documentsRef]
+            : undefined;
+    if (!documents)
+        throw new Error("Frozen framing documents reference is unavailable");
+    return framingReplaySchema.parse({
+        materialHash: replay.materialHash,
+        case: replay.case,
+        unavailable: replay.unavailable,
+        documents,
+    });
+}
 export type QualificationStep = z.infer<typeof qualificationStepSchema>;
 export type QualificationConfiguration = z.infer<
     typeof qualificationConfigurationSchema

@@ -1,4 +1,8 @@
 import { readResearchContext } from "@convex/domain/researchContext";
+import {
+    formatConditionalQuestion,
+    framingQuestionCondition,
+} from "@convex/domain/framingCondition";
 import { v } from "convex/values";
 
 import { internalMutation, internalQuery } from "./_generated/server";
@@ -74,7 +78,11 @@ export const createForRun = internalMutation({
         const questions = framing
             ? framing.content.questions.map((question) => ({
                   questionKey: `framing:${question.id}`,
-                  prompt: question.text,
+                  prompt: formatConditionalQuestion(
+                      question.text,
+                      framingQuestionCondition(framing.eventBasis, question.id)
+                          ?.hypothesis,
+                  ),
                   dimensionKeys: [],
               }))
             : buildResearchPlanQuestions({

@@ -1,24 +1,28 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
-    closeSync,
-    constants,
     cpSync,
+    createReadStream,
     existsSync,
-    fstatSync,
+    lstatSync,
     mkdirSync,
-    openSync,
     readdirSync,
     readFileSync,
-    readSync,
-    writeFileSync,
 } from "node:fs";
 import type { Server } from "node:http";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+    basename,
+    dirname,
+    isAbsolute,
+    join,
+    relative,
+    resolve,
+} from "node:path";
+import { parseEnv } from "node:util";
 import { type Browser, chromium, expect, type Page } from "@playwright/test";
-import { ConvexHttpClient } from "convex/browser";
+import type { ConvexHttpClient } from "convex/browser";
 import {
     type FunctionArgs,
     type FunctionReference,
@@ -33,16 +37,16 @@ import {
     type CampaignManifest,
     campaignConfiguration,
     campaignManifestSchema,
-    newCampaignManifestSchema,
+    campaignPreparationSchema,
+    qualificationPrerequisiteFailureSchema,
 } from "../../../convex/qualificationCampaignPolicy.ts";
 import { initialFixtureContent } from "../../../convex/qualificationInitialFixtures.ts";
 import {
     PERSISTENCE_PAGE_SIZE,
     RESOURCE_POLICY_VERSION,
-    REVIEW_EVIDENCE_POLICY,
-    REVIEW_REPORT_MAX_BYTES,
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
+import { SOURCES_START_SETTINGS } from "../../../convex/sourcesStartSettings.ts";
 import {
     type RuntimeOrigins,
     resolveLocalRuntime,
@@ -55,17 +59,28 @@ import {
 import { openQualificationJournal } from "./journal.ts";
 import {
     openQualificationSession,
+    qualificationClient,
     withQualificationAdministrator,
 } from "./model-preparation.ts";
 import {
     browserBatteryPath,
     candidateHash,
+    compactFramingReplayDocuments,
+    defaultPreflightCacheRoot,
+    prepareFramingReplay,
+    prepareSourcesReplay,
     preserveQualificationCandidate,
     qualificationFingerprints,
     sha256,
     sourcesBatterySchema,
     verifyQualificationCandidate,
 } from "./protocol.ts";
+import {
+    type Diagnostic,
+    QualificationFailure,
+    qualificationDiagnostic,
+    qualificationFailureCode,
+} from "./qualification.ts";
 import { createQualificationRelay } from "./relay.mjs";
 import {
     inspectCampaignScenarios,
@@ -83,19 +98,6 @@ function ref<R extends FunctionReference<"query" | "mutation", "internal">>(
         FunctionReturnType<R>
     >(getFunctionName(r));
 }
-function read(path: string) {
-    try {
-        return JSON.parse(readFileSync(path, "utf8"));
-    } catch (error) {
-        throw new Error("Retained campaign data is invalid", { cause: error });
-    }
-}
-const save = (root: string, name: string, value: unknown) =>
-    writeFileSync(
-        join(root, `${name}.json`),
-        `${JSON.stringify(value, null, 2)}\n`,
-        { mode: 0o600 },
-    );
 const batteryPath = (m: CampaignManifest) =>
     m.capability === "sources"
         ? "scripts/evaluations/workbench-browser/sources-cases.json"
@@ -103,1155 +105,7 @@ const batteryPath = (m: CampaignManifest) =>
 
 const fingerprints = qualificationFingerprints;
 
-/** Binds each semantic judgment to preserved bytes, including Sources requests and captures. */
-export function campaignReviewTemplate(
-    root: string,
-    options: { recovery?: boolean } = {},
-) {
-    const retained = read(join(root, "campaign-lot.json")) as {
-        manifest: CampaignManifest;
-        candidateHash: string;
-        fingerprints: Record<string, string>;
-    };
-    const manifest = campaignManifestSchema.parse(retained.manifest);
-    const files: Record<string, string> = {};
-    const collect = (directory: string) => {
-        for (const item of readdirSync(directory, { withFileTypes: true })) {
-            const path = join(directory, item.name);
-            if (directory === root && item.name.startsWith("automated-review-"))
-                continue;
-            if (item.isDirectory()) collect(path);
-            else if (
-                !item.name.startsWith("assessment-") &&
-                !(
-                    directory === root &&
-                    /^(?:review-template|evidence-index)(?:-[a-f0-9]{64})?\.json$/.test(
-                        item.name,
-                    )
-                )
-            )
-                files[relative(root, path)] = sha256(readFileSync(path));
-        }
-    };
-    for (const [path, expected] of Object.entries(retained.fingerprints)) {
-        if (expected !== "deleted")
-            assert.equal(
-                sha256(readFileSync(join(root, "code", path))),
-                expected,
-                "Preserved candidate changed",
-            );
-    }
-    const freeze = (name: string, value: unknown) => {
-        const path = join(root, `${name}.json`);
-        if (existsSync(path))
-            assert.deepEqual(
-                read(path),
-                value,
-                "Frozen evidence revision changed",
-            );
-        else
-            writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, {
-                mode: 0o600,
-                flag: "wx",
-            });
-    };
-    const indexPath = join(root, "evidence-index.json");
-    const templatePath = join(root, "review-template.json");
-    const currentHash = existsSync(templatePath)
-        ? (read(templatePath) as { evidenceHash: string }).evidenceHash
-        : undefined;
-    if (currentHash !== undefined)
-        assert(/^[a-f0-9]{64}$/.test(currentHash), "Invalid evidence revision");
-    const currentIndex = currentHash
-        ? join(root, `evidence-index-${currentHash}.json`)
-        : indexPath;
-    if (options.recovery && currentHash) {
-        const previous = read(
-            existsSync(currentIndex) ? currentIndex : indexPath,
-        ) as Record<string, string>;
-        assert.equal(
-            candidateHash(previous),
-            currentHash,
-            "Evidence revision unavailable",
-        );
-        freeze(`evidence-index-${currentHash}`, previous);
-        freeze(`review-template-${currentHash}`, read(templatePath));
-    }
-    let evidence: Record<string, string>;
-    if (!options.recovery && existsSync(currentIndex))
-        evidence = read(currentIndex) as Record<string, string>;
-    else if (!options.recovery && existsSync(indexPath))
-        evidence = read(indexPath) as Record<string, string>;
-    else {
-        collect(root);
-        evidence = files;
-        if (!existsSync(indexPath)) save(root, "evidence-index", evidence);
-    }
-    const evidenceHash = candidateHash(evidence);
-    if (!options.recovery && currentHash)
-        assert.equal(
-            evidenceHash,
-            currentHash,
-            "Evidence revision unavailable",
-        );
-    for (const [path, expected] of Object.entries(evidence))
-        assert.equal(
-            sha256(readFileSync(join(root, path))),
-            expected,
-            "Stale campaign evidence",
-        );
-    freeze(`evidence-index-${evidenceHash}`, evidence);
-    const template = {
-        candidateHash: retained.candidateHash,
-        batteryHash: manifest.batteryHash,
-        evidenceHash,
-        cases: manifest.expectations.map((c) => ({
-            id: c.id,
-            checks: Object.fromEntries(
-                c.checks.map((key) => [key, "inconclusive"]),
-            ),
-            finding: "",
-            evidence: [] as string[],
-        })),
-    };
-    freeze(`review-template-${evidenceHash}`, template);
-    return template;
-}
-
-function readIndexedEvidence(
-    root: string,
-    evidenceIndex: Record<string, string>,
-    path: string,
-    maxBytes: number,
-) {
-    assert(
-        typeof path === "string" &&
-            !isAbsolute(path) &&
-            path
-                .split(sep)
-                .every(
-                    (part) => part !== "" && part !== "." && part !== "..",
-                ) &&
-            Object.hasOwn(evidenceIndex, path),
-        "Invalid indexed review evidence reference",
-    );
-    assert(
-        process.platform === "linux",
-        "Race-safe evidence reading requires Linux",
-    );
-    const descriptors: number[] = [];
-    let fd: number;
-    try {
-        let directory = openSync(
-            sep,
-            constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-        );
-        descriptors.push(directory);
-        for (const part of resolve(root).split(sep).filter(Boolean)) {
-            directory = openSync(
-                `/proc/self/fd/${directory}/${part}`,
-                constants.O_RDONLY |
-                    constants.O_DIRECTORY |
-                    constants.O_NOFOLLOW,
-            );
-            descriptors.push(directory);
-        }
-        const parts = path.split(sep);
-        for (const part of parts.slice(0, -1)) {
-            directory = openSync(
-                `/proc/self/fd/${directory}/${part}`,
-                constants.O_RDONLY |
-                    constants.O_DIRECTORY |
-                    constants.O_NOFOLLOW,
-            );
-            descriptors.push(directory);
-        }
-        fd = openSync(
-            `/proc/self/fd/${directory}/${parts.at(-1)}`,
-            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-        );
-        descriptors.push(fd);
-        const stat = fstatSync(fd);
-        assert(stat.isFile(), "Invalid review evidence file");
-        assert(stat.size <= maxBytes, "Review evidence byte limit exceeded");
-        const buffer = Buffer.allocUnsafe(stat.size + 1);
-        let length = 0;
-        while (length < buffer.length) {
-            const count = readSync(
-                fd,
-                buffer,
-                length,
-                buffer.length - length,
-                null,
-            );
-            if (count === 0) break;
-            length += count;
-        }
-        assert(length <= maxBytes, "Review evidence byte limit exceeded");
-        const content = buffer.subarray(0, length);
-        assert.equal(
-            sha256(content),
-            evidenceIndex[path],
-            "Stale review evidence",
-        );
-        return content;
-    } catch (error) {
-        if (
-            error instanceof Error &&
-            "code" in error &&
-            (error.code === "ELOOP" || error.code === "ENOTDIR")
-        )
-            throw new Error("Invalid review evidence path or symlink", {
-                cause: error,
-            });
-        throw error;
-    } finally {
-        for (let i = descriptors.length - 1; i >= 0; i--) {
-            const descriptor = descriptors[i];
-            if (descriptor !== undefined) closeSync(descriptor);
-        }
-    }
-}
-
-function writeSnapshotFile(root: string, path: string, content: Buffer) {
-    assert(
-        process.platform === "linux",
-        "Race-safe evidence snapshots require Linux",
-    );
-    const descriptors: number[] = [];
-    try {
-        let directory = openSync(
-            sep,
-            constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-        );
-        descriptors.push(directory);
-        for (const part of resolve(root).split(sep).filter(Boolean)) {
-            directory = openSync(
-                `/proc/self/fd/${directory}/${part}`,
-                constants.O_RDONLY |
-                    constants.O_DIRECTORY |
-                    constants.O_NOFOLLOW,
-            );
-            descriptors.push(directory);
-        }
-        const parts = path.split(sep);
-        for (const part of parts.slice(0, -1)) {
-            const next = `/proc/self/fd/${directory}/${part}`;
-            try {
-                mkdirSync(next, { mode: 0o700 });
-            } catch (error) {
-                if (
-                    !(
-                        error instanceof Error &&
-                        "code" in error &&
-                        error.code === "EEXIST"
-                    )
-                )
-                    throw error;
-            }
-            directory = openSync(
-                next,
-                constants.O_RDONLY |
-                    constants.O_DIRECTORY |
-                    constants.O_NOFOLLOW,
-            );
-            descriptors.push(directory);
-        }
-        const destination = `/proc/self/fd/${directory}/${parts.at(-1)}`;
-        let fd: number;
-        try {
-            fd = openSync(
-                destination,
-                constants.O_WRONLY |
-                    constants.O_CREAT |
-                    constants.O_EXCL |
-                    constants.O_NOFOLLOW,
-                0o600,
-            );
-        } catch (error) {
-            if (
-                !(
-                    error instanceof Error &&
-                    "code" in error &&
-                    error.code === "EEXIST"
-                )
-            )
-                throw error;
-            const existing = readIndexedEvidence(
-                root,
-                { [path]: sha256(content) },
-                path,
-                content.length,
-            );
-            assert.deepEqual(
-                existing,
-                content,
-                "Incomplete evidence snapshot changed",
-            );
-            return;
-        }
-        descriptors.push(fd);
-        writeFileSync(fd, content, { flush: true });
-    } catch (error) {
-        if (
-            error instanceof Error &&
-            "code" in error &&
-            (error.code === "ELOOP" || error.code === "ENOTDIR")
-        )
-            throw new Error("Invalid review evidence path or symlink", {
-                cause: error,
-            });
-        throw error;
-    } finally {
-        for (let i = descriptors.length - 1; i >= 0; i--) {
-            const fd = descriptors[i];
-            if (fd !== undefined) closeSync(fd);
-        }
-    }
-}
-
-function reviewEvidenceIndex(root: string, evidenceHash: string) {
-    assert(/^[a-f0-9]{64}$/.test(evidenceHash), "Invalid evidence revision");
-    const index = read(
-        join(root, `evidence-index-${evidenceHash}.json`),
-    ) as Record<string, string>;
-    assert.equal(candidateHash(index), evidenceHash, "Stale evidence index");
-    return index;
-}
-
-/** Lists a bounded page of paths in a frozen evidence index. */
-export function listCampaignReviewEvidence(
-    root: string,
-    evidenceHash: string,
-    cursor = 0,
-    limit: number = REVIEW_EVIDENCE_POLICY.inventoryPageSize,
-) {
-    assert(
-        Number.isSafeInteger(cursor) &&
-            cursor >= 0 &&
-            Number.isSafeInteger(limit) &&
-            limit > 0 &&
-            limit <= REVIEW_EVIDENCE_POLICY.maxInventoryPageSize,
-        "Invalid evidence inventory range",
-    );
-    const paths = Object.keys(reviewEvidenceIndex(root, evidenceHash)).sort();
-    assert(cursor <= paths.length, "Invalid evidence inventory range");
-    const end = Math.min(paths.length, cursor + limit);
-    return {
-        paths: paths.slice(cursor, end),
-        nextCursor: end < paths.length ? end : null,
-    };
-}
-
-/** Searches verified indexed bytes, with explicit continuation rather than an implied whole-corpus absence. */
-export function searchCampaignReviewEvidence(
-    root: string,
-    evidenceHash: string,
-    options: {
-        pattern: string;
-        path?: string;
-        ignoreCase?: boolean;
-        limit?: number;
-        cursor?: string | null;
-        signal?: AbortSignal;
-    },
-) {
-    const { pattern, signal } = options;
-    const limit = options.limit ?? REVIEW_EVIDENCE_POLICY.searchPageSize;
-    const scope = options.path === "." ? "" : (options.path ?? "");
-    assert(
-        typeof pattern === "string" &&
-            pattern.length > 0 &&
-            Buffer.byteLength(pattern) <=
-                REVIEW_EVIDENCE_POLICY.maxSearchPatternBytes,
-        "Invalid evidence search pattern",
-    );
-    assert(
-        Number.isSafeInteger(limit) &&
-            limit > 0 &&
-            limit <= REVIEW_EVIDENCE_POLICY.maxSearchResults,
-        "Invalid evidence search limit",
-    );
-    assert(
-        !isAbsolute(scope) &&
-            !scope.includes("\\") &&
-            (scope === "" ||
-                scope
-                    .split("/")
-                    .every(
-                        (part) => part !== ".." && part !== "." && part !== "",
-                    )),
-        "Invalid evidence search scope",
-    );
-    signal?.throwIfAborted();
-    const index = reviewEvidenceIndex(root, evidenceHash);
-    const paths = Object.keys(index)
-        .filter(
-            (path) => !scope || path === scope || path.startsWith(`${scope}/`),
-        )
-        .sort();
-    assert(!scope || paths.length > 0, "Evidence search scope is not indexed");
-    const query = sha256(
-        JSON.stringify({
-            evidenceHash,
-            pattern,
-            scope,
-            ignoreCase: Boolean(options.ignoreCase),
-        }),
-    );
-    let file = 0;
-    let line = 0;
-    if (options.cursor) {
-        let parsed: unknown;
-        try {
-            parsed = JSON.parse(
-                Buffer.from(options.cursor, "base64url").toString("utf8"),
-            );
-        } catch {
-            throw new Error("Invalid evidence search cursor");
-        }
-        assert(
-            parsed &&
-                typeof parsed === "object" &&
-                "query" in parsed &&
-                parsed.query === query &&
-                "file" in parsed &&
-                typeof parsed.file === "number" &&
-                Number.isSafeInteger(parsed.file) &&
-                parsed.file >= 0 &&
-                parsed.file < paths.length &&
-                "line" in parsed &&
-                typeof parsed.line === "number" &&
-                Number.isSafeInteger(parsed.line) &&
-                parsed.line >= 0,
-            "Invalid evidence search cursor",
-        );
-        file = parsed.file;
-        line = parsed.line;
-    }
-    const matches: Array<{
-        path: string;
-        line: number;
-        offset: number;
-        content: string;
-        truncated: boolean;
-    }> = [];
-    assert(
-        "escape" in RegExp && typeof RegExp.escape === "function",
-        "Literal search requires native RegExp.escape support",
-    );
-    const escaped: unknown = RegExp.escape(pattern);
-    assert(typeof escaped === "string");
-    const matcher = new RegExp(escaped, options.ignoreCase ? "iu" : "u");
-    let bytes = 0;
-    let scanned = 0;
-    const continuation = () =>
-        Buffer.from(JSON.stringify({ query, file, line })).toString(
-            "base64url",
-        );
-    for (
-        ;
-        file < paths.length && scanned < REVIEW_EVIDENCE_POLICY.maxSearchFiles;
-        file++, scanned++
-    ) {
-        signal?.throwIfAborted();
-        const path = paths[file];
-        assert(path);
-        const content = new TextDecoder("utf-8", { fatal: true }).decode(
-            readIndexedEvidence(
-                root,
-                index,
-                path,
-                REVIEW_EVIDENCE_POLICY.maxFileBytes,
-            ),
-        );
-        let position = 0;
-        let offset = 0;
-        let currentLine = 0;
-        for (;;) {
-            signal?.throwIfAborted();
-            const newline = content.indexOf("\n", position);
-            const text = content.slice(
-                position,
-                newline < 0 ? content.length : newline,
-            );
-            if (currentLine >= line) {
-                line = currentLine;
-                const at = matcher.exec(text)?.index ?? -1;
-                if (at >= 0) {
-                    const start = Math.max(
-                        0,
-                        at - REVIEW_EVIDENCE_POLICY.searchLeadingCharacters,
-                    );
-                    const preview = text.slice(
-                        start,
-                        start + REVIEW_EVIDENCE_POLICY.searchPreviewCharacters,
-                    );
-                    const match = {
-                        path,
-                        line: line + 1,
-                        offset:
-                            offset + Buffer.byteLength(text.slice(0, at)) + 1,
-                        content: preview,
-                        truncated:
-                            start > 0 || start + preview.length < text.length,
-                    };
-                    const size = Buffer.byteLength(JSON.stringify(match));
-                    if (bytes + size > REVIEW_EVIDENCE_POLICY.maxPageBytes)
-                        return {
-                            matches,
-                            nextCursor: continuation(),
-                            truncated: true,
-                        };
-                    matches.push(match);
-                    bytes += size;
-                    if (matches.length === limit) {
-                        line++;
-                        return {
-                            matches,
-                            nextCursor: continuation(),
-                            truncated: true,
-                        };
-                    }
-                }
-            }
-            offset += Buffer.byteLength(text) + 1;
-            currentLine++;
-            if (newline < 0) break;
-            position = newline + 1;
-        }
-        assert(line <= currentLine, "Invalid evidence search cursor");
-        line = 0;
-    }
-    return {
-        matches,
-        nextCursor: file < paths.length ? continuation() : null,
-        truncated: file < paths.length,
-    };
-}
-
-/** Reads a bounded UTF-8 window after verifying the entire frozen file. */
-export function readCampaignReviewEvidenceWindow(
-    root: string,
-    evidenceHash: string,
-    path: string,
-    offset = 0,
-    maxBytes: number = REVIEW_EVIDENCE_POLICY.defaultReadBytes,
-) {
-    assert(
-        Number.isSafeInteger(offset) &&
-            offset >= 0 &&
-            Number.isSafeInteger(maxBytes) &&
-            maxBytes >= 4 &&
-            maxBytes <= REVIEW_EVIDENCE_POLICY.maxPageBytes,
-        "Invalid evidence window",
-    );
-    const content = readIndexedEvidence(
-        root,
-        reviewEvidenceIndex(root, evidenceHash),
-        path,
-        REVIEW_EVIDENCE_POLICY.maxFileBytes,
-    );
-    assert(
-        offset <= content.length &&
-            (offset === content.length ||
-                (content.readUInt8(offset) & 0xc0) !== 0x80),
-        "Invalid evidence window offset",
-    );
-    let end = Math.min(content.length, offset + maxBytes);
-    while (end < content.length && (content.readUInt8(end) & 0xc0) === 0x80)
-        end--;
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(
-        content.subarray(offset, end),
-    );
-    return { content: text, nextOffset: end, totalBytes: content.length };
-}
-
-/** Reads only bytes retained in the selected, hash-bound evidence revision. */
-export function readCampaignReviewEvidence(
-    root: string,
-    evidenceHash: string,
-    path: string,
-    maxBytes: number,
-) {
-    assert(
-        Number.isSafeInteger(maxBytes) && maxBytes > 0,
-        "Invalid evidence byte limit",
-    );
-    return readIndexedEvidence(
-        root,
-        reviewEvidenceIndex(root, evidenceHash),
-        path,
-        maxBytes,
-    ).toString("utf8");
-}
-
-export const campaignReviewVerdicts = [
-    "passed",
-    "failed",
-    "inconclusive",
-] as const;
-
-/** Correctable model-output errors, distinct from evidence or filesystem failures. */
-export class CampaignReviewFormatError extends Error {}
-
-const campaignReviewShape = z.object({
-    candidateHash: z.string(),
-    batteryHash: z.string(),
-    evidenceHash: z.string(),
-    cases: z.array(
-        z.object({
-            id: z.string(),
-            checks: z.record(z.string(), z.string()),
-            finding: z.string(),
-            evidence: z.array(z.string()),
-        }),
-    ),
-});
-
-/** Validates review judgments against the selected evidence revision. */
-export function validateCampaignReview(
-    root: string,
-    review: unknown,
-    options: { reviewer?: "automated" } = {},
-) {
-    const expected = campaignReviewTemplate(root);
-    const evidenceIndex =
-        options.reviewer === "automated"
-            ? (read(
-                  join(root, `evidence-index-${expected.evidenceHash}.json`),
-              ) as Record<string, string>)
-            : undefined;
-    const parsed = campaignReviewShape.safeParse(review);
-    if (!parsed.success)
-        throw new CampaignReviewFormatError(
-            `Invalid review format: ${parsed.error.issues
-                .slice(0, 3)
-                .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-                .join("; ")
-                .slice(0, 500)}`,
-        );
-    const input = parsed.data;
-    for (const key of ["candidateHash", "batteryHash", "evidenceHash"] as const)
-        assert.equal(input[key], expected[key], "Stale campaign review");
-    assert(Array.isArray(input.cases));
-    if (
-        JSON.stringify(input.cases.map((c) => c.id).sort()) !==
-        JSON.stringify(expected.cases.map((c) => c.id).sort())
-    )
-        throw new CampaignReviewFormatError(
-            "Review must cover every mandatory case exactly once",
-        );
-    for (const item of input.cases) {
-        const required = expected.cases.find((c) => c.id === item.id);
-        assert(required);
-        if (
-            JSON.stringify(Object.keys(item.checks).sort()) !==
-            JSON.stringify(Object.keys(required.checks).sort())
-        )
-            throw new CampaignReviewFormatError("Review expectations changed");
-        if (item.finding.trim().length < 10)
-            throw new CampaignReviewFormatError(
-                "Evidence-backed finding required",
-            );
-        if (item.evidence.length === 0)
-            throw new CampaignReviewFormatError("Evidence references required");
-        for (const path of item.evidence) {
-            if (evidenceIndex) {
-                if (!Object.hasOwn(evidenceIndex, path))
-                    throw new CampaignReviewFormatError(
-                        "Invalid review evidence reference: use an exact indexed relative filename; put passage or record locators in the finding, not the filename",
-                    );
-                readIndexedEvidence(
-                    root,
-                    evidenceIndex,
-                    path,
-                    Number.MAX_SAFE_INTEGER,
-                );
-            } else {
-                assert(
-                    !relative(root, resolve(root, path)).startsWith("..") &&
-                        existsSync(resolve(root, path)),
-                    "Invalid review evidence reference",
-                );
-            }
-        }
-        if (
-            !Object.values(item.checks).every((value) =>
-                (campaignReviewVerdicts as readonly string[]).includes(value),
-            )
-        )
-            throw new CampaignReviewFormatError("Invalid review verdict");
-    }
-    // Historical assessment identities include property order and accepted extra fields.
-    return review as typeof input;
-}
-
-export const CAMPAIGN_REVIEW_REPORT_PATH = "automated-review-report.md";
-
-const campaignReportSchema = z.object({
-    path: z.literal(CAMPAIGN_REVIEW_REPORT_PATH),
-    candidateHash: z.string(),
-    batteryHash: z.string(),
-    evidenceHash: z.string(),
-    reportHash: z.string(),
-    attempt: z.number().int().positive(),
-    summary: z.string(),
-    assessment: z.enum(["pending", "assessed"]),
-    complete: z.boolean().default(true),
-    verdict: z.enum(campaignReviewVerdicts).optional(),
-});
-
-/** Preserves the model's diagnostic output before any assessment parsing or reconciliation. */
-export function retainCampaignReviewReport(
-    root: string,
-    template: ReturnType<typeof campaignReviewTemplate>,
-    text: string,
-    attempt: number,
-    options: { complete?: boolean; provisional?: boolean } = {},
-) {
-    assert(
-        Number.isSafeInteger(attempt) &&
-            attempt > 0 &&
-            Buffer.byteLength(text) <= REVIEW_REPORT_MAX_BYTES,
-        "Invalid review report",
-    );
-    const reportHash = sha256(text);
-    const retained = join(
-        root,
-        options.provisional
-            ? `automated-review-report-${attempt}-${reportHash}.md`
-            : `automated-review-report-${attempt}.md`,
-    );
-    if (existsSync(retained))
-        assert.equal(
-            readFileSync(retained, "utf8"),
-            text,
-            "Retained review report changed",
-        );
-    else
-        writeFileSync(retained, text, { flag: "wx", mode: 0o600, flush: true });
-    const report = {
-        path: CAMPAIGN_REVIEW_REPORT_PATH,
-        candidateHash: template.candidateHash,
-        batteryHash: template.batteryHash,
-        evidenceHash: template.evidenceHash,
-        reportHash,
-        attempt,
-        complete: !options.provisional && options.complete !== false,
-        summary: text.trim().startsWith("{")
-            ? "Structured diagnostic output retained; assessment pending."
-            : (
-                  text
-                      .split(/\n/)
-                      .find((line) => line.trim() && !line.startsWith("#")) ??
-                  "Diagnostic output retained."
-              ).slice(0, 500),
-        assessment: "pending" as const,
-    };
-    writeFileSync(join(root, report.path), text, { mode: 0o600, flush: true });
-    save(root, "automated-review-report", report);
-    return report;
-}
-
-/** Verifies the handoff and repairs its projection from a matching acknowledged assessment. */
-export function campaignReviewReport(root: string) {
-    const path = join(root, "automated-review-report.json");
-    if (!existsSync(path)) return null;
-    const report = campaignReportSchema.parse(read(path));
-    assert.equal(
-        sha256(readFileSync(join(root, report.path))),
-        report.reportHash,
-        "Retained review report changed",
-    );
-    const receiptPath = join(root, "automated-review-assessment.json");
-    if (report.assessment === "assessed" || !existsSync(receiptPath))
-        return report;
-    const receipt = z
-        .object({
-            assessmentHash: z.string().regex(/^[a-f0-9]{64}$/),
-            verdict: z.enum(campaignReviewVerdicts),
-        })
-        .parse(read(receiptPath));
-    const assessment = read(
-        join(root, `assessment-${receipt.assessmentHash}.json`),
-    );
-    assert.equal(
-        sha256(JSON.stringify(assessment)),
-        receipt.assessmentHash,
-        "Acknowledged assessment changed",
-    );
-    const accepted = campaignReviewShape
-        .extend({
-            verdict: z.enum(campaignReviewVerdicts),
-            reviewer: z.literal("automated"),
-        })
-        .parse(assessment);
-    for (const key of ["candidateHash", "batteryHash", "evidenceHash"] as const)
-        assert.equal(
-            accepted[key],
-            report[key],
-            "Diagnostic report assessment identity changed",
-        );
-    assert.equal(
-        accepted.verdict,
-        receipt.verdict,
-        "Diagnostic assessment verdict changed",
-    );
-    const retained = z
-        .object({
-            kind: z.literal("automated"),
-            evidenceHash: z.string(),
-            review: campaignReviewShape,
-        })
-        .parse(read(join(root, "automated-review-result.json")));
-    assert.equal(
-        retained.evidenceHash,
-        report.evidenceHash,
-        "Diagnostic report evidence changed",
-    );
-    assert.deepEqual(
-        retained.review,
-        campaignReviewShape.parse(assessment),
-        "Diagnostic assessment differs from retained review",
-    );
-    const restored = {
-        ...report,
-        assessment: "assessed" as const,
-        verdict: receipt.verdict,
-        summary: accepted.cases[0]?.finding ?? report.summary,
-    };
-    save(root, "automated-review-report", restored);
-    return restored;
-}
-
-/** Retains a simulated review intent without dispatching when cleanup is incomplete. */
-export function runSimulatedCampaignReview(
-    root: string,
-    options: {
-        evidenceHash: string;
-        review?: unknown;
-        simulatedOutcome?: "unknown";
-    },
-) {
-    const expected = campaignReviewTemplate(root);
-    assert.equal(
-        options.evidenceHash,
-        expected.evidenceHash,
-        "Stale campaign review",
-    );
-    const mechanical = read(join(root, "campaign-result.json")) as {
-        completed: boolean;
-        cleanupCompleted: boolean;
-        evidenceCaptureFailed?: boolean;
-    };
-    const intent = {
-        kind: "simulated",
-        evidenceHash: expected.evidenceHash,
-        candidateHash: expected.candidateHash,
-        batteryHash: expected.batteryHash,
-    };
-    const intentPath = join(root, "automated-review-intent.json");
-    if (existsSync(intentPath)) {
-        assert.deepEqual(
-            read(intentPath),
-            intent,
-            "Simulated review intent changed",
-        );
-    } else {
-        writeFileSync(intentPath, `${JSON.stringify(intent, null, 2)}\n`, {
-            flag: "wx",
-            mode: 0o600,
-            flush: true,
-        });
-    }
-    const attemptPath = join(root, "automated-review-attempt.json");
-    if (existsSync(attemptPath)) {
-        return {
-            status: "pending" as const,
-            reason: "unknown_dispatch_outcome",
-        };
-    }
-    if (
-        mechanical.cleanupCompleted &&
-        !mechanical.evidenceCaptureFailed &&
-        options.simulatedOutcome === "unknown"
-    ) {
-        writeFileSync(
-            attemptPath,
-            `${JSON.stringify({ evidenceHash: expected.evidenceHash, state: "dispatched", route: "simulated" })}\n`,
-            { flag: "wx", mode: 0o600, flush: true },
-        );
-        return {
-            status: "pending" as const,
-            reason: "unknown_dispatch_outcome",
-        };
-    }
-    if (
-        mechanical.cleanupCompleted &&
-        !mechanical.evidenceCaptureFailed &&
-        options.review !== undefined
-    ) {
-        const review = validateCampaignReview(root, options.review, {
-            reviewer: "automated",
-        });
-        const result = { status: "completed" as const, review };
-        const resultPath = join(root, "automated-review-result.json");
-        if (existsSync(resultPath)) {
-            assert.deepEqual(
-                read(resultPath),
-                result,
-                "Simulated review result changed",
-            );
-        } else {
-            writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`, {
-                flag: "wx",
-                mode: 0o600,
-                flush: true,
-            });
-        }
-        return result;
-    }
-    const result = {
-        status: "pending" as const,
-        reason:
-            !mechanical.cleanupCompleted || mechanical.evidenceCaptureFailed
-                ? "incomplete_evidence_or_cleanup"
-                : "simulated_dispatch_not_implemented",
-    };
-    const statusPath = join(root, "automated-review-status.jsonl");
-    const entry = `${JSON.stringify(result)}\n`;
-    if (!existsSync(statusPath)) {
-        writeFileSync(statusPath, entry, {
-            flag: "wx",
-            mode: 0o600,
-            flush: true,
-        });
-    } else {
-        assert.equal(
-            readFileSync(statusPath, "utf8"),
-            entry,
-            "Simulated review status changed",
-        );
-    }
-    return result;
-}
-
-/** Appends an assessment; a mechanical success cannot fill missing semantic judgments. */
-export function assessCampaignLot(
-    root: string,
-    review: unknown,
-    options: { reviewer?: "automated"; evidenceRoot?: string } = {},
-) {
-    const input = validateCampaignReview(
-        options.evidenceRoot ?? root,
-        review,
-        options,
-    );
-    const mechanical = read(join(root, "campaign-result.json")) as {
-        completed: boolean;
-        cleanupCompleted: boolean;
-        failure?: unknown;
-    };
-    const verdict =
-        mechanical.failure ||
-        !mechanical.completed ||
-        !mechanical.cleanupCompleted ||
-        input.cases.some((c) => Object.values(c.checks).includes("failed"))
-            ? ("failed" as const)
-            : input.cases.every((c) =>
-                    Object.values(c.checks).every((v) => v === "passed"),
-                )
-              ? ("passed" as const)
-              : ("inconclusive" as const);
-    const assessment = {
-        ...input,
-        verdict,
-        reviewer: options.reviewer ?? "development_agent",
-        modelTaskQuality: "limited_to_declared_expectations",
-    };
-    const assessmentHash = sha256(JSON.stringify(assessment));
-    const path = join(root, `assessment-${assessmentHash}.json`);
-    if (!existsSync(path))
-        writeFileSync(path, `${JSON.stringify(assessment, null, 2)}\n`, {
-            flag: "wx",
-            mode: 0o600,
-        });
-    return { assessmentHash, verdict, path };
-}
-
-/** Retains one evidence-bound review and hands it off only after reconciliation. */
-export async function runCampaignReviewStage(options: {
-    root: string;
-    evidenceHash: string;
-    reconciled: boolean;
-    review?: (
-        evidenceRoot: string,
-    ) => Promise<
-        | { status: "pending"; reason: string }
-        | { status: "completed"; review: unknown }
-    >;
-    assess: (assessment: ReturnType<typeof assessCampaignLot>) => Promise<void>;
-}) {
-    const { root, evidenceHash } = options;
-    assert(/^[a-f0-9]{64}$/.test(evidenceHash), "Invalid evidence revision");
-    const path = join(root, "automated-review-result.json");
-    const receiptPath = join(root, "automated-review-assessment.json");
-    assert(
-        !existsSync(receiptPath) || existsSync(path),
-        "Automated assessment receipt without review",
-    );
-    if (!existsSync(path) && !options.review) {
-        const result = {
-            status: "pending" as const,
-            reason: "transport_unqualified",
-        };
-        save(root, "automated-review-status", result);
-        return result;
-    }
-    const evidenceRoot = join(
-        root,
-        `automated-review-evidence-${evidenceHash}`,
-    );
-    const complete = join(evidenceRoot, ".complete");
-    if (!existsSync(complete)) {
-        const index = read(
-            join(root, `evidence-index-${evidenceHash}.json`),
-        ) as Record<string, string>;
-        assert.equal(
-            candidateHash(index),
-            evidenceHash,
-            "Stale evidence index",
-        );
-        mkdirSync(evidenceRoot, { recursive: true, mode: 0o700 });
-        let total = 0;
-        for (const file of Object.keys(index)) {
-            const bytes = readIndexedEvidence(
-                root,
-                index,
-                file,
-                REVIEW_EVIDENCE_POLICY.maxFileBytes,
-            );
-            total += bytes.length;
-            assert(
-                total <= REVIEW_EVIDENCE_POLICY.maxSnapshotBytes,
-                "Review evidence snapshot limit exceeded",
-            );
-            writeSnapshotFile(evidenceRoot, file, bytes);
-        }
-        const template = read(
-            join(root, `review-template-${evidenceHash}.json`),
-        );
-        for (const [name, value] of [
-            [`evidence-index-${evidenceHash}.json`, index],
-            ["review-template.json", template],
-        ] as const) {
-            writeSnapshotFile(
-                evidenceRoot,
-                name,
-                Buffer.from(JSON.stringify(value)),
-            );
-        }
-        writeSnapshotFile(evidenceRoot, ".complete", Buffer.from(evidenceHash));
-    }
-    assert.equal(
-        readFileSync(complete, "utf8"),
-        evidenceHash,
-        "Invalid review evidence snapshot",
-    );
-    let review: unknown;
-    if (existsSync(path)) {
-        const retained = read(path) as {
-            kind: string;
-            evidenceHash: string;
-            review: unknown;
-        };
-        assert.equal(
-            retained.kind,
-            "automated",
-            "Automated review result conflict",
-        );
-        assert.equal(
-            retained.evidenceHash,
-            evidenceHash,
-            "Automated review evidence changed",
-        );
-        review = retained.review;
-    } else {
-        const result = options.review
-            ? await options.review(evidenceRoot)
-            : { status: "pending" as const, reason: "transport_unqualified" };
-        if (result.status === "pending") {
-            save(root, "automated-review-status", result);
-            return result;
-        }
-        const validatedReview = validateCampaignReview(
-            evidenceRoot,
-            result.review,
-            {
-                reviewer: "automated",
-            },
-        );
-        assert.equal(
-            validatedReview.evidenceHash,
-            evidenceHash,
-            "Automated review evidence changed",
-        );
-        review = validatedReview;
-        writeFileSync(
-            path,
-            `${JSON.stringify({ kind: "automated", evidenceHash, review }, null, 2)}\n`,
-            { flag: "wx", mode: 0o600, flush: true },
-        );
-    }
-    const validated = validateCampaignReview(evidenceRoot, review, {
-        reviewer: "automated",
-    });
-    assert.equal(
-        validated.evidenceHash,
-        evidenceHash,
-        "Automated review evidence changed",
-    );
-    const report = campaignReviewReport(root);
-    if (report)
-        for (const key of [
-            "candidateHash",
-            "batteryHash",
-            "evidenceHash",
-        ] as const)
-            assert.equal(
-                report[key],
-                validated[key],
-                "Diagnostic report identity changed",
-            );
-    if (!options.reconciled)
-        return { status: "awaiting_reconciliation" as const };
-    const assessment = assessCampaignLot(root, validated, {
-        reviewer: "automated",
-        evidenceRoot,
-    });
-    if (existsSync(receiptPath)) {
-        assert.deepEqual(
-            read(receiptPath),
-            {
-                assessmentHash: assessment.assessmentHash,
-                verdict: assessment.verdict,
-            },
-            "Automated assessment conflict",
-        );
-    } else {
-        await options.assess(assessment);
-        writeFileSync(
-            receiptPath,
-            `${JSON.stringify({ assessmentHash: assessment.assessmentHash, verdict: assessment.verdict })}\n`,
-            { flag: "wx", mode: 0o600, flush: true },
-        );
-    }
-    if (report) campaignReviewReport(root);
-    return { status: "assessed" as const, assessment };
-}
-
-/** Closes the fenced context completely; inspection page size cannot limit campaign cleanup. */
+/** Closes every owned browser-test context page, following the backend cursor to completion. */
 export async function closeCampaignContext(
     client: Pick<ConvexHttpClient, "mutation">,
     contextKey: string,
@@ -1273,6 +127,101 @@ export async function closeCampaignContext(
     }
 }
 
+import {
+    readCampaignJson as read,
+    saveCampaignJson as save,
+} from "./campaign-artifacts.ts";
+import {
+    assessCampaignLot,
+    campaignReviewReport,
+    campaignReviewTemplate,
+    runCampaignReviewStage,
+} from "./campaign-assessment.ts";
+
+export {
+    assessCampaignLot,
+    CAMPAIGN_REVIEW_REPORT_PATH,
+    CampaignReviewFormatError,
+    campaignReviewNavigation,
+    campaignReviewReport,
+    campaignReviewTemplate,
+    campaignReviewVerdicts,
+    listCampaignReviewEvidence,
+    readCampaignReviewEvidence,
+    readCampaignReviewEvidenceWindow,
+    retainCampaignReviewReport,
+    runCampaignReviewStage,
+    searchCampaignReviewEvidence,
+    validateCampaignReview,
+} from "./campaign-assessment.ts";
+
+const campaignArchiveSchema = z.object({
+    status: z.literal("verified"),
+    archive: z.string(),
+    record: z.string(),
+});
+type CampaignArchive = z.infer<typeof campaignArchiveSchema>;
+
+function readCampaignArchiveRecord(records: string, archive: CampaignArchive) {
+    const directory = dirname(archive.record);
+    assert(
+        isAbsolute(archive.archive) &&
+            dirname(directory) === records &&
+            basename(archive.record) === "record.json" &&
+            lstatSync(records).isDirectory() &&
+            lstatSync(directory).isDirectory() &&
+            lstatSync(archive.record).isFile(),
+        "Invalid campaign archive record path",
+    );
+    const record = z
+        .object({
+            verification: z.literal("restored_and_verified"),
+            archive: z.object({
+                path: z.string(),
+                bytes: z.number().int().nonnegative(),
+                sha256: z.string().regex(/^[a-f0-9]{64}$/),
+            }),
+        })
+        .parse(read(archive.record));
+    assert.equal(
+        record.archive.path,
+        archive.archive,
+        "Campaign archive path changed",
+    );
+    return record.archive;
+}
+
+async function retainedCampaignArchive(
+    receipt: string,
+    records: string,
+    inputsHash: string,
+) {
+    try {
+        const archive = campaignArchiveSchema
+            .extend({
+                inputsHash: z.string(),
+                archiveSha256: z.string(),
+            })
+            .parse(read(receipt));
+        if (archive.inputsHash !== inputsHash) return false;
+        const expected = readCampaignArchiveRecord(records, archive);
+        const stat = lstatSync(archive.archive);
+        if (
+            !stat.isFile() ||
+            stat.size !== expected.bytes ||
+            expected.sha256 !== archive.archiveSha256
+        )
+            return false;
+        const digest = createHash("sha256");
+        for await (const chunk of createReadStream(archive.archive))
+            digest.update(chunk);
+        return digest.digest("hex") === expected.sha256;
+    } catch {
+        // Old, unavailable, or invalid receipts cannot vouch for the archive.
+        return false;
+    }
+}
+
 type WorkbenchRunner = (options: {
     mode?: string;
     output?: string;
@@ -1289,7 +238,7 @@ type CampaignBoundaries = {
         client: ConvexHttpClient;
         origins: RuntimeOrigins;
     }>;
-    archive?: (root: string, name: string) => void;
+    archive?: (root: string, name: string) => CampaignArchive | undefined;
 };
 
 async function executeCampaign(
@@ -1328,7 +277,7 @@ async function executeCampaign(
             input &&
             typeof input === "object" &&
             "version" in input &&
-            (input.version === 2 || input.version === 3)
+            (input.version === 2 || input.version === 3 || input.version === 4)
         ) {
             let values = { executionSurface: "backend", ...input } as Record<
                 string,
@@ -1398,13 +347,37 @@ async function executeCampaign(
                         })),
                 };
             }
+            if (Array.isArray(values.scenarios))
+                values.scenarios = values.scenarios.map(
+                    (scenario: Record<string, unknown>) => ({
+                        ...scenario,
+                        ...(scenario.sourcesReplay
+                            ? {
+                                  sourcesReplay: prepareSourcesReplay(
+                                      scenario.sourcesReplay,
+                                  ),
+                              }
+                            : {}),
+                        ...(scenario.framingReplay
+                            ? {
+                                  framingReplay: prepareFramingReplay(
+                                      scenario.framingReplay,
+                                  ),
+                              }
+                            : {}),
+                    }),
+                );
             resolvedInput = {
                 ...values,
                 batteryHash: sha256(JSON.stringify(values.scenarios)),
             };
         }
-        const manifest = newCampaignManifestSchema.parse(resolvedInput);
-        if (manifest.version === 3) {
+        const manifest = campaignPreparationSchema.parse(
+            compactFramingReplayDocuments(
+                campaignPreparationSchema.parse(resolvedInput),
+            ),
+        );
+        if ("analysis" in manifest) {
             const { prepareCampaignReviewer } = await import(
                 "./campaign-review.ts"
             );
@@ -1433,6 +406,10 @@ async function executeCampaign(
             manifest,
             fingerprints: fingerprints(),
             boundary: "prepared_without_authorization",
+            prerequisiteReservation:
+                manifest.mode === "live"
+                    ? "requires_bound_startup_profile"
+                    : "not_applicable",
         });
         return;
     }
@@ -1453,9 +430,7 @@ async function executeCampaign(
                   requiredOrigins: ["convex"],
                   verificationScope: backend ? "required" : "all",
               });
-              const client = new ConvexHttpClient(runtime.origins.convex, {
-                  logger: false,
-              });
+              const client = qualificationClient(runtime.origins.convex);
               const config = read(".convex/local/default/config.json") as {
                   adminKey: string;
               };
@@ -1519,6 +494,78 @@ async function executeCampaign(
             lots: lots.sort((a, b) => a.createdAt - b.createdAt),
         };
     };
+    const archiveCampaignInputs = async (
+        lotRoot: string,
+        name: string,
+        kind: "run" | "assessment" | "diagnostic" | "manual-assessment",
+        selected: string[],
+    ) => {
+        const records = join(root, "archives");
+        const receipt = join(records, `${basename(lotRoot)}-${kind}.json`);
+        const files: Record<string, string> = {};
+        const collect = (path: string) => {
+            const stat = lstatSync(path);
+            assert(!stat.isSymbolicLink(), "Symlink refused in archive inputs");
+            if (stat.isDirectory()) {
+                for (const item of readdirSync(path)) collect(join(path, item));
+            } else {
+                assert(stat.isFile(), "Unsupported archive input");
+                files[relative(lotRoot, path)] = sha256(readFileSync(path));
+            }
+        };
+        for (const path of selected) collect(path);
+        // Log files created by a failed submission do not change the assessment evidence.
+        if (kind === "assessment") {
+            for (const path of Object.keys(files)) {
+                if (/^campaign-diagnostic-[^/]+\.json$/.test(path))
+                    delete files[path];
+            }
+        }
+        if (kind === "run") delete files["archive-result.json"];
+        const inputsHash = candidateHash(files);
+        if (await retainedCampaignArchive(receipt, records, inputsHash)) return;
+        let archive: CampaignArchive | undefined;
+        if (boundaries.archive) archive = boundaries.archive(lotRoot, name);
+        else {
+            const archived = spawnSync(
+                "pnpm",
+                [
+                    "evaluation:archive",
+                    "--name",
+                    name,
+                    "--record-dir",
+                    records,
+                    ...selected.flatMap((path, index) => [
+                        "--external",
+                        `${kind === "diagnostic" || kind === "assessment" ? `review${index}` : "qualification"}=${path}`,
+                    ]),
+                ],
+                {
+                    encoding: "utf8",
+                    timeout: TOOLING_POLICY.backendCommandTimeoutMs,
+                },
+            );
+            assert.equal(
+                archived.status,
+                0,
+                "Campaign archive failed; original evidence retained",
+            );
+            archive = campaignArchiveSchema.parse(
+                JSON.parse(archived.stdout.trim().split("\n").at(-1) ?? ""),
+            );
+        }
+        if (archive) {
+            const { sha256: archiveSha256 } = readCampaignArchiveRecord(
+                records,
+                archive,
+            );
+            save(records, `${basename(lotRoot)}-${kind}`, {
+                ...archive,
+                inputsHash,
+                archiveSha256,
+            });
+        }
+    };
     const reviewLot = async (
         lot: {
             _id: Id<"qualificationLots">;
@@ -1576,7 +623,7 @@ async function executeCampaign(
             !boundaries.reviewTransport &&
             !existsSync(retainedPath) &&
             !(
-                manifest.version === 3 &&
+                "analysis" in manifest &&
                 (manifest.analysis.accounting === "native_subscription" ||
                     manifest.analysis.accounting === "api_cost")
             )
@@ -1585,12 +632,11 @@ async function executeCampaign(
             save(lotRoot, "automated-review-status", pending);
             return pending;
         }
-        const archiveReview = (kind: "assessment" | "diagnostic") => {
+        const archiveReview = async (kind: "assessment" | "diagnostic") => {
             const name = `campaign-${manifest.key}-${lot.key}-${kind}`.slice(
                 0,
                 64,
             );
-            const receiptName = "automated-review-diagnostic-archive";
             const selected =
                 kind === "assessment"
                     ? [lotRoot]
@@ -1599,7 +645,8 @@ async function executeCampaign(
                               .filter(
                                   (item) =>
                                       item.isFile() &&
-                                      item.name !== `${receiptName}.json` &&
+                                      item.name !==
+                                          "automated-review-diagnostic-archive.json" &&
                                       (item.name.startsWith(
                                           "automated-review-",
                                       ) ||
@@ -1618,83 +665,137 @@ async function executeCampaign(
                               ),
                           ),
                       ];
-            const inputsHash =
-                kind === "diagnostic"
-                    ? candidateHash(
-                          Object.fromEntries(
-                              selected.map((path) => [
-                                  relative(lotRoot, path),
-                                  sha256(readFileSync(path)),
-                              ]),
-                          ),
-                      )
-                    : null;
-            if (
-                inputsHash &&
-                existsSync(join(lotRoot, `${receiptName}.json`)) &&
-                z
-                    .object({ inputsHash: z.string() })
-                    .parse(read(join(lotRoot, `${receiptName}.json`)))
-                    .inputsHash === inputsHash
-            )
-                return;
-            if (boundaries.archive) boundaries.archive(lotRoot, name);
-            else {
-                const archived = spawnSync(
-                    "pnpm",
-                    [
-                        "evaluation:archive",
-                        "--name",
-                        name,
-                        ...selected.flatMap((path, index) => [
-                            "--external",
-                            `review${index}=${path}`,
-                        ]),
-                    ],
-                    {
-                        encoding: "utf8",
-                        timeout: TOOLING_POLICY.backendCommandTimeoutMs,
-                    },
-                );
-                assert.equal(
-                    archived.status,
-                    0,
-                    "Review archive failed; retained diagnostics and evidence are unchanged",
-                );
-            }
-            if (inputsHash) save(lotRoot, receiptName, { inputsHash });
+            await archiveCampaignInputs(lotRoot, name, kind, selected);
         };
         let assessmentArchived = false;
+        let step = "review";
+        const diagnostics: Diagnostic[] = [];
+        const failures: unknown[] = [];
+        let result:
+            | Awaited<ReturnType<typeof runCampaignReviewStage>>
+            | undefined;
         try {
-            return await runCampaignReviewStage({
+            result = await runCampaignReviewStage({
                 root: lotRoot,
                 evidenceHash: revision,
                 reconciled,
                 review,
                 assess: async (assessment) => {
-                    archiveReview("assessment");
+                    step = "archive-assessment";
+                    await archiveReview("assessment");
                     assessmentArchived = true;
-                    await client.mutation(
-                        ref(internal.qualificationCampaigns.assess),
-                        {
-                            lotId: lot._id,
-                            assessmentHash: assessment.assessmentHash,
-                            verdict: assessment.verdict,
-                        },
-                    );
+                    step = "submit-assessment";
+                    for (let attempt = 1; ; attempt++) {
+                        try {
+                            await client.mutation(
+                                ref(internal.qualificationCampaigns.assess),
+                                {
+                                    lotId: lot._id,
+                                    assessmentHash: assessment.assessmentHash,
+                                    verdict: assessment.verdict,
+                                },
+                            );
+                            break;
+                        } catch (error) {
+                            const { code } = qualificationDiagnostic(
+                                step,
+                                error,
+                            );
+                            if (
+                                action !== "close" ||
+                                attempt >=
+                                    TOOLING_POLICY.assessmentSubmitMaxAttempts ||
+                                ![
+                                    "ECONNREFUSED",
+                                    "ECONNRESET",
+                                    "ETIMEDOUT",
+                                ].includes(code ?? "")
+                            )
+                                throw error;
+                            await new Promise((resolve) =>
+                                setTimeout(
+                                    resolve,
+                                    TOOLING_POLICY.assessmentSubmitRetryDelayMs,
+                                ),
+                            );
+                        }
+                    }
+                    step = "retain-assessment";
                 },
             });
-        } finally {
+        } catch (error) {
+            failures.push(error);
+            diagnostics.push(qualificationDiagnostic(step, error));
+        }
+        try {
+            step = "read-review-report";
             const report = campaignReviewReport(lotRoot);
             if (report) {
                 console.log(
                     JSON.stringify({
                         status: "diagnostic_available",
-                        report: { ...report, path: join(lotRoot, report.path) },
+                        report: {
+                            ...report,
+                            path: join(lotRoot, report.path),
+                        },
                     }),
                 );
-                if (!assessmentArchived) archiveReview("diagnostic");
+                if (!assessmentArchived) {
+                    step = "archive-diagnostic";
+                    await archiveReview("diagnostic");
+                }
             }
+        } catch (error) {
+            diagnostics.push(qualificationDiagnostic(step, error));
+            failures.push(error);
+        }
+        if (diagnostics.length) {
+            const name = `campaign-diagnostic-${randomUUID()}`;
+            console.error(
+                JSON.stringify({
+                    status: "campaign_failed",
+                    diagnostics,
+                    path: join(lotRoot, `${name}.json`),
+                }),
+            );
+            try {
+                save(lotRoot, name, { diagnostics });
+            } catch (error) {
+                throw new AggregateError(
+                    [...failures, error],
+                    "Campaign failure diagnostics could not be retained",
+                );
+            }
+        }
+        if (failures.length) throw failures[0];
+        assert(result, "Review outcome missing");
+        return result;
+    };
+    const reportLot = (
+        lotRoot: string | undefined,
+        result?: Awaited<ReturnType<typeof reviewLot>>,
+    ) => {
+        if (result?.status === "assessed") {
+            const { verdict } = result.assessment;
+            process.exitCode =
+                verdict === "passed" ? 0 : verdict === "failed" ? 1 : 2;
+            console.log(
+                JSON.stringify({ status: "assessed", verdict, root: lotRoot }),
+            );
+        } else {
+            process.exitCode = 2;
+            console.log(
+                JSON.stringify({
+                    status:
+                        result?.status === "awaiting_reconciliation"
+                            ? result.status
+                            : "awaiting_review",
+                    ...(result?.status === "pending"
+                        ? { reason: result.reason }
+                        : {}),
+                    root: lotRoot,
+                }),
+            );
         }
     };
     const verifyBattery = () =>
@@ -1715,7 +816,7 @@ async function executeCampaign(
             "Local mandate differs from the server authorization",
         );
     if (
-        manifest.version === 3 &&
+        "analysis" in manifest &&
         existingCampaign &&
         ["run", "close"].includes(action)
     )
@@ -1769,31 +870,22 @@ async function executeCampaign(
             join(root, "lots", lot.key),
             read(options.review),
         );
-        const archived = spawnSync(
-            "pnpm",
-            [
-                "evaluation:archive",
-                "--name",
+        const lotRoot = join(root, "lots", lot.key);
+        try {
+            await archiveCampaignInputs(
+                lotRoot,
                 `campaign-${state.manifest.key}-${lot.key}-assessment`.slice(
                     0,
                     64,
                 ),
-                "--external",
-                `qualification=${join(root, "lots", lot.key)}`,
-            ],
-            {
-                encoding: "utf8",
-                timeout: TOOLING_POLICY.backendCommandTimeoutMs,
-            },
-        );
-        save(root, `assessment-archive-${lot.key}`, {
-            completed: archived.status === 0,
-        });
-        assert.equal(
-            archived.status,
-            0,
-            "Assessment archive failed; retained evidence is unchanged",
-        );
+                "manual-assessment",
+                [lotRoot],
+            );
+            save(root, `assessment-archive-${lot.key}`, { completed: true });
+        } catch (error) {
+            save(root, `assessment-archive-${lot.key}`, { completed: false });
+            throw error;
+        }
         await client.mutation(ref(internal.qualificationCampaigns.assess), {
             lotId: lot._id,
             assessmentHash: result.assessmentHash,
@@ -1810,11 +902,11 @@ async function executeCampaign(
         return;
     }
     if (
-        manifest.version === 3 &&
+        "analysis" in manifest &&
         existingCampaign &&
         ["run", "close"].includes(action)
     ) {
-        const pending =
+        let pending =
             existingCampaign.lots.find(
                 (lot) =>
                     lot._id === existingCampaign.campaign.activeLotId &&
@@ -1842,6 +934,54 @@ async function executeCampaign(
                             ),
                         ),
                 );
+        const activeLot = existingCampaign.lots.find(
+            (lot) => lot._id === existingCampaign.campaign.activeLotId,
+        );
+        if (action === "close" && activeLot?.status === "closing") {
+            const lotRoot = join(root, "lots", activeLot.key);
+            const cleanupPath = join(root, "cleanup.json");
+            const resultPath = join(lotRoot, "campaign-result.json");
+            if (
+                existsSync(cleanupPath) &&
+                existsSync(resultPath) &&
+                existsSync(join(lotRoot, "automated-review-result.json"))
+            ) {
+                const cleanup = read(cleanupPath) as { completed?: boolean };
+                const result = read(resultPath) as {
+                    cleanupCompleted?: boolean;
+                    cleanupObservation?: string;
+                    evidenceCaptureFailed?: boolean;
+                };
+                if (
+                    cleanup.completed === true &&
+                    result.cleanupCompleted === true &&
+                    result.cleanupObservation &&
+                    !result.evidenceCaptureFailed
+                ) {
+                    assert.deepEqual(
+                        manifest,
+                        existingCampaign.campaign.manifest,
+                        "Local mandate differs from the server authorization",
+                    );
+                    const reconciliation = await client.mutation(
+                        ref(internal.qualificationCampaigns.reconcile),
+                        { lotId: activeLot._id, cleanupCompleted: true },
+                    );
+                    if (!reconciliation.reconciled) {
+                        process.exitCode = 2;
+                        console.log(
+                            JSON.stringify({
+                                status: "awaiting_reconciliation",
+                                root: lotRoot,
+                            }),
+                        );
+                        return;
+                    }
+                    save(lotRoot, "reconciliation", reconciliation);
+                    pending = activeLot;
+                }
+            }
+        }
         if (pending) {
             assert.deepEqual(
                 manifest,
@@ -1854,14 +994,7 @@ async function executeCampaign(
                     ref(internal.qualificationCampaigns.close),
                     { campaignId: existingCampaign.campaign._id },
                 );
-            process.exitCode =
-                result.status === "assessed"
-                    ? result.assessment.verdict === "passed"
-                        ? 0
-                        : result.assessment.verdict === "failed"
-                          ? 1
-                          : 2
-                    : 2;
+            reportLot(join(root, "lots", pending.key), result);
             return;
         }
     }
@@ -1903,8 +1036,15 @@ async function executeCampaign(
                 candidateHash(fingerprints()),
             );
             mkdirSync(validationRoot, { recursive: true, mode: 0o700 });
-            const candidate = preserveQualificationCandidate(validationRoot);
-            verifyQualificationCandidate(validationRoot, candidate);
+            const candidate = preserveQualificationCandidate(validationRoot, {
+                preserveCode: false,
+            });
+            await verifyQualificationCandidate(
+                validationRoot,
+                candidate,
+                undefined,
+                { sharedCacheRoot: defaultPreflightCacheRoot() },
+            );
         }
     }
     const publication = await client.query(
@@ -1917,14 +1057,9 @@ async function executeCampaign(
             (!publication.held && !publication.hasActiveWorkers),
         "Quiet unheld local execution required",
     );
-    const previousFlags = new Map(
-        command(["env", "list"])
-            .split("\n")
-            .map((line) => {
-                const i = line.indexOf("=");
-                return [line.slice(0, i), line.slice(i + 1)];
-            }),
-    );
+    const readSettings = () =>
+        parseEnv(command(["env", "list", "--include-values"]));
+    const previousFlags = readSettings();
     if (action === "run" && !recovering && manifest.mode === "live") {
         const startsResearch =
             manifest.version === 1
@@ -1936,21 +1071,37 @@ async function executeCampaign(
                   );
         const required = [
             "OPENROUTER_API_KEY",
-            ...(startsResearch ? ["SEC_USER_AGENT", "EXA_API_KEY"] : []),
+            ...(startsResearch
+                ? [
+                      "SEC_USER_AGENT",
+                      "EXA_API_KEY",
+                      ...Object.keys(SOURCES_START_SETTINGS),
+                  ]
+                : []),
         ];
-        const missing = required.filter(
-            (name) => !previousFlags.get(name)?.trim(),
-        );
+        const missing = required.filter((name) => !previousFlags[name]?.trim());
+        const invalid = startsResearch
+            ? Object.entries(SOURCES_START_SETTINGS).flatMap(
+                  ([name, parse]) => {
+                      const value = previousFlags[name];
+                      return value?.trim() && parse(value) === undefined
+                          ? [name]
+                          : [];
+                  },
+              )
+            : [];
+        const failures = [
+            ...missing.map((name) => `configuration_missing:${name}` as const),
+            ...invalid.map((name) => `configuration_invalid:${name}` as const),
+        ];
         save(root, "configuration-readiness", {
             checkedAt: Date.now(),
             required,
             missing,
+            invalid,
+            failures,
         });
-        assert.equal(
-            missing.length,
-            0,
-            `Live qualification configuration missing: ${missing.join(", ")}`,
-        );
+        if (failures[0]) throw new QualificationFailure(failures[0]);
     }
     const flagNames = ["E2E_FIXTURES_ENABLED", "WORKBENCH_AGENT_ENABLED"];
     // Intent survives process death; never replace a retained flag snapshot during recovery.
@@ -1968,7 +1119,7 @@ async function executeCampaign(
               }>)
             : flagNames.map((name) => ({
                   name,
-                  previous: previousFlags.get(name) ?? null,
+                  previous: previousFlags[name] ?? null,
               }));
     save(root, "flags", flags);
     save(root, "cleanup", {
@@ -1991,6 +1142,7 @@ async function executeCampaign(
     let lotRoot: string | undefined = lot
         ? join(root, "lots", lot.key)
         : undefined;
+    let reviewOutcome: Awaited<ReturnType<typeof reviewLot>> | undefined;
     let completed = false;
     let cleanupCompleted = false;
     let failure: unknown;
@@ -2006,11 +1158,23 @@ async function executeCampaign(
     const adminCode = material.invitations.find(
         (i) => i.slotKey === "admin",
     )?.code;
+    const prepareBoundModels = async (
+        selection: Parameters<typeof prepareCampaignModels>[2],
+    ) => {
+        assert(adminCode);
+        const prepared = await withQualificationAdministrator(
+            browser ?? null,
+            { web, convex: runtime.origins.convex },
+            adminCode,
+            (admin) => prepareCampaignModels(admin, manifest, selection),
+        );
+        save(root, "model-readiness", { preparedAt: Date.now(), prepared });
+    };
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
     try {
         for (const flag of flags)
-            if (previousFlags.get(flag.name) !== "true")
+            if (previousFlags[flag.name] !== "true")
                 command(["env", "set", flag.name, "true"]);
         const analyst = material.invitations.find(
             (i) => i.slotKey === "analyst-4",
@@ -2066,6 +1230,12 @@ async function executeCampaign(
         }
         if (action === "authorize") {
             verifyBattery();
+            if (
+                manifest.mode === "live" &&
+                manifest.version !== 1 &&
+                !existingCampaign
+            )
+                await prepareBoundModels({ nativeOnly: true });
             state.campaignId = await client.mutation(
                 ref(internal.qualificationCampaigns.authorize),
                 { manifest },
@@ -2099,21 +1269,10 @@ async function executeCampaign(
         }
         if (action === "close") return;
         verifyBattery();
-        if (manifest.mode === "live") {
-            assert(adminCode);
-            const prepared = await withQualificationAdministrator(
-                browser ?? null,
-                { web, convex: runtime.origins.convex },
-                adminCode,
-                (admin) =>
-                    prepareCampaignModels(
-                        admin,
-                        manifest,
-                        options.configuration,
-                    ),
-            );
-            save(root, "model-readiness", { preparedAt: Date.now(), prepared });
-        }
+        if (manifest.mode === "live")
+            await prepareBoundModels({
+                configurationId: options.configuration,
+            });
         const current = fingerprints();
         const previous = snapshot.lots.at(-1);
         const baseline = previous
@@ -2175,7 +1334,12 @@ async function executeCampaign(
             candidateHash(current),
             "Candidate changed before validation",
         );
-        verifyQualificationCandidate(lotRoot, validatedFingerprints);
+        await verifyQualificationCandidate(
+            lotRoot,
+            validatedFingerprints,
+            undefined,
+            { sharedCacheRoot: defaultPreflightCacheRoot() },
+        );
         if (manifest.mode === "live") {
             assert(adminCode);
             await withQualificationAdministrator(
@@ -2210,7 +1374,7 @@ async function executeCampaign(
             ) {
                 relay = createQualificationRelay(
                     lotRoot,
-                    previousFlags.get("OPENROUTER_API_KEY"),
+                    previousFlags.OPENROUTER_API_KEY,
                 );
                 relay.listen(0, "127.0.0.1");
                 await once(relay, "listening");
@@ -2307,26 +1471,43 @@ async function executeCampaign(
             "Candidate changed during qualification",
         );
     } catch (error) {
+        const prerequisite = qualificationPrerequisiteFailureSchema.safeParse(
+            error && typeof error === "object" && "data" in error
+                ? error.data
+                : undefined,
+        );
+        if (prerequisite.success) {
+            save(root, "prerequisite-reservation", prerequisite.data);
+            console.error(
+                JSON.stringify({
+                    status: "prerequisite_unfunded",
+                    ...prerequisite.data,
+                }),
+            );
+        }
         completed = false;
         failure = error;
     } finally {
         process.removeListener("SIGINT", onSignal);
         process.removeListener("SIGTERM", onSignal);
         const diagnostics: string[] = [];
+        let dispatchRevoked = false;
         if (lot) {
             try {
                 await client.mutation(
                     ref(internal.qualificationCampaigns.beginCleanup),
                     { lotId: lot._id },
                 );
+                dispatchRevoked = true;
             } catch {
                 diagnostics.push("dispatch_revocation_failed");
             }
         }
+        let reusableAfterCleanup = false;
         if (lotRoot && existsSync(join(lotRoot, "prepared.json"))) {
             try {
-                if (manifest.version !== 1)
-                    await inspectCampaignScenarios(
+                if (manifest.version !== 1) {
+                    const observation = await inspectCampaignScenarios(
                         client,
                         lotRoot,
                         join(
@@ -2334,8 +1515,15 @@ async function executeCampaign(
                             "observations",
                             `before-cleanup-${randomUUID()}`,
                         ),
+                        {
+                            mode:
+                                completed && dispatchRevoked
+                                    ? "before_cleanup"
+                                    : "full",
+                        },
                     );
-                else await sourcesQualificationPhase("inspect", lotRoot);
+                    reusableAfterCleanup = observation.reusableAfterCleanup;
+                } else await sourcesQualificationPhase("inspect", lotRoot);
             } catch {
                 completed = false;
                 evidenceCaptureFailed = true;
@@ -2376,6 +1564,14 @@ async function executeCampaign(
                     client,
                     lotRoot,
                     join(lotRoot, observation),
+                    {
+                        mode:
+                            completed &&
+                            reusableAfterCleanup &&
+                            !evidenceCaptureFailed
+                                ? "post_cleanup"
+                                : "full",
+                    },
                 );
                 cleanupObservation = observation;
             } catch {
@@ -2435,22 +1631,14 @@ async function executeCampaign(
         }
         for (const flag of flags) {
             try {
-                const current = new Map(
-                    command(["env", "list"])
-                        .split("\n")
-                        .map((line) => {
-                            const i = line.indexOf("=");
-                            return [line.slice(0, i), line.slice(i + 1)];
-                        }),
-                );
+                const current = readSettings()[flag.name];
                 if (
-                    current.get(flag.name) === flag.previous ||
-                    (current.get(flag.name) === undefined &&
-                        flag.previous === null)
+                    current === flag.previous ||
+                    (current === undefined && flag.previous === null)
                 )
                     continue;
                 assert(
-                    current.get(flag.name) === "true",
+                    current === "true",
                     "Temporary flag changed concurrently",
                 );
                 command(
@@ -2486,7 +1674,7 @@ async function executeCampaign(
                 failure: previous
                     ? previous.failure
                     : failure
-                      ? "Inspect preserved scenario evidence; sensitive exception text withheld"
+                      ? qualificationFailureCode(failure)
                       : null,
                 diagnostics: [
                     ...new Set([
@@ -2500,45 +1688,44 @@ async function executeCampaign(
                 { lotId: lot._id, cleanupCompleted },
             );
             save(lotRoot, "reconciliation", result);
-            const archive = spawnSync(
-                "pnpm",
-                [
-                    "evaluation:archive",
-                    "--name",
+            try {
+                await archiveCampaignInputs(
+                    lotRoot,
                     `campaign-${manifest.key}-${lot.key}`.slice(0, 64),
-                    "--external",
-                    `qualification=${lotRoot}`,
-                ],
-                {
-                    encoding: "utf8",
-                    timeout: TOOLING_POLICY.backendCommandTimeoutMs,
-                },
-            );
-            save(lotRoot, "archive-result", {
-                completed: archive.status === 0,
-            });
-            if (archive.status !== 0) {
-                process.exitCode = 1;
-                failure ??= new Error(
-                    "Campaign archive failed; original evidence retained",
+                    "run",
+                    [lotRoot],
                 );
+                save(lotRoot, "archive-result", { completed: true });
+            } catch (error) {
+                save(lotRoot, "archive-result", { completed: false });
+                process.exitCode = 1;
+                failure ??= error;
             }
             const template = campaignReviewTemplate(lotRoot, {
                 recovery: recovering || action === "close",
             });
             save(lotRoot, "review-template", template);
-            if (manifest.version === 3) {
-                await reviewLot(lot, result.reconciled, template.evidenceHash);
+            if ("analysis" in manifest) {
+                reviewOutcome = await reviewLot(
+                    lot,
+                    result.reconciled,
+                    template.evidenceHash,
+                );
             }
+            if (!result.reconciled)
+                reviewOutcome = { status: "awaiting_reconciliation" };
         }
         if (!cleanupCompleted || failure) process.exitCode = 1;
     }
-    if (failure)
+    if (lotRoot) reportLot(lotRoot, reviewOutcome);
+    if (failure) {
+        process.exitCode = 1;
+        if (failure instanceof QualificationFailure) throw failure;
         throw new Error(
             "Campaign stopped; inspect retained evidence and cleanup diagnostics",
+            { cause: failure },
         );
-    process.exitCode = 2;
-    console.log(JSON.stringify({ status: "awaiting_review", root: lotRoot }));
+    }
 }
 
 type SourceBattery = ReturnType<typeof sourcesBatterySchema.parse>;
@@ -2580,7 +1767,7 @@ async function runSourcesBrowser(
                 : null;
         });
         assert(token);
-        const admitted = new ConvexHttpClient(convex, { logger: false });
+        const admitted = qualificationClient(convex);
         admitted.setAuth(token);
         await expect
             .poll(() => admitted.query(api.visitors.current), {

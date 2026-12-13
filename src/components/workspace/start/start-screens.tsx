@@ -3,12 +3,19 @@ import {
     AiChat02Icon,
     ArrowLeft01Icon,
     ArrowRight01Icon,
+    Cancel01Icon,
     PencilEdit01Icon,
     PlusSignIcon,
+    Tick02Icon,
 } from "@hugeicons/core-free-icons";
+import { AnimatePresence, motion } from "motion/react";
 import {
+    createContext,
     type ReactNode,
+    type Ref,
     type RefObject,
+    use,
+    useCallback,
     useEffect,
     useId,
     useLayoutEffect,
@@ -16,7 +23,6 @@ import {
     useState,
 } from "react";
 import type { GroupImperativeHandle, Layout } from "react-resizable-panels";
-import { AgentIdentity } from "@/components/chat/agent-identity";
 import {
     AgentQuestion,
     AgentQuestionDescription,
@@ -27,7 +33,6 @@ import {
     AgentQuestionOther,
     AgentQuestionTitle,
 } from "@/components/chat/agent-question";
-import { SOURCES_AGENT } from "@/components/chat/conversation-agent";
 import {
     ConversationThread,
     ConversationThreadDock,
@@ -46,28 +51,24 @@ import {
 import Icon from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import {
-    Collapsible,
-    CollapsibleContent,
-    CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
     Empty,
     EmptyDescription,
     EmptyHeader,
     EmptyTitle,
 } from "@/components/ui/empty";
 import {
+    Dialog as LinearDialog,
+    DialogClose as LinearDialogClose,
+    DialogContainer as LinearDialogContainer,
+    DialogContent as LinearDialogContent,
+    DialogTitle as LinearDialogTitle,
+    DialogTrigger as LinearDialogTrigger,
+} from "@/components/ui/linear-modal";
+import {
     ResizableHandle,
     ResizablePanel,
     ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
 import {
     Sheet,
     SheetClose,
@@ -76,9 +77,26 @@ import {
     SheetTitle,
     SheetTrigger,
 } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
 import { GlassPanel } from "@/components/workbench-ui/glass-panel";
 import { WorkbenchIcon } from "@/components/workbench-ui/glyphs";
+import {
+    listExitTransition,
+    listTransition,
+} from "@/components/workbench-ui/motion";
 import { useMediaQuery } from "@/hooks/use-responsive";
+import type {
+    DossierStage,
+    SourcesStateMark,
+    SourcesStateTone,
+} from "@/lib/presentation/sources";
+import { cn } from "@/lib/utils";
+import {
+    EventQuestions,
+    type FramingUncertainty,
+    UnresolvedEvent,
+} from "./framing-citations";
+import { programSlots } from "./program-slots";
 import styles from "./start-screens.module.css";
 
 export function StartRequestMessage({
@@ -110,6 +128,7 @@ export function StartFramingScreen({
     conversation,
     action,
     actionLabel = "Pending action",
+    dockWidth,
     refinement,
     suggestions,
 }: {
@@ -119,13 +138,41 @@ export function StartFramingScreen({
     conversation: ReactNode;
     action?: ReactNode;
     actionLabel?: string;
+    /** A wide dock gives the pending action more horizontal room on desktop. */
+    dockWidth?: "wide";
     refinement?: ReactNode;
     suggestions?: ReactNode;
 }) {
+    const container = useRef<HTMLElement>(null);
+    useLayoutEffect(() => {
+        const dock = container.current?.querySelector<HTMLElement>(
+            '[data-slot="conversation-thread-dock"]',
+        );
+        if (!dock) return;
+        // Resizing an already focused field does not trigger native focus scrolling.
+        const keepFocusVisible = () => {
+            const active = document.activeElement;
+            if (!(active instanceof HTMLElement) || !dock.contains(active))
+                return;
+            const field = active.getBoundingClientRect();
+            const bounds = dock.getBoundingClientRect();
+            if (field.bottom > bounds.bottom)
+                dock.scrollTop += field.bottom - bounds.bottom;
+            else if (field.top < bounds.top)
+                dock.scrollTop += field.top - bounds.top;
+        };
+        const observer = new ResizeObserver(keepFocusVisible);
+        observer.observe(dock);
+        return () => observer.disconnect();
+    }, []);
     return (
-        <section className={styles.framing} aria-label="Research framing">
+        <section
+            ref={container}
+            className={styles.framing}
+            aria-label="Research framing">
             <ConversationThread
                 runtime={runtime}
+                dockLayout="centered"
                 header={
                     (identity || context) && (
                         <ConversationHeader
@@ -136,7 +183,9 @@ export function StartFramingScreen({
                 }
                 aria-label="Framing conversation">
                 <ConversationThreadLog>{conversation}</ConversationThreadLog>
-                <ConversationThreadDock className={styles.framingDock}>
+                <ConversationThreadDock
+                    className={styles.framingDock}
+                    data-width={dockWidth}>
                     {action && (
                         <section
                             aria-label={actionLabel}
@@ -173,6 +222,7 @@ function ResearchConversation({
 }) {
     const container = useRef<HTMLElement>(null);
     const restoringScroll = useRef(false);
+    const [followingEnabled, setFollowingEnabled] = useState(false);
     useLayoutEffect(() => {
         if (!visible) {
             scrollPosition.current = null;
@@ -184,6 +234,7 @@ function ResearchConversation({
         if (!viewport) return;
         const offset = scrollPosition.current;
         restoringScroll.current = true;
+        setFollowingEnabled(false);
         let frame: number | undefined;
         // A kept-mounted sheet has no scrolling geometry until it becomes visible.
         const restore = () => {
@@ -191,7 +242,10 @@ function ResearchConversation({
             observer.disconnect();
             frame = requestAnimationFrame(() => {
                 viewport.scrollTop = offset ?? viewport.scrollHeight;
+                // Synchronize native following before enabling growth on the remounted viewport.
+                viewport.dispatchEvent(new Event("scroll"));
                 restoringScroll.current = false;
+                setFollowingEnabled(true);
             });
         };
         const observer = new ResizeObserver(restore);
@@ -222,10 +276,15 @@ function ResearchConversation({
             <ConversationThread
                 runtime={runtime}
                 variant="compact"
+                dockLayout="inset"
                 visible={visible}
                 header={header}
                 aria-label="Research conversation">
-                <ConversationThreadLog>{children}</ConversationThreadLog>
+                <ConversationThreadLog
+                    scrollToBottomOnInitialize={false}
+                    autoScroll={followingEnabled}>
+                    {children}
+                </ConversationThreadLog>
                 {composer && (
                     <ConversationThreadDock
                         className={styles.conversationComposer}>
@@ -238,33 +297,147 @@ function ResearchConversation({
 }
 
 /** Conversation and documentary progress remain supplied independently of workflow state. */
+const RevealInConversationContext = createContext<
+    ((elementId: string) => void) | null
+>(null);
+
+let attentionTimer: number | undefined;
+
+/** Replays the brief attention outline on a revealed element; each reveal restarts it. */
+function drawAttention(elementId: string) {
+    const element = document.getElementById(elementId);
+    if (!element) return;
+    window.clearTimeout(attentionTimer);
+    element.removeAttribute("data-attention");
+    // Reading layout restarts the CSS animation when the attribute returns.
+    void element.offsetWidth;
+    element.setAttribute("data-attention", "");
+    attentionTimer = window.setTimeout(
+        () => element.removeAttribute("data-attention"),
+        2200,
+    );
+}
+
+/** The control to focus when revealing an element: its first enabled button, or the element itself. */
+function revealTarget(elementId: string): HTMLElement | null {
+    const element = document.getElementById(elementId);
+    return (
+        element?.querySelector<HTMLElement>("button:not(:disabled)") ?? element
+    );
+}
+
+function prefersReducedMotion() {
+    return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** Brings an element of the research conversation into view and focus, opening the compact conversation first. */
+export function useRevealInConversation() {
+    return use(RevealInConversationContext);
+}
+
 export function StartResearchScreen({
     context,
     runtime,
     conversation,
     conversationComposer,
+    overview,
     heading,
     notice,
     summary,
     stages,
     lanes,
+    result,
+    history,
     limitations,
     handoff,
+    resting = false,
 }: {
     context?: ReactNode;
     runtime: AssistantRuntime;
     conversation: ReactNode;
     conversationComposer?: ReactNode;
+    /** The dossier's question and stages, above the current stage's detail. */
+    overview?: ReactNode;
     heading: ReactNode;
     notice?: ReactNode;
     summary?: ReactNode;
     stages?: ReactNode;
     lanes: ReactNode;
+    /** The current stage's handed-off result; it takes the place of the collection lanes. */
+    result?: ReactNode;
+    /** The dossier's recorded steps, after the current stage. */
+    history?: ReactNode;
     limitations?: ReactNode;
     handoff?: ReactNode;
+    /** Quiets the lanes while preparation is not working (paused, waiting or awaiting a decision). */
+    resting?: boolean;
 }) {
     const [conversationOpen, setConversationOpen] = useState(false);
     const compact = useMediaQuery("(width < 52rem)");
+    const pendingReveal = useRef<string | null>(null);
+    const reveal = useCallback(
+        (elementId: string) => {
+            if (compact) {
+                // The sheet keeps focus on its trigger; the open effect delivers this reveal.
+                pendingReveal.current = elementId;
+                setConversationOpen(true);
+                return;
+            }
+            const target = revealTarget(elementId);
+            target?.scrollIntoView?.({
+                block: "center",
+                behavior: prefersReducedMotion() ? "auto" : "smooth",
+            });
+            target?.focus({ preventScroll: true });
+            drawAttention(elementId);
+        },
+        [compact],
+    );
+    // The kept-mounted sheet keeps focus on its trigger, so the pending reveal is delivered once the conversation is open.
+    useEffect(() => {
+        // A reveal belongs to the compact sheet: leaving that layout drops it, as does closing.
+        if (!compact || !conversationOpen) {
+            pendingReveal.current = null;
+            return;
+        }
+        const elementId = pendingReveal.current;
+        if (!elementId) return;
+        let frame = 0;
+        let attempts = 0;
+        let abandoned = false;
+        const abandon = () => {
+            abandoned = true;
+            pendingReveal.current = null;
+            cancelAnimationFrame(frame);
+        };
+        const deliver = () => {
+            if (abandoned) return;
+            const target = revealTarget(elementId);
+            if (target && document.activeElement !== target)
+                target.focus({ preventScroll: true });
+            if (target && document.activeElement === target) {
+                pendingReveal.current = null;
+                target.scrollIntoView?.({ block: "center" });
+                drawAttention(elementId);
+                return;
+            }
+            if (attempts++ < 30) {
+                frame = requestAnimationFrame(deliver);
+                return;
+            }
+            // Never leave a stale reveal to replay on a later, unrelated opening.
+            pendingReveal.current = null;
+        };
+        frame = requestAnimationFrame(deliver);
+        // A deliberate pointer or key action outranks a still-pending reveal.
+        document.addEventListener("pointerdown", abandon, true);
+        document.addEventListener("keydown", abandon, true);
+        return () => {
+            cancelAnimationFrame(frame);
+            document.removeEventListener("pointerdown", abandon, true);
+            document.removeEventListener("keydown", abandon, true);
+        };
+    }, [compact, conversationOpen]);
     const conversationScroll = useRef<number | null>(null);
     const askAiRef = useRef<HTMLButtonElement>(null);
     const group = useRef<GroupImperativeHandle | null>(null);
@@ -308,109 +481,142 @@ export function StartResearchScreen({
         </ResearchConversation>
     );
     return (
-        <section
-            data-compact={compact}
-            data-mobile-view={conversationOpen ? "conversation" : "progress"}
-            className={styles.research}
-            aria-label="Research preparation">
-            <Sheet
-                open={compact && conversationOpen}
-                onOpenChange={setConversationOpen}>
-                <ResizablePanelGroup
-                    groupRef={group}
-                    orientation="horizontal"
-                    disabled={compact}
-                    defaultLayout={desktopLayout.current}
-                    onLayoutChanged={(layout, { isUserInteraction }) => {
-                        if (!compact && isUserInteraction)
-                            desktopLayout.current = layout;
-                    }}
-                    className={styles.researchPanels}>
-                    <ResizablePanel
-                        id={conversationId}
-                        minSize={compact ? 0 : "22rem"}
-                        maxSize={compact ? 0 : "100%"}
-                        className={styles.researchPane}
-                        style={{
-                            display: compact ? "none" : undefined,
-                            overflow: "hidden",
-                        }}>
-                        {!compact && conversationPane}
-                    </ResizablePanel>
-                    <ResizableHandle
-                        withHandle
+        <RevealInConversationContext value={reveal}>
+            <section
+                data-compact={compact}
+                data-mobile-view={
+                    conversationOpen ? "conversation" : "progress"
+                }
+                className={styles.research}
+                aria-label="Research preparation">
+                <Sheet
+                    open={compact && conversationOpen}
+                    onOpenChange={setConversationOpen}>
+                    <ResizablePanelGroup
+                        groupRef={group}
+                        orientation="horizontal"
                         disabled={compact}
-                        className={compact ? styles.compactHandle : undefined}
-                        aria-label="Resize conversation and progress"
-                    />
-                    <ResizablePanel
-                        id={progressId}
-                        minSize={compact ? 0 : "26rem"}
-                        className={styles.researchPane}
-                        style={{ overflow: "hidden" }}>
-                        <section
-                            className={styles.progress}
-                            aria-label="Documentary progress">
-                            <header
-                                className={handoff ? styles.muted : undefined}>
-                                {heading}
-                            </header>
-                            {notice}
-                            <GlassPanel className={styles.summaryPanel}>
-                                <div
+                        defaultLayout={desktopLayout.current}
+                        onLayoutChanged={(layout, { isUserInteraction }) => {
+                            if (!compact && isUserInteraction)
+                                desktopLayout.current = layout;
+                        }}
+                        className={styles.researchPanels}>
+                        <ResizablePanel
+                            id={conversationId}
+                            minSize={compact ? 0 : "22rem"}
+                            maxSize={compact ? 0 : "100%"}
+                            className={styles.researchPane}
+                            style={{
+                                display: compact ? "none" : undefined,
+                                overflow: "hidden",
+                            }}>
+                            {!compact && conversationPane}
+                        </ResizablePanel>
+                        <ResizableHandle
+                            withHandle
+                            disabled={compact}
+                            className={
+                                compact ? styles.compactHandle : undefined
+                            }
+                            aria-label="Resize conversation and progress"
+                        />
+                        <ResizablePanel
+                            id={progressId}
+                            minSize={compact ? 0 : "26rem"}
+                            className={styles.researchPane}
+                            style={{ overflow: "hidden" }}>
+                            <section
+                                className={styles.progress}
+                                aria-label="Documentary progress">
+                                {overview}
+                                <header
                                     className={
-                                        handoff
-                                            ? `${styles.summaryOverview} ${styles.muted}`
-                                            : styles.summaryOverview
+                                        handoff ? styles.muted : undefined
                                     }>
-                                    {summary}
-                                    {stages && (
-                                        <div className={styles.stages}>
-                                            {stages}
+                                    {heading}
+                                </header>
+                                {notice}
+                                {!result && (
+                                    <GlassPanel className={styles.summaryPanel}>
+                                        <div
+                                            className={
+                                                handoff
+                                                    ? `${styles.summaryOverview} ${styles.muted}`
+                                                    : styles.summaryOverview
+                                            }>
+                                            {summary}
+                                            {stages && (
+                                                <div className={styles.stages}>
+                                                    {stages}
+                                                </div>
+                                            )}
                                         </div>
-                                    )}
-                                </div>
-                                {limitations}
-                            </GlassPanel>
-                            <div
-                                className={
-                                    handoff ? styles.completed : styles.lanes
-                                }>
-                                {lanes}
-                            </div>
-                            {handoff && (
-                                <div className={styles.handoff}>{handoff}</div>
-                            )}
-                        </section>
-                    </ResizablePanel>
-                </ResizablePanelGroup>
-                {compact && (
-                    <>
-                        <SheetTrigger
-                            render={<Button ref={askAiRef} variant="default" />}
-                            className={styles.askAi}>
-                            <Icon iconNode={AiChat02Icon} size={19} />
-                            Ask AI
-                        </SheetTrigger>
-                        <SheetContent
-                            side="right"
-                            keepMounted
-                            showCloseButton={false}
-                            finalFocus={askAiRef}
-                            className={styles.mobileConversation}>
-                            <SheetTitle className="sr-only">
-                                Conversation
-                            </SheetTitle>
-                            <SheetDescription className="sr-only">
-                                Ask about the research and return to its
-                                progress.
-                            </SheetDescription>
-                            {conversationPane}
-                        </SheetContent>
-                    </>
-                )}
-            </Sheet>
-        </section>
+                                        {limitations}
+                                    </GlassPanel>
+                                )}
+                                {result ? (
+                                    <div className={styles.stageResult}>
+                                        {result}
+                                    </div>
+                                ) : (
+                                    <div
+                                        className={
+                                            handoff
+                                                ? styles.completed
+                                                : cn(
+                                                      styles.lanes,
+                                                      resting && styles.resting,
+                                                  )
+                                        }>
+                                        {lanes}
+                                    </div>
+                                )}
+                                {handoff && (
+                                    <div className={styles.handoff}>
+                                        {handoff}
+                                    </div>
+                                )}
+                                {history}
+                            </section>
+                        </ResizablePanel>
+                    </ResizablePanelGroup>
+                    {compact && (
+                        <>
+                            <SheetTrigger
+                                render={
+                                    <Button ref={askAiRef} variant="default" />
+                                }
+                                className={styles.askAi}>
+                                <Icon iconNode={AiChat02Icon} size={19} />
+                                Ask AI
+                            </SheetTrigger>
+                            <SheetContent
+                                side="right"
+                                keepMounted
+                                showCloseButton={false}
+                                finalFocus={askAiRef}
+                                initialFocus={() => {
+                                    const elementId = pendingReveal.current;
+                                    return elementId
+                                        ? (revealTarget(elementId) ?? true)
+                                        : true;
+                                }}
+                                className={styles.mobileConversation}>
+                                <SheetTitle className="sr-only">
+                                    Conversation
+                                </SheetTitle>
+                                <SheetDescription className="sr-only">
+                                    Ask about the research and return to its
+                                    progress.
+                                </SheetDescription>
+                                {conversationPane}
+                            </SheetContent>
+                        </>
+                    )}
+                </Sheet>
+            </section>
+        </RevealInConversationContext>
     );
 }
 export interface StartFramingQuestion {
@@ -419,6 +625,8 @@ export interface StartFramingQuestion {
     label: string;
     text: string;
     rationale?: string;
+    /** The unresolved condition this question depends on, when the event remains open. */
+    condition?: string;
 }
 export interface StartFramingContextQuestion {
     id: string;
@@ -507,8 +715,38 @@ export function FramingClarification({
         </AgentQuestion>
     );
 }
+/** Wording longer than this can exceed the two lines a phone shows before Read more. */
+const CLAMPED_QUESTION_CHARACTERS = 70;
+/** Question count against the documentary limit; the meter repeats the count visually. */
+function ProgramCount({ count, limit }: { count: number; limit?: number }) {
+    if (!limit)
+        return (
+            <span>{`${count} ${count === 1 ? "question" : "questions"}`}</span>
+        );
+    return (
+        <>
+            <span className={styles.programMeter} aria-hidden="true">
+                {Array.from({ length: limit }, (_, index) => (
+                    <span
+                        // biome-ignore lint/suspicious/noArrayIndexKey: segments are positional and never reorder.
+                        key={index}
+                        data-filled={index < count || undefined}
+                    />
+                ))}
+            </span>
+            <span className={styles.programCountFull}>
+                {`${count} of ${limit} questions`}
+            </span>
+            <span className={styles.programCountShort} aria-hidden="true">
+                {`${count}/${limit}`}
+            </span>
+        </>
+    );
+}
+
 /** Separates the proposed research program from optional analyst context and corrections. */
 export function FramingProposal({
+    questionTitles = false,
     collapsible = false,
     title,
     introduction,
@@ -516,10 +754,20 @@ export function FramingProposal({
     composer,
     questions,
     clarification,
+    uncertainty,
     suppliedContext,
+    chosenEvent,
+    onChooseEvent,
+    onTellWorkbench,
+    clarifiedQuestionId,
     onAdjustScope,
     onEditRequest,
+    editing,
+    onEditChange,
+    onEditCancel,
+    onEditSave,
     onAddRequest,
+    onSuggestQuestions,
     actionActive = false,
     selectedQuestionId,
     onStart,
@@ -530,6 +778,7 @@ export function FramingProposal({
     startUnavailableReason,
     error,
 }: {
+    questionTitles?: boolean;
     collapsible?: boolean;
     startDisabled?: boolean;
     /** Most questions the program can hold; shown beside the count. */
@@ -544,10 +793,27 @@ export function FramingProposal({
     composer?: ReactNode;
     questions: readonly StartFramingQuestion[];
     clarification?: ReactNode;
-    suppliedContext?: { question: string; answer: string };
+    chosenEvent?: string;
+    onChooseEvent?: (id: string) => void;
+    onTellWorkbench?: () => void;
+    clarifiedQuestionId?: string;
+    uncertainty?: FramingUncertainty;
+    suppliedContext?: { question?: string; answer: string };
     onAdjustScope?: () => void;
+    /** Opens the question's inline editor; the caller then supplies `editing`. */
     onEditRequest?: (question: StartFramingQuestion) => void;
+    /** The question edited in place. The caller owns the draft so it survives recoverable failures. */
+    editing?: {
+        questionId: string;
+        text: string;
+        pending?: boolean;
+        error?: string;
+    };
+    onEditChange?: (text: string) => void;
+    onEditCancel?: () => void;
+    onEditSave?: () => void;
     onAddRequest?: () => void;
+    onSuggestQuestions?: () => void;
     actionActive?: boolean;
     selectedQuestionId?: string;
     onStart?: () => void;
@@ -555,35 +821,118 @@ export function FramingProposal({
     error?: string;
 }) {
     const summaryRef = useRef<HTMLElement>(null);
-    const [reviewing, setReviewing] = useState(!collapsible);
-    const needsInput = Boolean(clarification) || actionActive;
+    const [reviewing, setReviewing] = useState(true);
+    const editingQuestion = editing
+        ? questions.find((q) => q.id === editing.questionId)
+        : undefined;
+    // An editing id outside the program is a question being added at the end of the list.
+    const adding = editing && !editingQuestion ? editing : undefined;
+    const needsInput =
+        Boolean(clarification) || actionActive || Boolean(editing);
     useEffect(() => {
         if (needsInput) setReviewing(true);
     }, [needsInput]);
     const limitNoteId = useId();
-    const limitNote = startUnavailableReason ?? addUnavailableReason;
+    const addNoteId = useId();
+    const addButtonId = useId();
+    const questionListId = useId();
     const previousClarification = useRef(Boolean(clarification));
     useEffect(() => {
         if (previousClarification.current && !clarification)
             summaryRef.current?.focus();
         previousClarification.current = Boolean(clarification);
     }, [clarification]);
-    const [selected, setSelected] = useState(questions[0]?.id);
-    const current = questions.find((q) => q.id === selected) ?? questions[0];
+    // Undefined opens the first question; null keeps every question folded.
+    const [selected, setSelected] = useState<string | null>();
+    const [disclosures, setDisclosures] = useState<Record<string, boolean>>({});
+    const modern = questionTitles || !!uncertainty;
+    const current =
+        editingQuestion ??
+        (selected === null
+            ? undefined
+            : (questions.find((q) => q.id === selected) ?? questions[0]));
+    const group = suppliedContext ? undefined : uncertainty;
+    const dependent = new Set(
+        group?.candidates.flatMap((c) => c.questions?.map((q) => q.id) ?? []),
+    );
+    const common = questions.filter((q) => !dependent.has(q.id));
+    const shown = group
+        ? [
+              ...common,
+              ...(chosenEvent
+                  ? questions.filter((q) => dependent.has(q.id))
+                  : []),
+          ]
+        : questions;
+    const clarificationTarget =
+        shown.find((q) => q.id === clarifiedQuestionId)?.id ??
+        (shown.length === 1 ? shown[0]?.id : undefined);
+    const analystQuote = suppliedContext && (
+        <section
+            aria-label="Your clarification"
+            className={styles.eventContext}>
+            <details>
+                <summary>You clarified</summary>
+                <blockquote>{suppliedContext.answer}</blockquote>
+            </details>
+        </section>
+    );
+    const program = programSlots(
+        questions,
+        group && !chosenEvent ? group : undefined,
+    );
+    const logicalCount = program.count;
+    const focusChoice = useRef(false);
+    useEffect(() => {
+        if (chosenEvent && focusChoice.current) {
+            const id = group?.candidates.find((c) => c.id === chosenEvent)
+                ?.questions?.[0]?.id;
+            document
+                .getElementById(
+                    id
+                        ? `${questionListId}-row-${id}`
+                        : `${questionListId}-event`,
+                )
+                ?.focus();
+            focusChoice.current = false;
+        }
+    }, [chosenEvent, group, questionListId]);
+    const hasQuestions = questions.length > 0;
     const busy = pending || actionActive;
+    const [fullQuestionId, setFullQuestionId] = useState<string>();
+    const editorRef = useRef<HTMLTextAreaElement>(null);
+    const editButtonRef = useRef<HTMLButtonElement>(null);
+    const editorErrorId = useId();
+    const editingId = editing?.questionId;
+    const previousEditingId = useRef(editingId);
+    // Entering an edit moves focus into the field; leaving it returns focus to the Edit command.
+    useEffect(() => {
+        const editor = editorRef.current;
+        if (editingId && editor) {
+            editor.focus();
+            editor.setSelectionRange(editor.value.length, editor.value.length);
+        } else if (previousEditingId.current) {
+            // An empty program remounts its Add command when the draft closes.
+            const trigger = editButtonRef.current;
+            if (trigger?.isConnected) trigger.focus();
+            else document.getElementById(addButtonId)?.focus();
+        }
+        previousEditingId.current = editingId;
+    }, [editingId, addButtonId]);
     const emptyProgram =
         collapsible &&
         Boolean(composer) &&
-        !current &&
+        !hasQuestions &&
         !clarification &&
         !actionActive &&
+        !editing &&
         !error;
     const body = (
         <div className={styles.framingProposal}>
             {introduction && <p>{introduction}</p>}
             {clarification ?? (
                 <>
-                    {scope && (
+                    {scope && !modern && (
                         <section
                             className={styles.framingScope}
                             aria-label="Proposed research scope">
@@ -598,69 +947,185 @@ export function FramingProposal({
                             )}
                         </section>
                     )}
-                    {suppliedContext && (
-                        <section aria-label="Your clarification">
-                            <details>
-                                <summary>You clarified</summary>
-                                <p>{suppliedContext.answer}</p>
-                            </details>
-                        </section>
-                    )}
-                    {current && !actionActive && (
-                        <div className="chat-question-navigation">
-                            <Select
-                                value={current.id}
-                                onValueChange={(value) => {
-                                    if (value) setSelected(value);
-                                }}
-                                disabled={busy}>
-                                <SelectTrigger
-                                    aria-label="Research question"
-                                    className="chat-question-selector">
-                                    <SelectValue>
-                                        {questions.indexOf(current) + 1} of{" "}
-                                        {questions.length} ·{" "}
-                                        {current.shortLabel ?? current.label}
-                                    </SelectValue>
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {questions.map((q, index) => (
-                                        <SelectItem key={q.id} value={q.id}>
-                                            {index + 1}.{" "}
-                                            {q.shortLabel ?? q.label}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                    )}
-                    {current && !actionActive ? (
-                        <section
-                            ref={summaryRef}
-                            tabIndex={-1}
-                            className="chat-focused-question"
-                            aria-label="Framing summary">
-                            <span className="chat-question-caption">
-                                Research question
-                            </span>
-                            <h3>{current.text}</h3>
-                            {current.rationale && (
-                                <Collapsible
-                                    key={current.id}
-                                    className="chat-question-rationale">
-                                    <CollapsibleTrigger
-                                        render={
-                                            <Button variant="ghost" size="xs" />
-                                        }>
-                                        Why this question?
-                                    </CollapsibleTrigger>
-                                    <CollapsibleContent>
-                                        <p>{current.rationale}</p>
-                                    </CollapsibleContent>
-                                </Collapsible>
-                            )}
-                        </section>
-                    ) : !current && !actionActive ? (
+                    {(hasQuestions || adding) && !actionActive ? (
+                        <ol
+                            className="chat-question-list"
+                            aria-label="Research questions">
+                            {shown.map((q, index) => {
+                                const open = modern
+                                    ? editingQuestion?.id === q.id ||
+                                      (disclosures[q.id] ??
+                                          (!group && index === 0))
+                                    : q.id === current?.id;
+                                const detailId = `${questionListId}-${q.id}`;
+                                return (
+                                    <li
+                                        key={q.id}
+                                        data-chosen={
+                                            chosenEvent && dependent.has(q.id)
+                                                ? true
+                                                : undefined
+                                        }
+                                        data-open={open || undefined}>
+                                        <button
+                                            type="button"
+                                            id={`${questionListId}-row-${q.id}`}
+                                            className="chat-question-row"
+                                            aria-expanded={open}
+                                            aria-controls={
+                                                open ? detailId : undefined
+                                            }
+                                            disabled={busy || Boolean(editing)}
+                                            onClick={() =>
+                                                modern
+                                                    ? setDisclosures(
+                                                          (prev) => ({
+                                                              ...prev,
+                                                              [q.id]: !open,
+                                                          }),
+                                                      )
+                                                    : setSelected(
+                                                          open ? null : q.id,
+                                                      )
+                                            }>
+                                            <span className="chat-question-number">
+                                                {modern
+                                                    ? `Q${index + 1}`
+                                                    : index + 1}
+                                            </span>{" "}
+                                            <span
+                                                className={
+                                                    modern
+                                                        ? styles.questionTitle
+                                                        : "chat-question-label"
+                                                }>
+                                                {modern
+                                                    ? q.text
+                                                    : (q.shortLabel ?? q.label)}
+                                            </span>
+                                            <Icon
+                                                iconNode={ArrowRight01Icon}
+                                                size={14}
+                                            />
+                                        </button>
+                                        {open && (
+                                            <section
+                                                id={detailId}
+                                                ref={summaryRef}
+                                                tabIndex={-1}
+                                                className="chat-focused-question"
+                                                data-full={
+                                                    modern ||
+                                                    fullQuestionId === q.id ||
+                                                    undefined
+                                                }
+                                                aria-label="Framing summary">
+                                                {editing &&
+                                                editingQuestion?.id === q.id ? (
+                                                    <QuestionEditor
+                                                        ref={editorRef}
+                                                        editing={editing}
+                                                        original={q.text}
+                                                        errorId={editorErrorId}
+                                                        onChange={onEditChange}
+                                                        onCancel={onEditCancel}
+                                                        onSave={onEditSave}
+                                                    />
+                                                ) : (
+                                                    <>
+                                                        {!modern && (
+                                                            <h3>{q.text}</h3>
+                                                        )}
+                                                        {q.rationale && (
+                                                            <p className="chat-question-rationale">
+                                                                {q.rationale}
+                                                            </p>
+                                                        )}
+                                                    </>
+                                                )}
+                                                {!group && q.condition && (
+                                                    <details className="chat-question-condition">
+                                                        <summary>
+                                                            Condition
+                                                        </summary>
+                                                        <p>{q.condition}</p>
+                                                    </details>
+                                                )}
+                                                <div className="chat-question-detail-actions">
+                                                    {/* Narrow screens clamp the wording; this restores it with the rationale. */}
+                                                    {!modern &&
+                                                        (q.rationale ||
+                                                            q.text.length >
+                                                                CLAMPED_QUESTION_CHARACTERS) && (
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="sm"
+                                                                className="chat-question-more"
+                                                                hidden={
+                                                                    editingQuestion?.id ===
+                                                                    q.id
+                                                                }
+                                                                aria-expanded={
+                                                                    fullQuestionId ===
+                                                                    q.id
+                                                                }
+                                                                onClick={() =>
+                                                                    setFullQuestionId(
+                                                                        fullQuestionId ===
+                                                                            q.id
+                                                                            ? undefined
+                                                                            : q.id,
+                                                                    )
+                                                                }>
+                                                                {fullQuestionId ===
+                                                                q.id
+                                                                    ? "Show less"
+                                                                    : "Read more"}
+                                                            </Button>
+                                                        )}
+                                                    {onEditRequest && (
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            className="chat-question-edit"
+                                                            hidden={
+                                                                editingQuestion?.id ===
+                                                                q.id
+                                                            }
+                                                            disabled={busy}
+                                                            onClick={(
+                                                                event,
+                                                            ) => {
+                                                                editButtonRef.current =
+                                                                    event.currentTarget;
+                                                                onEditRequest(
+                                                                    q,
+                                                                );
+                                                            }}>
+                                                            <Icon
+                                                                iconNode={
+                                                                    PencilEdit01Icon
+                                                                }
+                                                                size={15}
+                                                            />
+                                                            Edit question
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            </section>
+                                        )}
+                                        {chosenEvent && dependent.has(q.id) && (
+                                            <span className="sr-only">
+                                                Changed
+                                            </span>
+                                        )}
+                                        {q.id === clarificationTarget &&
+                                            analystQuote}
+                                    </li>
+                                );
+                            })}
+                        </ol>
+                    ) : !hasQuestions && !actionActive && !adding ? (
                         <Empty className="flex-none items-start gap-0 rounded-none px-3.5 py-3 text-left">
                             <EmptyHeader className="max-w-none items-start gap-1">
                                 <EmptyTitle className="text-[13px]/[18px]">
@@ -676,63 +1141,135 @@ export function FramingProposal({
                             </EmptyHeader>
                         </Empty>
                     ) : null}
+                    {!clarificationTarget && analystQuote}
+                    {group && !actionActive && (
+                        <div tabIndex={-1} id={`${questionListId}-event`}>
+                            <EventQuestions
+                                key={JSON.stringify([
+                                    chosenEvent,
+                                    group.eventPhrase,
+                                    group.candidates.map((c) => c.id),
+                                ])}
+                                uncertainty={group}
+                                count={program.slots.length}
+                                chosen={chosenEvent}
+                                disabled={busy}
+                                onTell={onTellWorkbench}
+                                onChoose={
+                                    onChooseEvent &&
+                                    ((id) => {
+                                        focusChoice.current = true;
+                                        onChooseEvent(id);
+                                    })
+                                }
+                            />
+                        </div>
+                    )}
+                    {adding && !actionActive && (
+                        <ol
+                            className="chat-question-list"
+                            aria-label="New research question"
+                            start={logicalCount + 1}>
+                            <li className={styles.newQuestion}>
+                                <span
+                                    className="chat-question-number"
+                                    aria-hidden>
+                                    {modern
+                                        ? `Q${logicalCount + 1}`
+                                        : logicalCount + 1}
+                                </span>
+                                <QuestionEditor
+                                    ref={editorRef}
+                                    editing={adding}
+                                    errorId={editorErrorId}
+                                    onChange={onEditChange}
+                                    onCancel={onEditCancel}
+                                    onSave={onEditSave}
+                                />
+                            </li>
+                        </ol>
+                    )}
                     {error && <p role="alert">{error}</p>}
                 </>
             )}
         </div>
     );
+    const suggestQuestions = onSuggestQuestions &&
+        (questionLimit === undefined || logicalCount < questionLimit) && (
+            <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Suggest research questions"
+                title={addUnavailableReason ?? "Suggest research questions"}
+                disabled={
+                    busy || Boolean(editing) || Boolean(addUnavailableReason)
+                }
+                onClick={onSuggestQuestions}>
+                <Icon iconNode={AiChat02Icon} size={16} />
+                <span className={hasQuestions ? "hidden sm:inline" : undefined}>
+                    Suggest questions
+                </span>
+            </Button>
+        );
     const footer = !emptyProgram &&
         !clarification &&
-        (onStart || onEditRequest || onAddRequest) && (
+        (onStart || onAddRequest) && (
             <div
                 hidden={actionActive}
                 className={styles.framingLaunch}
-                data-empty-program={!current || undefined}>
+                data-empty-program={!hasQuestions || undefined}>
                 <div
                     hidden={
-                        actionActive || (collapsible && !reviewing && !!current)
+                        actionActive ||
+                        (collapsible && !reviewing && hasQuestions)
                     }
-                    className="chat-question-actions">
-                    {current && onEditRequest && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label="Edit question"
-                            title="Edit question"
-                            disabled={busy}
-                            onClick={() => onEditRequest(current)}>
-                            <Icon iconNode={PencilEdit01Icon} size={16} />
-                            <span className="hidden sm:inline">
-                                Edit question
-                            </span>
-                        </Button>
-                    )}
+                    className="chat-question-actions"
+                    data-labeled-actions={!hasQuestions || undefined}>
                     {onAddRequest && (
                         <Button
                             variant="ghost"
                             size="sm"
+                            id={addButtonId}
                             aria-label="Add research question"
                             title={
                                 addUnavailableReason ?? "Add research question"
                             }
                             aria-describedby={
-                                addUnavailableReason ? limitNoteId : undefined
+                                addUnavailableReason ? addNoteId : undefined
                             }
-                            disabled={busy || Boolean(addUnavailableReason)}
-                            onClick={onAddRequest}>
+                            disabled={
+                                busy ||
+                                Boolean(editing) ||
+                                Boolean(addUnavailableReason)
+                            }
+                            onClick={(event) => {
+                                editButtonRef.current = event.currentTarget;
+                                onAddRequest();
+                            }}>
                             <Icon iconNode={PlusSignIcon} size={16} />
                             <span
                                 className={
-                                    current ? "hidden sm:inline" : undefined
+                                    hasQuestions
+                                        ? "hidden sm:inline"
+                                        : undefined
                                 }>
-                                Add research question
+                                Add question
                             </span>
                         </Button>
                     )}
+                    {suggestQuestions}
                 </div>
-                {limitNote ? (
-                    <p id={limitNoteId} className={styles.framingLimitNote}>
-                        {limitNote}
+                {addUnavailableReason && (
+                    <p id={addNoteId} className="sr-only">
+                        {addUnavailableReason}
+                    </p>
+                )}
+                {startUnavailableReason ? (
+                    <p
+                        id={limitNoteId}
+                        className={styles.framingLimitNote}
+                        data-pending-footer-note>
+                        {startUnavailableReason}
                     </p>
                 ) : (
                     <p className="sr-only">
@@ -748,6 +1285,7 @@ export function FramingProposal({
                         disabled={
                             busy ||
                             startDisabled ||
+                            Boolean(editing) ||
                             Boolean(startUnavailableReason)
                         }
                         onClick={onStart}>
@@ -758,7 +1296,10 @@ export function FramingProposal({
             </div>
         );
     useEffect(() => {
-        if (selectedQuestionId) setSelected(selectedQuestionId);
+        if (selectedQuestionId) {
+            setSelected(selectedQuestionId);
+            setDisclosures((prev) => ({ ...prev, [selectedQuestionId]: true }));
+        }
     }, [selectedQuestionId]);
     return (
         <section aria-label={title ?? "Proposed framing"}>
@@ -772,29 +1313,48 @@ export function FramingProposal({
                             : (title ?? "Proposed research program")
                     }
                     summary={
+                        clarification ? (
+                            "Research boundary"
+                        ) : emptyProgram ? (
+                            "No questions yet"
+                        ) : (
+                            <ProgramCount
+                                count={logicalCount}
+                                limit={questionLimit}
+                            />
+                        )
+                    }
+                    toggleLabels={
                         clarification
-                            ? "Research boundary"
-                            : emptyProgram
-                              ? "No questions yet"
-                              : questionLimit
-                                ? `${questions.length} of ${questionLimit} questions`
-                                : `${questions.length} questions`
+                            ? undefined
+                            : {
+                                  open: "Hide questions",
+                                  closed: "Show questions",
+                              }
                     }
                     headerAction={
                         emptyProgram && onAddRequest ? (
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                aria-label="Add research question"
-                                title="Add research question"
-                                disabled={busy}
-                                onClick={onAddRequest}>
-                                <Icon iconNode={PlusSignIcon} size={16} />
-                                <span className="hidden sm:inline">
-                                    Add question
-                                </span>
-                                <span className="sm:hidden">Add</span>
-                            </Button>
+                            <div className="ml-auto flex flex-wrap items-center justify-end max-sm:col-span-2 max-sm:row-start-3 max-sm:ml-0 max-sm:justify-start">
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    id={addButtonId}
+                                    aria-label="Add research question"
+                                    title="Add research question"
+                                    disabled={busy}
+                                    onClick={(event) => {
+                                        editButtonRef.current =
+                                            event.currentTarget;
+                                        onAddRequest();
+                                    }}>
+                                    <Icon iconNode={PlusSignIcon} size={16} />
+                                    <span className="hidden sm:inline">
+                                        Add question
+                                    </span>
+                                    <span className="sm:hidden">Add</span>
+                                </Button>
+                                {suggestQuestions}
+                            </div>
                         ) : undefined
                     }
                     footer={footer}
@@ -811,6 +1371,97 @@ export function FramingProposal({
         </section>
     );
 }
+/**
+ * Edits one research question in its row. Without `original`, the row is a new
+ * question added to the program; the caller owns the draft and its save.
+ */
+function QuestionEditor({
+    ref,
+    editing,
+    original,
+    errorId,
+    onChange,
+    onCancel,
+    onSave,
+}: {
+    ref: Ref<HTMLTextAreaElement>;
+    editing: { text: string; pending?: boolean; error?: string };
+    original?: string;
+    errorId: string;
+    onChange?: (text: string) => void;
+    onCancel?: () => void;
+    onSave?: () => void;
+}) {
+    const text = editing.text.trim();
+    const submitLabel =
+        original === undefined ? "Add question" : "Save question";
+    return (
+        <form
+            className="chat-question-editor"
+            onSubmit={(event) => {
+                event.preventDefault();
+                onSave?.();
+            }}>
+            <Textarea
+                ref={ref}
+                rows={1}
+                aria-label={
+                    original === undefined
+                        ? "New research question"
+                        : "Edit research question"
+                }
+                placeholder={
+                    original === undefined
+                        ? "What would you like to investigate?"
+                        : undefined
+                }
+                value={editing.text}
+                disabled={editing.pending}
+                aria-invalid={editing.error ? true : undefined}
+                aria-describedby={editing.error ? errorId : undefined}
+                onChange={(event) => onChange?.(event.target.value)}
+                onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                        event.preventDefault();
+                        onCancel?.();
+                    } else if (
+                        event.key === "Enter" &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                    ) {
+                        event.preventDefault();
+                        event.currentTarget.form?.requestSubmit();
+                    }
+                }}
+            />
+            {editing.error && (
+                <p id={errorId} role="alert">
+                    {editing.error}
+                </p>
+            )}
+            <div className="chat-question-editor-actions">
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Cancel"
+                    title="Cancel (Esc)"
+                    onClick={onCancel}>
+                    <Icon iconNode={Cancel01Icon} size={16} />
+                </Button>
+                <Button
+                    type="submit"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={submitLabel}
+                    title={`${submitLabel} (Enter)`}
+                    disabled={editing.pending || !text || text === original}>
+                    <Icon iconNode={Tick02Icon} size={16} />
+                </Button>
+            </div>
+        </form>
+    );
+}
 /** Source progress labels and numbers are supplied by the execution owner. */
 export function StartSourceCounts({
     counts,
@@ -821,12 +1472,31 @@ export function StartSourceCounts({
         <div className={styles.counts}>
             {counts.map((count) => (
                 <div key={count.label}>
-                    <b
-                        className={
-                            count.highlight ? styles.highlight : undefined
-                        }>
-                        {count.value}
-                    </b>
+                    {/* A changed count rolls to its new value; the first render appears without motion. */}
+                    <div className={styles.countValue}>
+                        <AnimatePresence initial={false} mode="popLayout">
+                            <motion.b
+                                key={count.value}
+                                className={
+                                    count.highlight
+                                        ? styles.highlight
+                                        : undefined
+                                }
+                                initial={{ opacity: 0, y: "60%" }}
+                                animate={{
+                                    opacity: 1,
+                                    y: 0,
+                                    transition: listTransition,
+                                }}
+                                exit={{
+                                    opacity: 0,
+                                    y: "-60%",
+                                    transition: listExitTransition,
+                                }}>
+                                {count.value}
+                            </motion.b>
+                        </AnimatePresence>
+                    </div>
                     <span>{count.label}</span>
                 </div>
             ))}
@@ -861,57 +1531,270 @@ export function StartSourceStages({
         </div>
     );
 }
+function SourcesStateGlyph({ mark }: { mark: SourcesStateMark }) {
+    if (mark === "live")
+        return <span className={cn("wb-live", styles.liveDot)} />;
+    return <WorkbenchIcon name={mark} size={14} strokeWidth={2} />;
+}
+
+/**
+ * The dossier's framed scope and where it stands. The scope clamps to two lines;
+ * Read framing opens the full scope and its questions in a dialog that morphs
+ * from the control, so the stage stays where it was. The stepper keeps every
+ * stage readable and scrolls the current one into view on narrow panels.
+ */
+export function StageOverview({
+    question,
+    questions = [],
+    uncertainty,
+    stages,
+}: {
+    question: string;
+    questions?: readonly StartFramingQuestion[];
+    uncertainty?: FramingUncertainty;
+    stages: readonly DossierStage[];
+}) {
+    const stepperRef = useRef<HTMLOListElement>(null);
+    const program = programSlots(questions, uncertainty);
+    const current = stages.find((stage) => stage.state === "current")?.key;
+    useEffect(() => {
+        const list = stepperRef.current;
+        const step = current
+            ? list?.querySelector<HTMLElement>(`[data-stage="${current}"]`)
+            : null;
+        if (!list || !step || list.scrollWidth <= list.clientWidth) return;
+        list.scrollLeft =
+            step.offsetLeft - (list.clientWidth - step.offsetWidth) / 2;
+    }, [current]);
+    return (
+        <section className={styles.stageOverview} aria-label="Dossier stage">
+            <h1 className={styles.stageQuestion}>{question}</h1>
+            <div className={styles.stageMeta}>
+                <span className={styles.stageLinks}>
+                    {program.count > 0 && (
+                        <span>{`${program.count} ${program.count === 1 ? "question" : "questions"}`}</span>
+                    )}
+                    <FramingDialog
+                        scope={question}
+                        questions={questions}
+                        uncertainty={uncertainty}
+                    />
+                </span>
+                <ol
+                    ref={stepperRef}
+                    className={styles.stepper}
+                    aria-label="Dossier stages">
+                    {stages.map((stage) => (
+                        <li
+                            key={stage.key}
+                            data-stage={stage.key}
+                            data-state={stage.state}
+                            aria-current={
+                                stage.state === "current" ? "step" : undefined
+                            }>
+                            <span
+                                className={styles.stepMark}
+                                aria-hidden="true">
+                                {stage.state === "done" && (
+                                    <WorkbenchIcon
+                                        name="check"
+                                        size={10}
+                                        strokeWidth={2.4}
+                                    />
+                                )}
+                            </span>
+                            <span>{stage.label}</span>
+                            {stage.state === "unavailable" && (
+                                <span className="sr-only">
+                                    , not available yet
+                                </span>
+                            )}
+                        </li>
+                    ))}
+                </ol>
+            </div>
+        </section>
+    );
+}
+
+/** The accepted framing in full, read without leaving the stage panel. */
+function FramingDialog({
+    uncertainty,
+    scope,
+    questions,
+}: {
+    scope: string;
+    uncertainty?: FramingUncertainty;
+    questions: readonly StartFramingQuestion[];
+}) {
+    const program = programSlots(questions, uncertainty);
+    return (
+        <LinearDialog>
+            <LinearDialogTrigger className={styles.framingTrigger}>
+                Read framing
+            </LinearDialogTrigger>
+            <LinearDialogContainer className={styles.framingPosition}>
+                <LinearDialogContent className={styles.framingDialog}>
+                    <div className={styles.framingTop}>
+                        <LinearDialogTitle className={styles.framingTitle}>
+                            Research framing
+                        </LinearDialogTitle>
+                        <LinearDialogClose
+                            className={styles.framingClose}
+                            aria-label="Close framing">
+                            <Icon iconNode={Cancel01Icon} size={16} />
+                        </LinearDialogClose>
+                    </div>
+                    <div className={styles.framingBody}>
+                        <section aria-label="Scope">
+                            <h3 className="wb-label">Scope</h3>
+                            <p>{scope}</p>
+                        </section>
+                        {uncertainty && (
+                            <UnresolvedEvent uncertainty={uncertainty} />
+                        )}
+                        {program.count > 0 && (
+                            <section aria-label="Research questions">
+                                <h3 className="wb-label">
+                                    {`${program.count} ${program.count === 1 ? "question" : "questions"}`}
+                                </h3>
+                                <ol className={styles.framingQuestions}>
+                                    {program.common.map((item, index) => (
+                                        <li key={item.id}>
+                                            <span
+                                                className={
+                                                    styles.framingQuestionLabel
+                                                }>
+                                                {`Q${index + 1}`}
+                                            </span>
+                                            <span>
+                                                {item.shortLabel && (
+                                                    <b>{item.shortLabel}</b>
+                                                )}
+                                                <span>{item.text}</span>
+                                                {item.condition && (
+                                                    <span
+                                                        className={
+                                                            styles.framingQuestionCondition
+                                                        }>
+                                                        {`Condition: ${item.condition}`}
+                                                    </span>
+                                                )}
+                                            </span>
+                                        </li>
+                                    ))}
+                                    {program.slots.map((slot, index) => (
+                                        <li key={slot.versions[0]?.question.id}>
+                                            <span
+                                                className={
+                                                    styles.framingQuestionLabel
+                                                }>
+                                                {`Q${program.common.length + index + 1}`}
+                                            </span>
+                                            <span>
+                                                <span>{`Depends on “${slot.eventPhrase}”`}</span>
+                                                <ul
+                                                    className={
+                                                        styles.framingVersions
+                                                    }>
+                                                    {slot.versions.map(
+                                                        ({
+                                                            event,
+                                                            question,
+                                                        }) => (
+                                                            <li
+                                                                key={
+                                                                    question.id
+                                                                }>
+                                                                <b>{event}</b>
+                                                                <span>
+                                                                    {
+                                                                        question.text
+                                                                    }
+                                                                </span>
+                                                            </li>
+                                                        ),
+                                                    )}
+                                                </ul>
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ol>
+                            </section>
+                        )}
+                    </div>
+                </LinearDialogContent>
+            </LinearDialogContainer>
+        </LinearDialog>
+    );
+}
+
 export function StartSourcesHeader({
     label,
     title,
     description,
+    attribution,
     actions,
-    onOpenProgress,
     detail,
-    running = false,
+    mark = "live",
+    tone = "accent",
 }: {
-    label: string;
+    /** The stage state, shown as one pill beside the stage title. */
+    label?: string;
+    /** The stage name. */
     title: string;
     /** Status summary or explanation shown directly under the title. */
     description?: ReactNode;
-    /** Secondary controls (such as pause, resume or restart) grouped with the progress action. */
+    /** Who produced the stage's work, after its explanation. */
+    attribution?: ReactNode;
+    /** Stage controls such as pause, resume, a pending decision or settlement. */
     actions?: ReactNode;
-    /** Opens the dossier's activity log, the recorded timeline of research steps. */
-    onOpenProgress?: () => void;
     detail?: string;
-    running?: boolean;
+    mark?: SourcesStateMark;
+    tone?: SourcesStateTone;
 }) {
     return (
         <div className={styles.sourceHeading}>
-            <div className={styles.sourceTitles}>
-                <span className={styles.sourceLabel}>
-                    <AgentIdentity agent={SOURCES_AGENT} />
-                    {running && (
-                        <span className={styles.liveDot} aria-hidden="true" />
+            {/* A persisted state change hands over its label, glyph and copy together; the first render appears without motion. */}
+            <AnimatePresence initial={false} mode="wait">
+                <motion.div
+                    key={`${mark}:${title}`}
+                    className={styles.sourceTitles}
+                    data-tone={tone}
+                    initial={{ opacity: 0, y: 6, filter: "blur(2px)" }}
+                    animate={{
+                        opacity: 1,
+                        y: 0,
+                        filter: "blur(0px)",
+                        transition: listTransition,
+                    }}
+                    exit={{
+                        opacity: 0,
+                        y: -4,
+                        filter: "blur(2px)",
+                        transition: listExitTransition,
+                    }}>
+                    <div className={styles.sourceTitleRow}>
+                        <h2>{title}</h2>
+                        {label && (
+                            <span className={styles.stateLabel}>
+                                <SourcesStateGlyph mark={mark} />
+                                <span>{label}</span>
+                            </span>
+                        )}
+                    </div>
+                    {description && (
+                        <p className={styles.sourceDescription} role="status">
+                            {description}
+                        </p>
                     )}
-                    <span>{label}</span>
-                </span>
-                <h1>{title}</h1>
-                {description && (
-                    <p className={styles.sourceDescription} role="status">
-                        {description}
-                    </p>
-                )}
-            </div>
-            {(actions || onOpenProgress || detail) && (
+                    {attribution}
+                </motion.div>
+            </AnimatePresence>
+            {(actions || detail) && (
                 <div className={styles.openProgress}>
-                    {(actions || onOpenProgress) && (
-                        <div className={styles.sourceActions}>
-                            {actions}
-                            {onOpenProgress && (
-                                <Button
-                                    variant="launch"
-                                    onClick={onOpenProgress}>
-                                    View progress
-                                    <WorkbenchIcon name="chevron" size={14} />
-                                </Button>
-                            )}
-                        </div>
+                    {actions && (
+                        <div className={styles.sourceActions}>{actions}</div>
                     )}
                     {detail && <span>{detail}</span>}
                 </div>

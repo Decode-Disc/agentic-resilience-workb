@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { readResearchState } from "@convex/domain/researchState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { v } from "convex/values";
 import { z } from "zod";
@@ -20,6 +21,21 @@ import {
     operationResultValidator,
 } from "./operationResults";
 
+const executeHistoryRead: Extract<
+    AgentOperationDefinition,
+    { effectKind: "read" }
+>["execute"] = async (ctx, args) => {
+    if (!args.requestId)
+        return {
+            outcome: { kind: "refused", code: "request_unavailable" },
+        };
+    const result = await ctx.runQuery(internal.execution.history.read, {
+        requestId: args.requestId,
+        expectedGeneration: args.expectedGeneration,
+    });
+    return { ...result, outcome: observeOperationOutcome(result.outcome) };
+};
+
 /** Read policies and execution are the same for native callers and generated tools. */
 export const consultMissionStateOperation: Extract<
     AgentOperationDefinition,
@@ -28,7 +44,7 @@ export const consultMissionStateOperation: Extract<
     effectKind: "read",
     version: 3,
     description:
-        "Read current required mission state and immutable retained observations, including refused proposals. Supply reference to inspect one observed journal event, or omit reference to browse history. Omit cursor initially; continue only with this operation's continueCursor and omit reference on continuation.",
+        "Read immutable retained mission observations, including refused proposals. Current required state is supplied automatically in the prompt section; the returned state field identifies that supplied state rather than repeating the full working inventory. Supply reference to inspect one observed journal event, or omit reference to browse history chronologically. Omit cursor initially; continue only with this operation's continueCursor and omit reference on continuation.",
     inputValidator: consultMissionStateInputValidator,
     resultValidator: z.strictObject({
         kind: z.literal("consult_mission_state"),
@@ -52,30 +68,40 @@ export const consultMissionStateOperation: Extract<
         };
     },
     pin: pinHistoryRead,
-    async execute(ctx, args) {
-        if (!args.requestId)
-            return {
-                outcome: { kind: "refused", code: "request_unavailable" },
-            };
-        const result = await ctx.runQuery(internal.execution.history.read, {
-            requestId: args.requestId,
-            expectedGeneration: args.expectedGeneration,
-        });
-        return { ...result, outcome: observeOperationOutcome(result.outcome) };
-    },
+    execute: executeHistoryRead,
+    executeInTransaction: executeHistoryRead,
     validateOutcome(_request, outcome) {
         return outcome;
     },
 };
+const executeRunStateRead: Extract<
+    AgentOperationDefinition,
+    { effectKind: "read" }
+>["execute"] = async (ctx, args) => {
+    if (!args.runId)
+        return { outcome: { kind: "refused", code: "not_authorized" } };
+    const value = await ctx.runQuery(
+        internal.execution.operations.readRunState,
+        {
+            runId: args.runId,
+            expectedGeneration: args.expectedGeneration,
+            missionId: args.missionId,
+        },
+    );
+    return {
+        outcome: { kind: "success", value },
+    };
+};
+
 export const consultRunStateOperation: Extract<
     AgentOperationDefinition,
     { effectKind: "read" }
 > = {
     effectKind: "read",
     nativeAuthority: "dossier",
-    version: 1,
+    version: 3,
     description:
-        "Consult the authorized dossier's persisted lifecycle without starting work.",
+        "Consult the authorized dossier's persisted research progress, stops and available actions without starting work.",
     inputValidator: consultRunStateInputValidator,
     resultValidator: operationResultValidator(runStateResultValidator),
     identity: operationReuseIdentity,
@@ -92,28 +118,15 @@ export const consultRunStateOperation: Extract<
                               lifecycle: run.lifecycleState,
                               status: run.executionStatus,
                               generation: run.executionGeneration,
-                              updatedAt: run.updatedAt,
+                              research: await readResearchState(ctx, run),
                           }),
                       ),
                   },
               }
             : { kind: "unavailable", code: "not_authorized" };
     },
-    async execute(ctx, args) {
-        if (!args.runId)
-            return { outcome: { kind: "refused", code: "not_authorized" } };
-        const value = await ctx.runQuery(
-            internal.execution.operations.readRunState,
-            {
-                runId: args.runId,
-                expectedGeneration: args.expectedGeneration,
-                missionId: args.missionId,
-            },
-        );
-        return {
-            outcome: { kind: "success", value },
-        };
-    },
+    execute: executeRunStateRead,
+    executeInTransaction: executeRunStateRead,
     validateOutcome(_request, outcome) {
         return outcome;
     },

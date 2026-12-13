@@ -2,7 +2,9 @@ import {
     SEC_NORMALIZER_VERSION,
     SEC_RETRIEVAL_VERSION,
 } from "@convex/domain/evidenceArtifacts";
+import { normalizeCik, resolveDirectFilingUrl } from "@convex/domain/secUrls";
 import { extractPassagesFromNormalizedText } from "@convex/domain/sourcePassages";
+import { executionFailureCode } from "@convex/execution/errors";
 import type {
     ApprovedSourceRetrievalInput,
     ApprovedSourceRetrievalResult,
@@ -11,24 +13,8 @@ import type {
 import { normalizeSecHtml } from "@convex/integrations/evidenceNormalization";
 import type { SecCompanyEvidenceResolver } from "@convex/integrations/sec";
 
-function normalizeCik(value: string | number): string {
-    return String(value).replace(/^0+/, "") || "0";
-}
-
-export function resolveDirectFilingUrl(canonicalUrl: string): string | null {
-    if (
-        canonicalUrl.startsWith("https://www.sec.gov/Archives/edgar/data/") &&
-        (canonicalUrl.endsWith(".htm") ||
-            canonicalUrl.endsWith(".html") ||
-            canonicalUrl.endsWith(".txt"))
-    ) {
-        return canonicalUrl;
-    }
-    return null;
-}
-
 export async function retrieveAndNormalizeSecFiling(
-    resolver: SecCompanyEvidenceResolver,
+    resolver: Pick<SecCompanyEvidenceResolver, "retrieveDocumentHtml">,
     input: SourceDocumentRetrievalInput | ApprovedSourceRetrievalInput,
     retainResolvedUrl?: (url: string) => Promise<void>,
 ): Promise<ApprovedSourceRetrievalResult> {
@@ -52,15 +38,7 @@ export async function retrieveAndNormalizeSecFiling(
                 "",
             );
 
-            let primaryDocument = input.secPrimaryDocument;
-            if (!primaryDocument) {
-                const snapshot = await resolver.inspectEvidence(cleanCik);
-                const matchedFiling = snapshot.filings.find(
-                    (f) => f.accessionNumber === input.secAccessionNumber,
-                );
-                primaryDocument = matchedFiling?.primaryDocument;
-            }
-
+            const primaryDocument = input.secPrimaryDocument;
             if (!primaryDocument) {
                 return {
                     status: "failed",
@@ -102,9 +80,10 @@ export async function retrieveAndNormalizeSecFiling(
         };
     } catch (error) {
         const failureReason =
-            error instanceof Error
+            executionFailureCode(error) ??
+            (error instanceof Error
                 ? error.message
-                : "Unknown SEC retrieval error";
+                : "Unknown SEC retrieval error");
         const errorCode =
             error instanceof Error ? error.name : "SecRetrievalError";
         return {

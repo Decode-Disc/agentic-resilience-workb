@@ -4,8 +4,9 @@ import {
     projectPreparedMaterial,
 } from "@convex/domain/sources";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
-import { readRetainedText } from "@convex/execution/retainedText";
 import { assert, expect, test } from "vitest";
+import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
+import { readRetainedBody } from "@/__tests__/setup/retained-history";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 test("the handoff attributes a false resource explanation to Sources while retaining the actual allowance", async () => {
@@ -24,15 +25,12 @@ test("the handoff attributes a false resource explanation to Sources while retai
             },
         });
     });
-    const invocation = await f.t.mutation(
-        internal.execution.invocations.begin,
-        {
-            missionId: f.missionId,
-            expectedGeneration: 4,
-            taskKey: "source-return-provenance",
-            provenance: "simulation",
-        },
-    );
+    const invocation = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "source-return-provenance",
+        provenance: "simulation",
+    });
     assert(invocation.kind === "ready");
     const declaredReason =
         "Search allowance for saved material was exhausted (6/6).";
@@ -56,7 +54,7 @@ test("the handoff attributes a false resource explanation to Sources while retai
         missionId: f.missionId,
         expectedGeneration: 4,
     });
-    const handoff = await f.t.run(async (ctx) => {
+    const handoffTextId = await f.t.run(async (ctx) => {
         const entries = await ctx.db
             .query("agentExecutionEvents")
             .withIndex("by_run_and_native_input_sequence", (q) =>
@@ -67,10 +65,9 @@ test("the handoff attributes a false resource explanation to Sources while retai
             entry.cause.startsWith("sources-handoff:"),
         );
         assert(event?.contextObservation);
-        return JSON.parse(
-            await readRetainedText(ctx, event.contextObservation.textId),
-        );
+        return event.contextObservation.textId;
     });
+    const handoff = JSON.parse(await readRetainedBody(f.t, handoffTextId));
     expect(handoff.material).toMatchObject({
         documentaryAssessment: {
             author: {
@@ -101,13 +98,16 @@ test("the handoff attributes a false resource explanation to Sources while retai
     });
 });
 
-test("fallback finalization keeps its system authorship and the actual interrupted mission status", async () => {
+test("analyst-requested fallback finalization keeps its system authorship and the actual interrupted mission status", async () => {
     const f = await seedCapturedSources();
     await f.t.run((ctx) =>
         ctx.db.patch(f.missionId, {
             status: "blocked",
             blockCode: "repetition_stop",
         }),
+    );
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.preparationId, { settlementRequestedAt: Date.now() }),
     );
     await f.t.mutation(internal.sourcesMission.finish, {
         preparationId: f.preparationId,
@@ -156,15 +156,12 @@ test("historical material has explicitly unknown assessment authorship without r
 
 test("a model completion cannot supply system assessment provenance", async () => {
     const f = await seedCapturedSources();
-    const invocation = await f.t.mutation(
-        internal.execution.invocations.begin,
-        {
-            missionId: f.missionId,
-            expectedGeneration: 4,
-            taskKey: "forged-assessment-provenance",
-            provenance: "simulation",
-        },
-    );
+    const invocation = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "forged-assessment-provenance",
+        provenance: "simulation",
+    });
     assert(invocation.kind === "ready");
     const forged = {
         kind: "complete" as const,

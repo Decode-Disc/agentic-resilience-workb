@@ -2,14 +2,23 @@ import { createHash } from "node:crypto";
 import { internal } from "@convex/_generated/api";
 import { afterEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
-import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
+import {
+    beginFixtureInvocation,
+    claimFixtureOperation,
+    dispatchFixtureOperation,
+    retainFixtureOutput,
+} from "@/__tests__/setup/pi-mission";
+import {
+    seedInspectedEvidence,
+    startRetainedInspection,
+} from "@/__tests__/setup/source-preparation";
 
 afterEach(() => {
     vi.unstubAllEnvs();
     vi.useRealTimers();
 });
 
-test("the same durable Workflow completes a second definition through temporary invocations", async () => {
+test("shared durable execution completes a second definition through temporary invocations", async () => {
     vi.useFakeTimers();
     const { t, args, missionId } = await validationFixture();
     workflowTest.register(t);
@@ -125,7 +134,7 @@ test("the shared native dispatcher applies only the validation agent's typed pro
         input: { kind: "check_fixture_value", index: 0 },
     });
     expect(
-        await t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(t, {
             requestId,
             expectedGeneration: args.executionGeneration,
         }),
@@ -150,14 +159,14 @@ test("confirmed operations are reused without adding progress or provider attemp
         internal.execution.operations.enqueue,
         input,
     );
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 4,
     });
     expect(await t.mutation(internal.execution.operations.enqueue, input)).toBe(
         requestId,
     );
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -179,7 +188,7 @@ test("native and agent requests cannot acquire another definition's operations",
         status: "completed",
         outcome: { kind: "refused", code: "operation_not_allowed" },
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: args.executionGeneration,
         taskKey: "forbidden-tool",
@@ -223,7 +232,7 @@ test("native and agent requests cannot acquire another definition's operations",
 
 test("incompatible completion data cannot complete a validation mission", async () => {
     const { t, missionId } = await validationFixture();
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "wrong-result",
@@ -256,7 +265,7 @@ test.each([
         cause: "bad-result",
         input: { kind: "check_fixture_value", index: 0 },
     });
-    await t.mutation(internal.execution.operations.claim, {
+    await claimFixtureOperation(t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -292,7 +301,7 @@ test("stale results and unknown definition versions cannot advance a second agen
         cause: "late",
         input: { kind: "check_fixture_value", index: 0 },
     });
-    await t.mutation(internal.execution.operations.claim, {
+    await claimFixtureOperation(t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -332,10 +341,9 @@ test("the validation binding loses authority when local fixtures are disabled", 
 
 test("a legacy mission keeps its stored requests, hash identities and flat completion through old function paths", async () => {
     const { t, args, sourceId, captureId } = await seedInspectedEvidence();
-    const missionId = await t.mutation(internal.execution.missions.start, {
+    const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
-        definitionId: "saved_material_inspection_v1",
         requestKey: "legacy",
         expectedGeneration: 4,
     });
@@ -401,12 +409,12 @@ test("a legacy mission keeps its stored requests, hash identities and flat compl
         }),
     ).toBe(requestId);
     expect(
-        await t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(t, {
             requestId,
             expectedGeneration: 4,
         }),
     ).toMatchObject({ kind: "success" });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "legacy-complete",
@@ -416,7 +424,7 @@ test("a legacy mission keeps its stored requests, hash identities and flat compl
     await t.run((ctx) =>
         ctx.db.patch(invocation.invocationId, { scopeKey: undefined }),
     );
-    await t.mutation(internal.execution.invocations.retainOutput, {
+    await retainFixtureOutput(t, {
         invocationId: invocation.invocationId,
         expectedGeneration: 4,
         responseJson: JSON.stringify({

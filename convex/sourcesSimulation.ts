@@ -1,11 +1,15 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { internalQuery, type QueryCtx } from "@convex/_generated/server";
-import { requireCampaignLot } from "@convex/qualificationCampaigns";
+import { localBrowserFixturesEnabled } from "@convex/domain/browserFixtureAccess";
+import type {
+    DocumentaryContribution,
+    DocumentaryControlV2,
+} from "@convex/domain/sourcesContracts";
 import {
-    localBrowserFixturesEnabled,
     readWorkbenchQualification,
     SOURCES_QUALIFICATION_ENVELOPE,
-} from "@convex/runWorkspace";
+} from "@convex/qualificationAccess";
+import { requireCampaignLot } from "@convex/qualificationCampaignAccess";
 import { v } from "convex/values";
 
 /** Local, campaign-bound fixture authority. A revoked simulation throws before any live fallback. */
@@ -54,20 +58,24 @@ export { simulatedSourceText } from "./qualificationInitialFixtures";
 
 /** Fixed advisory response; never evidence of model quality or a real company's facts. */
 export function simulatedDocumentaryControl(
-    contributions: readonly { id: string }[],
-) {
+    contributions: readonly Pick<DocumentaryContribution, "id" | "needIds">[],
+): DocumentaryControlV2 {
     return {
-        findings: contributions.map((c) => ({
-            contributionId: c.id,
-            conclusion: "supported" as const,
-            permittedUse: "context_only" as const,
-            diagnostic:
-                "Simulation: fixed documentary-control response; no real model judgment.",
-        })),
-        coherence: true,
-        limitations: [
-            "Simulation only; no company facts or economic conclusions established.",
-        ],
+        findings: Object.fromEntries(
+            contributions.map((c) => [
+                c.id,
+                {
+                    conclusion: "supported",
+                    permittedUse: "context_only",
+                    needs: Object.fromEntries(
+                        c.needIds.map((id) => [id, "context_only"] as const),
+                    ),
+                    diagnostic:
+                        "Simulation only. No real model judgment or company facts.",
+                },
+            ]),
+        ),
+        objections: [],
     };
 }
 

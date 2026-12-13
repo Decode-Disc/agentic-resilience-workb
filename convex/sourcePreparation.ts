@@ -16,36 +16,23 @@ import {
     SOURCE_RETRIEVAL_RANKING_POLICY,
     SOURCE_RETRIEVAL_VERSION,
 } from "@convex/domain/sourceRetrievalPolicy";
-import { applyRequestedResearchPause } from "@convex/execution/researchControl";
-import {
-    sourcePreparationEnabled,
-    sourcePreparationWindowMs,
-} from "@convex/resourceLimits";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
+import { applyRequestedResearchPause } from "@convex/execution/researchControlCore";
+import { sourcePreparationWindowMs } from "@convex/resourceLimits";
 import {
     MAX_HISTORICAL_SOURCE_CANDIDATES,
-    MAX_SUPPLEMENT_SEARCHES,
     RESOURCE_POLICY_VERSION,
     SOURCE_COMPARISON_MAX_OUTPUT_BYTES,
+    STRUCTURED_OUTPUT_POLICY,
 } from "@convex/resourcePolicy";
 import { readCampaignResearchDeadline } from "@convex/runWorkspace";
-import { getAuthUserId } from "@convex-dev/auth/server";
-import type { WorkflowId } from "@convex-dev/workflow";
 import { type Infer, v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod4";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
-import {
-    env,
-    internalMutation,
-    internalQuery,
-    mutation,
-} from "./_generated/server";
+import type { QueryCtx } from "./_generated/server";
+import { env, internalMutation, internalQuery } from "./_generated/server";
 import { mergeRunCompanyMetadata } from "./domain/companyMetadata";
-import {
-    claimPausedRunExecution,
-    ExecutionSlotUnavailableError,
-} from "./domain/executionClaim";
 import { readSourceCandidateCapacity } from "./domain/sourceCandidateCapacity";
 import {
     comparisonContextForTarget,
@@ -53,21 +40,12 @@ import {
     sourceComparisonWork,
 } from "./domain/sourceComparisonContext";
 import {
-    type RecoveryTarget,
-    readSupplementalSearchAttempts,
-    recoverySearchPlan,
-    recoveryTargetValidator,
-    supplementalSearchInputHash,
-    supplementalSearchOperationKey,
-} from "./domain/sourceDiscoveryRecovery";
-import {
     assertPreparationComparisonFence,
     assertPreparationCompletionFence,
     assertPreparationExecutionFence,
     MAX_PREPARATION_ATTEMPT_HISTORY,
     nextPreparationAttempt,
     preparationBudgetBlock,
-    preparationFailureClass,
     readEligiblePreparationSourceIds,
     readPreparationBudget,
     readPreparationConcurrency,
@@ -78,448 +56,19 @@ import {
     sourcePreparationPhaseValidator,
     sourcePreparationStopCodeValidator,
 } from "./domain/sourcePreparationAuthority";
-import { readPreparationRecovery } from "./domain/sourcePreparationReview";
 import {
     qualificationSelectionStrategyValidator,
     sourceQualificationValidator,
 } from "./domain/sourceQualification";
 import { SOURCE_DOCUMENT_KINDS } from "./domain/sourceSelectionPolicy";
-import {
-    readComparisonHistory,
-    readPinnedSourceQualification,
-} from "./domain/sourceUsage";
+import { readComparisonHistory } from "./domain/sourceUsage";
 import { companySnapshotValidator } from "./domain/validators";
-import { requireWorkspaceRun } from "./runWorkspace";
 import schema from "./schema";
-import {
-    createSourceSelectionProposal,
-    readCurrentSourceSelection,
-} from "./sourceSelectionProposals";
-import { workflow } from "./workflow";
+import { createSourceSelectionProposal } from "./sourceSelectionProposals";
 
 const sourceComparisonOutputValidator = zodToConvex(
     sourceComparisonOutputSchema,
 );
-
-async function scopeSupplementQueries(
-    ctx: QueryCtx,
-    run: Doc<"researchRuns">,
-    preparation: Doc<"sourceSelectionProposalRebuilds">,
-    queries: NonNullable<
-        Doc<"sourceSelectionProposalRebuilds">["supplementQueries"]
-    >,
-) {
-    const { framing, scope } = await readResearchContext(ctx, run);
-    return queries.map((query) => ({
-        ...query,
-        query: [
-            query.query,
-            framing ? scope : undefined,
-            preparation.documentaryNeed,
-        ]
-            .filter(Boolean)
-            .join(" "),
-        ...(framing ? { dimensionKeys: [] } : {}),
-    }));
-}
-
-/** Starts or resumes the review preparation while preserving the main approval workflow. Callers validate ownership and the current draft before entering. */
-export async function startReviewPreparation(
-    ctx: MutationCtx,
-    args: {
-        run: Doc<"researchRuns">;
-        revision: Doc<"corpusRevisions">;
-        proposal: Doc<"sourceSelectionProposals">;
-        visitor: Doc<"visitors">;
-        requestId: string;
-        manualSourceId?: Id<"sources">;
-        target?: RecoveryTarget;
-        documentaryNeed?: string;
-    },
-) {
-    let { run } = args;
-    const { revision, proposal, visitor } = args;
-    const invitation = await ctx.db.get(visitor.invitationId);
-    if (
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== visitor._id
-    )
-        throw new Error("Unauthorized");
-    if (!sourcePreparationEnabled())
-        throw sourcePreparationError("preparation_disabled");
-    if (
-        args.documentaryNeed &&
-        (!args.target || args.documentaryNeed.trim().length > 2000)
-    )
-        throw sourcePreparationError("request_invalid");
-    const requestId = args.requestId.trim();
-    if (!requestId || requestId.length > 128)
-        throw new Error("Invalid preparation request");
-    const operationKey = `run:${run._id}:source-review-preparation:request:${requestId}`;
-    const replay = await ctx.db
-        .query("sourceSelectionProposalRebuilds")
-        .withIndex("by_operation_key", (q) =>
-            q.eq("operationKey", operationKey),
-        )
-        .unique();
-    if (replay) {
-        if (
-            replay.corpusRevisionId !== revision._id ||
-            replay.expectedProposalId !== proposal._id ||
-            JSON.stringify(
-                replay.entryPoint === "targeted_search"
-                    ? (replay.target ?? null)
-                    : null,
-            ) !== JSON.stringify(args.target ?? null) ||
-            replay.documentaryNeed !== args.documentaryNeed
-        )
-            throw new Error(
-                "Preparation request was reused for a different proposal",
-            );
-        return { preparationId: replay._id, status: replay.status };
-    }
-    if (
-        revision.status !== "draft" ||
-        run.activeCorpusRevisionId !== revision._id ||
-        revision.sourceSelectionProposalId !== proposal._id
-    )
-        throw new Error("Source selection proposal changed");
-    const modelLimits = readPreparationLimits();
-    const maxConcurrentSources = readPreparationConcurrency();
-    let previous = run.sourcePreparationId
-        ? await ctx.db.get(run.sourcePreparationId)
-        : null;
-    if (
-        previous?.kind === "preparation" &&
-        previous.resourcePolicy !== RESOURCE_POLICY_VERSION &&
-        !args.manualSourceId
-    )
-        throw sourcePreparationError("resource_policy_unsupported");
-    if (
-        previous?.kind === "preparation" &&
-        previous.status === "started" &&
-        (previous.deadlineAt ?? Infinity) <= Date.now() &&
-        previous.executionGeneration === run.executionGeneration &&
-        run.lifecycleState === "awaiting_source_review" &&
-        run.executionStatus === "running"
-    ) {
-        if (previous.workflowId)
-            await workflow.cancel(ctx, previous.workflowId as WorkflowId);
-        await ctx.db.patch(previous._id, {
-            status: "blocked",
-            stopCode: "execution_expired",
-            workflowId: undefined,
-            completedAt: Date.now(),
-        });
-        await ctx.db.patch(run._id, {
-            executionStatus: "paused",
-            pauseReason: "source_review",
-        });
-        previous = {
-            ...previous,
-            status: "blocked",
-            stopCode: "execution_expired",
-            workflowId: undefined,
-        };
-        run = {
-            ...run,
-            executionStatus: "paused",
-            pauseReason: "source_review",
-        };
-    }
-    const recovery =
-        previous?.kind === "preparation" &&
-        !args.target &&
-        !args.manualSourceId &&
-        previous.status !== "started"
-            ? await readPreparationRecovery(ctx.db, {
-                  runId: run._id,
-                  corpusRevisionId: revision._id,
-                  preparation: previous,
-                  now: Date.now(),
-              })
-            : null;
-    if (recovery) {
-        if (recovery.resumableSourceIds.length === 0 && !recovery.hasSearchWork)
-            return {
-                preparationId: recovery.scopePreparation._id,
-                status: "blocked" as const,
-                reason: recovery.blockedReason ?? "complete",
-                retryAt: recovery.retryAt,
-            };
-        previous = recovery.scopePreparation;
-        if (previous.resourcePolicy !== RESOURCE_POLICY_VERSION)
-            throw sourcePreparationError("resource_policy_unsupported");
-    }
-    const resumingTargetedReading =
-        !args.target &&
-        !args.manualSourceId &&
-        previous?.kind === "preparation" &&
-        !!previous.target &&
-        (previous.readingSourceIds?.length ?? 0) > 0;
-    if (
-        previous?.kind === "preparation" &&
-        previous.status === "started" &&
-        previous.corpusRevisionId === revision._id &&
-        previous.executionGeneration === run.executionGeneration &&
-        run.executionStatus === "running"
-    ) {
-        if (
-            args.target &&
-            JSON.stringify(args.target) !==
-                JSON.stringify(previous.target ?? null)
-        )
-            throw sourcePreparationError("preparation_busy");
-        return { preparationId: previous._id, status: previous.status };
-    }
-    if (args.target) {
-        const current = await readCurrentSourceSelection(ctx, {
-            run,
-            revision,
-        });
-        if (
-            !current ||
-            (args.target.kind === "coverage"
-                ? !current.coverageRequirements.some(
-                      (item) =>
-                          args.target?.kind === "coverage" &&
-                          item.role === args.target.role &&
-                          !item.covered,
-                  )
-                : current.failedDiscoveryFamilies.length === 0)
-        )
-            throw sourcePreparationError("request_invalid");
-    }
-    const now = Date.now();
-    if (args.target) {
-        if (previous?.kind !== "preparation")
-            throw sourcePreparationError("preparation_unavailable");
-        if (
-            previous.target &&
-            previous.status === "blocked" &&
-            previous.leaseExpiresAt > now
-        )
-            throw sourcePreparationError("search_cooldown");
-        const supplement = run.automaticSupplementOperationId
-            ? await ctx.db.get(run.automaticSupplementOperationId)
-            : null;
-        const capacity = await readSourceCandidateCapacity(ctx.db, run._id);
-        if (
-            capacity.remaining === 0 ||
-            (supplement?.supplementClaimedQueryIndexes?.length ?? 0) >=
-                MAX_SUPPLEMENT_SEARCHES
-        )
-            throw sourcePreparationError("search_limit_reached");
-    }
-    let executionGeneration = run.executionGeneration;
-    let slotUnavailable = false;
-    try {
-        executionGeneration = await claimPausedRunExecution(ctx, {
-            run,
-            visitor,
-            now,
-            checkpoint: {
-                lifecycleState: "awaiting_source_review",
-                pauseReason: "source_review",
-            },
-        });
-    } catch (error) {
-        if (
-            !(error instanceof ExecutionSlotUnavailableError) ||
-            !args.manualSourceId
-        )
-            throw error;
-        slotUnavailable = true;
-    }
-    const deadlineAt = slotUnavailable
-        ? undefined
-        : ((await readCampaignResearchDeadline(ctx, run)) ??
-          now + sourcePreparationWindowMs());
-    const budget = await readPreparationBudget(
-        ctx.db,
-        run,
-        previous?.kind === "preparation" ? previous : undefined,
-    );
-    const qualificationVersion = qualificationExecutionVersion(
-        previous?.kind === "preparation" &&
-            !(
-                previous.qualificationVersion === "source-qualification-v2" &&
-                (args.manualSourceId || args.target)
-            )
-            ? previous.qualificationVersion
-            : undefined,
-    );
-    const preparationId = await ctx.db.insert(
-        "sourceSelectionProposalRebuilds",
-        {
-            runId: run._id,
-            corpusRevisionId: revision._id,
-            expectedProposalId: proposal._id,
-            kind: "preparation",
-            resourcePolicy: RESOURCE_POLICY_VERSION,
-            ...(previous?.kind === "preparation"
-                ? {
-                      resumesPreparationId: previous._id,
-                      initialReadingsCompletedAt:
-                          previous.initialReadingsCompletedAt,
-                  }
-                : {}),
-            entryPoint: args.target
-                ? "targeted_search"
-                : args.manualSourceId || previous?.manualSourceIds
-                  ? "manual_addition"
-                  : "source_review",
-            manualSourceIds: args.target
-                ? undefined
-                : args.manualSourceId
-                  ? [
-                        ...(previous?.stopCode ===
-                            "execution_slot_unavailable" &&
-                        previous.deadlineAt === undefined
-                            ? (previous.manualSourceIds ?? [])
-                            : []),
-                        args.manualSourceId,
-                    ]
-                  : previous?.manualSourceIds,
-            ...(args.target
-                ? { target: args.target, readingSourceIds: [] }
-                : resumingTargetedReading && previous
-                  ? {
-                        target: previous.target,
-                        readingSourceIds: previous.readingSourceIds ?? [],
-                        ...(previous.insertedCount !== undefined
-                            ? { insertedCount: previous.insertedCount }
-                            : {}),
-                    }
-                  : {}),
-            workflowVersion: run.workflowVersion ?? 1,
-            executionGeneration,
-            policyVersion: qualificationVersion,
-            qualificationVersion,
-            executionPlanVersion:
-                previous?.kind === "preparation" &&
-                previous.resourcePolicy === RESOURCE_POLICY_VERSION
-                    ? previous.executionPlanVersion
-                    : SOURCE_PREPARATION_EXECUTION_PLAN_VERSION,
-            modelRevisionId:
-                previous?.kind === "preparation"
-                    ? previous.modelRevisionId
-                    : undefined,
-            comparisonVersion: SOURCE_COMPARISON_VERSION,
-            ...(env.SOURCE_RETRIEVAL_MODE
-                ? {
-                      retrievalVersion: SOURCE_RETRIEVAL_VERSION,
-                      ...(previous?.kind === "preparation"
-                          ? previous.retrievalRankingPolicy
-                              ? {
-                                    retrievalRankingPolicy:
-                                        previous.retrievalRankingPolicy,
-                                }
-                              : {}
-                          : {
-                                retrievalRankingPolicy:
-                                    SOURCE_RETRIEVAL_RANKING_POLICY,
-                            }),
-                      retrievalMode: env.SOURCE_RETRIEVAL_MODE,
-                  }
-                : {}),
-            operationKey,
-            requestId,
-            documentaryNeed: args.documentaryNeed,
-            cycle: 1,
-            status: slotUnavailable ? "blocked" : "started",
-            progress: { phase: "reading", updatedAt: now },
-            ...(slotUnavailable
-                ? {
-                      stopCode: "execution_slot_unavailable" as const,
-                      reason: "unavailable" as const,
-                  }
-                : {}),
-            failedDiscoveryFamilies: proposal.failedDiscoveryFamilies ?? [],
-            deadlineAt,
-            leaseExpiresAt: deadlineAt ?? now,
-            asOfTime:
-                !args.manualSourceId && previous?.kind === "preparation"
-                    ? (previous.asOfTime ?? previous.createdAt)
-                    : now,
-            modelAttemptCount: 0,
-            modelLimits,
-            maxConcurrentSources,
-            ...(recovery ? { sourceOutcomes: recovery.retainedOutcomes } : {}),
-            createdAt: now,
-        },
-    );
-    await ctx.db.patch(run._id, {
-        sourcePreparationId: preparationId,
-        sourcePreparationBudget: budget,
-        sourceQualificationAttemptCount: budget.dispatches,
-    });
-    if (slotUnavailable) return { preparationId, status: "blocked" as const };
-    const workflowId = await workflow.start(
-        ctx,
-        internal.sourcePreparationWorkflow.run,
-        {
-            preparationId,
-            ...(run.startMode === "framed" ? { controlRunId: run._id } : {}),
-        },
-        {
-            onComplete: internal.sourcePreparationWorkflow.onComplete,
-            context: { preparationId },
-        },
-    );
-    await ctx.db.patch(preparationId, { workflowId });
-    return { preparationId, status: "started" as const };
-}
-
-export const startForReview = mutation({
-    args: {
-        runId: v.id("researchRuns"),
-        corpusRevisionId: v.id("corpusRevisions"),
-        expectedProposalId: v.id("sourceSelectionProposals"),
-        requestId: v.string(),
-        target: v.optional(recoveryTargetValidator),
-    },
-    returns: v.object({
-        preparationId: v.id("sourceSelectionProposalRebuilds"),
-        status: schema.tables.sourceSelectionProposalRebuilds.validator.fields
-            .status,
-        reason: v.optional(v.string()),
-        retryAt: v.optional(v.number()),
-    }),
-    handler: async (ctx, args) => {
-        await requireWorkspaceRun(ctx, args.runId);
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) throw new Error("Not authenticated");
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (q) => q.eq("authUserId", authUserId))
-            .unique();
-        const invitation = visitor
-            ? await ctx.db.get(visitor.invitationId)
-            : null;
-        const run = await ctx.db.get(args.runId);
-        const revision = await ctx.db.get(args.corpusRevisionId);
-        const proposal = await ctx.db.get(args.expectedProposalId);
-        if (
-            visitor?.status !== "active" ||
-            invitation?.status !== "claimed" ||
-            invitation.claimedByVisitorId !== visitor._id ||
-            run?.ownerVisitorId !== visitor._id ||
-            revision?.runId !== run._id ||
-            proposal?.runId !== run._id ||
-            proposal.corpusRevisionId !== revision._id
-        )
-            throw new Error("Unauthorized");
-        return startReviewPreparation(ctx, {
-            run,
-            revision,
-            proposal,
-            visitor,
-            requestId: args.requestId,
-            target: args.target,
-        });
-    },
-});
 
 export const getQualificationInput = internalQuery({
     args: {
@@ -1467,7 +1016,6 @@ export const recordProgress = internalMutation({
             messageKey: {
                 reading: "source_candidates_checked",
                 comparison: "source_comparisons_checked",
-                supplement: "source_supplement_check",
                 proposal: "source_proposal_finalizing",
             }[args.phase],
             current: args.current,
@@ -1502,11 +1050,13 @@ export const claimForDiscovery = internalMutation({
         const visitor = run?.ownerVisitorId
             ? await ctx.db.get(run.ownerVisitorId)
             : null;
+        const invitation = visitor
+            ? await ctx.db.get(visitor.invitationId)
+            : null;
         if (
             !run ||
             !revision ||
-            !visitor ||
-            visitor.status !== "active" ||
+            !isAdmitted(visitor, invitation) ||
             run.executionStatus !== "running" ||
             run.lifecycleState !== "discovering_sources" ||
             run.executionGeneration !== args.expectedExecutionGeneration ||
@@ -1550,6 +1100,7 @@ export const claimForDiscovery = internalMutation({
                 corpusRevisionId: revision._id,
                 kind: "preparation",
                 resourcePolicy: RESOURCE_POLICY_VERSION,
+                structuredOutputPolicy: STRUCTURED_OUTPUT_POLICY,
                 entryPoint: "initial_discovery",
                 workflowVersion: run.workflowVersion ?? 1,
                 executionGeneration: run.executionGeneration,
@@ -1582,9 +1133,7 @@ export const claimForDiscovery = internalMutation({
                       }
                     : {}),
                 operationKey,
-                cycle: 1,
                 status: "started",
-                failedDiscoveryFamilies: [],
                 progress: { phase: "reading", updatedAt: now },
                 deadlineAt,
                 leaseExpiresAt: deadlineAt,
@@ -1619,7 +1168,6 @@ export const nextBatch = internalMutation({
                 .executionPlanVersion,
         maxConcurrentSources: v.optional(v.number()),
         sourceIds: v.array(v.id("sources")),
-        canSupplement: v.boolean(),
         comparisonVersion: v.optional(v.string()),
         // Older journal entries omit this flag and retain their original workflow step order.
         progressEnabled: v.optional(v.boolean()),
@@ -1637,7 +1185,6 @@ export const nextBatch = internalMutation({
                 executionPlanVersion: previous.executionPlanVersion,
                 maxConcurrentSources: readPreparationConcurrency(previous),
                 sourceIds: [],
-                canSupplement: false,
                 completed: true,
                 comparisonVersion: previous.comparisonVersion,
                 progressEnabled: previous.progress ? true : undefined,
@@ -1652,7 +1199,6 @@ export const nextBatch = internalMutation({
             executionPlanVersion: preparation.executionPlanVersion,
             maxConcurrentSources: readPreparationConcurrency(preparation),
             sourceIds,
-            canSupplement: false,
             completed: false,
             ...(preparation.progress ? { progressEnabled: true } : {}),
             ...(preparation.comparisonVersion
@@ -1665,9 +1211,6 @@ export const nextBatch = internalMutation({
             preparation.leaseExpiresAt <= Date.now()
         )
             return result;
-        result.canSupplement =
-            !preparation.manualSourceIds &&
-            (!preparation.target || preparation.insertedCount === undefined);
         await readSourceCandidateCapacity(ctx.db, run._id);
         const eligible = await readEligiblePreparationSourceIds(
             ctx.db,
@@ -1715,50 +1258,6 @@ export const comparisonTargets = internalQuery({
         );
         const targets: Array<Infer<typeof comparisonTargetValidator>> = [];
         const outcomes = [...(preparation.sourceOutcomes ?? [])];
-        if (
-            preparation.target &&
-            preparation.readingSourceIds?.length &&
-            preparation.expectedProposalId
-        ) {
-            const pinnedItems = await ctx.db
-                .query("sourceSelectionProposalItems")
-                .withIndex("by_proposal_and_rank_and_source", (q) =>
-                    q.eq(
-                        "proposalId",
-                        preparation.expectedProposalId as Id<"sourceSelectionProposals">,
-                    ),
-                )
-                .take(MAX_HISTORICAL_SOURCE_CANDIDATES + 1);
-            if (pinnedItems.length > MAX_HISTORICAL_SOURCE_CANDIDATES)
-                throw sourcePreparationError("preparation_scope_invalid");
-            for (const item of pinnedItems) {
-                if (
-                    outcomes.some(
-                        (outcome) => outcome.sourceId === item.sourceId,
-                    ) ||
-                    (await readPreparationSourceDecision(ctx.db, {
-                        runId: preparation.runId,
-                        corpusRevisionId: preparation.corpusRevisionId,
-                        sourceId: item.sourceId,
-                    })) === "rejected"
-                )
-                    continue;
-                const pinned = await readPinnedSourceQualification(
-                    ctx.db,
-                    item,
-                );
-                if (!pinned) continue;
-                eligible.add(item.sourceId);
-                outcomes.push({
-                    sourceId: item.sourceId,
-                    result: {
-                        status: "qualified",
-                        sourceCaptureId: pinned.sourceCaptureId,
-                        taskId: pinned.qualificationTaskId,
-                    },
-                });
-            }
-        }
         for (const outcome of outcomes) {
             if (
                 outcome.result.status !== "qualified" ||
@@ -1819,351 +1318,6 @@ export const comparisonTargets = internalQuery({
             });
         }
         return targets;
-    },
-});
-
-export const reserveSupplementPlan = internalMutation({
-    args: { preparationId: v.id("sourceSelectionProposalRebuilds") },
-    returns: v.union(
-        v.null(),
-        v.object({
-            supplementOperationId: v.id("sourceSelectionProposalRebuilds"),
-            queries: schema.tables.researchPlans.validator.fields.queries,
-        }),
-    ),
-    handler: async (ctx, args) => {
-        const { preparation, run, revision } =
-            await assertPreparationCompletionFence(ctx.db, args);
-        if (
-            preparation.manualSourceIds ||
-            preparation.stopCode ||
-            (preparation.deadlineAt ?? 0) <= Date.now() ||
-            preparation.leaseExpiresAt <= Date.now()
-        )
-            return null;
-        const batch = await ctx.runMutation(
-            internal.sourcePreparation.nextBatch,
-            args,
-        );
-        if (batch.sourceIds.length > 0)
-            throw sourcePreparationError("preparation_unfinished");
-        if (run.automaticSupplementOperationId) {
-            const reserved = await ctx.db.get(
-                run.automaticSupplementOperationId,
-            );
-            if (reserved?.runId !== run._id || !reserved.supplementQueries)
-                throw sourcePreparationError("supplement_invalid");
-            return {
-                supplementOperationId: reserved._id,
-                queries: reserved.supplementQueries,
-            };
-        }
-        const capacity = await readSourceCandidateCapacity(ctx.db, run._id);
-        if (capacity.remaining === 0) return null;
-        const company = mergeRunCompanyMetadata(
-            run.companySnapshot,
-            run.companyId ? await ctx.db.get(run.companyId) : null,
-        );
-        const coveragePreset = run.coveragePreset;
-        if (!company || !coveragePreset)
-            throw sourcePreparationError("company_unavailable");
-        const proposed = await createSourceSelectionProposal(ctx, {
-            run,
-            revision,
-        });
-        const proposal = await ctx.db.get(proposed.proposalId);
-        if (!proposal) throw sourcePreparationError("proposal_unavailable");
-        const queries = preparation.target
-            ? recoverySearchPlan({
-                  company,
-                  coveragePreset,
-                  researchAngle:
-                      run.startMode === "framed"
-                          ? undefined
-                          : run.researchAngle,
-                  target: preparation.target,
-                  failedFamilies: preparation.failedDiscoveryFamilies,
-              }).queries.slice(0, 1)
-            : (preparation.executionPlanVersion
-                  ? (proposal.documentaryCoverageGaps ??
-                    proposal.coverageGaps ??
-                    [])
-                  : (proposal.coverageGaps ?? [])
-              )
-                  .flatMap(
-                      (role) =>
-                          recoverySearchPlan({
-                              company,
-                              coveragePreset,
-                              researchAngle:
-                                  run.startMode === "framed"
-                                      ? undefined
-                                      : run.researchAngle,
-                              target: { kind: "coverage", role },
-                              failedFamilies: [],
-                          }).queries,
-                  )
-                  .filter((query) => query.discoveryIntent !== "regulatory")
-                  .slice(0, MAX_SUPPLEMENT_SEARCHES);
-        const scopedQueries = await scopeSupplementQueries(
-            ctx,
-            run,
-            preparation,
-            queries,
-        );
-        if (queries.length === 0) return null;
-        await ctx.db.patch(preparation._id, {
-            supplementQueries: scopedQueries,
-        });
-        await ctx.db.patch(run._id, {
-            automaticSupplementOperationId: preparation._id,
-        });
-        return {
-            supplementOperationId: preparation._id,
-            queries: scopedQueries,
-        };
-    },
-});
-
-const supplementSearchReservationValidator = v.union(
-    v.null(),
-    v.object({
-        query: schema.tables.researchPlans.validator.fields.queries.element,
-        providerCallId: v.id("providerCalls"),
-        operationKey: v.string(),
-        attempt: v.optional(v.number()),
-        companyCik: v.optional(v.string()),
-        shouldExecute: v.boolean(),
-        reasonCode: v.optional(sourcePreparationStopCodeValidator),
-        retryAt: v.optional(v.number()),
-    }),
-);
-
-export const reserveNextSupplementSearch = internalMutation({
-    args: {
-        preparationId: v.id("sourceSelectionProposalRebuilds"),
-        configuration: v.optional(
-            v.object({ sec: v.boolean(), exa: v.boolean() }),
-        ),
-    },
-    returns: supplementSearchReservationValidator,
-    handler: async (
-        ctx,
-        args,
-    ): Promise<Infer<typeof supplementSearchReservationValidator>> => {
-        const plan = await ctx.runMutation(
-            internal.sourcePreparation.reserveSupplementPlan,
-            { preparationId: args.preparationId },
-        );
-        if (!plan) return null;
-        const { preparation, run } = await assertPreparationExecutionFence(
-            ctx.db,
-            { ...args, now: Date.now() },
-        );
-        const operation = await ctx.db.get(plan.supplementOperationId);
-        if (!operation) throw sourcePreparationError("supplement_invalid");
-        if (
-            (await readSourceCandidateCapacity(ctx.db, run._id)).remaining === 0
-        )
-            return null;
-        if (preparation.target && preparation.insertedCount !== undefined)
-            return null;
-        const claimed = operation.supplementClaimedQueryIndexes ?? [];
-        if (claimed.length >= MAX_SUPPLEMENT_SEARCHES) return null;
-        let queryIndex = plan.queries.findIndex((_, i) => !claimed.includes(i));
-        const queries = [...plan.queries];
-        let retryIndex: number | undefined;
-        const retryableQueryIndexes = new Set<number>();
-        const blockedQueries = new Map<
-            number,
-            NonNullable<Infer<typeof supplementSearchReservationValidator>>
-        >();
-        if (preparation.resumesPreparationId) {
-            for (const index of new Set(claimed)) {
-                const query = queries[index];
-                if (!query) continue;
-                const calls = await readSupplementalSearchAttempts(
-                    ctx.db,
-                    run._id,
-                    operation,
-                    index,
-                );
-                const retry = nextPreparationAttempt(
-                    calls,
-                    preparation,
-                    Date.now(),
-                    1,
-                );
-                const last = [...calls].sort(
-                    (a, b) => b.attempt - a.attempt,
-                )[0];
-                if (
-                    last &&
-                    retry.attempt !== 2 &&
-                    retry.errorCode !== "result_already_recorded"
-                )
-                    blockedQueries.set(index, {
-                        query,
-                        providerCallId: last._id,
-                        operationKey: last.operationKey,
-                        shouldExecute: false,
-                        reasonCode:
-                            preparationFailureClass(last) === "terminal"
-                                ? "request_invalid"
-                                : "transport_unavailable",
-                        retryAt: retry.retryAt,
-                    });
-                if (retry.attempt === 2) {
-                    retryableQueryIndexes.add(index);
-                    retryIndex ??= index;
-                }
-            }
-        }
-        if (!preparation.target && retryIndex !== undefined)
-            queryIndex = retryIndex;
-        if (preparation.target) {
-            const company = mergeRunCompanyMetadata(
-                run.companySnapshot,
-                run.companyId ? await ctx.db.get(run.companyId) : null,
-            );
-            if (!company || !run.coveragePreset)
-                throw sourcePreparationError("company_unavailable");
-            const targetedQueries = await scopeSupplementQueries(
-                ctx,
-                run,
-                preparation,
-                recoverySearchPlan({
-                    company,
-                    coveragePreset: run.coveragePreset,
-                    researchAngle:
-                        run.startMode === "framed"
-                            ? undefined
-                            : run.researchAngle,
-                    target: preparation.target,
-                    failedFamilies: preparation.failedDiscoveryFamilies,
-                }).queries,
-            );
-            if (!targetedQueries.length)
-                throw sourcePreparationError("request_invalid");
-            const targetedQuery =
-                targetedQueries.find((query) => {
-                    const index = queries.findIndex(
-                        (existing) =>
-                            supplementalSearchInputHash(existing) ===
-                            supplementalSearchInputHash(query),
-                    );
-                    return (
-                        index < 0 ||
-                        !claimed.includes(index) ||
-                        retryableQueryIndexes.has(index)
-                    );
-                }) ??
-                targetedQueries.find((query) =>
-                    blockedQueries.has(
-                        queries.findIndex(
-                            (existing) =>
-                                supplementalSearchInputHash(existing) ===
-                                supplementalSearchInputHash(query),
-                        ),
-                    ),
-                );
-            if (!targetedQuery) return null;
-            const existingIndex = queries.findIndex(
-                (query) =>
-                    supplementalSearchInputHash(query) ===
-                    supplementalSearchInputHash(targetedQuery),
-            );
-            const blocked = blockedQueries.get(existingIndex);
-            if (blocked) return blocked;
-            if (existingIndex >= 0 && claimed.includes(existingIndex)) {
-                if (!retryableQueryIndexes.has(existingIndex)) return null;
-                queryIndex = existingIndex;
-            } else if (
-                queryIndex < 0 &&
-                queries.length < MAX_SUPPLEMENT_SEARCHES
-            )
-                queryIndex = queries.length;
-            if (queryIndex >= 0 && queryIndex < MAX_SUPPLEMENT_SEARCHES) {
-                if (!claimed.includes(queryIndex))
-                    queries[queryIndex] = targetedQuery;
-                await ctx.db.patch(operation._id, {
-                    supplementQueries: queries,
-                });
-            }
-        }
-        if (queryIndex < 0 || queryIndex >= MAX_SUPPLEMENT_SEARCHES)
-            return blockedQueries.values().next().value ?? null;
-        const query = queries[queryIndex];
-        if (!query) throw sourcePreparationError("supplement_invalid");
-        const companyCik =
-            query.discoveryIntent === "regulatory"
-                ? mergeRunCompanyMetadata(
-                      run.companySnapshot,
-                      run.companyId ? await ctx.db.get(run.companyId) : null,
-                  )?.cik
-                : undefined;
-        if (
-            query.discoveryIntent === "regulatory" &&
-            (!companyCik || !/^\d{1,10}$/.test(companyCik))
-        )
-            throw sourcePreparationError("company_unavailable");
-        if (
-            args.configuration &&
-            !(query.discoveryIntent === "regulatory"
-                ? args.configuration.sec
-                : args.configuration.exa)
-        )
-            throw sourcePreparationError("missing_configuration");
-        const attempt =
-            claimed.filter((index) => index === queryIndex).length + 1;
-        if (attempt > 2) return null;
-        const operationKey = supplementalSearchOperationKey(
-            operation._id,
-            queryIndex,
-            attempt,
-        );
-        const lease = await ctx.runMutation(
-            internal.providerCalls.recordAttempt,
-            {
-                runId: run._id,
-                corpusRevisionId: preparation.corpusRevisionId,
-                preparationId: preparation._id,
-                executionGeneration: preparation.executionGeneration,
-                workflowVersion: preparation.workflowVersion,
-                stepKey: "source_preparation",
-                service: query.discoveryIntent === "regulatory" ? "sec" : "exa",
-                operation: "source_supplement_search",
-                operationKey,
-                inputHash: supplementalSearchInputHash(query),
-                attempt,
-                status: "started",
-            },
-        );
-        await ctx.db.patch(operation._id, {
-            supplementClaimedQueryIndexes: [...claimed, queryIndex],
-        });
-        if (preparation.target)
-            await ctx.db.patch(preparation._id, { insertedCount: 0 });
-        if (lease.errorCode === "paid_work_disabled")
-            await ctx.db.patch(preparation._id, {
-                stopCode: "paid_work_disabled",
-            });
-        return {
-            query,
-            ...(companyCik ? { companyCik } : {}),
-            providerCallId: lease.providerCallId,
-            operationKey,
-            attempt,
-            shouldExecute: lease.shouldExecute,
-            ...(!lease.shouldExecute
-                ? {
-                      reasonCode:
-                          lease.errorCode === "paid_work_disabled"
-                              ? ("paid_work_disabled" as const)
-                              : ("transport_unavailable" as const),
-                  }
-                : {}),
-        };
     },
 });
 
@@ -2276,10 +1430,7 @@ export const recordResult = internalMutation({
                     : "source_review",
             messageKey: "source_candidates_checked",
             current: outcomes.length + 1,
-            total:
-                preparation.readingSourceIds?.length ??
-                preparation.manualSourceIds?.length ??
-                capacity.total,
+            total: preparation.manualSourceIds?.length ?? capacity.total,
             occurredAt: now,
         });
         return "recorded" as const;
@@ -2322,7 +1473,6 @@ export const finish = internalMutation({
         preparationId: v.id("sourceSelectionProposalRebuilds"),
         expectedExecutionGeneration: v.number(),
         stopCode: v.optional(sourcePreparationStopCodeValidator),
-        retryAt: v.optional(v.number()),
     },
     returns: completionResultValidator,
     handler: async (ctx, args) => {
@@ -2375,41 +1525,16 @@ export const finish = internalMutation({
                 : qualified > 0
                   ? ("partial" as const)
                   : ("blocked" as const);
-        const priorProposal = revision.sourceSelectionProposalId
-            ? await ctx.db.get(revision.sourceSelectionProposalId)
-            : null;
-        const failedDiscoveryFamilies = [
-            ...new Set([
-                ...(preparation.target?.kind === "failed_discovery"
-                    ? []
-                    : (priorProposal?.failedDiscoveryFamilies ?? [])),
-                ...preparation.failedDiscoveryFamilies,
-            ]),
-        ];
         const proposal = await createSourceSelectionProposal(ctx, {
             run,
             revision,
             rebuild: {
                 outcome: outcome === "complete" ? "complete" : "partial",
-                failedDiscoveryFamilies,
             },
         });
         await ctx.db.patch(preparation._id, {
             status: outcome,
             stopCode,
-            reason:
-                preparation.target &&
-                !stopCode &&
-                (preparation.insertedCount ?? 0) === 0
-                    ? "no_new_candidates"
-                    : stopCode === "request_invalid"
-                      ? "request_rejected"
-                      : outcome === "blocked"
-                        ? "unavailable"
-                        : undefined,
-            ...(preparation.target && outcome === "blocked"
-                ? { leaseExpiresAt: Math.max(now + 15_000, args.retryAt ?? 0) }
-                : {}),
             proposalId: proposal.proposalId,
             proposalVersion: proposal.version,
             completedAt: now,

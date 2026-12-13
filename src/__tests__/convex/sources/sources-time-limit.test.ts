@@ -1,10 +1,22 @@
 import { api, internal } from "@convex/_generated/api";
 import { approvalActionCopy } from "@convex/domain/approvalCopy";
+import {
+    formatResearchSummary,
+    readResearchState,
+} from "@convex/domain/researchState";
 import { sourcesSettlementNote } from "@convex/domain/sources";
+import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { executionFailureCode } from "@convex/execution/errors";
-import { researchStateSummary } from "@convex/execution/researchControl";
-import { afterEach, assert, expect, test, vi } from "vitest";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import { pinMissionModel } from "@convex/modelConfiguration";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import { installModel } from "@/__tests__/setup/model-configuration";
+import { documentaryReply } from "@/__tests__/setup/model-stream";
+import { readWorkbenchPageWithBodies } from "@/__tests__/setup/retained-messages";
+import {
+    dispatchSourcesOperation,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 import {
     client,
     reachTimeLimit,
@@ -12,58 +24,106 @@ import {
     seedTimeLimitConversation,
 } from "@/__tests__/setup/sources-time-limit";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
+vi.mock("node:dns/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:dns/promises")>();
+    const lookup = vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]);
+    return { ...actual, default: { ...actual, lookup }, lookup };
 });
 
-test("the system hands off retained material after the preparation deadline", async () => {
-    const f = await seedExpiredPreparation();
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.missionId, {
-            status: "blocked",
-            blockCode: "execution_deadline",
-        }),
+restoreTestGlobalsAfterEach();
+
+test.each([
+    "deadline",
+    "budget",
+] as const)("system settlement preserves qualified material and consumption after the %s limit", async (limit) => {
+    vi.useFakeTimers();
+    vi.stubEnv("OPENROUTER_API_KEY", "offline-only");
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) =>
+        documentaryReply(init),
     );
-    expect(
-        await f.t.mutation(internal.sourcesMission.finish, {
-            preparationId: f.preparationId,
+    const f = await seedCapturedSources();
+    await installModel(f.t, { model: "z-ai/glm-5.3-flash" }, "sources");
+    await f.t.run(async (ctx) => {
+        const mission = await ctx.db.get(f.missionId);
+        assert(mission);
+        await pinMissionModel(ctx, mission);
+        await ctx.db.patch(f.preparationId, {
+            executionPlanVersion: "source_actions_v4",
+        });
+    });
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
             missionId: f.missionId,
             expectedGeneration: 4,
-        }),
-    ).toBeNull();
-    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
-    expect(run).toMatchObject({
-        lifecycleState: "sources_prepared",
-        executionStatus: "idle",
-    });
-    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    expect(preparation?.sourcesMission?.result?.outcome).toBeDefined();
+            cause: "qualify-before-limit",
+            input: {
+                kind: "submit_documentary_qualification",
+                sourceId: f.sourceId,
+                captureId: f.captureId,
+                expectedTaskId: null,
+                changes: [
+                    {
+                        contribution: {
+                            needIds: ["common-context"],
+                            statement:
+                                "The source describes workflow software.",
+                            period: "undated",
+                            modality: "description",
+                            attribution: "Publisher",
+                            kind: "context",
+                            evidence: [
+                                {
+                                    readRequestId: f.readRequestId,
+                                    passageOrder: f.passage.order,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        },
+    );
     expect(
-        preparation?.sourcesMission?.result?.needs.every(
-            (need) => need.unfinished.length > 0 || need.contributions.length,
-        ),
-    ).toBe(true);
-});
-
-test("the system hands off retained material after the preparation budget is exhausted", async () => {
-    vi.useFakeTimers();
-    const f = await seedCapturedSources();
+        await dispatchSourcesOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+    const qualification = await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const taskId = preparation?.sourcesMission?.qualifications[0];
+        assert(taskId);
+        const task = await ctx.db.get(taskId);
+        assert(task?.output.kind === "documentary_qualification");
+        return { taskId, output: task.output };
+    });
+    expect(qualification.output.contributions).toHaveLength(1);
+    if (limit === "deadline") await seedExpiredPreparation(f);
     await f.t.run(async (ctx) => {
         await ctx.db.patch(f.missionId, {
             status: "blocked",
-            blockCode: "work_budget_exhausted",
+            blockCode:
+                limit === "deadline"
+                    ? "execution_deadline"
+                    : "work_budget_exhausted",
         });
-        await ctx.db.patch(f.runId, {
-            sourcePreparationBudget: {
-                version: 1,
-                work: 1_000_000,
-                incidents: 0,
-                reserved: 0,
-                dispatches: 0,
-            },
-        });
+        if (limit === "budget")
+            await ctx.db.patch(f.runId, {
+                sourcePreparationBudget: {
+                    version: 2,
+                    work: 1_000_000,
+                    incidents: 0,
+                    reserved: 0,
+                    dispatches: 1,
+                },
+            });
     });
+    const before = await f.t.run(async (ctx) => ({
+        run: await ctx.db.get(f.runId),
+        preparation: await ctx.db.get(f.preparationId),
+        calls: await ctx.db.query("providerCalls").collect(),
+    }));
     expect(
         await f.t.mutation(internal.sourcesMission.finish, {
             preparationId: f.preparationId,
@@ -71,9 +131,69 @@ test("the system hands off retained material after the preparation budget is exh
             expectedGeneration: 4,
         }),
     ).toBeNull();
-    expect((await f.t.run((ctx) => ctx.db.get(f.runId)))?.lifecycleState).toBe(
-        "sources_prepared",
+    const after = await f.t.run(async (ctx) => ({
+        run: await ctx.db.get(f.runId),
+        preparation: await ctx.db.get(f.preparationId),
+        calls: await ctx.db.query("providerCalls").collect(),
+    }));
+    expect(after.run).toMatchObject({
+        lifecycleState: "sources_prepared",
+        executionStatus: "idle",
+    });
+    expect(after.run?.sourcePreparationBudget).toEqual(
+        before.run?.sourcePreparationBudget,
     );
+    expect(after.calls).toEqual(before.calls);
+    expect(after.preparation?.sourcesMission?.controls).toBe(
+        before.preparation?.sourcesMission?.controls,
+    );
+    expect(after.preparation?.sourcesMission?.qualifications).toEqual([
+        qualification.taskId,
+    ]);
+    const contribution = qualification.output.contributions[0];
+    assert(contribution);
+    expect(after.preparation?.sourcesMission?.result).toMatchObject({
+        outcome: "partial",
+        documents: [
+            {
+                sourceId: f.sourceId,
+                captureId: f.captureId,
+                contentHash: qualification.output.contentHash,
+                qualificationTaskId: qualification.taskId,
+                qualificationVersion: 1,
+                contributions: [{ id: contribution.id, version: 1 }],
+            },
+        ],
+        needs: [
+            expect.objectContaining({
+                needId: "common-context",
+                contributions: [
+                    {
+                        qualificationTaskId: qualification.taskId,
+                        contributionId: contribution.id,
+                        version: 1,
+                    },
+                ],
+                unfinished: expect.arrayContaining([expect.any(String)]),
+            }),
+        ],
+    });
+    const overview = await client(f).query(api.sourcesWorkspace.overview, {
+        runId: f.runId,
+    });
+    expect(overview).toMatchObject({
+        materialOutcome: "partial",
+        organize: { retained: 1, contextOnly: 1 },
+        needs: [
+            expect.objectContaining({
+                id: "common-context",
+                outcome: "unfinished",
+                documents: 1,
+                contributions: 1,
+                sourceIds: [f.sourceId],
+            }),
+        ],
+    });
 });
 
 test("settlement still refuses a cancelled run after the deadline", async () => {
@@ -213,7 +333,7 @@ test("Use what's prepared lets the waiting handoff settle without claiming the e
         choice: "alternative",
     });
     expect((await f.t.run((ctx) => ctx.db.get(f.missionId)))?.blockCode).toBe(
-        "execution_deadline",
+        "execution_time_limit",
     );
     expect(
         await f.t.mutation(internal.execution.researchControl.checkpoint, {
@@ -387,9 +507,11 @@ test("one Sources phase reaches the workspace and Workbench before and after set
     expect(paused.snapshot.sourcesPhase).toBe("time_limit");
     const run = await f.t.run((ctx) => ctx.db.get(f.runId));
     assert(run);
-    expect(researchStateSummary(run)).toContain(
-        "The Sources Agent reached its time limit.",
-    );
+    expect(
+        formatResearchSummary(
+            await f.t.run((ctx) => readResearchState(ctx, run)),
+        ),
+    ).toContain("The Sources Agent reached its time limit.");
     await f.t.run((ctx) =>
         ctx.db.insert("paidWorkControls", {
             key: "global",
@@ -538,7 +660,7 @@ test("the time limit raises one system request and posts it in the conversation"
     });
     expect(snapshot.sourcesDecisionRequestId).toBe(requests[0]?._id);
 
-    const history = await client(f).query(api.workbench.history, {
+    const history = await readWorkbenchPageWithBodies(client(f), {
         runId: f.runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
@@ -608,7 +730,7 @@ test("Always continue renews the window at the next time limit without asking", 
         },
     });
 
-    const history = await client(f).query(api.workbench.history, {
+    const history = await readWorkbenchPageWithBodies(client(f), {
         runId: f.runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
@@ -658,7 +780,7 @@ test("Always use what's prepared hands over at the next time limit and records i
     });
     expect(view.grantActive).toBe(true);
 
-    const history = await client(f).query(api.workbench.history, {
+    const history = await readWorkbenchPageWithBodies(client(f), {
         runId: f.runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
@@ -763,7 +885,7 @@ test("a dossier paused at the time limit without a decision request gets one", a
         { runId: f.runId },
     );
     assert(requestId);
-    const history = await client(f).query(api.workbench.history, {
+    const history = await readWorkbenchPageWithBodies(client(f), {
         runId: f.runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
@@ -789,7 +911,7 @@ test("a decision receipt does not appear in the visible conversation", async () 
         choice: "once",
     });
 
-    const history = await client(f).query(api.workbench.history, {
+    const history = await readWorkbenchPageWithBodies(client(f), {
         runId: f.runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
@@ -804,8 +926,8 @@ test("a decision receipt does not appear in the visible conversation", async () 
     let cursor: string | null = null;
     let isDone = false;
     while (!isDone) {
-        const page: typeof history = await client(f).query(
-            api.workbench.history,
+        const page: typeof history = await readWorkbenchPageWithBodies(
+            client(f),
             {
                 runId: f.runId,
                 paginationOpts: { numItems: 1, cursor },
@@ -950,4 +1072,128 @@ test("an invalid window setting blocks Continue but not Use what's prepared", as
             },
         },
     });
+});
+
+test.each([
+    "invalid_output",
+    "repetition_stop",
+])("a technical %s interruption preserves preparation instead of completing its handoff", async (code) => {
+    vi.useFakeTimers();
+    const f = await seedCapturedSources();
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(f.runId, {
+            startMode: "framed",
+            agentExecutionVersion: 3,
+        });
+        await ctx.db.patch(f.missionId, { status: "blocked", blockCode: code });
+    });
+    const before = await f.t.run(async (ctx) => ({
+        preparation: await ctx.db.get(f.preparationId),
+        run: await ctx.db.get(f.runId),
+        mission: await ctx.db.get(f.missionId),
+    }));
+    await f.t.mutation(internal.execution.handoffs.finishChild, {
+        missionId: f.missionId,
+    });
+    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
+    expect(run).toMatchObject({
+        lifecycleState: "discovering_sources",
+        executionStatus: "paused",
+        pauseReason: "execution_interrupted",
+    });
+    const snapshot = await client(f).query(api.workbench.snapshot, {
+        runId: f.runId,
+    });
+    expect(snapshot.sourcesPhase).toBe("interrupted");
+    expect(snapshot.sourcesWork?.interruptionDetail).toContain(
+        code === "invalid_output"
+            ? "response could not be used"
+            : "repeated attempts made no progress",
+    );
+    expect(snapshot.sourcesWork?.interruptionDetail).toContain(
+        "Retained work remains available",
+    );
+    expect(snapshot.sourcesWork?.interruptionDetail).toContain(
+        "Resume research to continue",
+    );
+    const facts = await f.t.run(async (ctx) => {
+        const current = await ctx.db.get(f.runId);
+        assert(current);
+        return readWorkbenchFacts(ctx, current);
+    });
+    assert(facts.kind === "ready");
+    expect(facts.context).toMatchObject({
+        research: { summary: snapshot.sourcesWork?.interruptionDetail },
+    });
+    expect(run?.sourcePreparationBudget).toEqual(
+        before.run?.sourcePreparationBudget,
+    );
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    expect(preparation).toMatchObject({
+        status: "started",
+        deadlineAt: before.preparation?.deadlineAt,
+        modelLimits: before.preparation?.modelLimits,
+    });
+    await expect(
+        f.t.mutation(internal.sourcesMission.finish, {
+            preparationId: f.preparationId,
+            missionId: f.missionId,
+            expectedGeneration: 4,
+        }),
+    ).rejects.toBeDefined();
+    expect(
+        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+            ?.result,
+    ).toBeUndefined();
+    assert(run);
+    const generation = await client(f).mutation(
+        api.execution.researchControl.resume,
+        { runId: f.runId, expectedGeneration: run.executionGeneration },
+    );
+    await f.t.mutation(internal.execution.researchControl.resumeMissions, {
+        runId: f.runId,
+        generation,
+        paginationOpts: { numItems: 10, cursor: null },
+    });
+    const resumed = await f.t.run(async (ctx) => ({
+        mission: await ctx.db.get(f.missionId),
+        preparation: await ctx.db.get(f.preparationId),
+        run: await ctx.db.get(f.runId),
+    }));
+    expect(resumed.mission).toMatchObject({
+        generation,
+        deadlineAt: before.mission?.deadlineAt,
+    });
+    expect(resumed.mission?.blockCode).toBeUndefined();
+    expect(resumed.preparation?.deadlineAt).toBe(
+        before.preparation?.deadlineAt,
+    );
+    expect(resumed.preparation?.sourcesMission).toEqual(
+        before.preparation?.sourcesMission,
+    );
+    expect(resumed.run?.sourcePreparationBudget).toEqual(
+        before.run?.sourcePreparationBudget,
+    );
+});
+
+test("a historical unclassified failure retains its technical cause instead of expired-window copy", async () => {
+    vi.useFakeTimers();
+    const f = await seedCapturedSources();
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.missionId, {
+            status: "blocked",
+            blockCode: "configuration_unavailable",
+        }),
+    );
+    await expect(
+        f.t.mutation(internal.sourcesMission.finish, {
+            preparationId: f.preparationId,
+            missionId: f.missionId,
+            expectedGeneration: 4,
+        }),
+    ).resolves.toBeNull();
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    const result = JSON.stringify(preparation?.sourcesMission?.result);
+    expect(result).toContain("technical interruption");
+    expect(result).not.toContain("time window ended");
 });

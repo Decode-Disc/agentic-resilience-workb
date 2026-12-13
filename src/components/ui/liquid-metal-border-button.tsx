@@ -6,6 +6,11 @@ import type React from "react";
 import { cloneElement, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
+/** Shadow color at `percent` opacity, in the theme's shadow ink so flat themes drop it. */
+function shadowInk(percent: number): string {
+    return `color-mix(in oklab, var(--shadow-ink) ${percent}%, transparent)`;
+}
+
 export interface LiquidMetalBorderButtonProps {
     label?: string;
     children?: React.ReactNode;
@@ -51,7 +56,7 @@ export function LiquidMetalBorderButton({
           position: absolute !important;
           top: 0 !important;
           left: 0 !important;
-          border-radius: 100px !important;
+          border-radius: var(--radius-full) !important;
         }
         @keyframes ripple-animation {
           0% {
@@ -181,7 +186,7 @@ export function LiquidMetalBorderButton({
                         size={16}
                         style={{
                             color: "currentColor",
-                            filter: "drop-shadow(0px 1px 2px rgba(0, 0, 0, 0.5))",
+                            filter: `drop-shadow(0px 1px 2px ${shadowInk(50)})`,
                             transition: "all 0.3s ease",
                             transform: "scale(1)",
                         }}
@@ -240,7 +245,7 @@ export function LiquidMetalBorderButton({
             transformStyle: "preserve-3d",
             transform: "translateZ(25px)",
             overflow: "hidden",
-            borderRadius: "100px",
+            borderRadius: "var(--radius-full)",
         } satisfies React.CSSProperties,
         "aria-label": computeAriaLabel(),
     };
@@ -285,7 +290,7 @@ export function LiquidMetalBorderButton({
                                 fontSize: "14px",
                                 fontWeight: 400,
                                 color: isHovered ? "#d7d7d7" : "#ffffff",
-                                textShadow: "0px 1px 2px rgba(0, 0, 0, 0.5)",
+                                textShadow: `0px 1px 2px ${shadowInk(50)}`,
                                 transition: "color 0.3s ease",
                                 whiteSpace: "nowrap",
                                 userSelect: "none",
@@ -309,11 +314,11 @@ export function LiquidMetalBorderButton({
                             style={{
                                 position: "absolute",
                                 inset: "2px",
-                                borderRadius: "100px",
+                                borderRadius: "var(--radius-full)",
                                 background:
                                     "linear-gradient(180deg, #202020 0%, #000000 100%)",
                                 boxShadow: isPressed
-                                    ? "inset 0px 2px 4px rgba(0, 0, 0, 0.4), inset 0px 1px 2px rgba(0, 0, 0, 0.3)"
+                                    ? `inset 0px 2px 4px ${shadowInk(40)}, inset 0px 1px 2px ${shadowInk(30)}`
                                     : "none",
                                 transition:
                                     "box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1)",
@@ -336,12 +341,12 @@ export function LiquidMetalBorderButton({
                             style={{
                                 position: "absolute",
                                 inset: 0,
-                                borderRadius: "100px",
+                                borderRadius: "var(--radius-full)",
                                 boxShadow: isPressed
-                                    ? "0px 0px 0px 1px rgba(0, 0, 0, 0.5), 0px 1px 2px 0px rgba(0, 0, 0, 0.3)"
+                                    ? `0px 0px 0px 1px ${shadowInk(50)}, 0px 1px 2px 0px ${shadowInk(30)}`
                                     : isHovered
-                                      ? "0px 0px 0px 1px rgba(0, 0, 0, 0.4), 0px 12px 6px 0px rgba(0, 0, 0, 0.05), 0px 8px 5px 0px rgba(0, 0, 0, 0.1), 0px 4px 4px 0px rgba(0, 0, 0, 0.15), 0px 1px 2px 0px rgba(0, 0, 0, 0.2)"
-                                      : "0px 0px 0px 1px rgba(0, 0, 0, 0.3), 0px 36px 14px 0px rgba(0, 0, 0, 0.02), 0px 20px 12px 0px rgba(0, 0, 0, 0.08), 0px 9px 9px 0px rgba(0, 0, 0, 0.12), 0px 2px 5px 0px rgba(0, 0, 0, 0.15)",
+                                      ? `0px 0px 0px 1px ${shadowInk(40)}, 0px 12px 6px 0px ${shadowInk(5)}, 0px 8px 5px 0px ${shadowInk(10)}, 0px 4px 4px 0px ${shadowInk(15)}, 0px 1px 2px 0px ${shadowInk(20)}`
+                                      : `0px 0px 0px 1px ${shadowInk(30)}, 0px 36px 14px 0px ${shadowInk(2)}, 0px 20px 12px 0px ${shadowInk(8)}, 0px 9px 9px 0px ${shadowInk(12)}, 0px 2px 5px 0px ${shadowInk(15)}`,
                                 transition:
                                     "box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1)",
                                 background:
@@ -351,7 +356,7 @@ export function LiquidMetalBorderButton({
                                 ref={shaderRef}
                                 className="shader-container-exploded"
                                 style={{
-                                    borderRadius: "100px",
+                                    borderRadius: "var(--radius-full)",
                                     overflow: "hidden",
                                     position: "absolute",
                                     inset: 0,

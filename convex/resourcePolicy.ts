@@ -7,6 +7,25 @@
 /** Newly admitted work pins this contract; absent or unknown pins grant no dispatch authority. */
 export const RESOURCE_POLICY_VERSION = "authority_native_v1";
 
+/** Maximum consecutive JSON whitespace characters outside strings in a structured reply. */
+export const STRUCTURED_OUTPUT_POLICY = {
+    version: "structured_json_whitespace_v1",
+    maxConsecutiveWhitespace: 4096,
+} as const;
+export type StructuredOutputPolicy = {
+    version: string;
+    maxConsecutiveWhitespace: number;
+};
+export function supportsStructuredOutputPolicy(
+    policy: StructuredOutputPolicy | undefined,
+): policy is StructuredOutputPolicy {
+    return (
+        policy?.version === STRUCTURED_OUTPUT_POLICY.version &&
+        Number.isSafeInteger(policy.maxConsecutiveWhitespace) &&
+        policy.maxConsecutiveWhitespace > 0
+    );
+}
+
 /** Resolve immutable dispatch authority, never a guessed per-generation completion allowance. */
 export function resolveGenerationAuthority(
     authority: { resourcePolicy?: string; deadlineAt?: number } | undefined,
@@ -73,6 +92,10 @@ export const DEFAULT_PREPARATION_MAX_CONCURRENCY = 2;
 
 // Transport/persistence capacities are bytes, not model-context tokens.
 export const MAX_OPERATION_RESULT_BYTES = 64 * 1024;
+// Storage layout only: larger logical responses are retained as verified fragments.
+export const RETAINED_TEXT_INLINE_BYTES = 64 * 1024;
+// Replaceable analyst preview; the complete response is retained and published separately.
+export const CONVERSATION_PREVIEW_MAX_BYTES = 64 * 1024;
 const DEFAULT_PREVIEW_CACHE_TTL_MS = 60 * 60 * 1000;
 const MIN_PREVIEW_CACHE_TTL_MS = 1000;
 /** Larger screenshots remain returnable but are not retained in the preview cache. */
@@ -93,6 +116,16 @@ export const PREVIEW_POLICY = {
     headersTimeoutMs: 36_000,
 } as const;
 export const MAX_APPROVED_SOURCE_BYTES = 16 * 1024 * 1024;
+/**
+ * Bounds parse5 memory for direct publisher publication tags, in UTF-8 bytes of decoded HTML.
+ * Source: peak RSS increase of one page read inside a freshly started local Convex
+ * Node executor (Node 26, 2026-12-10, worst profile: deeply nested elements), 228 MiB at
+ * 2 MiB and 341 MiB at 3 MiB. Adding the 121 MiB cold action module baseline and a
+ * 64 MiB reserve for runtime and workload variation keeps 2 MiB within Convex's
+ * 512 MiB default Node action memory; 3 MiB does not.
+ * Over the limit, the capture retains its text and the reading receipt records the skipped scan.
+ */
+export const MAX_HTML_PUBLICATION_EVIDENCE_BYTES = 2 * 1024 * 1024;
 export const MAX_NORMALIZED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 export const MAX_CAPTURE_OBSERVED_METADATA_BYTES = 192 * 1024;
 export const MAX_EVIDENCE_ARTIFACT_BYTES = 16 * 1024 * 1024;
@@ -107,8 +140,6 @@ export const MAX_REDIRECTS = 5;
 export const SOURCES_QUALIFICATION_RESEARCH_WINDOW_MS = 15 * 60_000;
 /** Only for inspecting historical dossiers without versioned accounting. */
 export const LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT = 120;
-export const MAX_SUPPLEMENT_SEARCHES = 3;
-export const MAX_SUPPLEMENT_CANDIDATES = 12;
 export const MAX_HISTORICAL_SOURCE_CANDIDATES = 60;
 
 // Domain input capacities: counts and UTF-16 code units, not byte or token quantities.
@@ -142,6 +173,10 @@ export const PI_REPLAY_PAGE_MAX_BYTES = 2 * 1024 * 1024;
 export const PI_WORKER_SLICE_MS = 80_000;
 export const PI_RETAINED_OPERATION_BATCH = 20;
 export const PI_OPERATION_WAIT_POLL_MS = 30_000;
+// Briefly retain the worker for a background result, leaving time for a durable checkpoint.
+export const PI_IN_SLICE_WAIT_MS = 8_000;
+export const PI_IN_SLICE_POLL_INTERVAL_MS = 300;
+export const PI_SLICE_YIELD_SAFETY_MS = 1_000;
 
 // Whole-mission authority, bounded history and structured-transport representations.
 // These byte capacities are not native model-context token limits.
@@ -154,10 +189,21 @@ export const MAX_WORKBENCH_TURN_OPERATIONS = 128;
 export const MAX_CONTEXT_BYTES = 128 * 1024;
 export const MAX_OBSERVABLE_OUTPUT_BYTES = 512 * 1024;
 export const MAX_WORKING_NOTES_BYTES = 16 * 1024;
-export const MAX_NO_PROGRESS_TURNS = 3;
-export const MAX_HISTORY_RESULT_BYTES = 48 * 1024;
 export const MAX_CONVERSATION_SCAN = 4096;
-export const RESPONSE_CONTROL_MAX_INPUT_BYTES = 32 * 1024;
+/** Per-page Convex database read ceiling (bytes) while scanning processed conversation deliveries; refuses as history_scan_capacity rather than splitting message content. */
+export const MAX_CONVERSATION_SCAN_BYTES = 512 * 1024;
+/**
+ * Convex persistence capacity (bytes) for one response-control check entry on `agentConversationTurns`.
+ * Bounded by Convex's 1 MiB document limit across `checksPerTurn = 2` (`factsJson`, `requestJson`,
+ * `draft.text`, `wording` fit); overflows refuse as `context_capacity` or `review_capacity`.
+ * This is a storage bound, not a model context token window (which is governed by the configured Decisions model).
+ */
+export const RESPONSE_CONTROL_MAX_INPUT_BYTES = 128 * 1024;
+/**
+ * Maximum buffered non-streaming Decisions HTTP response body (bytes) retained in private turn audit
+ * (`agentConversationTurns.responseControl`). Overflow discards `rawResponseJson` with `response_capacity`.
+ */
+export const RESPONSE_CONTROL_MAX_RESPONSE_BYTES = 32 * 1024;
 
 // Acquisition and metadata clocks/retries, not generation completion estimates.
 export const MAX_SEC_ATTEMPTS = 2;
@@ -252,6 +298,10 @@ export const MAX_FRAMING_AUTHORITY_REVISIONS = 128;
 // Reserve the remaining result budget for documentary permissions and observed-link previews.
 export const MAX_SAVED_MATERIAL_SEARCH_RESULT_BYTES = 30 * 1024;
 
+// Context selection and page sizes use UTF-16 offsets in verified capture text.
+export const SOURCE_CONTEXT_NEIGHBOR_CHARACTERS = 512;
+export const SOURCE_CONTEXT_PAGE_CHARACTERS = 6000;
+
 export const MAX_INSPECTED_CAPTURES = 64;
 
 export const SOURCE_COMPARISON_MAX_INPUT_BYTES = 128 * 1024;
@@ -297,12 +347,23 @@ export const SOURCES_READER_OPENING_PASSAGES = 12;
 
 /** Records removed per dossier-purge transaction; a byte-safe batch under Convex write limits, not a purge allowance. */
 export const DOSSIER_PURGE_BATCH = 100;
+// Leave transaction capacity for journal children and retained fragments.
+export const DOSSIER_PURGE_PARENT_SCAN_BYTES = 2 * 1024 * 1024;
 
 export const SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS = 15;
+
+/** Maximum authored documentary search length before provider dispatch. */
+export const DOCUMENTARY_SEARCH_QUERY_MAX_CHARS = 512;
 
 export const MAX_EXA_DISCOVERY_ATTEMPTS = 2;
 
 export const EXA_DISCOVERY_TIMEOUT_MS = 10_000;
+
+// Convex database representation limits, independent of generation and provider budgets.
+export const CONVEX_MAX_DOCUMENT_BYTES = 1_048_576;
+export const CONVEX_MAX_ARRAY_VALUES = 8192;
+// Convex scheduled function argument limit, checked 2026-12-08: https://docs.convex.dev/production/state/limits#execution-time-and-scheduling
+export const CONVEX_MAX_SCHEDULED_ARGUMENT_BYTES = 4 * 1024 * 1024;
 
 // A fragment stays comfortably below Convex's document and argument limits.
 export const TEXT_FRAGMENT_CHARACTERS = 60 * 1024;
@@ -336,12 +397,8 @@ export const IO_PROVIDER_LEASE_MS = {
 /** Billing lookup exclusivity/recheck interval, never evidence that a generation finished. */
 export const BILLING_LOOKUP_LEASE_MS = 30_000;
 
-/** Cumulative model-response wire bytes, including SSE framing and reasoning. Adequacy remains unverified. */
-export const MODEL_WIRE_RESPONSE_MAX_BYTES = 1024 * 1024;
-export const REVIEW_WIRE_RESPONSE_MAX_BYTES = 1024 * 1024;
-/** Valid decoded UTF-16 units cannot exceed original UTF-8 byte count. This is only a coarse cache-shape check. */
-export const REVIEW_CACHED_RESPONSE_MAX_CHARACTERS =
-    REVIEW_WIRE_RESPONSE_MAX_BYTES;
+/** Buffered non-streaming provider responses (JSON/error bodies); streaming text/event-stream is governed by model capacity, budget and deadlines. */
+export const MODEL_NON_STREAMING_RESPONSE_MAX_BYTES = 1024 * 1024;
 export const REVIEW_REPORT_MAX_BYTES = 256 * 1024;
 /** Local frozen-evidence paging/retention, not native context capacity. Overflow is explicit or cursor-backed. */
 export const REVIEW_EVIDENCE_POLICY = {
@@ -376,6 +433,8 @@ export const CANCELLATION_MISSION_BATCH = 4;
 
 export const CANCELLATION_REQUEST_BATCH = 4;
 
+/** Maximum independent repairs returned in one model-visible refusal. */
+export const MAX_VALIDATION_FEEDBACK_ISSUES = 16;
 export const MAX_VALIDATION_FEEDBACK_FIELD_CHARS = 256;
 
 export const MAX_PROGRESS_FACTS = 256;
@@ -400,6 +459,11 @@ export const NATIVE_WORKER_POLICY = {
 
 /** Runner wait/capture capacities, separate from generation deadlines and immutable campaign authority. */
 export const QUALIFICATION_TOOLING_POLICY = {
+    observationExportConcurrency: 4,
+    assessmentSubmitMaxAttempts: 3,
+    assessmentSubmitRetryDelayMs: 500,
+    // Each failed provider dispatch remains charged. Only these two delays permit another attempt under the same mandate.
+    reviewerRetryDelaysMs: [1_000, 3_000],
     // Browser fixture OCC retries; exhaustion rethrows the last conflict.
     fixtureConflictMaxAttempts: 6,
     fixtureConflictRetryBaseMs: 100,
@@ -426,8 +490,6 @@ export const QUALIFICATION_TOOLING_POLICY = {
     relayGateTimeoutMs: 20_000,
     relayGatePollMs: 25,
     relayRefusalCooldownMs: 15_000,
-    relayRequestMaxBytes: 131_072,
-    relayResponseMaxBytes: 1_048_576,
     observationIntervalsMs: [500, 1_000],
     legacyObservationIntervalsMs: [1_000, 2_000],
     gateObservationIntervalsMs: [100, 500],
@@ -438,6 +500,8 @@ export const MODEL_METADATA_REQUEST_TIMEOUT_MS = 15_000;
 export const MODEL_CATALOG_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 export const MODEL_CATALOG_MAX_ROWS = 8192;
 export const MODEL_CATALOG_MAX_ENDPOINTS = 256;
+/** Bounded Convex transaction chunk for native input profile reads and writes. */
+export const NATIVE_PROFILE_BATCH_SIZE = 256;
 /** CPU-only native request-profile preparation, not provider generation. */
 export const NATIVE_PROFILE_PREPARATION_TIMEOUT_MS = 60_000;
 export const MODEL_CATALOG_REFRESH_TIMEOUT_MS = 60_000;
@@ -445,10 +509,14 @@ export const GENERATION_BILLING_LOOKUP_TIMEOUT_MS = 15_000;
 export const GENERATION_BILLING_MAX_RESPONSE_BYTES = 64 * 1024;
 export const SOURCE_EMBEDDING_REQUEST_TIMEOUT_MS = 30_000;
 export const SOURCE_EMBEDDING_MAX_RESPONSE_BYTES = 1024 * 1024;
+/** Milliseconds for one pre-Contents DNS check. Retains the existing single-read timeout, then reports source_url_unavailable. */
+export const DOCUMENT_READING_DNS_TIMEOUT_MS = 10_000;
+/** Milliseconds for the existing discovery and Contents batch validation window, then aborts the candidate group. */
 export const SOURCE_PUBLIC_ADDRESS_TIMEOUT_MS = 20_000;
 
 /** Independent cursor-backed database pages. A page size is not a total-work cutoff. */
 export const PERSISTENCE_PAGE_SIZE = {
+    transcriptFragments: 4,
     sourceRetrieval: 64,
     runContextCleanup: 20,
     nativeInputs: 20,
@@ -457,6 +525,7 @@ export const PERSISTENCE_PAGE_SIZE = {
     qualificationFixtures: 32,
     researchResumeRequests: 20,
     nativeRebind: 20,
+    modelRevisionRefreshScan: 128,
 } as const;
 export const SOURCES_HANDOFF_BASE_READ_RESERVE_BYTES = 64 * 1024;
 
@@ -464,6 +533,8 @@ export const SOURCES_HANDOFF_BASE_READ_RESERVE_BYTES = 64 * 1024;
 export const GIT_METADATA_TIMEOUT_MS = 5_000;
 export const LOCAL_RUNTIME_POLICY = {
     maxStartupTimeoutMs: 600_000,
+    /** Post-backend web readiness for test:e2e; Convex typechecking belongs to the quality job. */
+    e2eWebStartupTimeoutMs: 120_000,
     portReservationTimeoutMs: 20_000,
     unlockTimeoutMs: 2_000,
     backendIdentityTimeoutMs: 3_000,
@@ -598,3 +669,35 @@ export function resolvePreparationModelLimits(
 /** Written justification required for administrative and recovery actions recorded in the audit log. */
 export const MIN_AUDIT_REASON_CHARS = 12;
 export const MAX_AUDIT_REASON_CHARS = 500;
+
+/** Leave the observed cost of the enclosing save and one maximum-sized crossing row for settlement. */
+export function framingAdvisoryReadLimits(
+    metrics: import("convex/server").TransactionMetrics,
+) {
+    // Settlement still writes the request, retained receipt and journal after this query.
+    // If even a full-size document cannot fit beyond work already done, keep the base save.
+    if (
+        metrics.bytesWritten.remaining - metrics.bytesWritten.used <=
+            CONVEX_MAX_DOCUMENT_BYTES ||
+        metrics.documentsWritten.remaining <= metrics.documentsWritten.used
+    )
+        return { documentsRead: 0, bytesRead: 0, databaseQueries: 0 };
+    return {
+        documentsRead: Math.max(
+            0,
+            metrics.documentsRead.remaining - metrics.documentsRead.used - 1,
+        ),
+        bytesRead: Math.max(
+            0,
+            metrics.bytesRead.remaining -
+                metrics.bytesRead.used -
+                CONVEX_MAX_DOCUMENT_BYTES,
+        ),
+        databaseQueries: Math.max(
+            0,
+            metrics.databaseQueries.remaining -
+                metrics.databaseQueries.used -
+                1,
+        ),
+    };
+}

@@ -47,14 +47,17 @@ test("opens inventory from the current workspace without starting research", () 
     render(
         <RunRouteComponent
             runId={"run-1" as never}
-            section="progress"
+            section="overview"
             onInventoryOpenChange={onInventoryOpenChange}
         />,
     );
-    expect(screen.getByText("4")).toBeTruthy();
-    fireEvent.click(
-        screen.getByRole("button", { name: "Open evidence inventory" }),
-    );
+    const trigger = screen.getByRole("button", {
+        name: "Open evidence inventory",
+    });
+    // Inventory opens from the section bar rather than floating over the content.
+    expect(trigger.closest("[data-workspace-bar]")).not.toBeNull();
+    expect(trigger.textContent).toContain("4");
+    fireEvent.click(trigger);
     expect(onInventoryOpenChange).toHaveBeenCalledWith(true);
     // The workspace route owns no mutation: the harness rejects any unconfigured call.
     expect(navigate).not.toHaveBeenCalled();
@@ -115,7 +118,7 @@ test("does not advertise manual source intake after corpus approval", () => {
         updatedAt: 2,
     } as never);
 
-    render(<RunRouteComponent runId={"run-1" as never} section="progress" />);
+    render(<RunRouteComponent runId={"run-1" as never} section="overview" />);
 
     expect(
         screen.queryByText(/you can add a public source manually/i),
@@ -155,7 +158,7 @@ test.each([
         providerFailures: [{ service: "exa", errorCode: "http_503" }],
         updatedAt: 2,
     });
-    render(<RunRouteComponent runId={"run-1" as never} section="progress" />);
+    render(<RunRouteComponent runId={"run-1" as never} section="overview" />);
     expect(screen.getByText(title)).toBeTruthy();
     expect(
         screen.getByText(
@@ -196,6 +199,9 @@ test("a run that failed before Sources prepared material is reported as stopped,
         }),
     ).toBeTruthy();
     expect(screen.queryByText(/Preparing documentary sources/)).toBeNull();
+    expect(
+        screen.queryByText(/Start a new analysis|nothing to inspect here/),
+    ).toBeNull();
     expect(
         screen.queryByText(/discovering_sources|failed|sources_need_capacity/),
     ).toBeNull();

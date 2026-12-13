@@ -1,18 +1,21 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { internalMutation } from "@convex/_generated/server";
+import { requireInstructionVersion } from "@convex/execution/conversationCore";
+import {
+    suspendInterruptedResearch,
+    suspendResearchAtTimeLimit,
+} from "@convex/execution/researchControlCore";
 import { workflow } from "@convex/workflow";
 import { v } from "convex/values";
 import { getAgentDefinition } from "./agentCatalog";
 import { recordMissionEvent, requireMissionAuthority } from "./authority";
-import { requireInstructionVersion } from "./conversations";
 import { executionError, executionFailureCode } from "./errors";
 import {
-    HISTORICAL_AGENT_BACKEND,
     operationOutcomeValidator,
+    requireSupportedMissionBackend,
 } from "./executionProtocol";
 import { isRecoverableInterruption } from "./missionData";
-import { suspendResearchAtTimeLimit } from "./researchControl";
 
 /** Only an admitted business operation can grant a child mission; models never select a runtime. */
 export const startChild = internalMutation({
@@ -75,12 +78,12 @@ export const startChild = internalMutation({
             return { kind: "refused", code: "mission_return_limit" };
         let childId: Id<"agentMissions">;
         try {
+            const generationBackend = requireSupportedMissionBackend(mission);
             // A failed child admission rolls back its subtransaction before any external work is scheduled.
             childId = await ctx.runMutation(internal.execution.missions.start, {
                 runId: run._id,
                 definitionId: grant.definitionId,
-                generationBackend:
-                    mission.generationBackend ?? HISTORICAL_AGENT_BACKEND,
+                generationBackend,
                 scope: grant.scope,
                 expectedGeneration: run.executionGeneration,
                 requestKey: `handoff:${request._id}`,
@@ -148,10 +151,14 @@ export const finishChild = internalMutation({
         // A renewable time limit is classified before notification, so the waiting owner never settles it as complete. A standing permission applied during that classification has already notified through its own settlement.
         if (await suspendResearchAtTimeLimit(ctx, child)) return null;
         if (
+            child.status === "blocked" &&
+            (await suspendInterruptedResearch(ctx, child))
+        )
+            return null;
+        if (
             child.completionEventId &&
             !child.completionNotified &&
-            ["completed", "cancelled", "blocked"].includes(child.status) &&
-            !isRecoverableInterruption(child)
+            ["completed", "cancelled", "blocked"].includes(child.status)
         ) {
             await workflow.sendEvent(ctx, {
                 id: child.completionEventId,
@@ -160,10 +167,19 @@ export const finishChild = internalMutation({
             await ctx.db.patch(child._id, { completionNotified: true });
         }
         if (!child.parentRequestId) return null;
-        if (
-            !["completed", "cancelled", "blocked"].includes(child.status) ||
-            isRecoverableInterruption(child)
-        )
+        const run = await ctx.db.get(child.runId);
+        if (run && isRecoverableInterruption(child, run)) {
+            const definition = getAgentDefinition(
+                child.definitionId,
+                child.definitionVersion,
+            );
+            if (
+                !definition.continuationAfterDeadline ||
+                (await definition.continuationAfterDeadline(ctx, child))
+            )
+                return null;
+        }
+        if (!["completed", "cancelled", "blocked"].includes(child.status))
             return null;
         const request = await ctx.db.get(child.parentRequestId);
         if (!request || request.childMissionId !== child._id)

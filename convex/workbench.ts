@@ -7,12 +7,21 @@ import {
     query,
 } from "@convex/_generated/server";
 import { mergeRunCompanyMetadata } from "@convex/domain/companyMetadata";
+import { questionCandidateIds } from "@convex/domain/framingCondition";
+import { researchQuestionCapacity } from "@convex/domain/framingEditAuthority";
 import {
-    researchQuestionCapacity,
-    researchStartBlock,
-} from "@convex/domain/framingEditAuthority";
-import { sourceCaptureState } from "@convex/domain/sourceCaptureState";
+    analystFramingUncertainty,
+    readFramingCitation,
+} from "@convex/domain/framingProvenance";
+import {
+    formatResearchSummary,
+    readResearchControlState,
+    readResearchState,
+} from "@convex/domain/researchState";
+import { researchStateValidator } from "@convex/domain/researchStateContracts";
+import { captureRepresentationCompleteness } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
     readSourcesMission,
     sourcesPhaseValidator,
@@ -26,6 +35,7 @@ import { companySnapshotValidator } from "@convex/domain/validators";
 import {
     approvalRequestIdFromOperation,
     explicitResearchControl,
+    supportsFramingUncertainty,
     workbenchCommand,
     workbenchCommandOutcome,
 } from "@convex/domain/workbenchContracts";
@@ -40,45 +50,55 @@ import {
     readApprovalFacts,
     readSourcesDecisionRequestId,
     recordCommandApproval,
-} from "@convex/execution/approvals";
+} from "@convex/execution/approvalCore";
 import {
     requireDossierAuthority,
     requireMissionAuthority,
 } from "@convex/execution/authority";
 import {
-    analystConversationTurn,
-    conversationTurnForAnalyst,
+    conversationBodyAccess,
+    conversationBodyReference,
+    conversationPageBodies,
+    readConversationWording,
+    selectedEventRevision,
+} from "@convex/execution/conversationBodies";
+import {
     isApprovalReceiptMessage,
     recordControlExchange,
-    requireConversationRequestKey,
     requireInstructionVersion,
+} from "@convex/execution/conversationCore";
+import {
+    analystConversationTurn,
+    conversationTurnForAnalyst,
+    requireConversationHistoryRun,
+    requireConversationRequestKey,
 } from "@convex/execution/conversations";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { missionStatusValidator } from "@convex/execution/executionProtocol";
 import { nextNativeInputSequence } from "@convex/execution/journal";
-import { retainOperationEffect } from "@convex/execution/operations";
-import { sessionForMission } from "@convex/execution/piStore";
-import {
-    pauseResearch,
-    researchControlConfirmation,
-    resumeResearch,
-} from "@convex/execution/researchControl";
-import { readConversationMessages } from "@convex/integrations/agentStorage";
-import { reasoningChoices } from "@convex/integrations/modelRouting";
 import {
     modelPrepared,
     requireReasoningEffort,
     resolveAgentModel,
-} from "@convex/modelConfiguration";
+} from "@convex/execution/modelConfigurationCore";
+import { retainOperationEffect } from "@convex/execution/operations";
+import { sessionForMission } from "@convex/execution/piSession";
+import {
+    pauseResearch,
+    readResearchControlReadiness,
+    researchControlConfirmation,
+    resumeResearch,
+} from "@convex/execution/researchControlCore";
+import { reasoningChoices } from "@convex/integrations/modelRouting";
 import { reasoningEffort } from "@convex/modelConfigurationSchema";
 import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
 import {
     MAX_WORKBENCH_TURN_OPERATIONS,
+    SOURCES_HANDOFF_READ_CAPACITY,
     WORKBENCH_OPERATION_PREVIEW_SIZE,
 } from "@convex/resourcePolicy";
 import { requireWorkspaceRun } from "@convex/runWorkspace";
 import schema from "@convex/schema";
-import { startReviewPreparation } from "@convex/sourcePreparation";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import {
     paginationOptsValidator,
@@ -96,12 +116,21 @@ const commandResult = v.object({
 function workbenchCommandsSupported(
     conversation: Doc<"agentConversations"> | null,
 ) {
-    const definition = getAgentDefinition("workbench_v1");
-    return (
-        conversation?.definitionId === definition.id &&
-        conversation.definitionVersion === definition.version &&
-        !!definition.nativeConversation
-    );
+    if (
+        conversation?.definitionId !== "workbench_v1" ||
+        conversation.definitionVersion === undefined
+    )
+        return false;
+    try {
+        return !!getAgentDefinition(
+            conversation.definitionId,
+            conversation.definitionVersion,
+        ).nativeConversation;
+    } catch (error) {
+        if (executionFailureCode(error) === "definition_version_conflict")
+            return false;
+        throw error;
+    }
 }
 
 /** Exposes only analyst-relevant catalogue choices, independently of provider credentials. */
@@ -289,11 +318,7 @@ export const command = mutation({
                 confirmation.conversationId !== conversation._id
             )
                 throw executionError("conversation_message_unavailable");
-            const [text] = await readConversationMessages(
-                ctx,
-                conversation.storageRef,
-                [confirmation.storageMessageRef],
-            );
+            const [text] = await readConversationWording(ctx, [confirmation]);
             if (text === undefined)
                 throw executionError("conversation_message_unavailable");
             return {
@@ -339,6 +364,7 @@ export const command = mutation({
                             "research_control_not_supported",
                             "stale_execution",
                             "human_prerequisite_required",
+                            "action_not_applicable",
                             "execution_slot_unavailable",
                         ].includes(code)
                     )
@@ -358,7 +384,7 @@ export const command = mutation({
                     : researchControlConfirmation(
                           action,
                           outcome !== "refused",
-                          current,
+                          await readResearchControlState(ctx, current),
                       );
         const exchange = await recordControlExchange(ctx, conversation, {
             nativeInputSequence,
@@ -553,16 +579,73 @@ export const turnWork = query({
     },
 });
 
+export const framingSource = query({
+    args: {
+        runId: v.id("researchRuns"),
+        revisionId: v.id("framingRevisions"),
+        reference: v.string(),
+    },
+    returns: v.union(
+        v.null(),
+        v.object({
+            title: v.string(),
+            completeness: captureRepresentationCompleteness,
+            excerpt: v.string(),
+            before: v.string(),
+            after: v.string(),
+            documentsAvailable: v.boolean(),
+        }),
+    ),
+    handler: async (ctx, args) => {
+        const { run } = await requireWorkspaceRun(ctx, args.runId);
+        return readFramingCitation(ctx, run, args.revisionId, args.reference);
+    },
+});
+
 export const snapshot = query({
     args: { runId: v.id("researchRuns") },
     returns: v.object({
         run: schema.doc("researchRuns"),
+        research: researchStateValidator,
         researchControlAvailable: v.boolean(),
+        researchResumeAvailable: v.boolean(),
+        sourcesSettlementAvailable: v.boolean(),
         sourcesPhase: sourcesPhaseValidator,
         sourcesDecisionRequestId: v.union(v.id("approvalRequests"), v.null()),
         availableCommands: v.array(workbenchCommand),
         company: v.union(companySnapshotValidator, v.null()),
         framing: v.union(schema.doc("framingRevisions"), v.null()),
+        questionTitles: v.optional(v.boolean()),
+        framingClarification: v.optional(v.string()),
+        clarifiedQuestionId: v.optional(v.string()),
+        framingUncertainty: v.optional(
+            v.object({
+                eventPhrase: v.string(),
+                sentence: v.string(),
+                candidates: v.array(
+                    v.object({
+                        id: v.string(),
+                        questions: v.array(
+                            v.object({
+                                id: v.string(),
+                                text: v.string(),
+                                scopeLabel: v.optional(v.string()),
+                            }),
+                        ),
+                        label: v.string(),
+                        passages: v.array(
+                            v.object({
+                                originalUrl: v.optional(v.string()),
+                                readerReference: v.optional(v.string()),
+                                publisher: v.string(),
+                                publishedAt: v.union(v.number(), v.null()),
+                                excerpt: v.string(),
+                            }),
+                        ),
+                    }),
+                ),
+            }),
+        ),
         /** The Start admission's current verdict, so Start is never offered only to be refused. */
         researchStart: v.object({
             block: v.union(v.string(), v.null()),
@@ -581,6 +664,7 @@ export const snapshot = query({
             v.null(),
             v.object({
                 missionId: v.id("agentMissions"),
+                interruptionDetail: v.optional(v.string()),
                 startedAt: v.number(),
                 finishedAt: v.optional(v.number()),
                 operations: v.array(operationView),
@@ -609,10 +693,34 @@ export const snapshot = query({
         ),
     }),
     handler: async (ctx, { runId }) => {
-        const { run, visitor } = await requireWorkspaceRun(ctx, runId);
+        const { run } = await requireWorkspaceRun(ctx, runId);
         const framing = run.currentFramingRevisionId
             ? await ctx.db.get(run.currentFramingRevisionId)
             : null;
+        const beforeIdentification =
+            framing?.eventBasis?.kind === "analyst" &&
+            framing.eventBasis.clarifiedRevisionId
+                ? await ctx.db.get(framing.eventBasis.clarifiedRevisionId)
+                : null;
+        const priorBasis =
+            beforeIdentification?.runId === runId
+                ? beforeIdentification.eventBasis
+                : undefined;
+        const priorDependent = new Set(
+            (beforeIdentification?.content.questions ?? [])
+                .filter((q) => questionCandidateIds(priorBasis, q).length)
+                .map((q) => q.id),
+        );
+        const clarifiedQuestionId =
+            beforeIdentification?.runId === runId
+                ? framing?.content.questions.find(
+                      (q) =>
+                          priorDependent.has(q.id) ||
+                          !beforeIdentification.content.questions.some(
+                              (old) => old.id === q.id && old.text === q.text,
+                          ),
+                  )?.id
+                : undefined;
         const company = mergeRunCompanyMetadata(
             run.companySnapshot,
             run.companyId ? await ctx.db.get(run.companyId) : null,
@@ -631,9 +739,23 @@ export const snapshot = query({
             .take(limit + 1);
         if (records.length > limit)
             throw new Error("Source projection exceeds dossier capacity");
+        const preparation = run.sourcePreparationId
+            ? await ctx.db.get(run.sourcePreparationId)
+            : null;
+        const sourcesMission = preparation
+            ? await readSourcesMission(ctx, run)
+            : null;
+        const reads = preparation?.sourcesMission
+            ? new SourceReviewReads(
+                  ctx.db,
+                  run._id,
+                  SOURCES_HANDOFF_READ_CAPACITY,
+              )
+            : undefined;
+        const captureReads = reads ?? new SourceReviewReads(ctx.db, run._id);
         const sources = await Promise.all(
             records.map(async (source) => {
-                const capture = await sourceCaptureState(ctx, source._id);
+                const capture = await captureReads.captureState(source._id);
                 const mediaType = capture.committed?.mediaType
                     ?.split(";")[0]
                     ?.trim()
@@ -668,17 +790,15 @@ export const snapshot = query({
             status: request.status,
             outcome: request.outcome,
         }));
-        const preparation = run.sourcePreparationId
-            ? await ctx.db.get(run.sourcePreparationId)
-            : null;
-        const sourcesMission = preparation
-            ? await readSourcesMission(ctx, run)
-            : null;
-        const sourcesPhase = sourcesPreparationPhase(
-            run,
+        const research = await readResearchState(ctx, run, {
+            framing,
             preparation,
-            sourcesMission,
-        );
+            mission: sourcesMission,
+            reads,
+        });
+        const sourcesPhase =
+            research.sources?.phase ??
+            sourcesPreparationPhase(run, preparation, sourcesMission);
         const sourcesCompletion = sourcesMission
             ? await ctx.db
                   .query("agentExecutionEvents")
@@ -690,9 +810,17 @@ export const snapshot = query({
                   .order("desc")
                   .first()
             : null;
+        const resumeReadiness = await readResearchControlReadiness(
+            ctx,
+            run,
+            "resume",
+        );
         return {
             run,
-            researchControlAvailable: supportsResearchControl(run),
+            research,
+            researchControlAvailable: research.controlAvailable,
+            researchResumeAvailable: resumeReadiness.block === null,
+            sourcesSettlementAvailable: research.actions.usePrepared.applicable,
             sourcesPhase,
             sourcesDecisionRequestId: await readSourcesDecisionRequestId(
                 ctx,
@@ -704,15 +832,31 @@ export const snapshot = query({
                 supportsResearchControl(run)
                     ? run.researchPauseRequested ||
                       isResumableResearchPause(run)
-                        ? ["/resume" as const]
+                        ? resumeReadiness.block === null
+                            ? ["/resume" as const]
+                            : []
                         : run.executionStatus === "running"
                           ? ["/pause" as const]
                           : []
                     : [],
             company: company ?? null,
             framing,
+            questionTitles: supportsFramingUncertainty(
+                conversation?.definitionVersion ?? 0,
+            ),
+            clarifiedQuestionId,
+            framingClarification:
+                framing?.eventBasis?.kind === "analyst" &&
+                framing.eventBasis.clarifiedRevisionId
+                    ? framing.eventBasis.excerpt
+                    : undefined,
+            framingUncertainty: await analystFramingUncertainty(
+                ctx,
+                framing,
+                runId,
+            ),
             researchStart: {
-                block: await researchStartBlock(ctx, run, framing, visitor),
+                block: research.actions.start.reason,
                 questionCapacity: await researchQuestionCapacity(ctx, run),
             },
             instructions,
@@ -720,6 +864,11 @@ export const snapshot = query({
             sourcesWork: sourcesMission
                 ? {
                       missionId: sourcesMission._id,
+                      interruptionDetail:
+                          sourcesPhase === "interrupted" ||
+                          sourcesPhase === "failed"
+                              ? formatResearchSummary(research)
+                              : undefined,
                       startedAt: sourcesMission.createdAt,
                       ...(sourcesCompletion
                           ? { finishedAt: sourcesCompletion.occurredAt }
@@ -755,6 +904,7 @@ export const history = query({
     args: {
         runId: v.id("researchRuns"),
         paginationOpts: paginationOptsValidator,
+        bodyAccess: conversationBodyAccess,
     },
     returns: paginationResultValidator(
         v.object({
@@ -762,11 +912,12 @@ export const history = query({
             _id: v.id("agentMessageDeliveries"),
             approvalRequestIds: v.optional(v.array(v.id("approvalRequests"))),
             text: v.string(),
+            body: conversationBodyReference,
             work: v.union(turnView, v.null()),
         }),
     ),
     handler: async (ctx, args) => {
-        await requireWorkspaceRun(ctx, args.runId);
+        await requireConversationHistoryRun(ctx, args.runId);
         if (args.paginationOpts.numItems > 20)
             throw new Error("Conversation page exceeds capacity");
         const page = await ctx.db
@@ -783,11 +934,7 @@ export const history = query({
             (message) => !isApprovalReceiptMessage(message),
         );
         if (visible.length === 0) return { ...page, page: [] };
-        const texts = await readConversationMessages(
-            ctx,
-            conversation.storageRef,
-            visible.map((m) => m.storageMessageRef),
-        );
+        const bodies = conversationPageBodies(visible);
         const turns = new Map<
             string,
             Awaited<ReturnType<typeof readTurn>> & { deferred?: boolean }
@@ -836,9 +983,8 @@ export const history = query({
         return {
             ...page,
             page: visible.map((m, index) => {
-                const text = texts[index];
-                if (text === undefined)
-                    throw new Error("Conversation message unavailable");
+                const body = bodies[index];
+                if (!body) throw new Error("Conversation message unavailable");
                 const approvalRequestIds =
                     m.role === "assistant" && m.delivery === "reply" && m.turnId
                         ? turnApprovals.get(m.turnId)
@@ -859,7 +1005,7 @@ export const history = query({
                         ? { approvalRequestId: m.approvalRequestId }
                         : {}),
                     ...(approvalRequestIds ? { approvalRequestIds } : {}),
-                    text,
+                    ...body,
                     work: m.turnId ? (turns.get(m.turnId) ?? null) : null,
                 };
             }),
@@ -912,6 +1058,7 @@ export const performInstruction = internalMutation({
         if (
             message?.runId !== run._id ||
             message.role !== "user" ||
+            (await selectedEventRevision(ctx, message)) ||
             message.turnId !== mission.conversationTurnId ||
             !conversation
         )
@@ -928,11 +1075,7 @@ export const performInstruction = internalMutation({
                     (run.researchControlRevision ?? 0)
             )
                 throw executionError("version_conflict");
-            const [text] = await readConversationMessages(
-                ctx,
-                conversation.storageRef,
-                [message.storageMessageRef],
-            );
+            const [text] = await readConversationWording(ctx, [message]);
             if (!text) throw executionError("instruction_not_authorized");
             const control = explicitResearchControl(text);
             const commandAction =
@@ -1050,11 +1193,7 @@ export const performInstruction = internalMutation({
                     (run.researchControlRevision ?? 0)
             )
                 throw executionError("version_conflict");
-            const [text] = await readConversationMessages(
-                ctx,
-                conversation.storageRef,
-                [message.storageMessageRef],
-            );
+            const [text] = await readConversationWording(ctx, [message]);
             if (!text || explicitResearchControl(text) !== input.action)
                 throw executionError("explicit_research_intent_required");
             const generation = await (input.action === "pause"
@@ -1105,11 +1244,11 @@ export const performInstruction = internalMutation({
         )
             throw executionError("instruction_capacity");
         const status =
-            input.coverageRole || run.sourcesProtocol === "sources_mission_v1"
+            run.sourcesProtocol === "sources_mission_v1"
                 ? ("waiting" as const)
                 : ("limited" as const);
         const outcome =
-            input.coverageRole || run.sourcesProtocol === "sources_mission_v1"
+            run.sourcesProtocol === "sources_mission_v1"
                 ? "Your request is recorded. Transmission waits for the applicable documentary phase and remaining capacity."
                 : "This request is recorded, but it cannot be executed through the documentary operations currently available. Inspect Sources or refine the request within the current research scope.";
         const id = await ctx.db.insert("workbenchInstructions", {
@@ -1119,6 +1258,7 @@ export const performInstruction = internalMutation({
             interpretedNeed: input.interpretedNeed,
             framingRevisionId: run.fixedFramingRevisionId,
             coverageRole: input.coverageRole ?? undefined,
+            target: input.target,
             status,
             outcome,
             createdAt: Date.now(),
@@ -1134,6 +1274,21 @@ export const performInstruction = internalMutation({
             interpretedNeed: input.interpretedNeed,
             occurredAt: Date.now(),
         });
+        if (
+            status === "waiting" &&
+            input.target &&
+            run.sourcesProtocol === "sources_mission_v1"
+        ) {
+            await processWorkbenchInstructions(ctx, { runId: run._id });
+            const treatment = await ctx.db.get(id);
+            if (!treatment)
+                throw executionError("instruction_receipt_unavailable");
+            return retainOperationEffect(ctx, request, pin, {
+                instructionId: id,
+                status: treatment.status,
+                outcome: treatment.outcome,
+            });
+        }
         if (status === "waiting")
             await ctx.scheduler.runAfter(
                 0,
@@ -1154,53 +1309,4 @@ export const processInstructions = internalMutation({
     args: { runId: v.id("researchRuns") },
     returns: v.null(),
     handler: processWorkbenchInstructions,
-});
-
-/** Keeps a failed native delivery transactional independently from the retained instruction outcome. */
-export const deliverSourceInstruction = internalMutation({
-    args: { instructionId: v.id("workbenchInstructions") },
-    returns: v.object({
-        preparationId: v.id("sourceSelectionProposalRebuilds"),
-        status: v.string(),
-    }),
-    handler: async (
-        ctx,
-        { instructionId },
-    ): Promise<{
-        preparationId: Id<"sourceSelectionProposalRebuilds">;
-        status: string;
-    }> => {
-        const request = await ctx.db.get(instructionId);
-        if (request?.status !== "waiting" || !request.coverageRole)
-            throw executionError("instruction_not_authorized");
-        const { run, visitor } = await requireDossierAuthority(
-            ctx,
-            request.runId,
-        );
-        const revision = run.activeCorpusRevisionId
-            ? await ctx.db.get(run.activeCorpusRevisionId)
-            : null;
-        const proposal = revision?.sourceSelectionProposalId
-            ? await ctx.db.get(revision.sourceSelectionProposalId)
-            : null;
-        if (
-            run.lifecycleState !== "awaiting_source_review" ||
-            isResumableResearchPause(run) ||
-            run.researchPauseRequested ||
-            revision?.status !== "draft" ||
-            !proposal ||
-            run.fixedFramingRevisionId !== request.framingRevisionId
-        )
-            throw executionError("instruction_not_authorized");
-        const result = await startReviewPreparation(ctx, {
-            run,
-            revision,
-            proposal,
-            visitor,
-            requestId: `instruction:${request._id}`,
-            target: { kind: "coverage", role: request.coverageRole },
-            documentaryNeed: request.interpretedNeed,
-        });
-        return { preparationId: result.preparationId, status: result.status };
-    },
 });

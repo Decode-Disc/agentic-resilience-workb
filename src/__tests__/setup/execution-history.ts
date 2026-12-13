@@ -1,13 +1,27 @@
 import { api, internal } from "@convex/_generated/api";
+import { stableStringify } from "@convex/domain/sourcePassages";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import type { OperationInput } from "@convex/execution/agentDefinition";
+import { stageObservedBody } from "@convex/execution/observedReply";
+import { preparePiReply } from "@convex/integrations/piInvocation";
 import { assert } from "vitest";
+import {
+    beginFixtureInvocation,
+    claimFixturePiLease,
+    dispatchFixtureOperation,
+} from "@/__tests__/setup/pi-mission";
 import { seedConversation } from "./agent-harness";
+import { retainFixtureOutput } from "./pi-mission";
 
 /** Prior published exchange followed by an active, separately authorized response. */
 export async function seedHistoryMission(
     priorText = "Original analyst question",
+    options?: {
+        reply: string;
+        transactionLimits: Parameters<typeof seedConversation>[1];
+    },
 ) {
-    const f = await seedConversation(true);
+    const f = await seedConversation(true, options?.transactionLimits);
     await f.client.mutation(api.execution.conversations.submit, {
         runId: f.runId,
         requestKey: "prior",
@@ -31,16 +45,57 @@ export async function seedHistoryMission(
         },
     );
     const begun = await f.t.mutation(internal.execution.invocations.begin, {
+        piLease: await claimFixturePiLease(f.t, priorMissionId, 1),
         missionId: priorMissionId,
         expectedGeneration: 1,
         taskKey: "prior",
         provenance: "simulation",
     });
     assert(begun.kind === "ready");
-    await f.t.mutation(internal.execution.invocations.finish, {
+    const authority = {
         invocationId: begun.invocationId,
         expectedGeneration: 1,
-        response: { kind: "complete", text: "Original assistant answer" },
+    };
+    const response = {
+        kind: "complete" as const,
+        text: options?.reply ?? "Original assistant answer",
+    };
+    const responseJson = stableStringify(response);
+    const responseTextId = await f.t.action((ctx) =>
+        stageObservedBody(ctx, authority, "response", responseJson),
+    );
+    const envelope = stableStringify({
+        version: 1,
+        provenance: "simulation",
+        response,
+    });
+    const observableReplyTextId = await f.t.action((ctx) =>
+        stageObservedBody(ctx, authority, "reply", envelope),
+    );
+    await retainFixtureOutput(f.t, {
+        ...authority,
+        ...(responseTextId ? { responseTextId } : { responseJson }),
+        ...(observableReplyTextId
+            ? { observableReplyTextId }
+            : { observableReplyJson: envelope }),
+    });
+    const { mission } = await f.t.query(
+        internal.execution.invocationLifecycle.forExecution,
+        authority,
+    );
+    const preparedReply = await f.t.action((ctx) =>
+        preparePiReply(
+            ctx,
+            authority,
+            response,
+            responseJson,
+            getAgentDefinition(mission.definitionId, mission.definitionVersion),
+        ),
+    );
+    assert(preparedReply && "textId" in preparedReply);
+    await f.t.mutation(internal.execution.invocations.finish, {
+        ...authority,
+        preparedReply,
     });
     await f.client.mutation(api.execution.conversations.submit, {
         runId: f.runId,
@@ -81,7 +136,7 @@ export async function dispatchHistory(f: HistoryFixture, input: HistoryInput) {
             input,
         },
     );
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(f.t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -92,7 +147,7 @@ export async function dispatchHistory(f: HistoryFixture, input: HistoryInput) {
 export async function runHistoryTurn(f: HistoryFixture, input: HistoryInput) {
     const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
     assert(mission);
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 1,
         taskKey: `history:${mission.nextEventSequence}`,
@@ -116,7 +171,7 @@ export async function runHistoryTurn(f: HistoryFixture, input: HistoryInput) {
     });
     const requestId = finished.requestIds[0];
     assert(requestId);
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(f.t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -128,4 +183,15 @@ export async function runHistoryTurn(f: HistoryFixture, input: HistoryInput) {
         },
     );
     return { requestId, outcome, settlement };
+}
+
+/** Requires a persisted history page with a continuation, keeping cursor decoding in one test owner. */
+export function historyContinuation(
+    outcome: Awaited<ReturnType<typeof dispatchHistory>>["outcome"],
+) {
+    assert(outcome.kind === "success", JSON.stringify(outcome));
+    const cursor: unknown = JSON.parse(outcome.valueJson).history
+        .continueCursor;
+    assert(typeof cursor === "string" && cursor.length > 0);
+    return cursor;
 }

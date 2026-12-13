@@ -10,17 +10,17 @@
     @apply relative h-[104px] block;
 }
 .sheet {
-    @apply absolute w-[150px] h-[88px] rounded-[10px] bg-card bg-none;
+    @apply absolute w-[150px] h-[88px] radius-10 bg-card bg-none;
     box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent);
 }
 .documentLine {
-    @apply block h-[5px] rounded-[3px] bg-foreground/10 bg-none;
+    @apply block h-[5px] radius-3 bg-foreground/10 bg-none;
 }
 .section {
     @apply flex flex-col gap-[9px] p-[12px] rounded-(--radius-lg) bg-foreground/3 bg-none;
 }
 .synthesis {
-    @apply min-h-[536px] rounded-[22px];
+    @apply min-h-[536px] radius-22;
     border: 1.5px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
     @apply text-muted-foreground;
 }
@@ -47,11 +47,11 @@
     border: 1px solid color-mix(in oklab, currentColor 50%, transparent);
 }
 .core {
-    @apply -mt-[16px] mr-0 mb-0 -ml-[35px] w-[70px] h-[32px] rounded-[9px] bg-foreground/16 bg-none;
+    @apply -mt-[16px] mr-0 mb-0 -ml-[35px] w-[70px] h-[32px] radius-9 bg-foreground/16 bg-none;
 }
 .leftNode,
 .rightNode {
-    @apply top-[82px] w-[52px] h-[28px] rounded-[8px];
+    @apply top-[82px] w-[52px] h-[28px] radius-8;
     border: 1px solid currentColor;
 }
 .leftNode {
@@ -62,7 +62,7 @@
 }
 .topNode,
 .bottomNode {
-    @apply left-[50%] w-[56px] h-[24px] ml-[-28px] rounded-[8px];
+    @apply left-[50%] w-[56px] h-[24px] ml-[-28px] radius-8;
     border: 1px solid currentColor;
 }
 .topNode {
@@ -75,7 +75,7 @@
     @apply flex-[1];
 }
 .briefLine {
-    @apply block h-[7px] rounded-[4px] bg-foreground/9 bg-none;
+    @apply block h-[7px] radius-4 bg-foreground/9 bg-none;
 }
 .briefLine:nth-child(2) {
     @apply bg-foreground/12 bg-none;

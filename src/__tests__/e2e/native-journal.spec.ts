@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { createHash } from "node:crypto";
 import type { internal } from "@convex/_generated/api";
 import { expect } from "@playwright/test";
@@ -29,11 +30,7 @@ for (const width of [1440, 390]) {
             width,
             height: width === 390 ? 844 : 1000,
         });
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        page.on("console", (message) => {
-            if (message.type() === "error") errors.push(message.text());
-        });
+        const errors = collectPageErrors(page, "console");
         const analyst = await browser.newContext({
             baseURL: test.info().project.use.baseURL,
             reducedMotion: "reduce",

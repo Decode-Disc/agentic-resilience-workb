@@ -1,14 +1,9 @@
-import { ThemeProvider } from "next-themes";
 import { api } from "@convex/_generated/api";
-import {
-    fireEvent,
-    render,
-    screen,
-    waitFor,
-    within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ThemeProvider } from "next-themes";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { submitWorkspaceAccessCode } from "@/__tests__/helpers/workspace-access";
 
 const { claimInvitation, navigate, signIn, signOut } = vi.hoisted(() => ({
     claimInvitation: vi.fn(),
@@ -134,18 +129,6 @@ describe("WorkbenchShell", () => {
         ).toBe("/workspace/start");
     });
 
-    it("renders custom children when provided", () => {
-        render(
-            <InvitationAccessProvider>
-                <WorkbenchShell>
-                    <div data-testid="custom-page-content">Custom View</div>
-                </WorkbenchShell>
-            </InvitationAccessProvider>,
-        );
-
-        expect(screen.getByTestId("custom-page-content")).toBeTruthy();
-    });
-
     it("preserves company navigation space while admission loads", () => {
         render(
             <InvitationAccessProvider>
@@ -211,11 +194,14 @@ describe("WorkbenchShell", () => {
         );
     });
 
-    it("sends an analyst to their dossiers after workspace access", async () => {
+    it.each([
+        ["analyst", "/workspace/dossiers"],
+        ["admin", "/workspace/admin"],
+    ] as const)("sends %s to %s after workspace access", async (role, destination) => {
         convexReactHarness.query(api.visitors.current).returns(null);
         claimInvitation.mockResolvedValue({
-            visitorId: "visitor-analyst",
-            role: "analyst",
+            visitorId: `visitor-${role}`,
+            role,
         });
 
         render(
@@ -230,25 +216,22 @@ describe("WorkbenchShell", () => {
         const accessCodeForm = await screen.findByRole("form", {
             name: /Workspace access/i,
         });
-        fireEvent.change(within(accessCodeForm).getByRole("textbox"), {
-            target: { value: "4207" },
-        });
-        fireEvent.submit(accessCodeForm);
+        submitWorkspaceAccessCode("4207", accessCodeForm);
 
         await waitFor(() =>
             expect(navigate).toHaveBeenCalledWith({
-                to: "/workspace/dossiers",
+                to: destination,
             }),
         );
     });
 
-    it("sends an admin to administration after workspace access", async () => {
-        convexReactHarness.query(api.visitors.current).returns(null);
-        claimInvitation.mockResolvedValue({
-            visitorId: "visitor-admin",
-            role: "admin",
-        });
-
+    it("shows workspace access for an active visitor without admission", () => {
+        convexReactHarness.query(api.visitors.current).returns({
+            role: "analyst",
+            status: "active",
+            admitted: false,
+            workspace: null,
+        } as never);
         render(
             <InvitationAccessProvider>
                 <WorkbenchShell>
@@ -256,27 +239,19 @@ describe("WorkbenchShell", () => {
                 </WorkbenchShell>
             </InvitationAccessProvider>,
         );
-
-        fireEvent.click(screen.getByRole("button", { name: /Workspace/i }));
-        const accessCodeForm = await screen.findByRole("form", {
-            name: /Workspace access/i,
-        });
-        fireEvent.change(within(accessCodeForm).getByRole("textbox"), {
-            target: { value: "4207" },
-        });
-        fireEvent.submit(accessCodeForm);
-
-        await waitFor(() =>
-            expect(navigate).toHaveBeenCalledWith({
-                to: "/workspace/admin",
-            }),
-        );
+        expect(
+            screen.queryByRole("button", { name: "Workspace menu" }),
+        ).toBeNull();
+        expect(
+            screen.getByRole("button", { name: /Go to Workspace/i }),
+        ).toBeTruthy();
     });
 
     it("lets an admitted analyst sign out without exposing administration", async () => {
         convexReactHarness.query(api.visitors.current).returns({
             role: "analyst",
             status: "active",
+            admitted: true,
         } as never);
 
         render(
@@ -301,12 +276,21 @@ describe("WorkbenchShell", () => {
 
         await waitFor(() => expect(signOut).toHaveBeenCalledOnce());
         expect(navigate).toHaveBeenCalledWith({ to: "/workspace/start" });
+        // Navigation must commit before sign-out flips identity, or the still-mounted
+        // protected route opens the access drawer over the Start landing page.
+        const [navigateOrder] = navigate.mock.invocationCallOrder;
+        const [signOutOrder] = signOut.mock.invocationCallOrder;
+        if (navigateOrder === undefined || signOutOrder === undefined) {
+            throw new Error("logout call order was not recorded");
+        }
+        expect(navigateOrder).toBeLessThan(signOutOrder);
     });
 
     it("keeps Administration in the session menu for an admitted admin", async () => {
         convexReactHarness.query(api.visitors.current).returns({
             role: "admin",
             status: "active",
+            admitted: true,
         } as never);
 
         render(

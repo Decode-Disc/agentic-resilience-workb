@@ -1,5 +1,23 @@
 import {
-    DEFAULT_RESPONSE_CONTROL_POLICY,
+    missionModel,
+    modelPrepared,
+    readResponseControlPolicy,
+    requireAgentCompatibility,
+    requireReasoningEffort,
+    resolveAgentModel,
+} from "./execution/modelConfigurationCore";
+
+export {
+    missionModel,
+    modelPrepared,
+    pinMissionModel,
+    readResponseControlPolicy,
+    requireReasoningEffort,
+    resolveAgentModel,
+    revisionRoute,
+} from "./execution/modelConfigurationCore";
+
+import {
     responseControlConfiguration,
     responseControlPolicy,
     validResponseControlConfiguration,
@@ -7,23 +25,23 @@ import {
 import {
     MODEL_MAX_INPUT_PRICE_PER_MILLION,
     MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
+    NATIVE_PROFILE_BATCH_SIZE,
+    PERSISTENCE_PAGE_SIZE,
 } from "@convex/resourcePolicy";
-import { paginationResultValidator } from "convex/server";
 import { type Infer, v } from "convex/values";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Doc } from "./_generated/dataModel";
 import {
     internalMutation,
     internalQuery,
     type MutationCtx,
     mutation,
-    type QueryCtx,
     query,
 } from "./_generated/server";
 import { requireAdmin } from "./administrationAuthority";
 import { sha256Hex, stableStringify } from "./domain/sourcePassages";
 import { assertPreparationExecutionFence } from "./domain/sourcePreparationAuthority";
 import { requireDossierAuthority } from "./execution/authority";
-import { executionError, executionFailureCode } from "./execution/errors";
+import { executionError } from "./execution/errors";
 import {
     modelConfigurationKey,
     NATIVE_MODEL_SERIALIZER,
@@ -68,15 +86,6 @@ const claimedPreparationResult = preparationResult.extend({
     claimed: v.boolean(),
 });
 const modelView = schema.doc("modelCatalog");
-function requireAgentCompatibility(
-    agent: Infer<typeof modelAgent>,
-    revision: Doc<"modelRevisions"> | null,
-) {
-    if (!revision) throw executionError("model_unavailable");
-    if (agent !== "workbench" && !revision.descriptor.structuredOutputs)
-        throw executionError("model_not_compatible");
-    return revision;
-}
 const preparedModelView = v.object({
     ...schema.tables.modelCatalog.validator.fields,
     _id: v.id("modelCatalog"),
@@ -89,14 +98,6 @@ const preparedModelView = v.object({
         choices: v.array(reasoningEffort),
     }),
 });
-export function modelPrepared(model: Doc<"modelCatalog">) {
-    return (
-        model.status === "ready" &&
-        model.preparedSerializer === NATIVE_MODEL_SERIALIZER &&
-        model.preparedProfileCatalog === NATIVE_PROFILE_CATALOG
-    );
-}
-
 export const list = query({
     args: {},
     returns: v.object({
@@ -336,44 +337,177 @@ async function retainNativeProfiles(
     ctx: MutationCtx,
     profiles: Infer<typeof nativeProfile>[],
 ) {
-    if (!profiles.length || profiles.length > 512)
+    if (!profiles.length || profiles.length > NATIVE_PROFILE_BATCH_SIZE)
         throw executionError("model_not_compatible");
     for (const profile of profiles) {
         if (
             !profile.key ||
             !Number.isSafeInteger(profile.bytes) ||
             profile.bytes < 1 ||
-            profile.bytes > 1000000
+            profile.bytes > 1000000 ||
+            (profile.effectiveMaxOutputTokens !== undefined &&
+                (!Number.isSafeInteger(profile.effectiveMaxOutputTokens) ||
+                    profile.effectiveMaxOutputTokens < 1))
         )
             throw executionError("model_not_compatible");
         const old = await ctx.db
             .query("nativeInputProfiles")
             .withIndex("by_key", (q) => q.eq("key", profile.key))
             .unique();
-        if (old && old.bytes !== profile.bytes)
-            throw executionError("model_profile_conflict");
-        if (!old) await ctx.db.insert("nativeInputProfiles", profile);
+        if (old) {
+            if (
+                old.bytes !== profile.bytes ||
+                (old.effectiveMaxOutputTokens !== undefined &&
+                    profile.effectiveMaxOutputTokens !== undefined &&
+                    old.effectiveMaxOutputTokens !==
+                        profile.effectiveMaxOutputTokens)
+            )
+                throw executionError("model_profile_conflict");
+            if (
+                old.effectiveMaxOutputTokens === undefined &&
+                profile.effectiveMaxOutputTokens !== undefined
+            )
+                await ctx.db.patch(old._id, {
+                    effectiveMaxOutputTokens: profile.effectiveMaxOutputTokens,
+                });
+        } else await ctx.db.insert("nativeInputProfiles", profile);
     }
 }
 
-/** Bounded offline refresh enumerates historical descriptors without changing their revisions. */
+/** Revisions with identical route, descriptor and covered effort produce identical nativeInputProfiles keys. */
+function revisionCalibrationSignature(revision: Doc<"modelRevisions">): string {
+    const covered = new Set([
+        recommendedReasoningEffort(revision.descriptor),
+        ...reasoningChoices(revision.descriptor),
+    ]);
+    const extraEffort =
+        revision.reasoningEffort !== undefined &&
+        !covered.has(revision.reasoningEffort)
+            ? revision.reasoningEffort
+            : null;
+    return sha256Hex(
+        stableStringify({
+            model: revision.model,
+            provider: revision.provider ?? null,
+            profileKey: modelConfigurationKey(revision.descriptor),
+            extraEffort,
+        }),
+    );
+}
+
+function parseRevisionCursor(cursor: string | null | undefined): number | null {
+    if (cursor === undefined || cursor === null) return null;
+    const match = /^rev:(-?\d+)$/.exec(cursor);
+    if (!match) throw executionError("invalid_model_configuration");
+    const value = Number(match[1]);
+    if (!Number.isSafeInteger(value))
+        throw executionError("invalid_model_configuration");
+    return value;
+}
+
+/** Bounded offline refresh yields one distinct calibration revision per page, skipping contiguous identical descriptors. */
 export const profileRevisions = internalQuery({
     args: {
         catalogId: v.id("modelCatalog"),
         cursor: v.optional(v.union(v.string(), v.null())),
     },
-    returns: paginationResultValidator(schema.doc("modelRevisions")),
+    returns: v.object({
+        page: v.array(schema.doc("modelRevisions")),
+        isDone: v.boolean(),
+        continueCursor: v.union(v.string(), v.null()),
+        currentRevisionId: v.union(v.id("modelRevisions"), v.null()),
+        catalogPrepared: v.boolean(),
+    }),
     handler: async (ctx, args) => {
         await requireAdmin(ctx);
-        if (!(await ctx.db.get(args.catalogId)))
-            throw executionError("model_unavailable");
-        return ctx.db
+        const catalog = await ctx.db.get(args.catalogId);
+        if (!catalog) throw executionError("model_unavailable");
+        const beforeRevision = parseRevisionCursor(args.cursor);
+        const scanLimit = PERSISTENCE_PAGE_SIZE.modelRevisionRefreshScan;
+        const rows = await ctx.db
             .query("modelRevisions")
             .withIndex("by_catalog_and_revision", (q) =>
-                q.eq("catalogId", args.catalogId),
+                beforeRevision === null
+                    ? q.eq("catalogId", args.catalogId)
+                    : q
+                          .eq("catalogId", args.catalogId)
+                          .lt("revision", beforeRevision),
             )
             .order("desc")
-            .paginate({ numItems: 1, cursor: args.cursor ?? null });
+            .take(scanLimit + 1);
+        const target = rows[0];
+        if (!target)
+            return {
+                page: [],
+                isDone: true,
+                continueCursor: null,
+                currentRevisionId: catalog.currentRevisionId ?? null,
+                catalogPrepared: modelPrepared(catalog),
+            };
+        const targetSignature = revisionCalibrationSignature(target);
+        let nextRevision: number | null = null;
+        for (let i = 1; i < Math.min(rows.length, scanLimit); i++) {
+            const candidate = rows[i];
+            if (
+                candidate &&
+                revisionCalibrationSignature(candidate) !== targetSignature
+            ) {
+                nextRevision = candidate.revision;
+                break;
+            }
+        }
+        if (nextRevision === null && rows.length > scanLimit)
+            nextRevision = rows[scanLimit]?.revision ?? null;
+        return {
+            page: [target],
+            isDone: nextRevision === null,
+            continueCursor:
+                nextRevision === null ? null : `rev:${nextRevision + 1}`,
+            currentRevisionId: catalog.currentRevisionId ?? null,
+            catalogPrepared: modelPrepared(catalog),
+        };
+    },
+});
+
+/** Exact profile keys include route, descriptor, tools and installed serializer identity. */
+export const profiles = internalQuery({
+    args: { keys: v.array(v.string()) },
+    returns: v.array(nativeProfile),
+    handler: async (ctx, args) => {
+        await requireAdmin(ctx);
+        if (args.keys.length > NATIVE_PROFILE_BATCH_SIZE)
+            throw executionError("model_not_compatible");
+        const rows = await Promise.all(
+            args.keys.map((key) =>
+                ctx.db
+                    .query("nativeInputProfiles")
+                    .withIndex("by_key", (q) => q.eq("key", key))
+                    .unique(),
+            ),
+        );
+        return rows.flatMap((row) =>
+            row
+                ? [
+                      {
+                          key: row.key,
+                          bytes: row.bytes,
+                          effectiveMaxOutputTokens:
+                              row.effectiveMaxOutputTokens,
+                      },
+                  ]
+                : [],
+        );
+    },
+});
+export const retainNativeProfileBatch = internalMutation({
+    args: { profileCatalog: v.string(), profiles: v.array(nativeProfile) },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        await requireAdmin(ctx);
+        if (args.profileCatalog !== NATIVE_PROFILE_CATALOG)
+            throw executionError("model_profile_version_conflict");
+        await retainNativeProfiles(ctx, args.profiles);
+        return null;
     },
 });
 export const retainRefreshedProfiles = internalMutation({
@@ -390,7 +524,8 @@ export const retainRefreshedProfiles = internalMutation({
         const revision = await ctx.db.get(args.revisionId);
         const catalog = revision ? await ctx.db.get(revision.catalogId) : null;
         if (!revision || !catalog) throw executionError("model_unavailable");
-        await retainNativeProfiles(ctx, args.profiles);
+        if (args.profiles.length > 0)
+            await retainNativeProfiles(ctx, args.profiles);
         if (
             catalog.currentRevisionId === revision._id &&
             catalog.status === "ready"
@@ -449,6 +584,10 @@ export const finishPreparation = internalMutation({
             d.contextWindow < 32768 ||
             !Number.isSafeInteger(d.maxTokens) ||
             d.maxTokens < 1 ||
+            (d.verifiedRouteMaxOutputTokens !== undefined &&
+                (current.provider !== undefined ||
+                    !Number.isSafeInteger(d.verifiedRouteMaxOutputTokens) ||
+                    d.verifiedRouteMaxOutputTokens < 1)) ||
             [d.inputPrice, d.outputPrice, d.cacheReadPrice].some(
                 (p) => !Number.isFinite(p) || p < 0,
             ) ||
@@ -697,139 +836,6 @@ export const assign = mutation({
 });
 
 /** The model is resolved once at admission; disabled catalogue entries cannot start new work. */
-export async function resolveAgentModel(
-    ctx: QueryCtx,
-    agent: Infer<typeof modelAgent>,
-    selected?: Id<"modelCatalog">,
-) {
-    const setting = selected
-        ? null
-        : await ctx.db
-              .query("agentModelSettings")
-              .withIndex("by_agent", (q) => q.eq("agent", agent))
-              .unique();
-    const id = selected ?? setting?.catalogId;
-    const catalog = id ? await ctx.db.get(id) : null;
-    if (
-        !catalog?.enabled ||
-        !modelPrepared(catalog) ||
-        !catalog.currentRevisionId ||
-        (selected && !catalog.workbenchSelectable)
-    )
-        throw executionError("model_unavailable");
-    const revision = await ctx.db.get(catalog.currentRevisionId);
-    return requireAgentCompatibility(agent, revision);
-}
-
-export function revisionRoute(
-    revision: Infer<typeof effectiveModelConfiguration>,
-) {
-    return {
-        model: revision.model,
-        provider: revision.provider,
-        reasoningEffort: revision.reasoningEffort,
-        descriptor: revision.descriptor,
-        profileKey: modelConfigurationKey(revision.descriptor),
-        authorizedForAgent: true as const,
-    };
-}
-
-/** Explicit dossier choices must remain valid for the selected immutable configuration. */
-export function requireReasoningEffort(
-    model: Doc<"modelRevisions">,
-    effort: Infer<typeof reasoningEffort> | undefined,
-) {
-    if (effort === undefined) return;
-    const available = model.descriptor.reasoningEfforts;
-    if (
-        (available
-            ? !available.includes(effort)
-            : effort !== model.reasoningEffort) ||
-        (effort === "none" && model.descriptor.reasoningMandatory)
-    )
-        throw executionError("model_effort_unavailable");
-}
-
-/** Admission and recovery share one immutable routing decision, independent of worker lifetimes. */
-export async function pinMissionModel(
-    ctx: MutationCtx,
-    mission: Doc<"agentMissions">,
-) {
-    if (mission.modelRevisionId) return;
-    const agent =
-        mission.definitionId === "workbench_v1"
-            ? "workbench"
-            : mission.definitionId === "sources_v1"
-              ? "sources"
-              : mission.definitionId === "saved_material_inspection_v1"
-                ? "saved_material_inspection"
-                : null;
-    if (
-        !agent ||
-        (agent === "workbench" &&
-            process.env.WORKBENCH_AGENT_ENABLED !== "true")
-    )
-        return;
-    const conversation =
-        agent === "workbench"
-            ? await ctx.db
-                  .query("agentConversations")
-                  .withIndex("by_run", (q) => q.eq("runId", mission.runId))
-                  .unique()
-            : null;
-    let model: Doc<"modelRevisions">;
-    let effort: Infer<typeof reasoningEffort> | undefined;
-    try {
-        model = await resolveAgentModel(
-            ctx,
-            agent,
-            conversation?.modelCatalogId,
-        );
-        effort = conversation?.reasoningEffort ?? model.reasoningEffort;
-        requireReasoningEffort(model, effort);
-    } catch (error) {
-        // The executor records the existing typed missing-route outcome without dispatch.
-        if (
-            ["model_unavailable", "model_effort_unavailable"].includes(
-                executionFailureCode(error) ?? "",
-            )
-        )
-            return;
-        throw error;
-    }
-    await ctx.db.patch(mission._id, {
-        modelRevisionId: model._id,
-        ...(effort ? { reasoningEffort: effort } : {}),
-    });
-    if (conversation && !conversation.modelCatalogId)
-        await ctx.db.patch(conversation._id, {
-            modelCatalogId: model.catalogId,
-        });
-}
-
-export async function missionModel(
-    ctx: QueryCtx,
-    mission: Doc<"agentMissions">,
-) {
-    if (
-        mission.definitionId === "workbench_v1" &&
-        process.env.WORKBENCH_AGENT_ENABLED !== "true"
-    )
-        return undefined;
-    const revision = mission.modelRevisionId
-        ? await ctx.db.get(mission.modelRevisionId)
-        : null;
-    return revision
-        ? {
-              model: revision.model,
-              provider: revision.provider,
-              descriptor: revision.descriptor,
-              reasoningEffort:
-                  mission.reasoningEffort ?? revision.reasoningEffort,
-          }
-        : undefined;
-}
-
 export const forMission = internalQuery({
     args: { missionId: v.id("agentMissions") },
     returns: v.union(effectiveModelConfiguration, v.null()),
@@ -880,21 +886,6 @@ export const profile = internalQuery({
 });
 
 /** Immutable turn snapshots use the same defaults and validation as administrative changes. */
-export async function readResponseControlPolicy(ctx: QueryCtx) {
-    const row = await ctx.db
-        .query("responseControlSettings")
-        .withIndex("by_key", (q) => q.eq("key", "global"))
-        .unique();
-    if (!row) return { ...DEFAULT_RESPONSE_CONTROL_POLICY };
-    const {
-        _id,
-        _creationTime,
-        key: _key,
-        updatedAt: _updatedAt,
-        ...policy
-    } = row;
-    return policy;
-}
 export const setResponseControl = mutation({
     args: {
         expectedRevision: v.number(),

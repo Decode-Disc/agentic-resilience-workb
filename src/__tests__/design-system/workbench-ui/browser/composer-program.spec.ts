@@ -1,3 +1,7 @@
+import {
+    collectPageErrors,
+    documentFitsViewport,
+} from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 
 for (const width of [1440, 390])
@@ -5,8 +9,7 @@ for (const width of [1440, 390])
         test(`attached program and compact composer ${theme} ${width}`, async ({
             page,
         }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (error) => errors.push(error.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({
                 width,
                 height: width === 390 ? 844 : 1000,
@@ -52,7 +55,7 @@ for (const width of [1440, 390])
                 .click();
             await page
                 .getByRole("textbox", {
-                    name: "Add research question",
+                    name: "New research question",
                     exact: true,
                 })
                 .fill(
@@ -84,22 +87,32 @@ for (const width of [1440, 390])
                     exact: true,
                 }),
             ).toBeVisible();
-            await page
-                .getByRole("button", { name: "Composer tools", exact: true })
-                .click();
+            const tools = page.getByRole("button", {
+                name: "Composer tools",
+                exact: true,
+            });
+            await tools.click();
+            const menu = page.getByRole("menu", {
+                name: "Composer tools",
+                exact: true,
+            });
+            await expect(menu).toBeVisible();
+            await expect(menu).toBeFocused();
             await expect(input).toHaveValue(
                 "Focus on who sets the rules of the workflow.",
             );
-            await page.keyboard.press("Escape");
+            await menu.press("Escape");
+            await expect(menu).toBeHidden();
+            await expect(tools).toHaveAttribute("aria-expanded", "false");
+            await expect(tools).toBeFocused();
             await input.focus();
-            await page.waitForTimeout(250);
+            await expect(input).toBeFocused();
+            await expect(input).toHaveValue(
+                "Focus on who sets the rules of the workflow.",
+            );
             await page.screenshot({
                 path: `/tmp/composer-program-focused-${theme}-${width}.png`,
             });
-            expect(
-                await page.evaluate(
-                    () => document.documentElement.scrollWidth <= innerWidth,
-                ),
-            ).toBe(true);
+            expect(await page.evaluate(documentFitsViewport)).toBe(true);
             expect(errors).toEqual([]);
         });

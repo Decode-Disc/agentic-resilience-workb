@@ -1,4 +1,5 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import {
     preparationMaxConcurrency,
     preparationModelLimits,
@@ -6,18 +7,64 @@ import {
 import {
     LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
+    MAX_SEC_ATTEMPTS,
+    nodeActionGenerationDeadline,
     PREPARATION_RECOVERY_COOLDOWN_MS,
     RESOURCE_POLICY_VERSION,
 } from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
-import { isExecutableQualificationVersion } from "./sourceQualification";
-import { isResumableResearchPause } from "./transitions";
+import {
+    isAnalystReadingStep,
+    isSourceReadingOperation,
+    qualifiesForExaFallback,
+    type ReadingTarget,
+    readingPlan,
+    readingTransports,
+    sourcesReadingInputHash,
+} from "./documentReadingPlan";
+import { isExecutableQualificationVersion } from "./sourceQualificationVersions";
+import {
+    isResumableResearchPause,
+    isSourcesSettlementPause,
+} from "./transitions";
+
+/** The document library belongs to the dossier’s own Sources preparation. */
+export function hasSourcesLibrary(
+    run: Doc<"researchRuns">,
+    preparation: Doc<"sourceSelectionProposalRebuilds"> | null,
+): preparation is Doc<"sourceSelectionProposalRebuilds"> & {
+    sourcesMission: NonNullable<
+        Doc<"sourceSelectionProposalRebuilds">["sourcesMission"]
+    >;
+} {
+    return (
+        run.sourcesProtocol === "sources_mission_v1" &&
+        preparation?.runId === run._id &&
+        !!preparation.sourcesMission
+    );
+}
 
 /** Preparation journal protocol identity, not a resource allowance. */
 export const SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION = "source_actions_v4";
 export const SOURCE_PREPARATION_EXECUTION_PLAN_VERSION =
     SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION;
+
+/** The preparation model operations that own a one-shot visible output stream. */
+export const ONE_SHOT_PREPARATION_OPERATIONS = [
+    "source_qualification",
+    "source_comparison",
+    "source_documentary_control",
+] as const;
+
+export function isOneShotPreparationOperation(operation: string) {
+    return ONE_SHOT_PREPARATION_OPERATIONS.some((value) => value === operation);
+}
+
+/** Transport facts emitted at send and response boundaries. */
+export type ObserveProviderDispatch = (
+    outcome: "unknown" | "response_received",
+) => void;
 
 export const preparationDispatchOutcomeValidator = v.union(
     v.literal("not_dispatched"),
@@ -43,7 +90,6 @@ export function usesSourceActions(version: string | undefined): boolean {
 export const sourcePreparationPhaseValidator = v.union(
     v.literal("reading"),
     v.literal("comparison"),
-    v.literal("supplement"),
     v.literal("proposal"),
 );
 
@@ -76,8 +122,14 @@ export const preparationModelLimitsValidator = v.object({
     incidents: v.number(),
 });
 
+export const structuredOutputPolicyValidator = v.object({
+    version: v.string(),
+    maxConsecutiveWhitespace: v.number(),
+});
+
+export const PREPARATION_BUDGET_VERSION = 2;
 export const preparationBudgetValidator = v.object({
-    version: v.literal(1),
+    version: v.literal(PREPARATION_BUDGET_VERSION),
     work: v.number(),
     incidents: v.number(),
     reserved: v.number(),
@@ -92,7 +144,11 @@ type PreparationAttemptObservation = Pick<
     Partial<
         Pick<
             Doc<"providerCalls">,
-            "service" | "operation" | "providerObservation" | "billing"
+            | "service"
+            | "operation"
+            | "providerObservation"
+            | "billing"
+            | "invocationId"
         >
     >;
 
@@ -126,7 +182,7 @@ export async function readPreparationBudget(
         ),
     );
     const budget: PreparationBudget = {
-        version: 1,
+        version: PREPARATION_BUDGET_VERSION,
         work: 0,
         incidents: 0,
         reserved: 0,
@@ -200,6 +256,12 @@ export function readPreparationConcurrency(
     }
 }
 
+export function isTransientProviderHttpStatus(status: number | undefined) {
+    return (
+        status !== undefined && [408, 429, 500, 502, 503, 504].includes(status)
+    );
+}
+
 /** A retry flag alone cannot prove that a dispatched request returned a failure. */
 export function preparationFailureClass(call: PreparationAttemptObservation) {
     if (
@@ -214,12 +276,17 @@ export function preparationFailureClass(call: PreparationAttemptObservation) {
     if (
         call.status === "failed" &&
         call.service === "model" &&
-        call.operation === "source_documentary_control" &&
-        call.providerObservation?.generationId &&
-        call.providerObservation.cancelled === true &&
-        call.billing?.state === "confirmed"
+        call.operation &&
+        call.invocationId &&
+        isOneShotPreparationOperation(call.operation) &&
+        (call.errorCode === "invalid_output" ||
+            call.errorCode === "structured_output_whitespace" ||
+            call.errorCode === "structured_result_unavailable" ||
+            call.errorCode === "request_timeout")
     )
-        return "terminal";
+        return call.providerObservation?.termination
+            ? "invalid_output"
+            : "unknown";
     if (
         [
             "request_timeout",
@@ -233,13 +300,16 @@ export function preparationFailureClass(call: PreparationAttemptObservation) {
     )
         return "unknown";
     if (call.dispatchOutcome === "response_received") {
-        if ([408, 429, 500, 502, 503, 504].includes(call.httpStatus ?? 0))
-            return "transient";
+        if (isTransientProviderHttpStatus(call.httpStatus)) return "transient";
         if (call.errorCode === "invalid_output") return "invalid_output";
         return "terminal";
     }
     if (call.errorCode === "invalid_output") return "invalid_output";
-    if (/^http_(408|429|500|502|503|504)$/.test(call.errorCode ?? ""))
+    if (
+        call.service !== "sec" &&
+        /^http_\d{3}$/.test(call.errorCode ?? "") &&
+        isTransientProviderHttpStatus(Number(call.errorCode?.slice(5)))
+    )
         return "transient";
     if (
         [
@@ -253,16 +323,73 @@ export function preparationFailureClass(call: PreparationAttemptObservation) {
     return "unknown";
 }
 
+export function earliestRetryAt(
+    previous: Pick<
+        Doc<"providerCalls">,
+        "completedAt" | "createdAt" | "retryAfterAt"
+    >,
+) {
+    return Math.max(
+        (previous.completedAt ?? previous.createdAt) +
+            PREPARATION_RECOVERY_COOLDOWN_MS,
+        previous.retryAfterAt ?? 0,
+    );
+}
+
+/** A SEC retry requires a matching receipt for a confirmed transient response. */
+export function requireSecRetryAdmission(
+    attempt: number,
+    previous: Doc<"providerCalls"> | undefined,
+    now: number,
+) {
+    if (
+        attempt !== MAX_SEC_ATTEMPTS ||
+        previous?.status !== "failed" ||
+        preparationFailureClass(previous) !== "transient"
+    )
+        throw sourcePreparationError("sec_retry_not_admitted");
+    const retryAt = earliestRetryAt(previous);
+    if (now < retryAt)
+        throw new ConvexError({
+            area: "source_preparation",
+            code: "recovery_cooldown",
+            retryAt,
+            retryAfterMs: retryAt - now,
+        });
+}
+
+/** Attempts an input receives before explicit recovery can grant one more. */
+export const INITIAL_PREPARATION_ATTEMPTS = 2;
+
+type PreparationAttemptPlan = {
+    attempt?: number;
+    errorCode?: string;
+    retryAt?: number;
+    dispatchOutcome?: Infer<typeof preparationDispatchOutcomeValidator>;
+};
+
+type PreparationRetry = Pick<
+    Doc<"sourceSelectionProposalRebuilds">,
+    "resumesPreparationId" | "createdAt"
+> &
+    Partial<
+        Pick<
+            Doc<"sourceSelectionProposalRebuilds">,
+            "_id" | "executionGeneration"
+        >
+    >;
+
+/** A call without an observed result is only known to be over once its dispatch lease has expired. */
+function mayStillAnswer(call: Doc<"providerCalls">, now: number) {
+    return call.status === "started" && (call.leaseExpiresAt ?? 0) > now;
+}
+
 /** Selects the next lifetime attempt; explicit recovery never renews an input's allowance. */
 export function nextPreparationAttempt(
     calls: Doc<"providerCalls">[],
-    preparation: Pick<
-        Doc<"sourceSelectionProposalRebuilds">,
-        "resumesPreparationId" | "createdAt"
-    > & { _id?: Id<"sourceSelectionProposalRebuilds"> },
+    preparation: PreparationRetry,
     now: number,
-    initialAttempts = 2,
-): { attempt?: number; errorCode?: string; retryAt?: number } {
+): PreparationAttemptPlan {
     const dispatched = calls.filter(
         (c) => preparationFailureClass(c) !== "not_dispatched",
     );
@@ -273,33 +400,189 @@ export function nextPreparationAttempt(
             : { attempt: 1 };
     const kind = preparationFailureClass(last);
     if (kind === "succeeded") return { errorCode: "result_already_recorded" };
-    if (kind === "unknown") return { errorCode: "attempt_outcome_unknown" };
+    if (
+        last.stepKey === "reading_direct" &&
+        qualifiesForExaFallback(last.dispatchOutcome, last.errorCode)
+    )
+        return {
+            errorCode: last.errorCode,
+            dispatchOutcome: last.dispatchOutcome,
+        };
+    const samePreparation = last.preparationId === preparation._id;
+    // A read repeats after research resumes, which alone advances a running preparation's generation, or when its process never settled it.
+    const repeatedRead =
+        samePreparation &&
+        isSourceReadingOperation(last.operation) &&
+        (last.status === "started" ||
+            (preparation.executionGeneration !== undefined &&
+                (last.executionGeneration ?? Infinity) <
+                    preparation.executionGeneration));
+    if (kind === "unknown") {
+        // Repeating a read costs at most one more page; repeating a model call could pay twice for the same work.
+        if (!repeatedRead) return { errorCode: "attempt_outcome_unknown" };
+        if (mayStillAnswer(last, now))
+            return {
+                errorCode: "attempt_outcome_unknown",
+                retryAt: last.leaseExpiresAt,
+            };
+    }
+    if (calls.some((call) => call.billing?.state === "conflict"))
+        return { errorCode: "billing_conflict" };
     if (kind === "terminal")
         return { errorCode: last.errorCode ?? "terminal_failure" };
     const modelOperation = [
         "source_qualification",
         "source_comparison",
     ].includes(last.operation);
-    if (!modelOperation && last.attempt >= initialAttempts + 1)
+    if (!modelOperation && last.attempt >= INITIAL_PREPARATION_ATTEMPTS + 1)
         return { errorCode: "recovery_attempt_exhausted" };
     if ((last.retryAfterAt ?? 0) > now)
         return { errorCode: "recovery_cooldown", retryAt: last.retryAfterAt };
-    if (last.preparationId !== preparation._id) {
-        if (
-            !preparation.resumesPreparationId ||
-            (preparation._id &&
-                (last.completedAt ?? Infinity) > preparation.createdAt)
-        )
-            return { errorCode: "explicit_recovery_required" };
-        const retryAt = Math.max(
-            (last.completedAt ?? last.createdAt) +
-                PREPARATION_RECOVERY_COOLDOWN_MS,
-            last.retryAfterAt ?? 0,
-        );
-        if (now < retryAt) return { errorCode: "recovery_cooldown", retryAt };
-    } else if (last.attempt >= initialAttempts)
+    const recovered = samePreparation
+        ? repeatedRead
+        : !!preparation.resumesPreparationId &&
+          (!preparation._id ||
+              (last.completedAt ?? Infinity) <= preparation.createdAt);
+    if (
+        !recovered &&
+        (!samePreparation || last.attempt >= INITIAL_PREPARATION_ATTEMPTS)
+    )
         return { errorCode: "explicit_recovery_required" };
+    if (recovered || (last.service === "sec" && kind === "transient")) {
+        const retryAt = earliestRetryAt(last);
+        if (now < retryAt) return { errorCode: "recovery_cooldown", retryAt };
+    }
     return { attempt: last.attempt + 1 };
+}
+
+/** Input identities span preparation generations. Older receipts without hashes are scoped to their source. */
+export async function readPreparationAttemptHistory(
+    db: GenericDatabaseReader<DataModel>,
+    input: {
+        runId: Id<"researchRuns">;
+        sourceId?: Id<"sources">;
+        operation: string;
+        inputHash?: string;
+    },
+) {
+    const { runId, sourceId, operation, inputHash } = input;
+    const exact =
+        inputHash === undefined
+            ? []
+            : await db
+                  .query("providerCalls")
+                  .withIndex("by_run_operation_input_and_attempt", (q) =>
+                      q
+                          .eq("runId", runId)
+                          .eq("operation", operation)
+                          .eq("inputHash", inputHash),
+                  )
+                  .order("desc")
+                  .take(MAX_PREPARATION_ATTEMPT_HISTORY);
+    if (inputHash !== undefined && operation.startsWith("source_"))
+        return exact;
+    const sourceHistory = await db
+        .query("providerCalls")
+        .withIndex("by_run_source_operation", (q) =>
+            q
+                .eq("runId", runId)
+                .eq("sourceId", sourceId)
+                .eq("operation", operation),
+        )
+        .order("desc")
+        .take(MAX_PREPARATION_ATTEMPT_HISTORY);
+    return inputHash === undefined
+        ? sourceHistory
+        : [...exact, ...sourceHistory.filter((call) => !call.inputHash)];
+}
+
+/** Projects the next actionable read from receipts for the stored target, in its planned order. */
+export async function readPreparationReadingPlan(
+    db: GenericDatabaseReader<DataModel>,
+    source: Pick<Doc<"sources">, "_id" | "runId">,
+    target: ReadingTarget,
+    captureInputHash: string | undefined,
+    preparation: PreparationRetry,
+    now: number,
+): Promise<{ calls: Doc<"providerCalls">[]; plan: PreparationAttemptPlan }> {
+    const priorCalls: Doc<"providerCalls">[] = [];
+    for (const step of readingPlan(target)) {
+        if (step === "index_lookup" || step === "index_download_on_miss")
+            continue;
+        const { operation, service } = readingTransports[step];
+        const inputHash =
+            captureInputHash &&
+            sourcesReadingInputHash(step, target.url, captureInputHash);
+        const history = await readPreparationAttemptHistory(db, {
+            runId: source.runId,
+            sourceId: source._id,
+            operation,
+            inputHash,
+        });
+        const stepCalls = history.filter(
+            (call) =>
+                call.sourceId === source._id &&
+                call.service === service &&
+                (isAnalystReadingStep(step)
+                    ? call.stepKey === step
+                    : !isAnalystReadingStep(call.stepKey)),
+        );
+        const latestHash = inputHash ?? stepCalls[0]?.inputHash;
+        const calls = stepCalls.filter(
+            (call) =>
+                call.inputHash === latestHash ||
+                (!call.inputHash && !isAnalystReadingStep(step)),
+        );
+        const plan = nextPreparationAttempt(calls, preparation, now);
+        if (step === "reading_direct" && plan.dispatchOutcome) {
+            priorCalls.push(...calls);
+            continue;
+        }
+        return { calls: [...calls, ...priorCalls], plan };
+    }
+    return { calls: [], plan: {} };
+}
+
+/** A reading's own deadline, within the action that runs it. */
+export function sourcesReadingDeadline(
+    preparation: Pick<Doc<"sourceSelectionProposalRebuilds">, "deadlineAt">,
+    startedAt: number,
+) {
+    return Math.min(
+        preparation.deadlineAt ?? 0,
+        nodeActionGenerationDeadline(startedAt),
+    );
+}
+
+/** A reading waits out its cooldown, or an earlier call that may still answer, while its deadline allows. */
+export function admitsReading(
+    plan: PreparationAttemptPlan,
+    preparation: Pick<Doc<"sourceSelectionProposalRebuilds">, "deadlineAt">,
+    now: number,
+) {
+    return (
+        plan.attempt !== undefined ||
+        (plan.retryAt !== undefined &&
+            plan.retryAt < sourcesReadingDeadline(preparation, now))
+    );
+}
+
+export function reservedSourcesCaptures(
+    db: GenericDatabaseReader<DataModel>,
+    args: {
+        preparationId: Id<"sourceSelectionProposalRebuilds">;
+        sourceId: Id<"sources">;
+    },
+) {
+    return db
+        .query("sourceCaptures")
+        .withIndex("by_preparation_and_source", (q) =>
+            q
+                .eq("preparationId", args.preparationId)
+                .eq("sourceId", args.sourceId),
+        )
+        .filter((q) => q.eq(q.field("status"), "reserved"))
+        .take(MAX_HISTORICAL_SOURCE_CANDIDATES);
 }
 
 export function sourcePreparationError(code: string) {
@@ -352,8 +635,7 @@ async function readCurrentPreparation(
         run?.agentExecutionVersion === 3 &&
         (mode === "observation"
             ? isResumableResearchPause(run)
-            : run.executionStatus === "paused" &&
-              run.pauseReason === "sources_time_limit") &&
+            : isSourcesSettlementPause(run)) &&
         run.executionGeneration === preparation.executionGeneration + 1;
     const expectedLifecycle =
         preparation.entryPoint === "initial_discovery"
@@ -362,10 +644,7 @@ async function readCurrentPreparation(
     if (
         !run ||
         !revision ||
-        !visitor ||
-        visitor.status !== "active" ||
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== visitor._id ||
+        !isAdmitted(visitor, invitation) ||
         (run.executionStatus !== "running" && !pausedObservation) ||
         run.lifecycleState !== expectedLifecycle ||
         (run.executionGeneration !== preparation.executionGeneration &&
@@ -378,8 +657,7 @@ async function readCurrentPreparation(
     ) {
         throw sourcePreparationError("stale_execution");
     }
-    const readingScope =
-        preparation.readingSourceIds ?? preparation.manualSourceIds;
+    const readingScope = preparation.manualSourceIds;
     if (args.sourceId && readingScope && !readingScope.includes(args.sourceId))
         throw sourcePreparationError("source_outside_preparation");
     if (
@@ -401,17 +679,21 @@ export async function readPreparationSourceDecision(
         runId: Id<"researchRuns">;
         corpusRevisionId: Id<"corpusRevisions">;
         sourceId: Id<"sources">;
+        allowMissingSourceMetadata?: boolean;
     },
 ) {
     const source = await db.get(args.sourceId);
-    if (!source || source.runId !== args.runId)
+    if (
+        (source && source.runId !== args.runId) ||
+        (!source && !args.allowMissingSourceMetadata)
+    )
         throw sourcePreparationError("source_not_owned");
     const head = await db
         .query("sourceReviewItems")
         .withIndex("by_revision_and_source", (q) =>
             q
                 .eq("corpusRevisionId", args.corpusRevisionId)
-                .eq("sourceId", source._id),
+                .eq("sourceId", args.sourceId),
         )
         .unique();
     const decision = head
@@ -421,7 +703,7 @@ export async function readPreparationSourceDecision(
               .withIndex("by_revision_source_and_occurred_at", (q) =>
                   q
                       .eq("corpusRevisionId", args.corpusRevisionId)
-                      .eq("sourceId", source._id),
+                      .eq("sourceId", args.sourceId),
               )
               .order("desc")
               .first();
@@ -430,7 +712,7 @@ export async function readPreparationSourceDecision(
         (!decision ||
             head.runId !== args.runId ||
             decision.runId !== args.runId ||
-            decision.sourceId !== source._id ||
+            decision.sourceId !== args.sourceId ||
             decision.corpusRevisionId !== args.corpusRevisionId ||
             decision.decision !== head.decision)
     ) {
@@ -444,8 +726,7 @@ export async function readEligiblePreparationSourceIds(
     db: GenericDatabaseReader<DataModel>,
     preparation: Doc<"sourceSelectionProposalRebuilds">,
 ): Promise<Id<"sources">[]> {
-    const readingScope =
-        preparation.readingSourceIds ?? preparation.manualSourceIds;
+    const readingScope = preparation.manualSourceIds;
     const candidates = readingScope
         ? await Promise.all(readingScope.map((id) => db.get(id)))
         : await db
@@ -529,35 +810,9 @@ export async function assertPreparationComparisonFence(
         preparationId: args.preparationId,
         now: args.now,
     });
-    const scope =
-        state.preparation.readingSourceIds ?? state.preparation.manualSourceIds;
-    if (scope && !scope.includes(args.sourceId)) {
-        const proposalId =
-            state.preparation.target &&
-            state.preparation.readingSourceIds?.length
-                ? state.preparation.expectedProposalId
-                : undefined;
-        const pinned = proposalId
-            ? await db
-                  .query("sourceSelectionProposalItems")
-                  .withIndex("by_proposal_and_source", (q) =>
-                      q
-                          .eq("proposalId", proposalId)
-                          .eq("sourceId", args.sourceId),
-                  )
-                  .unique()
-            : null;
-        if (
-            !pinned?.sourceCaptureId ||
-            !pinned.qualificationTaskId ||
-            pinned.runId !== state.run._id ||
-            (args.sourceCaptureId &&
-                pinned.sourceCaptureId !== args.sourceCaptureId) ||
-            (args.qualificationTaskId &&
-                pinned.qualificationTaskId !== args.qualificationTaskId)
-        )
-            throw sourcePreparationError("source_outside_preparation");
-    }
+    const scope = state.preparation.manualSourceIds;
+    if (scope && !scope.includes(args.sourceId))
+        throw sourcePreparationError("source_outside_preparation");
     if (
         (await readPreparationSourceDecision(db, {
             runId: state.run._id,

@@ -2,7 +2,12 @@ import { internal } from "@convex/_generated/api";
 import { completeSources } from "@convex/domain/sources";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
-import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
+import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
+import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
+import {
+    dispatchSourcesOperation,
+    seedCapturedSources,
+} from "@/__tests__/setup/sources-mission";
 
 const examiner = vi.hoisted(() => vi.fn());
 vi.mock("@convex/integrations/documentaryControl", () => ({
@@ -13,10 +18,10 @@ afterEach(() => {
     examiner.mockReset();
 });
 
-test("a fresh contextual read advances Sources once and repeated reading consumes non-progress allowance", async () => {
+test("a fresh contextual read advances Sources once and repeats only increment the diagnostic", async () => {
     const f = await seedCapturedSources();
     for (let turn = 0; turn < 4; turn++) {
-        const begun = await f.t.mutation(internal.execution.invocations.begin, {
+        const begun = await beginFixtureInvocation(f.t, {
             missionId: f.missionId,
             expectedGeneration: 4,
             taskKey: `read-${turn}`,
@@ -45,7 +50,7 @@ test("a fresh contextual read advances Sources once and repeated reading consume
         );
         assert(finished.kind === "waiting");
         for (const requestId of finished.requestIds)
-            await f.t.action(internal.execution.operations.dispatch, {
+            await dispatchSourcesOperation(f.t, {
                 requestId,
                 expectedGeneration: 4,
             });
@@ -55,20 +60,16 @@ test("a fresh contextual read advances Sources once and repeated reading consume
         });
         const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
         expect(mission?.noProgressTurns).toBe(turn);
-        expect(mission?.status).toBe(turn === 3 ? "blocked" : "ready");
-        if (turn === 3) expect(mission?.blockCode).toBe("repetition_stop");
+        expect(mission).toMatchObject({ status: "ready" });
+        expect(mission?.blockCode).toBeUndefined();
     }
 });
 
 test.each([
-    "prefix",
-    "interior",
     "full",
-    "altered",
-    "joined",
-    "empty",
+    "unsupported-quotation-field",
     "corrupt-hash",
-] as const)("observed selection or attempted quotation %s preserves evidence admission and handoff integrity", async (variant) => {
+] as const)("documentary evidence admission: %s", async (variant) => {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     const f = await seedCapturedSources();
     await installModel(
@@ -86,37 +87,23 @@ test.each([
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic: "Supported excerpt.",
                 })),
-            },
+            ),
         };
     });
-    const full = f.passage.quotation;
     if (variant === "corrupt-hash")
         await f.t.run((ctx) =>
             ctx.db.patch(f.passage._id, {
                 quotationHash: "corrupted-fixture-hash",
             }),
         );
-    const quotation =
-        variant === "full" || variant === "corrupt-hash"
-            ? full
-            : variant === "interior"
-              ? full.slice(15, 35)
-              : variant === "prefix"
-                ? full.slice(0, 20)
-                : variant === "empty"
-                  ? ""
-                  : variant === "joined"
-                    ? `${full.slice(0, 10)}...${full.slice(-10)}`
-                    : `${full.slice(0, 20)}[altered]`;
     const pending = f.t.mutation(internal.execution.operations.enqueue, {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -139,10 +126,11 @@ test.each([
                             {
                                 readRequestId: f.readRequestId,
                                 passageOrder: f.passage.order,
-                                ...(variant === "full" ||
-                                variant === "corrupt-hash"
-                                    ? {}
-                                    : { quotation }),
+                                ...(variant === "unsupported-quotation-field"
+                                    ? {
+                                          quotation: `${f.passage.quotation.slice(0, 20)}[altered]`,
+                                      }
+                                    : {}),
                             },
                         ],
                     },
@@ -150,7 +138,7 @@ test.each([
             ],
         },
     });
-    if (variant !== "full" && variant !== "corrupt-hash") {
+    if (variant === "unsupported-quotation-field") {
         await expect(pending).rejects.toThrow("Validator error");
         expect(examiner).not.toHaveBeenCalled();
         expect(
@@ -160,7 +148,7 @@ test.each([
         return;
     }
     const requestId = await pending;
-    const result = await f.t.action(internal.execution.operations.dispatch, {
+    const result = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });

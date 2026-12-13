@@ -1,14 +1,9 @@
 import { ArrowRight01Icon, Attachment01Icon } from "@hugeicons/core-free-icons";
 import type { ComponentProps } from "react";
-import {
-    type ReactNode,
-    useEffect,
-    useLayoutEffect,
-    useRef,
-    useState,
-} from "react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ConversationAgents } from "@/components/chat/conversation-agent";
+import { AgentByline } from "@/components/chat/agent-identity";
+import { SOURCES_AGENT } from "@/components/chat/conversation-agent";
 import { ConversationHistory } from "@/components/chat/conversation-history";
 import type { ConversationMissionSnapshot } from "@/components/chat/conversation-mission";
 import { CompanyFaviconAvatar } from "@/components/company-favicon-avatar";
@@ -36,7 +31,6 @@ import {
     CollapsibleContent,
     CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { SmoothDropdwon } from "@/components/ui/smooth-dropdown";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { WorkbenchShellSurface } from "@/components/workbench-shell/workbench-shell-surface";
 import { WorkbenchIcon } from "@/components/workbench-ui/glyphs";
@@ -48,21 +42,23 @@ import {
     type CoveragePreset,
     CoveragePresetPicker,
 } from "@/components/workspace/coverage-preset-picker";
+import { SourcesPreparationResult } from "@/components/workspace/sources/sources-screens";
 import {
-    CompanyCandidateLabel,
-    CompanyContextBadge,
-    CompanyLookup,
-    CompanyPickerTrigger,
-    ResearchComposerView,
-} from "@/components/workspace/start/research-composer-view";
+    FramingCitationReader,
+    FramingSourceDocument,
+    type FramingUncertainty,
+} from "@/components/workspace/start/framing-citations";
+import { programLabels } from "@/components/workspace/start/program-slots";
+import { ResearchComposerView } from "@/components/workspace/start/research-composer-view";
 import { StartDossierHeading } from "@/components/workspace/start/start-dossier-heading";
 import {
     CompanyMandatePanel,
     FramingClarification,
     FramingProposal,
-    type StartFramingQuestion,
+    StageOverview,
     StartAngleSuggestions,
     StartEntryScreen,
+    type StartFramingQuestion,
     StartFramingScreen,
     StartResearchScreen,
     StartShowcaseCard,
@@ -70,8 +66,11 @@ import {
     StartSourceStages,
     StartSourcesHeader,
 } from "@/components/workspace/start/start-screens";
+import { useCompanySearch } from "@/components/workspace/start/use-company-search";
 import { useQuickTextFill } from "@/hooks/use-quick-text-fill";
 import { useResponsive } from "@/hooks/use-responsive";
+import { dossierStages } from "@/lib/presentation/sources";
+import { preparationView } from "./sources-fixture-data";
 import {
     activityClarification,
     guidedExamples,
@@ -83,10 +82,72 @@ import {
 } from "./start-conversation-preview";
 import "./start-screen-preview.css";
 
+const sharedReviewQuestion = {
+    id: "review-authority",
+    text: "Who can reverse a decision about a disputed estimate?",
+    scopeLabel: "Only for Oct 15 acquisition agreement or Reinspection launch",
+};
+const announcementComparison: FramingUncertainty = {
+    eventPhrase: "the latest announcement",
+    sentence:
+        "Two announcements could change how insurers review estimates. Which one did you mean?",
+    candidates: [
+        {
+            id: "agreement",
+            questions: [
+                {
+                    id: "agreement",
+                    text: "Does the acquisition agreement change who controls the platform?",
+                },
+            ],
+            label: "Oct 15 acquisition agreement",
+            passages: [
+                {
+                    publisher: "Illustrative company release",
+                    publishedAt: Date.UTC(2026, 9, 15),
+                    excerpt:
+                        "The parties signed an agreement to acquire the claims platform. Today, insurers use the platform to assign estimates to repair partners and review the resulting invoices. Under the agreement, the buyer would operate that review service alongside its existing claims software. Insurers would continue to set their own approval thresholds. The announcement gives no timetable for moving customers onto the combined service.",
+                    readerReference: "example-agreement",
+                },
+            ],
+        },
+        {
+            id: "launch",
+            questions: [
+                {
+                    id: "launch",
+                    text: "Can insurers override estimate review through the reinspection launch?",
+                },
+            ],
+            label: "Reinspection launch",
+            passages: [],
+        },
+    ],
+};
+const sharedAnnouncementComparison: FramingUncertainty = {
+    ...announcementComparison,
+    sentence:
+        "Several announcements could change how insurers review estimates. Which one did you mean?",
+    candidates: [
+        ...announcementComparison.candidates.map((candidate) => ({
+            ...candidate,
+            questions: [sharedReviewQuestion, ...candidate.questions],
+        })),
+        {
+            id: "pilot",
+            label: "Claims payment pilot",
+            questions: [],
+            passages: [],
+        },
+    ],
+};
+
 export const startScreenNames = [
     "composer",
     "confirm",
     "framing",
+    "framing-citations",
+    "framing-shared-citations",
     "launched",
     "handoff",
 ] as const;
@@ -156,10 +217,9 @@ function ReferenceChip() {
 function PreviewResearchContext({
     activities,
     missions,
-    agents,
     scope,
     questions,
-    launched,
+    openEvent,
     hasReference,
     scopePending = false,
     onChangeScope,
@@ -169,10 +229,9 @@ function PreviewResearchContext({
 }: {
     activities: readonly ConversationWorkItem[];
     missions: readonly ConversationMissionSnapshot[];
-    agents: ConversationAgents;
     scope: string;
     questions: readonly StartFramingQuestion[];
-    launched: boolean;
+    openEvent?: FramingUncertainty;
     hasReference: boolean;
     scopePending?: boolean;
     onChangeScope?: () => void;
@@ -180,26 +239,22 @@ function PreviewResearchContext({
     onOpenChange?: (open: boolean) => void;
     onInspectFraming?: () => void;
 }) {
-    const { isMobile } = useResponsive();
     return (
         <ConversationContext
-            defaultOpen={!launched && !isMobile}
             open={open}
             onOpenChange={onOpenChange}
             title={`${company.ticker} · Research`}
+            icon={<CompanyFaviconAvatar company={company} size="xs" />}
             activities={activities}
             missions={missions}
-            agents={agents}
             onChangeScope={onChangeScope}
-            planSummary={scopePending ? "Scope being clarified" : scope}
-            questionCount={questions.length}
-            plan={
-                <FramingProposal
-                    title="Research program"
-                    questions={questions}
-                />
-            }
-            planAction={
+            scope={scopePending ? "Scope being clarified" : scope}
+            questions={programLabels(
+                questions,
+                openEvent,
+                (q) => q.shortLabel ?? q.label,
+            )}
+            scopeAction={
                 onInspectFraming && (
                     <Button
                         variant="ghost"
@@ -226,6 +281,59 @@ function PreviewResearchContext({
         />
     );
 }
+const galleryCompanies = [
+    company,
+    {
+        legalName: "Guidewire Software, Inc.",
+        ticker: "GWRE",
+        exchange: "NYSE",
+        cik: "1528396",
+    },
+    {
+        legalName: "Duck Creek Technologies, Inc.",
+        ticker: "DCT",
+        exchange: "Nasdaq",
+        cik: "1160951",
+    },
+    {
+        legalName: "Lemonade, Inc.",
+        ticker: "LMND",
+        exchange: "NYSE",
+        cik: "1691421",
+    },
+    {
+        legalName: "Salesforce, Inc.",
+        ticker: "CRM",
+        exchange: "NYSE",
+        cik: "1108524",
+    },
+    {
+        legalName: "CrowdStrike Holdings, Inc.",
+        ticker: "CRWD",
+        exchange: "Nasdaq",
+        cik: "1535527",
+    },
+    {
+        legalName: "Palantir Technologies Inc.",
+        ticker: "PLTR",
+        exchange: "Nasdaq",
+        cik: "1321655",
+    },
+];
+
+/** Illustrative company search: "fail" shows the unavailable state, "inc" fills two pages. */
+async function searchGalleryCompanies({ query }: { query: string }) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const needle = query.toLowerCase();
+    if (needle.includes("fail")) throw new Error("Illustrative failure");
+    return galleryCompanies.filter(
+        (entry) =>
+            entry.legalName.toLowerCase().includes(needle) ||
+            entry.ticker.toLowerCase().startsWith(needle) ||
+            entry.cik.includes(needle),
+    );
+}
+
 function EntryExample({
     modelControls,
 }: {
@@ -233,19 +341,18 @@ function EntryExample({
 }) {
     const [value, setValue] = useState("");
     const { inputRef: composerRef, fill: fillComposer } =
-        useQuickTextFill<HTMLTextAreaElement>(setValue);
-    const [query, setQuery] = useState("");
-    const [open, setOpen] = useState(false);
-    const [selected, setSelected] = useState(false);
-    const [searchTerm, setSearchTerm] = useState("");
-    const [hasSearched, setHasSearched] = useState(false);
+        useQuickTextFill<HTMLElement>(setValue);
+    const search = useCompanySearch({
+        search: searchGalleryCompanies,
+        ready: true,
+    });
+    const [slotOpen, setSlotOpen] = useState(false);
+    const [selected, setSelected] = useState<
+        (typeof galleryCompanies)[number] | null
+    >(null);
+    const [selectingCik, setSelectingCik] = useState<string | null>(null);
     const [referencesOpen, setReferencesOpen] = useState(false);
     const [references, setReferences] = useState<string[]>([]);
-    const { isMobile } = useResponsive();
-    const companyLabel = `${company.legalName} ${company.ticker} ${company.exchange} CIK ${company.cik}`;
-    const matches =
-        !hasSearched ||
-        companyLabel.toLowerCase().includes(searchTerm.toLowerCase());
     return (
         <>
             <StartEntryScreen
@@ -253,94 +360,39 @@ function EntryExample({
                     <ResearchComposerView
                         value={value}
                         onValueChange={setValue}
-                        textareaRef={composerRef}
-                        placeholder="Describe the resilience question to focus on for research. Or choose a company to start."
-                        companyAdornment={
-                            selected ? (
-                                <CompanyContextBadge
-                                    company={company}
-                                    onRemove={() => setSelected(false)}
-                                />
-                            ) : undefined
+                        inputRef={composerRef}
+                        placeholder="Describe the resilience question (optional). Type @ to add the company."
+                        company={selected}
+                        selectingCik={selectingCik}
+                        selectionError={null}
+                        search={search}
+                        onSelectCompany={async (candidate) => {
+                            setSelectingCik(candidate.cik);
+                            await new Promise((resolve) =>
+                                setTimeout(resolve, 300),
+                            );
+                            setSelectingCik(null);
+                            setSelected(candidate);
+                            setSlotOpen(false);
+                            return true;
+                        }}
+                        onRemoveCompany={() => {
+                            setSelected(null);
+                            search.reset();
+                        }}
+                        slotOpen={slotOpen}
+                        onSlotOpenChange={setSlotOpen}
+                        suggestions={
+                            <StartAngleSuggestions
+                                angles={angles.map((label) => ({
+                                    id: label,
+                                    label,
+                                }))}
+                                onSelect={fillComposer}
+                            />
                         }
                         toolbar={
                             <ComposerToolbar
-                                context={
-                                    <SmoothDropdwon
-                                        open={open}
-                                        onOpenChange={setOpen}
-                                        openWidth={isMobile ? 300 : 400}
-                                        closedWidth={215}
-                                        closedHeight={36}
-                                        className={`min-w-0 max-w-[calc(100cqw-10.25rem)] [&:not([data-open])>div]:max-w-full ${open ? "z-10" : ""}`}
-                                        itemsAriaLabel="Company search results"
-                                        trigger={
-                                            <CompanyPickerTrigger
-                                                label={
-                                                    selected
-                                                        ? company.legalName
-                                                        : "Company to investigate"
-                                                }
-                                                ticker={
-                                                    selected
-                                                        ? company.ticker
-                                                        : undefined
-                                                }
-                                                highlighted={open}
-                                            />
-                                        }
-                                        header={
-                                            <CompanyLookup
-                                                companyQuery={query}
-                                                onCompanyQueryChange={(
-                                                    next,
-                                                ) => {
-                                                    setQuery(next);
-                                                    setHasSearched(false);
-                                                }}
-                                                isSearching={false}
-                                                lookupError={null}
-                                                hasResolution={selected}
-                                                hasSearched={hasSearched}
-                                                resultCount={matches ? 1 : 0}
-                                                onClear={() => {
-                                                    setSelected(false);
-                                                    setQuery("");
-                                                    setHasSearched(false);
-                                                }}
-                                                onSearch={() => {
-                                                    setSearchTerm(query.trim());
-                                                    setHasSearched(true);
-                                                }}
-                                                sessionReady
-                                            />
-                                        }
-                                        items={
-                                            matches
-                                                ? [
-                                                      {
-                                                          id: company.cik,
-                                                          label: companyLabel,
-                                                          onSelect: () => {
-                                                              setSelected(true);
-                                                              setOpen(false);
-                                                          },
-                                                          renderLabel: () => (
-                                                              <CompanyCandidateLabel
-                                                                  company={
-                                                                      company
-                                                                  }
-                                                                  selecting={
-                                                                      false
-                                                                  }
-                                                              />
-                                                          ),
-                                                      },
-                                                  ]
-                                                : []
-                                        }
-                                    />
-                                }
                                 tools={
                                     <>
                                         <ComposerToolsMenu
@@ -367,12 +419,12 @@ function EntryExample({
                                         aria-label={
                                             selected
                                                 ? "Continue"
-                                                : "Send request"
+                                                : "Choose the company to continue"
                                         }
                                         onClick={() =>
                                             selected
                                                 ? report("Continue")
-                                                : setOpen(true)
+                                                : setSlotOpen(true)
                                         }>
                                         <Icon
                                             iconNode={ArrowRight01Icon}
@@ -384,28 +436,10 @@ function EntryExample({
                         }
                     />
                 }
-                suggestions={
-                    <StartAngleSuggestions
-                        angles={angles.map((label) => ({
-                            id: label,
-                            label,
-                        }))}
-                        onSelect={fillComposer}
-                    />
-                }
                 showcase={
                     <StartShowcaseCard
-                        avatar={
-                            <CompanyFaviconAvatar company={company} size="lg" />
-                        }
                         title="Who holds the photo-led claim workflow?"
-                        description="CCC Intelligent Solutions · a prepared dossier, from sources to the mechanism"
-                        metrics={[
-                            { value: 4, label: "questions" },
-                            { value: 38, label: "sources" },
-                            { value: 126, label: "assertions" },
-                            { value: 1, label: "mechanism" },
-                        ]}
+                        description="CCC Intelligent Solutions · illustrative, not live research"
                         onOpen={() => report("Open showcase")}
                     />
                 }
@@ -420,12 +454,14 @@ function EntryExample({
     );
 }
 function FramingExample({
+    uncertainty,
     trialControls,
     controller,
     composerControls,
     history,
     onLaunch,
 }: {
+    uncertainty?: FramingUncertainty;
     controller: StartConversationPreview;
     history: ReactNode;
     onLaunch: () => void;
@@ -455,61 +491,64 @@ function FramingExample({
     } = controller;
     const { isMobile } = useResponsive();
     const questionAction = state.questionAction ?? null;
+    // Questions are edited and added in the program list; the composer stays a conversation.
+    const inlineQuestion = questionAction;
     const selectedQuestionId = state.selectedQuestionId;
-    const { scenario, needsContext, scope, questions, suppliedContext } = state;
-    const actionTrigger = useRef<HTMLElement | null>(null);
-    const previousAction = useRef(false);
-    useEffect(() => {
-        if (previousAction.current && !questionAction)
-            actionTrigger.current?.focus();
-        previousAction.current = !!questionAction;
-    }, [questionAction]);
+    const {
+        scenario,
+        needsContext,
+        scope,
+        questions: savedQuestions,
+        suppliedContext,
+    } = state;
+    const [chosen, setChosen] = useState<string>();
+    const questions = uncertainty?.eventPhrase
+        ? [
+              ...savedQuestions
+                  .filter((q) => ["q1", "q2", "q4"].includes(q.id))
+                  .map((q) => ({ ...q, condition: undefined })),
+              ...new Map(
+                  uncertainty.candidates
+                      .filter((c) => !chosen || c.id === chosen)
+                      .flatMap((c) =>
+                          (c.questions ?? []).map((q) => ({
+                              ...q,
+                              label: "Q4",
+                              shortLabel: c.label,
+                              rationale:
+                                  "Identify who controls the insurer’s review decision.",
+                          })),
+                      )
+                      .map((q) => [q.id, q] as const),
+              ).values(),
+          ]
+        : savedQuestions;
     const { inputRef: refinementRef, fill } =
         useQuickTextFill<HTMLTextAreaElement>(setRefinement);
-    const actionOpen = questionAction !== null;
-    useEffect(() => {
-        if (actionOpen) refinementRef.current?.focus();
-    }, [actionOpen, refinementRef]);
     function submitScope() {
         if (scopeAnswer) void conversation.submit(scopeAnswer);
     }
     const composer = (
         <ConversationComposer
             {...composerControls}
+            placement="docked-program"
             inputRef={refinementRef}
             onResumeQueue={controller.resumeQueue}
             placeholder={
-                questionAction && !questionAction.id
-                    ? "What would you like to investigate?"
-                    : !state.launched && isMobile && !questionAction
-                      ? needsContext
-                          ? "Describe another scope…"
-                          : "Refine the framing…"
-                      : undefined
+                !state.launched && isMobile
+                    ? needsContext
+                        ? "Describe another scope…"
+                        : "Refine the framing…"
+                    : undefined
             }
             label={
                 state.launched
                     ? "Ask about the sources"
                     : needsContext
                       ? "Or describe a different scope…"
-                      : questionAction
-                        ? questionAction.id
-                            ? "Edit research question"
-                            : "Add research question"
-                        : "Refine the framing in your own words"
+                      : "Refine the framing in your own words"
             }
-            actionLabel={
-                needsContext
-                    ? "Continue"
-                    : questionAction
-                      ? questionAction.id
-                          ? "Save changes"
-                          : "Add question"
-                      : undefined
-            }
-            onCancel={
-                questionAction ? () => setQuestionAction(null) : undefined
-            }
+            actionLabel={needsContext ? "Continue" : undefined}
             pending={conversation.sending}
             failed={conversation.failed}
             submission={
@@ -577,10 +616,10 @@ function FramingExample({
                 </PreviewTools>
             </PreviewControls>
             <StartFramingScreen
+                dockWidth={!state.launched && needsContext ? "wide" : undefined}
                 context={
                     <PreviewResearchContext
                         missions={state.missions}
-                        agents={state.agents}
                         activities={
                             state.turns?.flatMap((turn) =>
                                 turn.entries.flatMap((entry) =>
@@ -598,7 +637,7 @@ function FramingExample({
                                 : undefined
                         }
                         questions={questions}
-                        launched={state.launched}
+                        openEvent={chosen ? undefined : uncertainty}
                         hasReference={scenario === "specific"}
                     />
                 }
@@ -662,6 +701,12 @@ function FramingExample({
                         <FramingProposal
                             collapsible
                             composer={composer}
+                            chosenEvent={chosen}
+                            onChooseEvent={setChosen}
+                            onTellWorkbench={() =>
+                                refinementRef.current?.focus()
+                            }
+                            uncertainty={uncertainty}
                             clarification={
                                 needsContext ? (
                                     <FramingClarification
@@ -690,18 +735,43 @@ function FramingExample({
                                 ) : undefined
                             }
                             questions={questions}
-                            actionActive={questionAction !== null}
                             selectedQuestionId={selectedQuestionId}
-                            onEditRequest={(q) => {
-                                actionTrigger.current =
-                                    document.activeElement as HTMLElement;
-                                setQuestionAction({ id: q.id, text: q.text });
-                            }}
-                            onAddRequest={() => {
-                                actionTrigger.current =
-                                    document.activeElement as HTMLElement;
-                                setQuestionAction({ text: "" });
-                            }}
+                            onEditRequest={(q) =>
+                                setQuestionAction({
+                                    id: q.id,
+                                    text: q.text,
+                                })
+                            }
+                            editing={
+                                inlineQuestion
+                                    ? {
+                                          questionId:
+                                              inlineQuestion.id ??
+                                              "preview-new-question",
+                                          text: inlineQuestion.text,
+                                          error: inlineQuestion.error,
+                                      }
+                                    : undefined
+                            }
+                            onEditChange={(text) =>
+                                inlineQuestion &&
+                                setQuestionAction({
+                                    ...inlineQuestion,
+                                    text,
+                                    error: undefined,
+                                })
+                            }
+                            onEditCancel={() => setQuestionAction(null)}
+                            onEditSave={controller.saveQuestion}
+                            onSuggestQuestions={
+                                !state.launched
+                                    ? () =>
+                                          void conversation.submit(
+                                              "Suggest additional research questions for this program.",
+                                          )
+                                    : undefined
+                            }
+                            onAddRequest={() => setQuestionAction({ text: "" })}
                             onStart={state.launched ? undefined : onLaunch}
                         />
                     )
@@ -785,13 +855,11 @@ function ResearchExample({
     controller,
     composerControls,
     history,
-    onOpenProgress,
     onInspectFraming,
 }: {
     controller: StartConversationPreview;
     composerControls: ComponentProps<typeof FramingExample>["composerControls"];
     history: ReactNode;
-    onOpenProgress: () => void;
     onInspectFraming: () => void;
     trialControls: ReactNode;
 }) {
@@ -813,14 +881,35 @@ function ResearchExample({
         ) ?? [];
     return (
         <StartResearchScreen
+            overview={
+                <StageOverview
+                    questions={state.questions}
+                    question="Does CCC control the photo-led claim workflow, or supply modules an agent could replace?"
+                    stages={dossierStages(
+                        done ? "completed_with_limits" : "collecting",
+                    )}
+                />
+            }
+            result={
+                done ? (
+                    <SourcesPreparationResult
+                        view={preparationView}
+                        onOpenSource={() =>
+                            window.dispatchEvent(
+                                new CustomEvent("workbench-example-action", {
+                                    detail: "Illustrative · opens the reader in Sources",
+                                }),
+                            )
+                        }
+                    />
+                ) : undefined
+            }
             context={
                 <PreviewResearchContext
                     missions={state.missions}
-                    agents={state.agents}
                     activities={activities}
                     scope={state.scope}
                     questions={state.questions}
-                    launched
                     onInspectFraming={onInspectFraming}
                     open={contextOpen}
                     onOpenChange={setContextOpen}
@@ -902,28 +991,40 @@ function ResearchExample({
             }
             heading={
                 <StartSourcesHeader
-                    running={workState === "running"}
+                    mark={
+                        workState === "running"
+                            ? "live"
+                            : done
+                              ? "check"
+                              : interrupted
+                                ? "unfinished"
+                                : "clock"
+                    }
+                    tone={
+                        workState === "running"
+                            ? "accent"
+                            : done
+                              ? "review"
+                              : "muted"
+                    }
                     label={
                         done
-                            ? "Complete"
+                            ? "Complete with limits"
                             : interrupted
                               ? "Interrupted"
                               : "Working"
                     }
-                    title={
-                        done
-                            ? "Documentary material ready"
-                            : interrupted
-                              ? "Documentary preparation stopped"
-                              : "Collecting the documentary material"
+                    actions={
+                        done ? (
+                            <Button>
+                                Open sources
+                                <Icon iconNode={ArrowRight01Icon} size={16} />
+                            </Button>
+                        ) : undefined
                     }
-                    onOpenProgress={onOpenProgress}
-                    detail={
-                        done
-                            ? "Ready when you are"
-                            : interrupted
-                              ? "Recorded inputs remain available"
-                              : "Ready when you are"
+                    title="Sources"
+                    attribution={
+                        done ? undefined : <AgentByline agent={SOURCES_AGENT} />
                     }
                 />
             }
@@ -1099,18 +1200,20 @@ function ConfirmationExample({
     );
 }
 export function StartScreenPreview({
-    name,
+    name: requestedName,
     theme,
     onNavigate,
-    onOpenProgress,
     onStatus,
 }: {
     name: StartScreenName;
     theme: "light" | "dark";
     onNavigate: (screen: StartScreenName) => void;
-    onOpenProgress: () => void;
     onStatus?: (message: string) => void;
 }) {
+    const comparing =
+        requestedName === "framing-citations" ||
+        requestedName === "framing-shared-citations";
+    const name = comparing ? "framing" : requestedName;
     const controller = useStartConversationPreview(name, onStatus);
     const { state, reply, activeTurn } = controller;
     const modelControls = usePreviewModelSelector();
@@ -1216,16 +1319,44 @@ export function StartScreenPreview({
                 {name === "framing" ||
                 ((name === "launched" || name === "handoff") &&
                     !state.launched) ? (
-                    <FramingExample
-                        trialControls={trialControls}
-                        controller={controller}
-                        composerControls={composerControls}
-                        history={history}
-                        onLaunch={() => {
-                            controller.startResearch();
-                            onNavigate("launched");
-                        }}
-                    />
+                    <FramingCitationReader
+                        value={
+                            comparing
+                                ? (reference, passage, candidate) =>
+                                      reference === "example-agreement" && (
+                                          <FramingSourceDocument
+                                              passage={passage}
+                                              candidate={candidate}
+                                              reading={{
+                                                  title: "Acquisition agreement",
+                                                  completeness: "partial",
+                                                  excerpt: passage.excerpt,
+                                                  before: "Insurers currently use the platform to route claims to repair partners.",
+                                                  after: "The transaction remains subject to closing conditions. Existing customer agreements continue to govern the review workflow.",
+                                                  documentsAvailable: false,
+                                              }}
+                                          />
+                                      )
+                                : null
+                        }>
+                        <FramingExample
+                            uncertainty={
+                                requestedName === "framing-shared-citations"
+                                    ? sharedAnnouncementComparison
+                                    : comparing
+                                      ? announcementComparison
+                                      : undefined
+                            }
+                            trialControls={trialControls}
+                            controller={controller}
+                            composerControls={composerControls}
+                            history={history}
+                            onLaunch={() => {
+                                controller.startResearch();
+                                onNavigate("launched");
+                            }}
+                        />
+                    </FramingCitationReader>
                 ) : name === "launched" || name === "handoff" ? (
                     <ResearchExample
                         trialControls={trialControls}
@@ -1233,7 +1364,6 @@ export function StartScreenPreview({
                         composerControls={composerControls}
                         history={history}
                         onInspectFraming={() => onNavigate("framing")}
-                        onOpenProgress={onOpenProgress}
                     />
                 ) : name === "confirm" ? (
                     <div className="start-confirmation-frame">
@@ -1244,7 +1374,10 @@ export function StartScreenPreview({
                         />
                     </div>
                 ) : (
-                    <EntryExample modelControls={modelControls} />
+                    // Mirrors WorkbenchShell's main container, which owns the page gutters.
+                    <main className="max-width-container py-4">
+                        <EntryExample modelControls={modelControls} />
+                    </main>
                 )}
             </WorkbenchShellSurface>
         </WorkbenchUiRoot>

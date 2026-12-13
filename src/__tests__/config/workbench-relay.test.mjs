@@ -2,10 +2,15 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createQualificationRelay } from "../../../scripts/evaluations/workbench-browser/relay.mjs";
+import {
+    createQualificationRelay,
+    readRelayContinuation,
+    validateAndReserveRelayRequest,
+} from "../../../scripts/evaluations/workbench-browser/relay.mjs";
 
 function relayMissionState(id) {
     return (
@@ -19,13 +24,21 @@ function relayMissionState(id) {
         })
     );
 }
+const relayHeaders = { "x-workbench-fixture": "fixture-admission" };
 function authorizeRelayFixture(root, maximumRequests = 20) {
+    writeFileSync(
+        join(root, "prepared.json"),
+        JSON.stringify({
+            runId: "unpaid-fixture",
+            fixtureKey: "fixture-admission",
+        }),
+    );
     writeFileSync(
         join(root, "protocol.json"),
         JSON.stringify({
             version: 3,
             resourcePolicy: "authority_native_v1",
-            manifest: { version: 3 },
+            manifest: { version: 3, costAccountingPolicy: "known_final_v1" },
             maximumRequests,
             maximumCostUsd: 0.5,
         }),
@@ -35,6 +48,7 @@ function authorizeRelayFixture(root, maximumRequests = 20) {
         JSON.stringify({
             resourcePolicy: "authority_native_v1",
             deadlineAt: Date.now() + 120000,
+            costAccountingPolicy: "known_final_v1",
             model: "z-ai/glm-5.3-flash",
             reasoningEffort: "low",
             descriptor: {
@@ -98,8 +112,12 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
     const relay = createQualificationRelay(
         root,
         "test-key",
-        async () =>
-            new Response(
+        async (_target, options) => {
+            assert.equal(
+                new Headers(options.headers).has("x-workbench-fixture"),
+                false,
+            );
+            return new Response(
                 new ReadableStream({
                     start(controller) {
                         upstream = controller;
@@ -107,7 +125,8 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
                     },
                 }),
                 { headers: { "content-type": "text/event-stream" } },
-            ),
+            );
+        },
     );
     relay.listen(0, "127.0.0.1");
     await once(relay, "listening");
@@ -125,8 +144,7 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
                 require_parameters: true,
                 max_price: { prompt: 0.15, completion: 0.6 },
             },
-            reasoning: { enabled: true, effort: "low", exclude: true },
-            temperature: 0,
+            reasoning: { enabled: true, effort: "low", exclude: false },
             max_tokens: 6144,
         };
         const response = await fetch(
@@ -134,6 +152,7 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
             {
                 method: "POST",
                 body: JSON.stringify(request),
+                headers: relayHeaders,
                 signal: AbortSignal.any([
                     abort.signal,
                     AbortSignal.timeout(1000),
@@ -176,7 +195,7 @@ test("normal qualification forwards the first SSE frame before upstream EOF", as
     }
 });
 
-async function withRelay(providerFetch, check, maximumRequests) {
+async function withRelay(providerFetch, check, maximumRequests, configure) {
     const root = mkdtempSync(join(tmpdir(), "workbench-relay-outcome-"));
     const fixture = join(root, "code.txt");
     writeFileSync(fixture, "frozen unpaid probe");
@@ -189,6 +208,7 @@ async function withRelay(providerFetch, check, maximumRequests) {
         }),
     );
     authorizeRelayFixture(root, maximumRequests);
+    configure?.(root);
     let relay;
     const restart = async () => {
         if (relay) {
@@ -199,7 +219,7 @@ async function withRelay(providerFetch, check, maximumRequests) {
         relay.listen(0, "127.0.0.1");
         await once(relay, "listening");
     };
-    const request = async (scenario) => {
+    const request = async (scenario, overrides = {}) => {
         writeFileSync(
             join(root, "control.json"),
             JSON.stringify({
@@ -208,32 +228,43 @@ async function withRelay(providerFetch, check, maximumRequests) {
                 scenario,
             }),
         );
+        const body = JSON.stringify({
+            model: "z-ai/glm-5.3-flash",
+            messages: [
+                {
+                    role: "system",
+                    content: relayMissionState("mission-fixture"),
+                },
+            ],
+            provider: {
+                require_parameters: true,
+                max_price: { prompt: 0.15, completion: 0.6 },
+            },
+            reasoning: { enabled: true, effort: "low", exclude: false },
+            max_tokens: 6144,
+            ...overrides,
+        });
         return fetch(
             `http://127.0.0.1:${relay.address().port}/chat/completions`,
             {
                 method: "POST",
-                body: JSON.stringify({
-                    model: "z-ai/glm-5.3-flash",
-                    messages: [
-                        {
-                            role: "system",
-                            content: relayMissionState("mission-fixture"),
-                        },
-                    ],
-                    provider: {
-                        require_parameters: true,
-                        max_price: { prompt: 0.15, completion: 0.6 },
-                    },
-                    reasoning: { enabled: true, effort: "low", exclude: true },
-                    temperature: 0,
-                    max_tokens: 6144,
-                }),
+                headers: {
+                    ...relayHeaders,
+                    "x-workbench-relay-dispatch": JSON.stringify({
+                        invocationId: "fixture-invocation",
+                        generation: 1,
+                        bodyHash: createHash("sha256")
+                            .update(body)
+                            .digest("hex"),
+                    }),
+                },
+                body,
                 signal: AbortSignal.timeout(2000),
             },
         );
     };
-    const send = async (scenario) => {
-        const response = await request(scenario);
+    const send = async (scenario, overrides) => {
+        const response = await request(scenario, overrides);
         return {
             status: response.status,
             body: await response.text(),
@@ -247,6 +278,7 @@ async function withRelay(providerFetch, check, maximumRequests) {
             send,
             request,
             restart,
+            address: relay.address(),
             ledger: () =>
                 readFileSync(join(root, "ledger.jsonl"), "utf8")
                     .trim()
@@ -259,6 +291,28 @@ async function withRelay(providerFetch, check, maximumRequests) {
         rmSync(root, { recursive: true, force: true });
     }
 }
+test("local refusal retains exact non-dispatch proof before acknowledging it", async () => {
+    await withRelay(
+        async () => assert.fail("provider must not be called"),
+        async ({ request, ledger }) => {
+            const response = await request("local-refusal", { temperature: 1 });
+            assert.equal(response.status, 400);
+            const proof = JSON.parse(
+                response.headers.get("x-workbench-relay-not-dispatched") ??
+                    "null",
+            );
+            assert.equal(proof?.invocationId, "fixture-invocation");
+            assert.equal(proof?.generation, 1);
+            assert.match(proof?.bodyHash ?? "", /^[a-f0-9]{64}$/);
+            assert.deepEqual(
+                ledger().find((e) => e.event === "refused_before_dispatch")
+                    .correlation,
+                proof,
+            );
+        },
+    );
+});
+
 test("relay carries remaining native authority and full prepared capacity into dispatch", async (t) => {
     const now = Date.now();
     t.mock.method(Date, "now", () => now);
@@ -330,6 +384,103 @@ const complete = (usage = { cost: 0.000001 }) =>
         `data: ${JSON.stringify({ id: "gen-unpaid", provider: "Unpaid fixture", choices: [{ delta: { content: "Complete" }, finish_reason: "stop" }], usage })}\n\ndata: [DONE]\n\n`,
         { headers: { "content-type": "text/event-stream" } },
     );
+
+test("relay forwards the Workbench price ceiling even when the catalogue price is lower", async () => {
+    let dispatches = 0;
+    await withRelay(
+        async (_url, init) => {
+            dispatches++;
+            assert.deepEqual(JSON.parse(init.body).provider.max_price, {
+                prompt: 0.15,
+                completion: 0.6,
+            });
+            return complete({ cost: 0.023 });
+        },
+        async ({ root, send, ledger }) => {
+            const path = join(root, "relay-route.json");
+            const route = JSON.parse(readFileSync(path, "utf8"));
+            route.descriptor.outputPrice = 0.5;
+            writeFileSync(path, JSON.stringify(route));
+            assert.equal((await send("nvidia-framing")).status, 200);
+            const events = ledger();
+            assert.deepEqual(
+                events.map((event) => event.event),
+                ["dispatch", "response"],
+            );
+            assert.equal(events[0].reserveUsd, 0.0233472);
+            assert.equal(events[1].cost, 0.023);
+            const over = await send("above-workbench-ceiling", {
+                provider: {
+                    require_parameters: true,
+                    max_price: { prompt: 0.15, completion: 0.61 },
+                },
+            });
+            assert.equal(over.status, 400);
+            assert.match(over.body, /Price ceiling changed/);
+            assert.equal(dispatches, 1);
+        },
+    );
+});
+
+test("relay admits against settled charges and retains unknown charges across restart", async () => {
+    let calls = 0;
+    await withRelay(
+        async () => (++calls === 1 ? complete({ cost: 0.001 }) : complete({})),
+        async ({ root, send, restart, ledger }) => {
+            const path = join(root, "protocol.json");
+            const protocol = JSON.parse(readFileSync(path, "utf8"));
+            protocol.manifest.costAccountingPolicy = "known_final_v1";
+            protocol.maximumCostUsd = 0.037;
+            writeFileSync(path, JSON.stringify(protocol));
+            await restart();
+            assert.equal((await send("settled")).status, 200);
+            await restart();
+            assert.equal((await send("unknown-charge")).status, 200);
+            await restart();
+            const blocked = await send("exhausted");
+            assert.equal(blocked.status, 400);
+            assert.match(blocked.body, /Authorized aggregate ceiling reached/);
+            assert.equal(calls, 2);
+            assert.deepEqual(
+                ledger()
+                    .filter((event) => event.event === "response")
+                    .map(({ billing, cost }) => ({ billing, cost })),
+                [
+                    { billing: "reported", cost: 0.001 },
+                    { billing: "unknown", cost: undefined },
+                ],
+            );
+        },
+    );
+});
+
+test("contradictory final costs for one dispatch remain blocked after ledger replay", async () => {
+    let calls = 0;
+    await withRelay(
+        async () => {
+            calls++;
+            return complete({ cost: 0.001 });
+        },
+        async ({ root, send, restart, ledger }) => {
+            assert.equal((await send("first-cost")).status, 200);
+            const response = ledger().find(
+                (entry) => entry.event === "response",
+            );
+            const path = join(root, "ledger.jsonl");
+            writeFileSync(
+                path,
+                readFileSync(path, "utf8") +
+                    JSON.stringify({ ...response, cost: 0.002 }) +
+                    "\n",
+            );
+            await restart();
+            const blocked = await send("after-conflict");
+            assert.equal(blocked.status, 400);
+            assert.match(blocked.body, /Conflicting provider cost/);
+            assert.equal(calls, 1);
+        },
+    );
+});
 
 test("a received 429 survives restart and permits an independent scenario without erasing its charge reservation", async () => {
     let calls = 0;
@@ -614,6 +765,17 @@ test("a versioned qualification refuses inference before a passing validation of
 for (const version of [2, 3])
     test(`a v${version} campaign relay accepts its frozen route and allowance above legacy samples`, async () => {
         const root = mkdtempSync(join(tmpdir(), "relay-v2-"));
+        writeFileSync(
+            join(root, "prepared.json"),
+            JSON.stringify({
+                cases: [
+                    {
+                        runId: "unpaid-fixture",
+                        fixtureKey: "fixture-admission",
+                    },
+                ],
+            }),
+        );
         const fixture = join(root, "frozen.txt");
         writeFileSync(fixture, "retained");
         const fingerprints = {
@@ -637,7 +799,7 @@ for (const version of [2, 3])
             JSON.stringify({
                 version: 3,
                 resourcePolicy: "authority_native_v1",
-                manifest: { version },
+                manifest: { version, costAccountingPolicy: "known_final_v1" },
                 maximumRequests: 24,
                 maximumCostUsd: 4,
             }),
@@ -647,13 +809,14 @@ for (const version of [2, 3])
             JSON.stringify({
                 resourcePolicy: "authority_native_v1",
                 deadlineAt: Date.now() + 120000,
+                costAccountingPolicy: "known_final_v1",
                 model: "fixture/alternative",
                 reasoningEffort: "high",
                 descriptor: {
-                    contextWindow: 32768,
+                    contextWindow: 1048576,
                     maxTokens: 12000,
-                    inputPrice: 2,
-                    outputPrice: 6,
+                    inputPrice: 0.15,
+                    outputPrice: 0.5,
                 },
             }),
         );
@@ -688,15 +851,18 @@ for (const version of [2, 3])
                 max_tokens: 12000,
                 provider: {
                     require_parameters: true,
-                    max_price: { prompt: 2, completion: 6 },
+                    max_price: { prompt: 0.15, completion: 0.6 },
                 },
-                reasoning: { enabled: true, effort: "high", exclude: true },
-                temperature: 0,
+                reasoning: { enabled: true, effort: "high", exclude: false },
             };
             for (let i = 0; i < 24; i++) {
                 const r = await fetch(
                     `http://127.0.0.1:${relay.address().port}/chat/completions`,
-                    { method: "POST", body: JSON.stringify(request) },
+                    {
+                        method: "POST",
+                        body: JSON.stringify(request),
+                        headers: relayHeaders,
+                    },
                 );
                 assert.equal(r.status, 200);
                 await r.text();
@@ -704,7 +870,11 @@ for (const version of [2, 3])
             assert.equal(dispatches, 24);
             const over = await fetch(
                 `http://127.0.0.1:${relay.address().port}/chat/completions`,
-                { method: "POST", body: JSON.stringify(request) },
+                {
+                    method: "POST",
+                    body: JSON.stringify(request),
+                    headers: relayHeaders,
+                },
             );
             await over.text();
             assert.equal(over.status, 400);
@@ -715,3 +885,418 @@ for (const version of [2, 3])
             rmSync(root, { recursive: true, force: true });
         }
     });
+
+test("contradictory terminal costs remain conflicted when the client closes before EOF", async () => {
+    let calls = 0,
+        upstreamAborted;
+    const aborted = new Promise((resolve) => {
+        upstreamAborted = resolve;
+    });
+    await withRelay(
+        async (_url, init) => {
+            if (++calls > 1) return complete();
+            const body =
+                `data: ${JSON.stringify({ choices: [], usage: { cost: 0.002 } })}\n\n` +
+                (await complete().text());
+            return new Response(
+                new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(new TextEncoder().encode(body));
+                        init.signal.addEventListener(
+                            "abort",
+                            () => {
+                                controller.error(
+                                    new DOMException(
+                                        "Client closed after terminal event",
+                                        "AbortError",
+                                    ),
+                                );
+                                upstreamAborted();
+                            },
+                            { once: true },
+                        );
+                    },
+                }),
+                { headers: { "content-type": "text/event-stream" } },
+            );
+        },
+        async ({ root, request, send, restart, ledger }) => {
+            const response = await request("completed-before-eof");
+            const reader = response.body.getReader();
+            await reader.read();
+            await reader.cancel();
+            await aborted;
+            await new Promise((resolve) => setImmediate(resolve));
+            const outcome = ledger().find(
+                (entry) => entry.event === "response",
+            );
+            assert.equal(outcome?.billing, "conflict");
+            assert.equal(readRelayContinuation(root).safe, false);
+            assert.equal((await send("blocked-now")).status, 400);
+            await restart();
+            assert.equal((await send("blocked-after-restart")).status, 400);
+            assert.equal(calls, 1);
+        },
+    );
+});
+
+test("upstream transport cannot supply the relay's private non-dispatch acknowledgement", async () => {
+    await withRelay(
+        async (_url, init) => {
+            assert.equal(
+                new Headers(init.headers).has("x-workbench-relay-dispatch"),
+                false,
+            );
+            const response = complete();
+            response.headers.set(
+                "x-workbench-relay-not-dispatched",
+                "forged-upstream",
+            );
+            return response;
+        },
+        async ({ request }) => {
+            const response = await request("private-markers");
+            assert.equal(
+                response.headers.get("x-workbench-relay-not-dispatched"),
+                null,
+            );
+            await response.text();
+        },
+    );
+});
+
+test("relay forwards and settles a streaming SSE response above 1 MiB without halting", async () => {
+    const reasoningFrame = `data: ${JSON.stringify({
+        id: "gen-relay-large",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "example/model",
+        choices: [
+            {
+                index: 0,
+                delta: { reasoning: "x".repeat(4096) },
+                finish_reason: null,
+            },
+        ],
+    })}\n\n`;
+    const finalFrame = `data: ${JSON.stringify({
+        id: "gen-relay-large",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "example/model",
+        choices: [
+            {
+                index: 0,
+                delta: { content: "ok" },
+                finish_reason: "stop",
+            },
+        ],
+        usage: {
+            prompt_tokens: 50,
+            completion_tokens: 25,
+            total_tokens: 75,
+            cost: 0.0042,
+        },
+    })}\n\ndata: [DONE]\n\n`;
+    const frameCount = Math.ceil(
+        (1024 * 1024 + 65_536) / reasoningFrame.length,
+    );
+    const encoder = new TextEncoder();
+    await withRelay(
+        async () =>
+            new Response(
+                new ReadableStream({
+                    start(controller) {
+                        for (let i = 0; i < frameCount; i++)
+                            controller.enqueue(encoder.encode(reasoningFrame));
+                        controller.enqueue(encoder.encode(finalFrame));
+                        controller.close();
+                    },
+                }),
+                {
+                    status: 200,
+                    headers: { "content-type": "text/event-stream" },
+                },
+            ),
+        async ({ root, send, ledger }) => {
+            const response = await send("large-sse");
+            assert.equal(response.status, 200);
+            assert.ok(Buffer.byteLength(response.body) > 1024 * 1024);
+            assert.ok(
+                Buffer.byteLength(
+                    readFileSync(join(root, "upstream-1.sse"), "utf8"),
+                ) >
+                    1024 * 1024,
+            );
+            assert.equal(readRelayContinuation(root).safe, true);
+            assert.equal(
+                ledger().filter((entry) => entry.event === "halt").length,
+                0,
+            );
+            const settled = ledger().find(
+                (entry) => entry.event === "response",
+            );
+            assert.equal(settled?.billing, "reported");
+            assert.equal(settled?.cost, 0.0042);
+        },
+    );
+});
+
+test("relay rejects an oversized non-streaming upstream body above the non-streaming byte bound", async () => {
+    await withRelay(
+        async () =>
+            new Response("x".repeat(1024 * 1024 + 1), {
+                status: 502,
+                headers: { "content-type": "text/html" },
+            }),
+        async ({ send, ledger }) => {
+            await assert.rejects(() => send("oversized-non-sse"));
+            const uncertain = ledger().find(
+                (entry) => entry.event === "uncertain",
+            );
+            assert.match(
+                uncertain?.reason ?? "",
+                /Non-streaming response byte bound/,
+            );
+        },
+    );
+});
+
+for (const status of [200, 422]) {
+    test(`relay forwards large requests and preserves upstream status ${status}`, async () => {
+        const messages = [
+            { role: "system", content: relayMissionState("large-input") },
+            { role: "user", content: "x".repeat(131_073) },
+        ];
+        let calls = 0;
+        await withRelay(
+            async (_url, init) => {
+                calls++;
+                assert.deepEqual(JSON.parse(init.body).messages, messages);
+                return status === 200
+                    ? complete()
+                    : new Response("provider rejected input", { status });
+            },
+            async ({ send, root }) => {
+                const result = await send("large-input", { messages });
+                assert.equal(result.status, status);
+                assert.equal(calls, 1);
+                if (status === 200)
+                    assert.equal(readRelayContinuation(root).safe, true);
+                else assert.match(result.body, /provider rejected input/);
+            },
+        );
+    });
+}
+
+test("an unadmitted fixture is refused as soon as its headers arrive", async () => {
+    await withRelay(
+        () => assert.fail("provider called"),
+        async ({ root, address }) => {
+            writeFileSync(
+                join(root, "control.json"),
+                JSON.stringify({
+                    runId: "unpaid-fixture",
+                    mode: "live",
+                    scenario: "admission",
+                }),
+            );
+            const request = httpRequest({
+                hostname: "127.0.0.1",
+                port: address.port,
+                method: "POST",
+                path: "/chat/completions",
+                headers: {
+                    "transfer-encoding": "chunked",
+                    "x-workbench-fixture": "another-fixture",
+                },
+                signal: AbortSignal.timeout(1500),
+            });
+            try {
+                const response = once(request, "response");
+                request.flushHeaders();
+                const [received] = await response;
+                assert.equal(received.statusCode, 400);
+                received.resume();
+            } finally {
+                request.destroy();
+            }
+        },
+    );
+});
+
+function prepareVerifiedRelayRoute(root, prices = {}) {
+    const path = join(root, "relay-route.json");
+    const route = JSON.parse(readFileSync(path, "utf8"));
+    Object.assign(
+        route.descriptor,
+        { verifiedRouteMaxOutputTokens: 65536 },
+        prices,
+    );
+    writeFileSync(path, JSON.stringify(route));
+}
+
+test("verified uncapped relay requests preserve wire omission and reserve policy maxima before dispatch", async () => {
+    let forwarded;
+    let retainedLedger;
+    await withRelay(
+        async (_url, init) => {
+            assert.equal(
+                retainedLedger().find((row) => row.event === "dispatch")
+                    .reserveUsd,
+                (131072 * 0.15 + 65536 * 0.6) / 1e6,
+            );
+            forwarded = JSON.parse(init.body);
+            return complete();
+        },
+        async ({ send, ledger }) => {
+            retainedLedger = ledger;
+            const accepted = await send("verified-uncapped", {
+                max_tokens: undefined,
+            });
+            assert.equal(accepted.status, 200, accepted.body);
+            assert.equal(forwarded.max_tokens, undefined);
+            assert.equal(forwarded.max_completion_tokens, undefined);
+            const reservation = ledger().find(
+                (row) => row.event === "dispatch",
+            ).reserveUsd;
+            assert.equal(reservation, (131072 * 0.15 + 65536 * 0.6) / 1e6);
+        },
+        undefined,
+        (root) => {
+            prepareVerifiedRelayRoute(root, {
+                inputPrice: 0.01,
+                outputPrice: 0.02,
+            });
+        },
+    );
+});
+
+test("an underfunded verified uncapped request is refused before upstream I/O", async () => {
+    await withRelay(
+        () => assert.fail("underfunded request reached upstream"),
+        async ({ send, ledger }) => {
+            const refused = await send("underfunded-uncapped", {
+                max_tokens: undefined,
+            });
+            assert.equal(refused.status, 400);
+            assert.match(refused.body, /Authorized aggregate ceiling reached/);
+            assert.equal(
+                ledger().filter((row) => row.event === "dispatch").length,
+                0,
+            );
+        },
+        undefined,
+        (root) => {
+            prepareVerifiedRelayRoute(root);
+            const protocolPath = join(root, "protocol.json");
+            const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+            protocol.maximumCostUsd =
+                (131072 * 0.15 + 65536 * 0.6) / 1e6 - 0.000001;
+            writeFileSync(protocolPath, JSON.stringify(protocol));
+        },
+    );
+});
+
+test("relay admission distinguishes sampling, explicit caps and verified route bounds", () => {
+    const route = {
+        model: "fixture/route",
+        reasoningEffort: "high",
+        descriptor: {
+            contextWindow: 131072,
+            maxTokens: 8192,
+            verifiedRouteMaxOutputTokens: 65536,
+            reasoning: true,
+            supportedParameters: ["temperature", "max_tokens"],
+        },
+    };
+    const payload = {
+        model: route.model,
+        reasoning: { enabled: true, effort: "high", exclude: false },
+        provider: {
+            require_parameters: true,
+            max_price: { prompt: 0.01, completion: 0.01 },
+        },
+    };
+    assert.equal(
+        validateAndReserveRelayRequest(payload, route).reservedOutputTokens,
+        65536,
+    );
+    for (const altered of [
+        { ...payload, temperature: 0 },
+        { ...payload, max_tokens: 1, max_completion_tokens: 1 },
+        { ...payload, max_tokens: 8193 },
+        { ...payload, max_tokens: null },
+    ])
+        assert.throws(
+            () => validateAndReserveRelayRequest(altered, route),
+            /contract changed/,
+        );
+    for (const alteredRoute of [
+        { ...route, provider: "pinned" },
+        {
+            ...route,
+            descriptor: {
+                ...route.descriptor,
+                verifiedRouteMaxOutputTokens: undefined,
+            },
+        },
+    ])
+        assert.throws(
+            () =>
+                validateAndReserveRelayRequest(
+                    {
+                        ...payload,
+                        provider: {
+                            ...payload.provider,
+                            ...(alteredRoute.provider
+                                ? {
+                                      only: [alteredRoute.provider],
+                                      allow_fallbacks: false,
+                                  }
+                                : {}),
+                        },
+                    },
+                    alteredRoute,
+                ),
+            /contract changed/,
+        );
+    assert.equal(
+        validateAndReserveRelayRequest({ ...payload, max_tokens: 8192 }, route)
+            .reservedOutputTokens,
+        8192,
+    );
+    const plainRoute = {
+        ...route,
+        reasoningEffort: "none",
+        descriptor: { ...route.descriptor, supportedParameters: [] },
+    };
+    assert.equal(
+        validateAndReserveRelayRequest(
+            {
+                ...payload,
+                reasoning: { enabled: false, effort: "none", exclude: false },
+            },
+            plainRoute,
+        ).reservedOutputTokens,
+        65536,
+    );
+    const reserveUsd = (131072 * 0.15 + 65536 * 0.6) / 1e6;
+    assert.equal(
+        validateAndReserveRelayRequest(payload, route, {
+            calls: 0,
+            budgetedUsd: 0.000001,
+            maximumCostUsd: reserveUsd + 0.000001,
+        }).reserveUsd,
+        reserveUsd,
+    );
+    assert.throws(
+        () =>
+            validateAndReserveRelayRequest(payload, route, {
+                calls: 0,
+                budgetedUsd: 0.000001,
+                maximumCostUsd: reserveUsd,
+            }),
+        /aggregate ceiling/,
+    );
+});

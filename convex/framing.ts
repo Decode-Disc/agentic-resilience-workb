@@ -1,39 +1,43 @@
 import { internal } from "@convex/_generated/api";
-import type { Doc, Id } from "@convex/_generated/dataModel";
+import type { Id } from "@convex/_generated/dataModel";
 import {
     internalMutation,
     type MutationCtx,
     mutation,
     query,
 } from "@convex/_generated/server";
+import {
+    dropPredicateForChoice,
+    isCandidateOpenEvent,
+    questionCandidateIds,
+} from "@convex/domain/framingCondition";
 import { framingContentValidator } from "@convex/domain/framingContracts";
 import {
-    requireFramingEditAuthority,
-    researchQuestionCapacity,
-    researchStartBlock,
-} from "@convex/domain/framingEditAuthority";
-import { MAX_RESEARCH_PLAN_QUESTIONS } from "@convex/domain/researchPlan";
+    applyFromWorkbenchInTx,
+    saveFraming,
+    validateFramingRequestKey,
+} from "@convex/domain/framingCore";
+import { researchStartBlock } from "@convex/domain/framingEditAuthority";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { readPreparationConcurrency } from "@convex/domain/sourcePreparationAuthority";
 import { activatedSourcesEnvelope } from "@convex/domain/sources";
+import { SOURCES_COVERAGE_VERSION } from "@convex/domain/sourcesContracts";
 import { coveragePresetValidator } from "@convex/domain/validators";
+import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
+import { requireDossierAuthority } from "@convex/execution/authority";
 import {
-    requireDossierAuthority,
-    requireMissionAuthority,
-} from "@convex/execution/authority";
-import {
-    requireInstructionVersion,
     submitAuthorizedMessage,
+    submitFramedMessage,
 } from "@convex/execution/conversations";
 import { executionError } from "@convex/execution/errors";
-import { recordContextObservation } from "@convex/execution/journal";
-import { retainOperationEffect } from "@convex/execution/operations";
-import { recordResearchObservation } from "@convex/execution/researchControl";
+import { advisoryValidator } from "@convex/execution/operationContracts";
+import { recordResearchObservation } from "@convex/execution/researchControlCore";
 import { initialModelSelection } from "@convex/modelConfigurationSchema";
 import { sourcePreparationEnabled } from "@convex/resourceLimits";
 import { requireWorkspaceRun } from "@convex/runWorkspace";
 import schema from "@convex/schema";
 import { sourcesQualificationEnvelope } from "@convex/sourcesSimulation";
+import { configuredPublicContextAllowance } from "@convex/workbenchPublicContext";
 import { workflow } from "@convex/workflow";
 import { type Infer, v } from "convex/values";
 
@@ -58,8 +62,8 @@ export const confirmCompany = mutation({
     ): Promise<{ runId: Id<"researchRuns">; remainingAnalyses: number }> => {
         const { modelSelection, ...launchArgs } = args;
         const result = await ctx.runMutation(
-            internal.researchLaunch.confirmAndStartReserved,
-            { ...launchArgs, framingOnly: true },
+            internal.researchLaunch.createFramingDossier,
+            launchArgs,
         );
         await initializeFraming(ctx, result.runId, modelSelection);
         return result;
@@ -86,11 +90,14 @@ export async function initializeFraming(
         });
         await ctx.db.patch(run._id, {
             currentFramingRevisionId: revisionId,
+            ...(run.purpose !== "browser_test"
+                ? { publicContextAllowance: configuredPublicContextAllowance() }
+                : {}),
         });
     }
     await submitAuthorizedMessage(ctx, {
         runId: run._id,
-        requestKey: "framing-intention",
+        requestKey: INITIAL_FRAMING_MESSAGE_KEY,
         ...(modelSelection ? { initialModel: modelSelection } : {}),
         text:
             run.researchAngle ??
@@ -117,6 +124,140 @@ export const save = mutation({
         return saveFraming(ctx, args, "analyst");
     },
 });
+export const chooseEvent = mutation({
+    args: {
+        runId: v.id("researchRuns"),
+        expectedRevision: v.number(),
+        candidateId: v.string(),
+        requestKey: v.string(),
+        delivery: v.union(v.literal("queue"), v.literal("steer")),
+        turnId: v.optional(v.id("agentConversationTurns")),
+    },
+    returns: v.number(),
+    handler: async (ctx, args): Promise<number> => {
+        const { run, visitor } = await requireWorkspaceRun(ctx, args.runId);
+        const key = `choice:${args.requestKey}`;
+        validateFramingRequestKey(key);
+        const prior = await ctx.db
+            .query("framingRevisions")
+            .withIndex("by_run_and_key", (q) =>
+                q.eq("runId", run._id).eq("requestKey", key),
+            )
+            .unique();
+        const submitChoice = (label: string) =>
+            submitFramedMessage(ctx, {
+                instructionOrigin: "event_selection",
+                runId: run._id,
+                requestKey: args.requestKey,
+                delivery: args.delivery,
+                turnId: args.turnId,
+                text: `I meant the ${label}.`,
+            });
+        if (prior) {
+            const base =
+                prior.eventChoice &&
+                (await ctx.db.get(prior.eventChoice.baseRevisionId));
+            if (
+                prior.eventChoice?.candidateId !== args.candidateId ||
+                base?.revision !== args.expectedRevision
+            )
+                throw executionError("framing_identity_conflict");
+            await submitChoice(prior.eventChoice.label);
+            return prior.revision;
+        }
+        const existingDelivery = await ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_run_and_key", (q) =>
+                q.eq("runId", run._id).eq("requestKey", args.requestKey),
+            )
+            .unique();
+        if (existingDelivery) throw executionError("framing_identity_conflict");
+        const current = run.currentFramingRevisionId
+            ? await ctx.db.get(run.currentFramingRevisionId)
+            : null;
+        if (
+            !current ||
+            current.runId !== run._id ||
+            current.revision !== args.expectedRevision
+        )
+            throw executionError("framing_version_conflict");
+        const original = current.eventChoice
+            ? await ctx.db.get(current.eventChoice.alternativesRevisionId)
+            : current;
+        if (
+            !original ||
+            original.runId !== run._id ||
+            !isCandidateOpenEvent(original.eventBasis)
+        )
+            throw executionError("framing_invalid");
+        const candidates = original.eventBasis.candidates;
+        const selected = candidates.find((c) => c.id === args.candidateId);
+        if (!selected) throw executionError("framing_invalid");
+        if (
+            run.startMode !== "framed" ||
+            run.lifecycleState !== "framing" ||
+            run.fixedFramingRevisionId ||
+            run.researchStartRequestKey
+        )
+            throw executionError("framing_fixed");
+        if (current.eventChoice?.candidateId === selected.id)
+            return current.revision;
+        const rejected = new Set(
+            original.content.questions
+                .filter(
+                    dropPredicateForChoice(original.eventBasis, selected.id),
+                )
+                .map((q) => q.id),
+        );
+        const questions = current.content.questions.filter(
+            (q) => !rejected.has(q.id),
+        );
+        if (
+            current.eventChoice &&
+            current.eventChoice.candidateId !== selected.id
+        ) {
+            const previouslyExcluded = dropPredicateForChoice(
+                original.eventBasis,
+                current.eventChoice.candidateId,
+            );
+            questions.push(
+                ...original.content.questions.filter(
+                    (q) =>
+                        previouslyExcluded(q) &&
+                        questionCandidateIds(original.eventBasis, q).includes(
+                            selected.id,
+                        ) &&
+                        !questions.some((kept) => kept.id === q.id),
+                ),
+            );
+        }
+        const revision = await saveFraming(
+            ctx,
+            {
+                runId: args.runId,
+                expectedRevision: args.expectedRevision,
+                requestKey: key,
+                content: {
+                    ...current.content,
+                    questions: questions.map(({ candidateIds: _, ...q }) => q),
+                },
+                eventBasis: { kind: "none" },
+                eventChoice: {
+                    baseRevisionId: current._id,
+                    alternativesRevisionId: original._id,
+                    candidateId: selected.id,
+                    label: selected.label,
+                    visitorId: visitor._id,
+                    chosenAt: Date.now(),
+                },
+            },
+            "analyst",
+            { type: "visitor", visitorId: visitor._id },
+        );
+        await submitChoice(selected.label);
+        return revision;
+    },
+});
 export const startResearch = mutation({
     args: {
         runId: v.id("researchRuns"),
@@ -127,7 +268,7 @@ export const startResearch = mutation({
     handler: async (ctx, args): Promise<Id<"researchRuns">> => {
         const { run, visitor } = await requireWorkspaceRun(ctx, args.runId);
         await requireDossierAuthority(ctx, run._id);
-        validateKey(args.requestKey);
+        validateFramingRequestKey(args.requestKey);
         const framing = run.currentFramingRevisionId
             ? await ctx.db.get(run.currentFramingRevisionId)
             : null;
@@ -169,6 +310,7 @@ export const startResearch = mutation({
         await ctx.db.patch(run._id, {
             fixedFramingRevisionId: framing._id,
             sourcesProtocol: "sources_mission_v1",
+            sourcesCoveragePolicyVersion: SOURCES_COVERAGE_VERSION,
             sourcesEnvelope: sourcesMissionEnvelope,
             agentExecutionVersion: 3,
             researchStartedAt: Date.now(),
@@ -218,176 +360,19 @@ export const get = query({
     },
 });
 
-function validateKey(key: string) {
-    if (!/^[a-zA-Z0-9._:-]{1,120}$/.test(key))
-        throw executionError("invalid_request_key");
-}
-
-/** Persists a single versioned draft for both direct edits and Workbench operations. */
-async function saveFraming(
-    ctx: MutationCtx,
-    args: {
-        runId: Id<"researchRuns">;
-        expectedRevision: number;
-        requestKey: string;
-        content: Infer<typeof framingContentValidator>;
-    },
-    origin: "analyst" | "workbench",
-    actor?: Doc<"agentExecutionEvents">["actor"],
-): Promise<number> {
-    const { run } = await requireDossierAuthority(ctx, args.runId);
-    if (run.startMode !== "framed" || run.lifecycleState !== "framing")
-        throw executionError("framing_fixed");
-    validateKey(args.requestKey);
-    const content = args.content;
-    if (
-        content.questions.length > MAX_RESEARCH_PLAN_QUESTIONS ||
-        new TextEncoder().encode(stableStringify(content)).length > 65536 ||
-        content.questions.some(
-            (q) =>
-                !q.id.trim() ||
-                !q.text.trim() ||
-                !q.rationale.trim() ||
-                !q.shortLabel.trim(),
-        ) ||
-        new Set(content.questions.map((q) => q.id)).size !==
-            content.questions.length
-    )
-        throw executionError("framing_invalid");
-    const hash = sha256Hex(stableStringify(content));
-    const previous = await ctx.db
-        .query("framingRevisions")
-        .withIndex("by_run_and_key", (q) =>
-            q.eq("runId", run._id).eq("requestKey", args.requestKey),
-        )
-        .unique();
-    if (previous) {
-        if (previous.contentHash !== hash)
-            throw executionError("framing_identity_conflict");
-        return previous.revision;
-    }
-    const current = run.currentFramingRevisionId
-        ? await ctx.db.get(run.currentFramingRevisionId)
-        : null;
-    if (!current || current.revision !== args.expectedRevision)
-        throw executionError("framing_version_conflict");
-    // Only growth is refused, so a draft left over capacity by a configuration change can still be reworded or reduced.
-    if (content.questions.length > current.content.questions.length) {
-        const capacity = await researchQuestionCapacity(ctx, run);
-        if (capacity !== null && content.questions.length > capacity)
-            throw executionError("framing_question_capacity", [
-                {
-                    path: "content.questions",
-                    expected: `At most ${capacity} research question${capacity === 1 ? "" : "s"}; documentary preparation cannot take on more in this workspace.`,
-                },
-            ]);
-    }
-    const revision = current.revision + 1;
-    const id = await ctx.db.insert("framingRevisions", {
-        runId: run._id,
-        revision,
-        content,
-        contentHash: hash,
-        requestKey: args.requestKey,
-        origin,
-        createdAt: Date.now(),
-    });
-    await ctx.db.patch(run._id, {
-        currentFramingRevisionId: id,
-        updatedAt: Date.now(),
-    });
-    await recordContextObservation(ctx, run._id, {
-        key: `framing:${id}`,
-        topic: "framing",
-        actor:
-            actor ??
-            (origin === "analyst" && run.ownerVisitorId
-                ? { type: "visitor", visitorId: run.ownerVisitorId }
-                : { type: "system" }),
-        value: {
-            revision,
-            previousRevision: current.revision,
-            origin,
-            content,
-            fixed: false,
-        },
-    });
-    if (origin === "analyst") {
-        const conversation = await ctx.db
-            .query("agentConversations")
-            .withIndex("by_run", (q) => q.eq("runId", run._id))
-            .unique();
-        const turn = conversation?.activeTurnId
-            ? await ctx.db.get(conversation.activeTurnId)
-            : null;
-        if (turn?.status === "active")
-            await ctx.db.patch(turn._id, {
-                instructionVersion: turn.instructionVersion + 1,
-            });
-    }
-    return revision;
-}
+/** Older workers expect a number. V3 dispatch preserves the retained receipt bytes. */
 export const applyFromWorkbench = internalMutation({
     args: {
         requestId: v.id("agentOperationRequests"),
         expectedGeneration: v.number(),
     },
-    returns: v.number(),
-    handler: async (ctx, args): Promise<number> => {
-        const request = await ctx.db.get(args.requestId);
-        if (!request?.missionId || request.input.kind !== "adjust_framing")
-            throw executionError("operation_not_allowed");
-        const { mission } = await requireMissionAuthority(
-            ctx,
-            request.missionId,
-            args.expectedGeneration,
-        );
-        if (mission.definitionId !== "workbench_v1")
-            throw executionError("operation_not_allowed");
-        await requireInstructionVersion(
-            ctx,
-            mission,
-            request.instructionVersion,
-        );
-        if (request.effect?.outcome.kind === "success") {
-            const value: unknown = JSON.parse(request.effect.outcome.valueJson);
-            if (
-                !value ||
-                typeof value !== "object" ||
-                !("revision" in value) ||
-                typeof value.revision !== "number"
-            )
-                throw executionError("operation_result_conflict");
-            return value.revision;
-        }
-        if (request.operationVersion === 2)
-            await requireFramingEditAuthority(ctx, mission, {
-                messageId: request.input.messageId,
-                proposed: request.input.content,
-            });
-        const revision = await saveFraming(
-            ctx,
-            {
-                runId: mission.runId,
-                expectedRevision: request.input.expectedRevision,
-                requestKey: `operation:${request._id}`,
-                content: request.input.content,
-            },
-            "workbench",
-            { type: "agent", missionId: mission._id },
-        );
-        const current = await ctx.db.get(mission.runId);
-        if (!current?.currentFramingRevisionId)
-            throw executionError("framing_version_conflict");
-        await retainOperationEffect(
-            ctx,
-            request,
-            {
-                kind: "framing_revision",
-                revisionId: current.currentFramingRevisionId,
-            },
-            { revision },
-        );
-        return revision;
-    },
+    returns: v.union(
+        v.number(),
+        v.string(),
+        v.object({
+            valueJson: v.string(),
+            advisories: v.array(advisoryValidator),
+        }),
+    ),
+    handler: applyFromWorkbenchInTx,
 });

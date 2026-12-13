@@ -2,9 +2,11 @@ import type { Id } from "@convex/_generated/dataModel";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 
 const modules = import.meta.glob("/convex/**/*.ts");
+afterEach(() => vi.unstubAllEnvs());
 const generateForRun = makeFunctionReference<
     "mutation",
     {
@@ -132,7 +134,18 @@ test("persists one versioned source-selection proposal after discovery", async (
             secForm: "10-K",
             providerResultPosition: 0,
             discoveryQueryIndex: 0,
-            publishedAt: 20,
+            dateEvidence: [
+                {
+                    kind: "filing",
+                    value: "1970-01-01T00:00:00.020Z",
+                    precision: "instant",
+                    origin: {
+                        kind: "sec_field",
+                        label: "filingDate",
+                        raw: "1970-01-01T00:00:00.020Z",
+                    },
+                },
+            ],
             createdAt: 1,
         });
         await ctx.db.insert("sources", {
@@ -143,7 +156,18 @@ test("persists one versioned source-selection proposal after discovery", async (
             category: "counter_evidence",
             providerResultPosition: 0,
             discoveryQueryIndex: 4,
-            publishedAt: 30,
+            dateEvidence: [
+                {
+                    kind: "publication",
+                    value: "1970-01-01T00:00:00.030Z",
+                    precision: "instant",
+                    origin: {
+                        kind: "metadata",
+                        label: "Exa search publishedDate",
+                        raw: "1970-01-01T00:00:00.030Z",
+                    },
+                },
+            ],
             createdAt: 2,
         });
         return { runId, corpusRevisionId };
@@ -245,6 +269,7 @@ test("uses current company website metadata when a legacy run snapshot is stale"
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://www.servicenow.com/lpgp/pricing.html",
             title: "Pricing",
@@ -290,11 +315,10 @@ test("marks and refreshes a proposal after current company website enrichment", 
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -331,6 +355,7 @@ test("marks and refreshes a proposal after current company website enrichment", 
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://www.servicenow.com/lpgp/pricing.html",
             title: "Pricing",
@@ -471,9 +496,6 @@ test("returns no current proposal for an authorized legacy approved revision", a
     const t = convexTest(schema, modules);
     const fixture = await t.run(async (ctx) => {
         const userId = await ctx.db.insert("users", { isAnonymous: true });
-        const otherUserId = await ctx.db.insert("users", {
-            isAnonymous: true,
-        });
         const invitationId = await ctx.db.insert("invitations", {
             slotKey: "legacy-approved-owner",
             role: "analyst",
@@ -481,11 +503,10 @@ test("returns no current proposal for an authorized legacy approved revision", a
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 0,
             admittedAt: 1,
         });
@@ -509,7 +530,7 @@ test("returns no current proposal for an authorized legacy approved revision", a
             createdAt: 1,
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
-        return { userId, otherUserId, runId, corpusRevisionId };
+        return { userId, runId, corpusRevisionId };
     });
     const owner = t.withIdentity({
         subject: `${fixture.userId}|legacy-approved-session`,
@@ -521,9 +542,53 @@ test("returns no current proposal for an authorized legacy approved revision", a
             corpusRevisionId: fixture.corpusRevisionId,
         }),
     ).resolves.toBeNull();
-    const otherUser = t.withIdentity({
-        subject: `${fixture.otherUserId}|legacy-approved-other-session`,
+    const foreign = await t.run(async (ctx) => {
+        const userId = await ctx.db.insert("users", { isAnonymous: true });
+        const invitationId = await ctx.db.insert("invitations", {
+            slotKey: "legacy-approved-foreign",
+            role: "analyst",
+            codeDigest: "legacy-approved-foreign-digest",
+            status: "claimed",
+            createdAt: 1,
+        });
+        const visitorId = await ctx.db.insert("visitors", {
+            authUserId: userId,
+            invitationId,
+            role: "analyst",
+            status: "active",
+            analysesReserved: 0,
+            admittedAt: 1,
+        });
+        await ctx.db.patch(invitationId, { claimedByVisitorId: visitorId });
+        const runId = await ctx.db.insert("researchRuns", {
+            purpose: "research",
+            ownerVisitorId: visitorId,
+            coveragePreset: "balanced",
+            lifecycleState: "corpus_approved",
+            executionStatus: "idle",
+            executionGeneration: 2,
+            nextEventSequence: 1,
+            createdAt: 1,
+            updatedAt: 1,
+        });
+        const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
+            runId,
+            revision: 1,
+            status: "approved",
+            approvedByVisitorId: visitorId,
+            approvedAt: 2,
+            createdAt: 1,
+        });
+        await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
+        return { userId, runId, corpusRevisionId };
     });
+    const otherUser = t.withIdentity({ subject: foreign.userId });
+    await expect(
+        otherUser.query(getCurrent, {
+            runId: foreign.runId,
+            corpusRevisionId: foreign.corpusRevisionId,
+        }),
+    ).resolves.toBeNull();
     await expect(
         otherUser.query(getCurrent, {
             runId: fixture.runId,
@@ -543,11 +608,10 @@ test("creates a missing proposal for an authorized legacy draft idempotently", a
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -571,6 +635,7 @@ test("creates a missing proposal for an authorized legacy draft idempotently", a
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl: "https://www.sec.gov/legacy-filing",
             title: "Legacy filing",
@@ -630,11 +695,10 @@ test("hydrates legacy proposal items without automatic role metadata", async () 
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -657,6 +721,7 @@ test("hydrates legacy proposal items without automatic role metadata", async () 
             createdAt: 1,
         });
         const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/legacy.htm",
@@ -741,7 +806,7 @@ test("hydrates legacy proposal items without automatic role metadata", async () 
 });
 
 test("projects recommendation pages and adjustment sets through analyst decisions", async () => {
-    process.env.SOURCE_RECOMMENDATION_CEILING = "2";
+    vi.stubEnv("SOURCE_RECOMMENDATION_CEILING", "2");
     const t = convexTest(schema, modules);
     const fixture = await t.run(async (ctx) => {
         const userId = await ctx.db.insert("users", { isAnonymous: true });
@@ -752,11 +817,10 @@ test("projects recommendation pages and adjustment sets through analyst decision
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -815,6 +879,7 @@ test("projects recommendation pages and adjustment sets through analyst decision
             const sourceId = await ctx.db.insert("sources", {
                 runId,
                 ...candidate,
+                dateEvidence: [],
                 providerResultPosition: index,
                 discoveryQueryIndex: index,
                 createdAt: index + 1,
@@ -902,7 +967,7 @@ test("projects recommendation pages and adjustment sets through analyst decision
         ]),
     });
 
-    process.env.SOURCE_RECOMMENDATION_CEILING = "3";
+    vi.stubEnv("SOURCE_RECOMMENDATION_CEILING", "3");
     await expect(
         analyst.query(getCurrent, {
             runId: fixture.runId,
@@ -964,7 +1029,37 @@ test("backfills a missing draft proposal idempotently without touching approved 
             createdAt: 1,
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: revisionId });
-        return { adminUserId, revisionId };
+        // Keep the other backfill predicates true so approval alone prevents regeneration.
+        const approvedRunId = await ctx.db.insert("researchRuns", {
+            purpose: "research",
+            coveragePreset: "balanced",
+            lifecycleState: "awaiting_source_review",
+            executionStatus: "paused",
+            pauseReason: "source_review",
+            executionGeneration: 1,
+            nextEventSequence: 1,
+            createdAt: 1,
+            updatedAt: 1,
+        });
+        const approvedRevisionId = await ctx.db.insert("corpusRevisions", {
+            runId: approvedRunId,
+            revision: 1,
+            status: "approved",
+            approvedByVisitorId: adminVisitorId,
+            approvedAt: 2,
+            createdAt: 1,
+        });
+        await ctx.db.patch(approvedRunId, {
+            activeCorpusRevisionId: approvedRevisionId,
+        });
+        return {
+            adminUserId,
+            revisionId,
+            approvedRunId,
+            approvedRevisionId,
+            approvedRun: await ctx.db.get(approvedRunId),
+            approvedRevision: await ctx.db.get(approvedRevisionId),
+        };
     });
     const admin = t.withIdentity({
         subject: `${fixture.adminUserId}|proposal-backfill`,
@@ -980,6 +1075,11 @@ test("backfills a missing draft proposal idempotently without touching approved 
             proposalId: expect.any(String),
             outcome: "created",
         }),
+        {
+            revisionId: fixture.approvedRevisionId,
+            proposalId: null,
+            outcome: "skipped",
+        },
     ]);
     expect(second.page).toEqual([
         expect.objectContaining({
@@ -987,7 +1087,30 @@ test("backfills a missing draft proposal idempotently without touching approved 
             proposalId: first.page[0]?.proposalId,
             outcome: "unchanged",
         }),
+        {
+            revisionId: fixture.approvedRevisionId,
+            proposalId: null,
+            outcome: "skipped",
+        },
     ]);
+    expect(
+        await t.run(async (ctx) => {
+            return {
+                run: await ctx.db.get(fixture.approvedRunId),
+                revision: await ctx.db.get(fixture.approvedRevisionId),
+                proposals: await ctx.db
+                    .query("sourceSelectionProposals")
+                    .withIndex("by_corpus_revision_id_and_version", (q) =>
+                        q.eq("corpusRevisionId", fixture.approvedRevisionId),
+                    )
+                    .take(1),
+            };
+        }),
+    ).toEqual({
+        run: fixture.approvedRun,
+        revision: fixture.approvedRevision,
+        proposals: [],
+    });
 });
 
 const startNewCorpusRevision = makeFunctionReference<
@@ -1013,11 +1136,10 @@ test("creates a new draft revision and reopens the source checkpoint", async () 
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -1050,6 +1172,7 @@ test("creates a new draft revision and reopens the source checkpoint", async () 
             createdAt: 1,
         });
         await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000001/now-20251231.htm",
@@ -1102,11 +1225,10 @@ test("rejects starting a new revision when the current corpus is not approved", 
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -1167,11 +1289,10 @@ test("rejects an unauthorized visitor", async () => {
             status: "claimed",
             createdAt: 1,
         });
-        const ownerVisitorId = await ctx.db.insert("visitors", {
+        const ownerVisitorId = await seedAdmittedVisitor(ctx, {
             authUserId: ownerUserId,
             invitationId: ownerInvitation,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });
@@ -1213,11 +1334,10 @@ test("rejects an unauthorized visitor", async () => {
             status: "claimed",
             createdAt: 1,
         });
-        await ctx.db.insert("visitors", {
+        await seedAdmittedVisitor(ctx, {
             authUserId: intruderUserId,
             invitationId: intruderInvitation,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 1,
         });

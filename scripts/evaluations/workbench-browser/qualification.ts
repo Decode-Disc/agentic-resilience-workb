@@ -10,6 +10,39 @@ export type Diagnostic = {
     expectation?: string;
 };
 
+export type QualificationFailureCode =
+    | "qualification_failed"
+    | "model_unavailable"
+    | "interrupted"
+    | "sources_material_unavailable"
+    | "start_handoff_mismatch"
+    | `configuration_${"missing" | "invalid"}:${string}`
+    | `step_deadline_exceeded:${string}`
+    | `start_refused:${string}`
+    | `framing_save_refused:${string}`
+    | `message_not_admitted:${string}`
+    | `resume_refused:${string}`
+    | `stop_refused:${string}`
+    | `research_${"failed" | "cancelled"}`
+    | `conversation_${"admission_blocked" | "blocked"}:${string}`
+    | `sources_blocked:${string}`;
+
+export class QualificationFailure extends Error {
+    readonly code: QualificationFailureCode;
+
+    constructor(code: QualificationFailureCode, options?: ErrorOptions) {
+        super(code, options);
+        this.code = code;
+    }
+}
+
+export function qualificationFailureCode(error: unknown) {
+    return (
+        qualificationDiagnostic("qualification", error).code ??
+        "qualification_failed"
+    );
+}
+
 /** Retains actionable classifications without persisting arbitrary exception text or credentials. */
 export function qualificationDiagnostic(
     step: string,
@@ -20,6 +53,7 @@ export function qualificationDiagnostic(
         "model_unavailable",
         "model_not_compatible",
         "qualification_budget_exhausted",
+        "qualification_prerequisite_unfunded",
         "evaluation_dossier_not_authorized",
         "missing_configuration",
         "paid_work_disabled",
@@ -27,39 +61,49 @@ export function qualificationDiagnostic(
         "EACCES",
         "ENOENT",
         "ECONNRESET",
+        "ECONNREFUSED",
         "ETIMEDOUT",
         "ERR_ASSERTION",
     ]);
-    const domainData =
-        error &&
-        typeof error === "object" &&
-        "data" in error &&
-        typeof error.data === "object" &&
-        error.data
-            ? error.data
-            : null;
-    const typedCode =
-        domainData &&
-        "code" in domainData &&
-        typeof domainData.code === "string" &&
-        known.has(domainData.code)
-            ? domainData.code
-            : undefined;
-    const code =
-        typedCode ??
-        (error &&
-        typeof error === "object" &&
-        "code" in error &&
-        typeof error.code === "string" &&
-        known.has(error.code)
-            ? error.code
-            : undefined);
+    const seen = new Set<object>();
+    let current = error;
+    let code: string | undefined;
+    let timeout = false;
+    while (current && typeof current === "object" && !seen.has(current)) {
+        seen.add(current);
+        timeout ||= current instanceof Error && current.name === "TimeoutError";
+        const domainData =
+            "data" in current &&
+            typeof current.data === "object" &&
+            current.data
+                ? current.data
+                : null;
+        const typedCode =
+            domainData &&
+            "code" in domainData &&
+            typeof domainData.code === "string" &&
+            known.has(domainData.code)
+                ? domainData.code
+                : undefined;
+        code =
+            (current instanceof QualificationFailure
+                ? current.code
+                : undefined) ??
+            typedCode ??
+            ("code" in current &&
+            typeof current.code === "string" &&
+            known.has(current.code)
+                ? current.code
+                : undefined);
+        if (code) break;
+        current = "cause" in current ? current.cause : undefined;
+    }
     return {
         step,
         category:
             code === "ERR_ASSERTION"
                 ? "assertion_failed"
-                : error instanceof Error && error.name === "TimeoutError"
+                : timeout
                   ? "timeout"
                   : "operation_failed",
         ...(code ? { code } : {}),

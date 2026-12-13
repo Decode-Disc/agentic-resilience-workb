@@ -1,5 +1,11 @@
 import { api, internal } from "@convex/_generated/api";
 import { assert, expect, test } from "vitest";
+import {
+    authorizeFixtureDispatch,
+    beginFixtureInvocation,
+    dispatchFixtureOperation,
+    retainFixtureRequest,
+} from "@/__tests__/setup/pi-mission";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 test("required Workbench state preserves a rejected statement with its effective source exclusion", async () => {
@@ -31,17 +37,20 @@ test("required Workbench state preserves a rejected statement with its effective
                 preparationId: f.preparationId,
                 evidence: [],
                 inputHash: "fixture",
-                control: {
-                    findings: [
-                        {
-                            contributionId: "retained",
-                            conclusion: "supported",
-                            permittedUse: "documentary",
-                            diagnostic: "Supported.",
+                examination: {
+                    state: "examined",
+                    contractVersion: 2,
+                    control: {
+                        findings: {
+                            retained: {
+                                conclusion: "supported",
+                                permittedUse: "documentary",
+                                diagnostic: "Supported.",
+                                needs: { "common-context": "documentary" },
+                            },
                         },
-                    ],
-                    coherence: true,
-                    limitations: [],
+                        objections: [],
+                    },
                 },
             },
         });
@@ -156,7 +165,7 @@ test("required context carries a compact outcome and an exact recoverable observ
             },
         },
     );
-    const result = await f.t.action(internal.execution.operations.dispatch, {
+    const result = await dispatchFixtureOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -249,17 +258,31 @@ test("required state preserves complete controlled statements and adverse findin
                 preparationId: f.preparationId,
                 evidence: [],
                 inputHash: "fixture",
-                control: {
-                    findings: [
-                        {
-                            contributionId: "qualified",
-                            conclusion: "not_established",
-                            permittedUse: "blocked",
-                            diagnostic: "The period is not established.",
+                examination: {
+                    state: "examined",
+                    contractVersion: 2,
+                    control: {
+                        findings: {
+                            qualified: {
+                                conclusion: "not_established",
+                                permittedUse: "blocked",
+                                diagnostic: "The period is not established.",
+                                needs: { "common-context": "blocked" },
+                            },
                         },
-                    ],
-                    coherence: false,
-                    limitations: ["Do not infer an annual result."],
+                        objections: [
+                            {
+                                targets: [
+                                    {
+                                        contributionId: "qualified",
+                                        needId: "common-context",
+                                    },
+                                ],
+                                maximumUse: "blocked",
+                                diagnostic: "Do not infer an annual result.",
+                            },
+                        ],
+                    },
                 },
             },
         });
@@ -316,8 +339,13 @@ test("required state preserves complete controlled statements and adverse findin
         permittedUse: "blocked",
         finding: { diagnostic: "The period is not established." },
     });
-    expect(observations[0].limitations).toEqual([
-        "Do not infer an annual result.",
+    expect(observations[0].contributions[0].objections).toEqual([
+        {
+            needIds: ["common-context"],
+            maximumUse: "blocked",
+            diagnosticPreview: "Do not infer an annual result.",
+            diagnosticComplete: true,
+        },
     ]);
     expect(JSON.stringify(observations)).not.toContain(
         "Exact quote remains on demand",
@@ -392,15 +420,30 @@ test("large admitted native state stays immutable and readable without exceeding
                     preparationId: f.preparationId,
                     evidence: [],
                     inputHash: `large-${index}`,
-                    control: {
-                        findings: contributions.map((contribution) => ({
-                            contributionId: contribution.id,
-                            conclusion: "supported" as const,
-                            permittedUse: "context_only" as const,
-                            diagnostic: "Context only.",
-                        })),
-                        coherence: true,
-                        limitations: [],
+                    examination: {
+                        state: "examined",
+                        contractVersion: 2,
+                        control: {
+                            findings: Object.fromEntries(
+                                contributions.map((contribution) => [
+                                    contribution.id,
+                                    {
+                                        conclusion: "supported" as const,
+                                        permittedUse: "context_only" as const,
+                                        diagnostic: "Context only.",
+                                        needs: Object.fromEntries(
+                                            contribution.needIds.map(
+                                                (needId) => [
+                                                    needId,
+                                                    "context_only" as const,
+                                                ],
+                                            ),
+                                        ),
+                                    },
+                                ]),
+                            ),
+                            objections: [],
+                        },
                     },
                 },
             });
@@ -428,7 +471,7 @@ test("large admitted native state stays immutable and readable without exceeding
             },
         });
     });
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "large-admitted-input",
@@ -441,11 +484,22 @@ test("large admitted native state stays immutable and readable without exceeding
     const stored = await f.t.run((ctx) => ctx.db.get(begun.invocationId));
     assert(stored);
     expect(getDocumentSize(stored)).toBeLessThan(1024 * 1024);
-    const hydrated = await f.t.query(
+    const scope = { invocationId: begun.invocationId, expectedGeneration: 4 };
+    const execution = await f.t.query(
         internal.execution.invocations.forExecution,
-        { invocationId: begun.invocationId, expectedGeneration: 4 },
+        scope,
     );
-    expect(hydrated.invocation.inputJson).toBe(begun.inputJson);
+    expect(execution.invocation.inputJson).toBe("");
+    const inputHash = execution.invocation.inputContentHash;
+    assert(inputHash);
+    const read = internal.execution.invocationLifecycle.executionInputFragment;
+    const first = await f.t.query(read, { ...scope, inputHash, index: 0 });
+    const parts = [first.content];
+    for (let index = 1; index < first.fragmentCount; index++)
+        parts.push(
+            (await f.t.query(read, { ...scope, inputHash, index })).content,
+        );
+    expect(parts.join("")).toBe(begun.inputJson);
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -455,7 +509,7 @@ test("large admitted native state stays immutable and readable without exceeding
             input: { kind: "consult_mission_state" },
         },
     );
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -492,7 +546,7 @@ test("native preparation binds the method and actual tool declarations as well a
         expectedGeneration: 4,
     });
     assert(context.kind === "ready");
-    const definition = getAgentDefinition("sources_v1");
+    const definition = getAgentDefinition("sources_v1", 5);
     const prepared = {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -507,10 +561,11 @@ test("native preparation binds the method and actual tool declarations as well a
         preparedInstructionsHash: sha256Hex("Different method"),
         preparedSerializer: NATIVE_MODEL_SERIALIZER,
     };
-    expect(
-        await f.t.mutation(internal.execution.invocations.begin, prepared),
-    ).toEqual({ kind: "blocked", code: "native_input_changed" });
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    expect(await beginFixtureInvocation(f.t, prepared)).toEqual({
+        kind: "blocked",
+        code: "native_input_changed",
+    });
+    const begun = await beginFixtureInvocation(f.t, {
         ...prepared,
         preparedInstructionsHash: sha256Hex(
             piInstructionSection(definition.instructions),
@@ -540,8 +595,8 @@ test("dispatch rechecks a documentary exclusion committed after native admission
         expectedGeneration: 4,
     });
     assert(context.kind === "ready");
-    const definition = getAgentDefinition("sources_v1");
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const definition = getAgentDefinition("sources_v1", 5);
+    const begun = await beginFixtureInvocation(f.t, {
         missionId: f.missionId,
         expectedGeneration: 4,
         taskKey: "dispatch-freshness",
@@ -562,19 +617,14 @@ test("dispatch rechecks a documentary exclusion committed after native admission
         invocationId: begun.invocationId,
         expectedGeneration: 4,
     };
-    await f.t.mutation(internal.execution.invocationLifecycle.retainRequest, {
+    await retainFixtureRequest(f.t, {
         ...dispatch,
         requestJson: JSON.stringify({
             model: "offline",
             input: context.inputJson,
         }),
     });
-    await expect(
-        f.t.query(
-            internal.execution.invocationLifecycle.authorizeDispatch,
-            dispatch,
-        ),
-    ).resolves.toBeNull();
+    await expect(authorizeFixtureDispatch(f.t, dispatch)).resolves.toBeNull();
     await f.t.withIdentity({ subject: f.userId }).mutation(api.sources.decide, {
         runId: f.runId,
         corpusRevisionId: f.corpusRevisionId,
@@ -582,12 +632,9 @@ test("dispatch rechecks a documentary exclusion committed after native admission
         decision: "rejected",
         decisionKey: "exclude-after-admission",
     });
-    await expect(
-        f.t.query(
-            internal.execution.invocationLifecycle.authorizeDispatch,
-            dispatch,
-        ),
-    ).rejects.toMatchObject({ data: { code: "native_input_changed" } });
+    await expect(authorizeFixtureDispatch(f.t, dispatch)).rejects.toMatchObject(
+        { data: { code: "native_input_changed" } },
+    );
     expect(
         await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).toEqual([]);

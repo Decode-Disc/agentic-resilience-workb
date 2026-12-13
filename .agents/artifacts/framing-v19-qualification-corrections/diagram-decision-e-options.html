@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Décision E — Comparaison visuelle des 4 options</title>
+  <style>
+    :root {
+      --bg: #f6f5f2;
+      --surface: #ffffff;
+      --surface-muted: #faf9f7;
+      --border: #e4e1da;
+      --border-strong: #cfc9be;
+      --ink: #1c1917;
+      --muted: #57534e;
+      --subtle: #78716c;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --accent-border: #bfdbfe;
+      --ok: #15803d;
+      --ok-soft: #f0fdf4;
+      --ok-border: #bbf7d0;
+      --warn: #b45309;
+      --warn-soft: #fffbeb;
+      --warn-border: #fde68a;
+      --err: #b91c1c;
+      --err-soft: #fef2f2;
+      --err-border: #fecaca;
+      --radius: 12px;
+      --radius-sm: 8px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.42;
+    }
+
+    .page {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .header p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 12.5px;
+    }
+
+    .baseline {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 18px;
+    }
+
+    .baseline-title {
+      font-weight: 650;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--subtle);
+    }
+
+    .mini-card {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 6px 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .q-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: #ffffff;
+      border: 1px solid var(--border-strong);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .q-pill.new {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: #1e40af;
+    }
+
+    .q-pill.open {
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+      color: #92400e;
+    }
+
+    .q-pill.kept {
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+      color: #166534;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    @media (max-width: 860px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .option-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .option-card.recommended {
+      border-color: #93c5fd;
+      box-shadow: 0 1px 6px rgba(29, 78, 216, 0.08);
+    }
+
+    .option-head {
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-muted);
+    }
+
+    .option-head-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .option-title {
+      font-size: 14px;
+      font-weight: 650;
+      margin: 0;
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .badge {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+
+    .badge.ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+    .badge.err { background: var(--err-soft); color: var(--err); border-color: var(--err-border); }
+    .badge.info { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+    .badge.neutral { background: #f3f2ee; color: var(--muted); border-color: var(--border); }
+
+    .steps {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      flex: 1;
+    }
+
+    .step {
+      display: grid;
+      grid-template-columns: 98px minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+    }
+
+    .step-label {
+      font-size: 11px;
+      font-weight: 650;
+      color: var(--subtle);
+      padding-top: 6px;
+    }
+
+    .screen {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .screen.fail {
+      background: #fff8f8;
+      border-color: var(--err-border);
+    }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      font-size: 11.5px;
+      color: #1e3a8a;
+    }
+
+    .bar-actions {
+      display: inline-flex;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .btn {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      color: var(--ink);
+    }
+
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .status-line {
+      font-size: 11.5px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .status-line strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .chip-change {
+      font-size: 10.5px;
+      color: var(--accent);
+      text-decoration: underline;
+      font-weight: 600;
+    }
+
+    .chip-clarified {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: #f3f2ee;
+      border: 1px solid var(--border-strong);
+      color: var(--ink);
+      font-weight: 550;
+    }
+
+    .spinner {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .note {
+      font-size: 11.5px;
+      color: var(--muted);
+      padding: 8px 14px 10px;
+      border-top: 1px solid var(--border);
+      background: #fcfbf9;
+    }
+
+    .note strong { color: var(--ink); }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="header">
+      <div>
+        <h1>Décision E — Choix d'un événement candidat sur la carte Start</h1>
+        <p>Comparaison écran par écran des 4 expériences possibles (du clic sur le candidat A jusqu'à la fin du tour Workbench, y compris en cas d'échec LLM).</p>
+      </div>
+    </div>
+
+    <div class="baseline">
+      <span class="baseline-title">État de départ commun</span>
+      <div class="mini-card">
+        <span><strong>Carte Start :</strong></span>
+        <span class="q-pill">Q1 commune</span>
+        <span class="q-pill open">+1 question sur « latest announcement » (A ou B)</span>
+      </div>
+      <div class="mini-card">
+        <span><strong>Composer :</strong> brouillon éventuel préservé dans tous les cas</span>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- OPTION 1 -->
+      <section class="option-card">
+        <div class="option-head">
+          <div class="option-head-top">
+            <h2 class="option-title">Option 1 · Pré-filtrage + tour auto + You clarified</h2>
+            <span class="badge neutral">Coût moyen</span>
+          </div>
+          <div class="badges">
+            <span class="badge ok">Retrait immédiat de B</span>
+            <span class="badge ok">Survie si échec LLM</span>
+            <span class="badge info">1 clic Send fait tout</span>
+          </div>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <div class="step-label">1. Clic sur A</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill open">+1 question (A ou B)</span>
+              </div>
+              <div class="bar">
+                <span>I meant A</span>
+                <span class="bar-actions"><span class="btn primary">Send</span><span class="btn">Cancel</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">2. Pendant le tour</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+              </div>
+              <div class="status-line">
+                <span><strong>You chose A</strong></span>
+                <span>·</span>
+                <span><span class="spinner"></span> Workbench complète pour A…</span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">3. Fin du tour</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+                <span class="q-pill new">Q3 (A) ajoutée</span>
+              </div>
+              <div class="status-line">
+                <span class="chip-clarified">▸ You clarified : « I meant A »</span>
+                <span>(Change disparaît)</span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">4. Si tour échoue</div>
+            <div class="screen fail">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+              </div>
+              <div class="status-line">
+                <span><strong>You chose A</strong> · <span class="chip-change">Change</span> · B reste bien retiré</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="note"><strong>Compromis :</strong> étend <code>chooseEvent</code> + élargit <code>framingCore.ts:509</code>. État transitoire <em>You chose A</em> → <em>You clarified</em>.</div>
+      </section>
+
+      <!-- OPTION 2 -->
+      <section class="option-card recommended">
+        <div class="option-head">
+          <div class="option-head-top">
+            <h2 class="option-title">Option 2 · Pré-filtrage immédiat + tour optionnel</h2>
+            <span class="badge ok">Coût faible</span>
+          </div>
+          <div class="badges">
+            <span class="badge ok">Retrait immédiat de B</span>
+            <span class="badge ok">Survie si échec LLM</span>
+            <span class="badge info">Tour LLM au choix</span>
+          </div>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <div class="step-label">1. Clic sur A</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+              </div>
+              <div class="status-line">
+                <span><strong>You chose A</strong> · <span class="chip-change">Change</span> (B retiré tout de suite)</span>
+              </div>
+              <div class="bar">
+                <span>Complete program for A?</span>
+                <span class="bar-actions"><span class="btn primary">Send</span><span class="btn">Dismiss</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">2a. Clic Start</div>
+            <div class="screen">
+              <div class="status-line"><strong>Recherche lancée tout de suite</strong> avec [Q1, Q2(A)], 0 appel LLM.</div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">2b. Clic Send</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+                <span class="q-pill new">Q3 (A) ajoutée</span>
+              </div>
+              <div class="status-line">
+                <span class="chip-clarified">▸ You clarified : « I meant A »</span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">3. Si tour échoue</div>
+            <div class="screen fail">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+              </div>
+              <div class="status-line">
+                <span><strong>You chose A</strong> · <span class="chip-change">Change</span> · B reste bien retiré</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="note"><strong>Compromis :</strong> <code>chooseEvent</code> et <code>conversations.submit</code> restent découplés (seule la ligne 509 est élargie). Deux gestes si l'analyste veut toujours le tour.</div>
+      </section>
+
+      <!-- OPTION 3 -->
+      <section class="option-card">
+        <div class="option-head">
+          <div class="option-head-top">
+            <h2 class="option-title">Option 3 · Pré-filtrage + tour auto + garder Change</h2>
+            <span class="badge warn">Coût élevé</span>
+          </div>
+          <div class="badges">
+            <span class="badge ok">Retrait immédiat de B</span>
+            <span class="badge ok">Change reste visible</span>
+            <span class="badge warn">Garde conservé</span>
+          </div>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <div class="step-label">1. Clic sur A</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill open">+1 question (A ou B)</span>
+              </div>
+              <div class="bar">
+                <span>I meant A</span>
+                <span class="bar-actions"><span class="btn primary">Send</span><span class="btn">Cancel</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">2. Pendant le tour</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+              </div>
+              <div class="status-line">
+                <span><strong>You chose A</strong> · <span class="spinner"></span> Workbench tourne…</span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">3. Fin du tour</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+                <span class="q-pill new">Q3 (A) ajoutée</span>
+              </div>
+              <div class="status-line">
+                <span><strong>You chose A</strong> · <span class="chip-change">Change</span> (reste cliquable)</span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">4. Si tour échoue</div>
+            <div class="screen fail">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+              </div>
+              <div class="status-line">
+                <span><strong>You chose A</strong> · <span class="chip-change">Change</span> · B reste bien retiré</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="note"><strong>Compromis :</strong> oblige à distinguer en base le message issu du clic d'un vrai changement d'avis écrit dans le chat (sinon l'analyste ne peut plus contredire le clic par écrit).</div>
+      </section>
+
+      <!-- OPTION 4 -->
+      <section class="option-card">
+        <div class="option-head">
+          <div class="option-head-top">
+            <h2 class="option-title">Option 4 · Sans pré-filtrage (chat seul)</h2>
+            <span class="badge ok">Coût minimal</span>
+          </div>
+          <div class="badges">
+            <span class="badge err">Pas de retrait immédiat</span>
+            <span class="badge err">B reste si échec LLM</span>
+            <span class="badge info">0 modif backend</span>
+          </div>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <div class="step-label">1. Clic sur A</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill open">+1 question (A ou B)</span>
+              </div>
+              <div class="bar">
+                <span>I meant A</span>
+                <span class="bar-actions"><span class="btn primary">Send</span><span class="btn">Cancel</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">2. Pendant le tour</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill open">+1 question (A ou B)</span>
+              </div>
+              <div class="status-line">
+                <span><span class="spinner"></span> Carte figée le temps que Workbench réponde…</span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">3. Fin du tour</div>
+            <div class="screen">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill kept">Q2 (A)</span>
+                <span class="q-pill new">Q3 (A) ajoutée</span>
+              </div>
+              <div class="status-line">
+                <span class="chip-clarified">▸ You clarified : « I meant A »</span>
+              </div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-label">4. Si tour échoue</div>
+            <div class="screen fail">
+              <div class="row">
+                <span class="q-pill">Q1</span>
+                <span class="q-pill open">+1 question (A ou B)</span>
+              </div>
+              <div class="status-line">B reste affiché jusqu'à relance ou suppression manuelle.</div>
+            </div>
+          </div>
+        </div>
+        <div class="note"><strong>Compromis :</strong> appelle simplement <code>conversations.submit</code> existant. Zéro état intermédiaire, mais aucune garantie déterministe si le tour LLM échoue.</div>
+      </section>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,4 +1,14 @@
+import { createHash } from "node:crypto";
 import { defineConfig } from "@playwright/test";
+
+const port =
+    20000 +
+    (createHash("sha256").update(process.cwd()).digest().readUInt16BE() %
+        20000);
+const baseURL = `http://127.0.0.1:${port}`;
+const vite = "node node_modules/vite/bin/vite.js";
+const config = "--config workbench-ui.vite.config.ts";
+
 export default defineConfig({
     testDir: "./src/__tests__/design-system/workbench-ui/browser",
     outputDir: "test-results/workbench-ui",
@@ -7,7 +17,7 @@ export default defineConfig({
     retries: 0,
     timeout: 30000,
     use: {
-        baseURL: "http://127.0.0.1:3002",
+        baseURL,
         deviceScaleFactor: 1,
         contextOptions: { reducedMotion: "reduce" },
         launchOptions: process.env.WORKBENCH_UI_BROWSER_PATH
@@ -15,10 +25,9 @@ export default defineConfig({
             : {},
     },
     webServer: {
-        command:
-            "node node_modules/vite/bin/vite.js --config workbench-ui.vite.config.ts",
-        url: "http://127.0.0.1:3002",
-        reuseExistingServer: !process.env.CI,
-        timeout: 30000,
+        command: `${vite} build ${config} && ${vite} preview ${config} --host 127.0.0.1 --port ${port} --strictPort`,
+        url: baseURL,
+        reuseExistingServer: false,
+        timeout: 120000,
     },
 });

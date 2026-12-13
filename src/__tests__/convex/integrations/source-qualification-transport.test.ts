@@ -2,6 +2,7 @@ import { prepareQualificationInput } from "@convex/domain/sourceQualification";
 import { SOURCE_COVERAGE_ROLES } from "@convex/domain/sourceSelectionPolicy";
 import { qualifySourceDocument } from "@convex/integrations/sourceQualification";
 import { modelAttemptAuthority } from "@/__tests__/setup/model-configuration";
+import { streamingModelFetch } from "@/__tests__/setup/model-stream";
 
 // Frozen provider-metadata fixtures, not live catalogue defaults.
 const qualificationRoute = {
@@ -19,10 +20,6 @@ const qualificationRoute = {
     },
     reasoningEffort: "low" as const,
 };
-const sourceQualificationRoutes = [
-    qualificationRoute,
-    { ...qualificationRoute, model: "deepseek/deepseek-v4.1-flash-1017" },
-] as const;
 
 import { expect, test, vi } from "vitest";
 
@@ -45,14 +42,18 @@ const preparedExample = () =>
     });
 
 test.each([
-    { index: 0, model: "deepseek/deepseek-v4.1-flash" },
-    { index: 1, model: "deepseek/deepseek-v4.1-flash-1017" },
-])("uses $model through Relace with strict structured output and price limits", async ({
-    index,
-    model,
-}) => {
-    const route = sourceQualificationRoutes[index];
-    if (!route) throw new Error("Missing qualification route");
+    false,
+    true,
+])("uses the admitted route with strict structured output and price limits (verified unpinned=%s)", async (verified) => {
+    const route = {
+        ...qualificationRoute,
+        provider: verified ? undefined : qualificationRoute.provider,
+        descriptor: {
+            ...qualificationRoute.descriptor,
+            ...(verified ? { verifiedRouteMaxOutputTokens: 65536 } : {}),
+        },
+    };
+    const { model } = route;
     const input = prepareQualificationInput({
         protocolVersion: "source-qualification-v5",
         company: {
@@ -155,7 +156,7 @@ test.each([
         await qualifySourceDocument(input, route, {
             authority: modelAttemptAuthority(),
             apiKey: "test-only-key",
-            fetch: request,
+            fetch: streamingModelFetch(request),
         }),
     ).toMatchObject({ status: "succeeded", qualification });
     expect(request).toHaveBeenCalledOnce();
@@ -163,16 +164,16 @@ test.each([
     const body = JSON.parse(String(request.mock.calls[0]?.[1]?.body));
     expect(body).toMatchObject({
         model,
-        temperature: 0,
         max_tokens: 20000,
         provider: {
-            only: ["relace"],
-            allow_fallbacks: false,
+            ...(verified ? {} : { only: ["relace"], allow_fallbacks: false }),
             require_parameters: true,
             max_price: { prompt: 0.15, completion: 0.6 },
         },
         response_format: { type: "json_schema", json_schema: { strict: true } },
     });
+    expect(body).not.toHaveProperty("temperature");
+    if (verified) expect(body.provider).not.toHaveProperty("only");
     expect(body.models).toBeUndefined();
     expect(body.tools).toBeUndefined();
     expect(body.messages[0]).toMatchObject({
@@ -190,16 +191,12 @@ test("rejects an oversized decompressed provider body before parsing", async () 
         async () => new Response("x".repeat(1024 * 1024 + 1)),
     );
     expect(
-        await qualifySourceDocument(
-            preparedExample(),
-            sourceQualificationRoutes[0],
-            {
-                authority: modelAttemptAuthority(),
-                apiKey: "test-only-key",
-                fetch: request,
-                onResponse,
-            },
-        ),
+        await qualifySourceDocument(preparedExample(), qualificationRoute, {
+            authority: modelAttemptAuthority(),
+            apiKey: "test-only-key",
+            fetch: streamingModelFetch(request),
+            onResponse,
+        }),
     ).toMatchObject({
         status: "failed",
         errorCode: "response_too_large",
@@ -235,16 +232,12 @@ test("makes the bounded HTTP failure available to an explicit diagnostic observe
             }),
     );
     expect(
-        await qualifySourceDocument(
-            preparedExample(),
-            sourceQualificationRoutes[0],
-            {
-                authority: modelAttemptAuthority(),
-                apiKey: "test-only-key",
-                fetch: request,
-                onResponse,
-            },
-        ),
+        await qualifySourceDocument(preparedExample(), qualificationRoute, {
+            authority: modelAttemptAuthority(),
+            apiKey: "test-only-key",
+            fetch: streamingModelFetch(request),
+            onResponse,
+        }),
     ).toMatchObject({
         status: "failed",
         errorCode: "transport_unavailable",
@@ -279,15 +272,11 @@ test.each([
             ),
     );
     expect(
-        await qualifySourceDocument(
-            preparedExample(),
-            sourceQualificationRoutes[0],
-            {
-                authority: modelAttemptAuthority(),
-                apiKey: "test-only-key",
-                fetch: request,
-            },
-        ),
+        await qualifySourceDocument(preparedExample(), qualificationRoute, {
+            authority: modelAttemptAuthority(),
+            apiKey: "test-only-key",
+            fetch: streamingModelFetch(request),
+        }),
     ).toMatchObject({ status: "failed", errorCode, retryable });
     expect(request).toHaveBeenCalledOnce();
 });
@@ -295,27 +284,23 @@ test.each([
 test("missing credentials and prior cancellation perform no request", async () => {
     const request = vi.fn<typeof fetch>();
     expect(
-        await qualifySourceDocument(
-            preparedExample(),
-            sourceQualificationRoutes[0],
-            { authority: modelAttemptAuthority(), apiKey: "", fetch: request },
-        ),
+        await qualifySourceDocument(preparedExample(), qualificationRoute, {
+            authority: modelAttemptAuthority(),
+            apiKey: "",
+            fetch: request,
+        }),
     ).toMatchObject({
         status: "failed",
         errorCode: "missing_configuration",
         retryable: false,
     });
     expect(
-        await qualifySourceDocument(
-            preparedExample(),
-            sourceQualificationRoutes[0],
-            {
-                authority: modelAttemptAuthority(),
-                apiKey: "test-only-key",
-                fetch: request,
-                signal: AbortSignal.abort(),
-            },
-        ),
+        await qualifySourceDocument(preparedExample(), qualificationRoute, {
+            authority: modelAttemptAuthority(),
+            apiKey: "test-only-key",
+            fetch: streamingModelFetch(request),
+            signal: AbortSignal.abort(),
+        }),
     ).toMatchObject({
         status: "failed",
         errorCode: "cancelled",
@@ -359,10 +344,10 @@ test.each([
                 },
             ),
     );
-    await qualifySourceDocument(input, sourceQualificationRoutes[0], {
+    await qualifySourceDocument(input, qualificationRoute, {
         authority: modelAttemptAuthority(),
         apiKey: "test-only-key",
-        fetch: request,
+        fetch: streamingModelFetch(request),
     });
     expect(request).toHaveBeenCalledOnce();
     const body = JSON.parse(String(request.mock.calls[0]?.[1]?.body));
@@ -395,7 +380,7 @@ test("retains a bounded rejected assistant output and the exact parsing reason w
                 JSON.stringify({
                     id: "bad-structured-result",
                     created: 1,
-                    model: sourceQualificationRoutes[0].model,
+                    model: qualificationRoute.model,
                     choices: [
                         {
                             index: 0,
@@ -419,11 +404,11 @@ test("retains a bounded rejected assistant output and the exact parsing reason w
     );
     const result = await qualifySourceDocument(
         preparedExample(),
-        sourceQualificationRoutes[0],
+        qualificationRoute,
         {
             authority: modelAttemptAuthority(),
             apiKey: "test-only-key",
-            fetch: request,
+            fetch: streamingModelFetch(request),
         },
     );
     expect(result).toMatchObject({
@@ -457,7 +442,7 @@ test.each([
                 JSON.stringify({
                     id: "invalid-output",
                     created: 1,
-                    model: sourceQualificationRoutes[0].model,
+                    model: qualificationRoute.model,
                     choices: [
                         {
                             index: 0,
@@ -475,15 +460,11 @@ test.each([
             ),
     );
     expect(
-        await qualifySourceDocument(
-            preparedExample(),
-            sourceQualificationRoutes[0],
-            {
-                authority: modelAttemptAuthority(),
-                apiKey: "test-only-key",
-                fetch: request,
-            },
-        ),
+        await qualifySourceDocument(preparedExample(), qualificationRoute, {
+            authority: modelAttemptAuthority(),
+            apiKey: "test-only-key",
+            fetch: streamingModelFetch(request),
+        }),
     ).toMatchObject({
         status: "failed",
         errorCode: "invalid_output",
@@ -518,7 +499,7 @@ test("retains the original assistant text when documentary validation rejects a 
                 JSON.stringify({
                     id: "invalid-documentary-basis",
                     created: 1,
-                    model: sourceQualificationRoutes[0].model,
+                    model: qualificationRoute.model,
                     choices: [
                         {
                             index: 0,
@@ -537,11 +518,11 @@ test("retains the original assistant text when documentary validation rejects a 
     );
     const result = await qualifySourceDocument(
         preparedExample(),
-        sourceQualificationRoutes[0],
+        qualificationRoute,
         {
             authority: modelAttemptAuthority(),
             apiKey: "test-only-key",
-            fetch: request,
+            fetch: streamingModelFetch(request),
         },
     );
     expect(result).toMatchObject({
@@ -555,4 +536,99 @@ test("retains the original assistant text when documentary validation rejects a 
         },
     });
     expect(result).not.toHaveProperty("assistantOutput");
+});
+
+test("streaming qualification above 1 MiB of SSE wire frames completes without response_too_large", async () => {
+    const validOutput = JSON.stringify({
+        companyMatch: "subject",
+        companyPassageKeys: ["p0"],
+        documentKind: "official_product_documentation",
+        reportingPeriodEnd: null,
+        reportingPeriodPassageKeys: [],
+        contributions: Object.fromEntries(
+            SOURCE_COVERAGE_ROLES.map((role) => [
+                role,
+                role === "official_product_platform"
+                    ? [
+                          {
+                              summary: "ServiceNow provides workflow software.",
+                              relevance:
+                                  "Describes the company's workflow offering.",
+                              scope: "Issuer product description, not independent proof of adoption.",
+                              kind: "asserted_fact",
+                              passageKeys: ["p0"],
+                              period: "unspecified",
+                              periodPassageKeys: [],
+                              dependsOnFlaggedAssertion: false,
+                          },
+                      ]
+                    : null,
+            ]),
+        ),
+        limitations: [],
+    });
+    const reasoningFrame = `data: ${JSON.stringify({
+        id: "gen-qual-large",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: qualificationRoute.model,
+        choices: [
+            {
+                index: 0,
+                delta: { reasoning: "a".repeat(4096) },
+                finish_reason: null,
+            },
+        ],
+    })}\n\n`;
+    const finalFrame = `data: ${JSON.stringify({
+        id: "gen-qual-large",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: qualificationRoute.model,
+        choices: [
+            {
+                index: 0,
+                delta: { content: validOutput },
+                finish_reason: "stop",
+            },
+        ],
+        usage: {
+            prompt_tokens: 40,
+            completion_tokens: 30,
+            total_tokens: 70,
+            cost: 0.0012,
+        },
+    })}\n\ndata: [DONE]\n\n`;
+    const frameCount = Math.ceil(
+        (1024 * 1024 + 65_536) / reasoningFrame.length,
+    );
+    const encoder = new TextEncoder();
+    const result = await qualifySourceDocument(
+        preparedExample(),
+        qualificationRoute,
+        {
+            authority: modelAttemptAuthority(),
+            apiKey: "test-only-key",
+            fetch: async () =>
+                new Response(
+                    new ReadableStream({
+                        start(controller) {
+                            for (let i = 0; i < frameCount; i++)
+                                controller.enqueue(
+                                    encoder.encode(reasoningFrame),
+                                );
+                            controller.enqueue(encoder.encode(finalFrame));
+                            controller.close();
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                ),
+        },
+    );
+    expect(result).toMatchObject({
+        status: "succeeded",
+        inputTokens: 40,
+        outputTokens: 30,
+        reportedCost: 0.0012,
+    });
 });

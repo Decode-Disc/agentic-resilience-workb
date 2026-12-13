@@ -2,7 +2,9 @@
   "buildPath": "comp",
   "detector": {
     "ignoreRules": [],
-    "ignoreFiles": [],
+    "ignoreFiles": [
+      "scripts/evaluations/**/fixtures/**/*.html"
+    ],
     "ignoreValues": [
       {
         "rule": "broken-image",
@@ -39,6 +41,72 @@
         ],
         "createdAt": "2026-11-16T15:49:39.413Z",
         "reason": "Agent: DESIGN.md pins Geist Mono for identifiers; the composition mock must match the shipped font."
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "files": [
+          ".agents/artifacts/sources-workflow-no-legacy/documentary-revisions-citation-note.html"
+        ],
+        "createdAt": "2026-11-27T19:29:38.989Z",
+        "reason": "Codex: DESIGN.md specifies Geist Variable as the Workbench body and heading typeface; this citation-note mockup uses that installed typeface."
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          ".agents/artifacts/framing-structural-corrections/05-d1c-start-card-mockup.html"
+        ],
+        "createdAt": "2026-12-02T18:29:06.983Z",
+        "reason": "Claude: scratch design-discussion mockup reproduces the existing Start card type sizes (start-screens.module.css .framingScope 14.5px) for a before/after comparison"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-12T12:41:29.060Z",
+        "reason": "DESIGN.md: Evidence Workbench typography is Geist; established project face"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-12T12:41:29.075Z",
+        "reason": "DESIGN.md: Evidence Workbench metadata face is Geist Mono; established project face"
+      },
+      {
+        "rule": "nested-cards",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/omnibox-interactive.html"
+        ],
+        "createdAt": "2026-12-12T12:49:45.662Z",
+        "reason": "Claude triage: the outer .frame is the prototype's device-preview harness (desktop/mobile toggle), not product UI; the page itself has one card"
+      },
+      {
+        "rule": "nested-cards",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/two-field-interactive.html"
+        ],
+        "createdAt": "2026-12-12T12:55:47.074Z",
+        "reason": "Claude triage: outer .frame is the prototype's device-preview harness; inner tinted blocks are input fields and the selected-company field state, not cards"
+      },
+      {
+        "rule": "nested-cards",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/refined-current.html"
+        ],
+        "createdAt": "2026-12-12T13:00:04.351Z",
+        "reason": "Claude triage: outer .frame is the prototype's device-preview harness; the composer's popover dropdown mirrors the existing SmoothDropdown, not a nested card"
+      },
+      {
+        "rule": "nested-cards",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/omnibox-polished.html"
+        ],
+        "createdAt": "2026-12-12T13:17:07.177Z",
+        "reason": "Claude triage: outer .frame is the prototype's device-preview harness; the page has one composer card plus a popover list"
       }
     ]
   }

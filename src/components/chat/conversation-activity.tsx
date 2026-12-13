@@ -51,25 +51,15 @@ export const workStateLabels = {
     blocked: "Unavailable",
 } as const;
 
-/** Uses supplied execution state; only visible, running work has a looping indicator. */
-export function ConversationWorkMark({
-    state,
-}: {
-    state: ConversationWorkItem["state"];
-}) {
+/** Shares visibility and document gating between the icon and text animations. */
+function useWorkAnimationRef(state: ConversationWorkItem["state"]) {
     const element = useRef<HTMLSpanElement>(null);
-    const previous = useRef(state);
-    const changed = previous.current !== state;
-    const reducedMotion = useReducedMotion();
     useEffect(() => {
-        previous.current = state;
-    }, [state]);
-    useEffect(() => {
-        const mark = element.current;
-        if (!mark || state !== "running") return;
+        const target = element.current;
+        if (!target || state !== "running") return;
         let visible = false;
         const update = () =>
-            mark.style.setProperty(
+            target.style.setProperty(
                 "--work-animation-state",
                 visible && !document.hidden ? "running" : "paused",
             );
@@ -77,13 +67,44 @@ export function ConversationWorkMark({
             visible = entry?.isIntersecting ?? false;
             update();
         });
-        observer.observe(mark);
+        observer.observe(target);
         document.addEventListener("visibilitychange", update);
         update();
         return () => {
             observer.disconnect();
             document.removeEventListener("visibilitychange", update);
         };
+    }, [state]);
+    return element;
+}
+
+function ConversationWorkLabel({
+    state,
+    text,
+}: {
+    state: ConversationWorkItem["state"];
+    text?: string;
+}) {
+    const element = useWorkAnimationRef(state);
+    return (
+        <span ref={element} className={styles.workLabel} data-state={state}>
+            {text ?? workStateLabels[state]}
+        </span>
+    );
+}
+
+/** Uses supplied execution state; only visible, running work has a looping indicator. */
+export function ConversationWorkMark({
+    state,
+}: {
+    state: ConversationWorkItem["state"];
+}) {
+    const element = useWorkAnimationRef(state);
+    const previous = useRef(state);
+    const changed = previous.current !== state;
+    const reducedMotion = useReducedMotion();
+    useEffect(() => {
+        previous.current = state;
     }, [state]);
     return (
         <span
@@ -121,9 +142,11 @@ export function ConversationWorkMark({
 export function ConversationWorkStatus({
     state,
     label,
+    stateLabel,
 }: {
     state: ConversationWorkItem["state"];
     label: string;
+    stateLabel?: string;
 }) {
     return (
         <span
@@ -132,7 +155,7 @@ export function ConversationWorkStatus({
             role="status"
             aria-label={label}>
             <ConversationWorkMark state={state} />
-            {workStateLabels[state]}
+            <ConversationWorkLabel state={state} text={stateLabel} />
         </span>
     );
 }
@@ -168,7 +191,7 @@ export function ConversationActivity({
                 )}
             </span>
             <span data-slot="activity-state" className={styles.state}>
-                {workStateLabels[state]}
+                <ConversationWorkLabel state={state} />
             </span>
             {(children || compact) && (
                 <Icon iconNode={ArrowRight01Icon} size={12} />
@@ -219,6 +242,7 @@ export function ConversationActivityGroup({
     content,
     triggerLabel,
     statusLabel,
+    stateLabel,
     titleContent,
 }: {
     id: string;
@@ -229,6 +253,7 @@ export function ConversationActivityGroup({
     content?: ReactNode | ((open: boolean) => ReactNode);
     triggerLabel?: string;
     statusLabel?: string;
+    stateLabel?: string;
     /** Optional title material; the text title remains the accessible group identity. */
     titleContent?: ReactNode;
 }) {
@@ -287,6 +312,7 @@ export function ConversationActivityGroup({
                 </span>
                 <ConversationWorkStatus
                     state={state}
+                    stateLabel={stateLabel}
                     label={statusLabel ?? `${title} status`}
                 />
             </CollapsibleTrigger>

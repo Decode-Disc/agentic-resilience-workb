@@ -23,7 +23,11 @@ function fixture() {
     for (const path of [
         "DESIGN.md",
         ".impeccable/design.json",
+        "src/assets/styles/theme-contract.css",
+        "src/assets/styles/themes/evidence-paper.css",
         "src/assets/styles/themes/evidence-workbench.css",
+        "src/assets/styles/palettes/evidence.css",
+        "src/assets/styles/fonts/geist-mono.css",
         "src/assets/styles/base-preset.css",
         "src/styles.css",
         "src/components/ui/motion-animate-presence.tsx",
@@ -35,10 +39,9 @@ function fixture() {
     }
     mkdirSync(join(root, "scripts"));
     // Execute the real CLI with its import-relative inputs in an isolated checkout.
-    symlinkSync(
-        resolve("scripts/sync-design-context.ts"),
-        join(root, "scripts/sync-design-context.ts"),
-    );
+    for (const script of ["sync-design-context.ts", "design-theme.ts"]) {
+        symlinkSync(resolve("scripts", script), join(root, "scripts", script));
+    }
     writeFileSync(join(root, "package.json"), '{"type":"module"}\n');
     writeFileSync(
         join(root, "PRODUCT.md"),
@@ -128,10 +131,8 @@ describe("design synchronization", () => {
 
     it("reports real token drift without writing, then regenerates both exports", () => {
         const root = fixture();
-        const theme = join(
-            root,
-            "src/assets/styles/themes/evidence-workbench.css",
-        );
+        // The default theme takes its colors from the shared Evidence palette.
+        const theme = join(root, "src/assets/styles/palettes/evidence.css");
         const original = readFileSync(theme, "utf8");
         const changed = original.replace(
             /--primary: [^;]+;/,

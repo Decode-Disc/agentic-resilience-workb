@@ -5,10 +5,9 @@ import type { FunctionReturnType } from "convex/server";
 import { type ReactNode, useState } from "react";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ConnectedApprovalCard } from "@/components/workspace/approvals/connected-approval-card";
 import {
     SourcesMatrixScreen,
-    SourcesPreparationScreen,
+    SourcesPreparationResult,
     SourcesReaderScreen,
     type SourcesScreenFrame,
 } from "@/components/workspace/sources/sources-screens";
@@ -17,6 +16,7 @@ import {
     filterSourcesRows,
     type SourcesFilterId,
     type SourcesRow,
+    sortSourcesRows,
     sourceFollowUpDraft,
     sourcesFilterValues,
     sourcesMatrixFilters,
@@ -25,13 +25,10 @@ import {
     sourcesReaderDocument,
     sourcesReaderGroups,
 } from "@/lib/presentation/sources";
-import type { WorkspaceSearch } from "@/lib/workspace/navigation";
+import type { SourcesLocation } from "@/lib/workspace/navigation";
 
 type Run = NonNullable<FunctionReturnType<typeof api.researchRuns.getMine>>;
-type SourcesSearch = Pick<
-    WorkspaceSearch,
-    "sourcesView" | "source" | "q" | "kind" | "reading" | "use"
->;
+type SourcesSearch = SourcesLocation;
 
 /**
  * Sources section for dossiers prepared by the Sources mission. Dossiers on
@@ -44,7 +41,6 @@ export function ConnectedSources({
     onSearchChange,
     navigation,
     fallback,
-    dock,
     onFollowUp,
 }: {
     runId: Id<"researchRuns">;
@@ -54,8 +50,6 @@ export function ConnectedSources({
     onSearchChange: (patch: SourcesSearch, replace?: boolean) => void;
     navigation: ReactNode;
     fallback: ReactNode;
-    /** The inventory dock, rendered beside the Sources screens. */
-    dock?: ReactNode;
     /** Opens the Workbench composer with this draft; absent when Workbench cannot receive it. */
     onFollowUp?: (draft: string) => void;
 }) {
@@ -72,10 +66,74 @@ export function ConnectedSources({
                 onSearchChange={onSearchChange}
                 frame={frame}
                 fallback={fallback}
-                dock={dock}
                 onFollowUp={onFollowUp}
             />
         </LoadErrorBoundary>
+    );
+}
+
+/**
+ * The Sources result in the Progress stage panel once Sources has handed off:
+ * the needs against the questions they serve and how preparation ran.
+ */
+export function ProgressSourcesResult({
+    runId,
+    run,
+    onOpenSource,
+}: {
+    runId: Id<"researchRuns">;
+    run: Run;
+    /** Opens a need's document in the Sources reader. */
+    onOpenSource: (sourceId: string, needId: string) => void;
+}) {
+    return (
+        <LoadErrorBoundary
+            title="Sources result unavailable"
+            description="Your sources and decisions are unchanged. Try loading them again.">
+            <ProgressSourcesResultQuery
+                runId={runId}
+                run={run}
+                onOpenSource={onOpenSource}
+            />
+        </LoadErrorBoundary>
+    );
+}
+
+function ProgressSourcesResultQuery({
+    runId,
+    run,
+    onOpenSource,
+}: {
+    runId: Id<"researchRuns">;
+    run: Run;
+    onOpenSource: (sourceId: string, needId: string) => void;
+}) {
+    const overview = useQuery(api.sourcesWorkspace.overview, { runId });
+    const rows = useQuery(
+        api.sourcesWorkspace.listSources,
+        overview ? { runId } : "skip",
+    );
+    // Older dossiers without the Sources workspace show their lanes instead.
+    if (overview === null || rows === null) return null;
+    if (overview === undefined || rows === undefined)
+        return (
+            <div
+                role="status"
+                aria-label="Loading the Sources result"
+                aria-busy="true"
+                className="flex flex-col gap-3">
+                <Skeleton className="h-7 w-48 rounded-lg" />
+                {[0, 1, 2, 3].map((row) => (
+                    <Skeleton key={row} className="h-12 w-full rounded-xl" />
+                ))}
+                <Skeleton className="h-12 w-full rounded-2xl" />
+            </div>
+        );
+    return (
+        <SourcesPreparationResult
+            view={sourcesPreparationView(overview, run, rows)}
+            onOpenSource={onOpenSource}
+        />
     );
 }
 
@@ -88,12 +146,11 @@ type ScreenProps = {
     onFollowUp?: (draft: string) => void;
 };
 
-/** Decides the path once: the corpus-approval fallback, or the Sources screens with the dock. */
+/** Decides the path once: the corpus-approval fallback, or the Sources screens. */
 function SourcesQuery({
     fallback,
-    dock,
     ...props
-}: ScreenProps & { fallback: ReactNode; dock?: ReactNode }) {
+}: ScreenProps & { fallback: ReactNode }) {
     const overview = useQuery(api.sourcesWorkspace.overview, {
         runId: props.runId,
     });
@@ -102,24 +159,15 @@ function SourcesQuery({
         overview ? { runId: props.runId } : "skip",
     );
     if (overview === null || rows === null) return fallback;
-    return (
-        <>
-            {overview === undefined || rows === undefined ? (
-                <SourcesSkeleton
-                    frame={props.frame}
-                    view={props.search.sourcesView}
-                />
-            ) : (
-                <SourcesContent {...props} overview={overview} rows={rows} />
-            )}
-            {dock}
-        </>
+    return overview === undefined || rows === undefined ? (
+        <SourcesSkeleton frame={props.frame} view={props.search.sourcesView} />
+    ) : (
+        <SourcesContent {...props} overview={overview} rows={rows} />
     );
 }
 
 function SourcesContent({
     runId,
-    run,
     search,
     onSearchChange,
     frame,
@@ -132,67 +180,19 @@ function SourcesContent({
     >;
     rows: readonly SourcesRow[];
 }) {
-    const preparationStep = {
-        id: "preparation",
-        label: "Preparation",
+    // The document list is the Sources landing; the reader returns to it.
+    const documentsStep = {
+        id: "matrix",
+        label: "Documents",
         onSelect: () =>
             onSearchChange({
                 sourcesView: undefined,
-                source: undefined,
+                source: search.source,
+                need: undefined,
+                focus: undefined,
             }),
     };
-    const matrixStep = {
-        id: "matrix",
-        label: "Source matrix",
-        onSelect: () =>
-            onSearchChange({ sourcesView: "matrix", source: search.source }),
-    };
-    if (search.sourcesView === "matrix") {
-        const filters = sourcesFilterValues(search);
-        return (
-            <SourcesMatrixScreen
-                frame={frame}
-                trail={[preparationStep, matrixStep]}
-                rows={filterSourcesRows(rows, search.q ?? "", filters).map(
-                    sourcesMatrixRow,
-                )}
-                total={rows.length}
-                currentId={search.source}
-                query={search.q ?? ""}
-                onQueryChange={(q) =>
-                    onSearchChange({ q: q || undefined }, true)
-                }
-                filters={sourcesMatrixFilters.map((filter) => ({
-                    ...filter,
-                    value: filters[filter.id],
-                }))}
-                onFilterChange={(filterId, optionId) => {
-                    const filter = sourcesMatrixFilters.find(
-                        (entry) => entry.id === filterId,
-                    );
-                    if (!filter) return;
-                    onSearchChange({
-                        [filterId as SourcesFilterId]:
-                            optionId === filter.options[0].id
-                                ? undefined
-                                : optionId,
-                    });
-                }}
-                onClearFilters={() =>
-                    onSearchChange({
-                        q: undefined,
-                        kind: undefined,
-                        reading: undefined,
-                        use: undefined,
-                    })
-                }
-                onOpenSource={(id) =>
-                    onSearchChange({ sourcesView: "reader", source: id })
-                }
-                contributionTerms={documentaryContributionTerms}
-            />
-        );
-    }
+    // The reader shows one document; without one to show, the document list stands in.
     if (search.sourcesView === "reader") {
         const selected =
             rows.find((row) => row.sourceId === search.source) ??
@@ -204,19 +204,44 @@ function SourcesContent({
                     runId={runId}
                     frame={frame}
                     trail={[
-                        preparationStep,
-                        matrixStep,
+                        documentsStep,
                         { id: "source", label: selected.title },
                     ]}
                     rows={rows}
                     selected={selected}
+                    openOnArrival={Boolean(search.source)}
+                    onCloseSource={() =>
+                        onSearchChange(
+                            {
+                                source: undefined,
+                                need: undefined,
+                                focus: undefined,
+                            },
+                            true,
+                        )
+                    }
+                    needId={search.need}
+                    focusConflict={search.focus === "conflict"}
                     overview={overview}
+                    onOpenConflict={(id) =>
+                        onSearchChange({
+                            sourcesView: "reader",
+                            source: id,
+                            need: undefined,
+                            focus: "conflict",
+                        })
+                    }
                     onSelect={(id) =>
-                        onSearchChange({ sourcesView: "reader", source: id })
+                        onSearchChange({
+                            sourcesView: "reader",
+                            source: id,
+                            need: undefined,
+                            focus: undefined,
+                        })
                     }
                     onOpenMatrix={() =>
                         onSearchChange({
-                            sourcesView: "matrix",
+                            sourcesView: undefined,
                             source: selected.sourceId,
                         })
                     }
@@ -224,25 +249,52 @@ function SourcesContent({
                 />
             );
     }
+    const filters = sourcesFilterValues(search);
     return (
-        <SourcesPreparationScreen
+        <SourcesMatrixScreen
             frame={frame}
-            view={sourcesPreparationView(overview, run, rows)}
-            onInspectSources={() => onSearchChange({ sourcesView: "matrix" })}
-            inspectEmphasis={
-                run.sourcesPhase === "time_limit" &&
-                run.sourcesDecisionRequestId
-                    ? "secondary"
-                    : "primary"
+            rows={filterSourcesRows(
+                sortSourcesRows(rows),
+                search.q ?? "",
+                filters,
+            ).map(sourcesMatrixRow)}
+            total={rows.length}
+            currentId={search.source}
+            query={search.q ?? ""}
+            onQueryChange={(q) => onSearchChange({ q: q || undefined }, true)}
+            filters={sourcesMatrixFilters.map((filter) => ({
+                ...filter,
+                value: filters[filter.id],
+            }))}
+            onFilterChange={(filterId, optionId) => {
+                const filter = sourcesMatrixFilters.find(
+                    (entry) => entry.id === filterId,
+                );
+                if (!filter) return;
+                onSearchChange({
+                    [filterId as SourcesFilterId]:
+                        optionId === filter.options[0].id
+                            ? undefined
+                            : optionId,
+                });
+            }}
+            onClearFilters={() =>
+                onSearchChange({
+                    q: undefined,
+                    kind: undefined,
+                    reading: undefined,
+                    use: undefined,
+                })
             }
-            actions={
-                run.sourcesPhase === "time_limit" &&
-                run.sourcesDecisionRequestId ? (
-                    <ConnectedApprovalCard
-                        requestId={run.sourcesDecisionRequestId}
-                    />
-                ) : undefined
+            onOpenSource={(id) =>
+                onSearchChange({
+                    sourcesView: "reader",
+                    source: id,
+                    need: undefined,
+                    focus: undefined,
+                })
             }
+            contributionTerms={documentaryContributionTerms}
         />
     );
 }
@@ -253,11 +305,24 @@ function SourceReaderQuery({
     trail,
     rows,
     selected,
+    openOnArrival,
+    onCloseSource,
+    needId,
+    focusConflict,
+    onOpenConflict,
     overview,
     onSelect,
     onOpenMatrix,
     onFollowUp,
 }: {
+    /** The reader was opened on a chosen source. */
+    openOnArrival: boolean;
+    onCloseSource: () => void;
+    /** The documentary need the reader was opened for. */
+    needId?: string;
+    /** Opens on the first conflicting citation. */
+    focusConflict?: boolean;
+    onOpenConflict: (id: string) => void;
     runId: Id<"researchRuns">;
     frame: SourcesScreenFrame;
     trail: Parameters<typeof SourcesReaderScreen>[0]["trail"];
@@ -273,13 +338,25 @@ function SourceReaderQuery({
         sourceId: selected.sourceId,
     });
     // The previous document stays in place until the next one arrives, so the list never collapses.
-    const [shown, setShown] = useState(current);
-    if (current !== undefined && current !== shown) setShown(current);
-    const reading = current === undefined ? shown : current;
-    const [page, setPage] = useState<{ source: string; id: string }>();
-    const pageId = page?.source === selected.sourceId ? page.id : undefined;
-    if (reading === undefined)
+    const [shown, setShown] = useState(
+        current === undefined
+            ? undefined
+            : { sourceId: selected.sourceId, reading: current },
+    );
+    if (
+        current !== undefined &&
+        (current !== shown?.reading || selected.sourceId !== shown.sourceId)
+    )
+        setShown({ sourceId: selected.sourceId, reading: current });
+    const displayed =
+        current === undefined
+            ? shown
+            : { sourceId: selected.sourceId, reading: current };
+    if (displayed === undefined)
         return <SourcesSkeleton frame={frame} view="reader" />;
+    const reading = displayed.reading;
+    // Where to start applies to the requested source only, once its own document is shown.
+    const arrived = displayed.sourceId === selected.sourceId;
     const document = reading
         ? sourcesReaderDocument(reading, overview)
         : {
@@ -291,10 +368,6 @@ function SourceReaderQuery({
               observedLinks: [],
               originalHref: selected.url,
           };
-    const index = Math.max(
-        0,
-        document.pages.findIndex((page) => page.id === pageId),
-    );
     const retained = rows.filter((row) => row.membership === "retained");
     return (
         <SourcesReaderScreen
@@ -303,6 +376,8 @@ function SourceReaderQuery({
             sources={sourcesReaderGroups(rows)}
             selectedId={selected.sourceId}
             onSelectSource={onSelect}
+            openOnArrival={openOnArrival}
+            onCloseSource={onCloseSource}
             summary={
                 retained.length
                     ? `${retained.length} retained`
@@ -312,12 +387,11 @@ function SourceReaderQuery({
             onOpenMatrix={onOpenMatrix}
             document={{
                 ...document,
-                pagePosition: document.pages.length
-                    ? `Excerpt ${index + 1} / ${document.pages.length}`
-                    : undefined,
-                onPageChange: (id) =>
-                    setPage({ source: selected.sourceId, id }),
+                sourceId: displayed.sourceId,
+                focusNeedId: arrived ? needId : undefined,
+                focusConflict: arrived && focusConflict,
             }}
+            onOpenConflict={onOpenConflict}
             onRequestCheck={
                 onFollowUp
                     ? () => onFollowUp(sourceFollowUpDraft("check", selected))

@@ -1,6 +1,5 @@
+import { sourcePublishedAt } from "@convex/domain/sourceRetrievalPolicy";
 import { recordContextObservation } from "@convex/execution/journal";
-import { patchQualificationReceipt } from "@convex/qualificationUsage";
-import { getAuthUserId } from "@convex-dev/auth/server";
 import type { WorkflowId } from "@convex-dev/workflow";
 import {
     paginationOptsValidator,
@@ -12,7 +11,6 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
     internalMutation,
-    internalQuery,
     type MutationCtx,
     mutation,
     type QueryCtx,
@@ -22,19 +20,12 @@ import { mergeRunCompanyMetadata } from "./domain/companyMetadata";
 import { claimPausedRunExecution } from "./domain/executionClaim";
 import { purgePreviewCacheForSource } from "./domain/previewCache";
 import { readResearchContext } from "./domain/researchContext";
-import { readSourceCandidateCapacity } from "./domain/sourceCandidateCapacity";
 import {
     SOURCE_COMPARISON_VERSION,
     type SourceComparisonDisposition,
     sourceComparisonOutcomesSchema,
 } from "./domain/sourceComparison";
-import {
-    coverageRoleValidator,
-    discoveryFamilyValidator,
-    recoveryReasonValidator,
-    recoverySearchPlan,
-    recoveryTargetValidator,
-} from "./domain/sourceDiscoveryRecovery";
+import { sourceCoverageRoleValidator } from "./domain/sourceCoverageRole";
 import {
     preparationFailureCode,
     readPreparationLimits,
@@ -68,7 +59,6 @@ import {
     sourcePreparationEnabled,
     sourceRecommendedTarget,
 } from "./resourceLimits";
-import { MAX_SUPPLEMENT_SEARCHES } from "./resourcePolicy";
 import { requireWorkspaceRun } from "./runWorkspace";
 import schema from "./schema";
 import { corpusRevisionApproved, workflow } from "./workflow";
@@ -152,34 +142,13 @@ const companyLinkageBasisValidator = v.union(
     v.literal("not_evaluated"),
 );
 
-const eligibleCoverageRolesValidator = v.array(coverageRoleValidator);
+const eligibleCoverageRolesValidator = v.array(sourceCoverageRoleValidator);
 
 const decisionValidator = v.union(
     v.literal("accepted"),
     v.literal("rejected"),
     v.literal("pending"),
 );
-
-const rebuildCandidateValidator = v.object({
-    canonicalUrl: v.string(),
-    title: v.string(),
-    origin: v.union(v.literal("sec"), v.literal("exa")),
-    category: v.string(),
-    publishedAt: v.optional(v.number()),
-    providerReference: v.optional(v.string()),
-    secForm: v.optional(v.string()),
-    secAccessionNumber: v.optional(v.string()),
-    providerResultPosition: v.optional(v.number()),
-    discoveryQueryIndex: v.optional(v.number()),
-});
-
-const rebuildPlanQueryValidator = v.object({
-    query: v.string(),
-    category: v.string(),
-    discoveryIntent: v.string(),
-    includeDomains: v.optional(v.array(v.string())),
-    dimensionKeys: v.array(v.string()),
-});
 
 const proposalSourceValidator = v.object({
     readingStatus: v.optional(sourceReadingStatusValidator),
@@ -286,15 +255,12 @@ async function sourceSelectionFingerprint(input: {
                 title: source.title,
                 origin: source.origin,
                 category: source.category,
-                publishedAt: source.publishedAt ?? null,
+                publishedAt: sourcePublishedAt(source) ?? null,
                 providerReference: source.providerReference ?? null,
                 secForm: source.secForm ?? null,
                 secAccessionNumber: source.secAccessionNumber ?? null,
                 providerResultPosition: source.providerResultPosition ?? null,
                 discoveryQueryIndex: source.discoveryQueryIndex ?? null,
-                ...(source.reviewSearchId
-                    ? { reviewSearchId: source.reviewSearchId }
-                    : {}),
             })),
     });
     const bytes = new TextEncoder().encode(canonicalInput);
@@ -353,14 +319,11 @@ async function authorizeProposalContext(
         runId: Id<"researchRuns">;
         corpusRevisionId: Id<"corpusRevisions">;
     },
-): Promise<{
-    run: Doc<"researchRuns">;
-    revision: Doc<"corpusRevisions">;
-}> {
-    const { run } = await requireWorkspaceRun(ctx, args.runId);
+): Promise<ProposalContext & { visitor: Doc<"visitors"> }> {
+    const { run, visitor } = await requireWorkspaceRun(ctx, args.runId);
     const revision = await ctx.db.get(args.corpusRevisionId);
     if (revision?.runId !== run._id) throw new Error("Unauthorized");
-    return { run, revision };
+    return { run, revision, visitor };
 }
 
 async function readCurrentProposal(
@@ -616,7 +579,7 @@ async function hydrateProposalItem(
             title: source.title,
             origin: source.origin,
             category: source.category,
-            publishedAt: source.publishedAt,
+            publishedAt: sourcePublishedAt(source),
             disposition: item.disposition,
             sourceFamily: current.sourceFamily,
             documentKind: current.documentKind ?? "unknown",
@@ -640,26 +603,6 @@ async function hydrateProposalItem(
     };
 }
 
-async function recordRecoveryProgress(
-    ctx: MutationCtx,
-    run: Doc<"researchRuns">,
-    type: "source_recovery_started" | "source_recovery_completed",
-) {
-    const sequence = run.nextEventSequence + 1;
-    await ctx.db.patch(run._id, {
-        nextEventSequence: sequence,
-        updatedAt: Date.now(),
-    });
-    await ctx.db.insert("runEvents", {
-        runId: run._id,
-        sequence,
-        type,
-        lifecycleState: run.lifecycleState,
-        executionStatus: run.executionStatus,
-        occurredAt: Date.now(),
-    });
-}
-
 export async function createSourceSelectionProposal(
     ctx: MutationCtx,
     {
@@ -667,18 +610,7 @@ export async function createSourceSelectionProposal(
         revision,
         rebuild,
     }: ProposalContext & {
-        rebuild?: {
-            outcome: "complete" | "partial";
-            failedDiscoveryFamilies: Array<
-                | "regulatory"
-                | "investor_relations"
-                | "official_product"
-                | "official_commercial"
-                | "counter_evidence"
-                | "official_security"
-                | "independent_analysis"
-            >;
-        };
+        rebuild?: { outcome: "complete" | "partial" };
     },
 ): Promise<{
     proposalId: Id<"sourceSelectionProposals">;
@@ -694,10 +626,7 @@ export async function createSourceSelectionProposal(
             previous?.rebuildOutcome === "partial" ||
             previous?.rebuildOutcome === "complete"
         )
-            rebuild = {
-                outcome: previous.rebuildOutcome,
-                failedDiscoveryFamilies: previous.failedDiscoveryFamilies ?? [],
-            };
+            rebuild = { outcome: previous.rebuildOutcome };
     }
     const candidates = await readProposalCandidates(ctx, run);
     const recommendationCeiling = sourceRecommendedTarget(
@@ -717,13 +646,12 @@ export async function createSourceSelectionProposal(
             title: source.title,
             origin: source.origin,
             category: source.category,
-            publishedAt: source.publishedAt,
+            publishedAt: sourcePublishedAt(source),
             providerReference: source.providerReference,
             secForm: source.secForm,
             secAccessionNumber: source.secAccessionNumber,
             providerResultPosition: source.providerResultPosition,
             discoveryQueryIndex: source.discoveryQueryIndex,
-            requiresAnalystReview: source.reviewSearchId !== undefined,
             createdAt: source.createdAt,
             inspection: qualificationInputs?.find(
                 (input) => input.sourceId === source._id,
@@ -755,7 +683,6 @@ export async function createSourceSelectionProposal(
         recommendationCeiling,
         publisherRegistryVersion: SOURCE_PUBLISHER_REGISTRY_VERSION,
         rebuildOutcome: rebuild?.outcome,
-        failedDiscoveryFamilies: rebuild?.failedDiscoveryFamilies,
         candidateFingerprint: await sourceSelectionFingerprint({
             candidates,
             qualificationInputs,
@@ -966,12 +893,12 @@ export async function readCurrentSourceSelection(
             .map((item) => item.sourceId),
     );
     const interruptedReading = preparations.find((p) => {
-        const scope = p.readingSourceIds ?? p.manualSourceIds;
+        const scope = p.manualSourceIds;
         return (
             p.stopCode &&
             (scope
                 ? scope.some((id) => unresolvedSourceIds.has(id))
-                : !p.target && unresolvedSourceIds.size > 0)
+                : unresolvedSourceIds.size > 0)
         );
     });
     const preparationSummary = preparations.length
@@ -1079,7 +1006,6 @@ export async function readCurrentSourceSelection(
                   ? ("busy" as const)
                   : recoveryPlan &&
                       recoveryPlan.resumableSourceIds.length === 0 &&
-                      !recoveryPlan.hasSearchWork &&
                       recoveryPlan.blockedReason
                     ? recoveryPlan.retryAt !== undefined
                         ? ("cooldown" as const)
@@ -1101,8 +1027,7 @@ export async function readCurrentSourceSelection(
                               : ("no_eligible_work" as const)
                     : preparationSummary &&
                         unresolvedSourceIds.size === 0 &&
-                        !recoveryPlan?.resumableSourceIds.length &&
-                        !recoveryPlan?.hasSearchWork
+                        !recoveryPlan?.resumableSourceIds.length
                       ? ("complete" as const)
                       : undefined;
     const preparationAction = {
@@ -1146,48 +1071,6 @@ export async function readCurrentSourceSelection(
             ),
         ),
     }));
-    const supplement = run.automaticSupplementOperationId
-        ? await ctx.db.get(run.automaticSupplementOperationId)
-        : null;
-    const searchAllowance = preparationSummary
-        ? {
-              enabled: sourcePreparationEnabled(),
-              remainingSearches: Math.max(
-                  0,
-                  MAX_SUPPLEMENT_SEARCHES -
-                      (supplement?.supplementClaimedQueryIndexes?.length ?? 0),
-              ),
-              remainingCandidates: (
-                  await readSourceCandidateCapacity(ctx.db, run._id)
-              ).remaining,
-              ...(preparation?.status === "started" &&
-              !expiredReview &&
-              preparation.deadlineAt !== undefined
-                  ? { deadlineAt: preparation.deadlineAt }
-                  : {}),
-          }
-        : undefined;
-    const latestRecovery = await ctx.db
-        .query("sourceSelectionProposalRebuilds")
-        .withIndex("by_revision_and_created_at", (q) =>
-            q.eq("corpusRevisionId", revision._id),
-        )
-        .order("desc")
-        .first();
-    const recovery =
-        (latestRecovery?.kind !== "preparation" || latestRecovery?.target) &&
-        latestRecovery?.requestId
-            ? {
-                  status: latestRecovery.status,
-                  requestId: latestRecovery.requestId,
-                  target: latestRecovery.target,
-                  reason: latestRecovery.reason,
-                  leaseExpiresAt: latestRecovery.leaseExpiresAt,
-                  completedAt: latestRecovery.completedAt,
-                  insertedCount: latestRecovery.insertedCount,
-                  readingSourceIds: latestRecovery.readingSourceIds,
-              }
-            : null;
     return {
         proposalId: proposal._id,
         version: proposal.version,
@@ -1206,12 +1089,10 @@ export async function readCurrentSourceSelection(
         recommendationCeiling:
             proposal.recommendationCeiling ?? proposal.recommendedTarget,
         rebuildOutcome: proposal.rebuildOutcome,
-        failedDiscoveryFamilies: proposal.failedDiscoveryFamilies ?? [],
         coverageGaps: coverageRequirements
             .filter((item) => !item.covered)
             .map((item) => item.role),
         coverageRequirements,
-        recovery,
         counts: proposal.counts,
         gaps: proposal.gaps,
         effectiveIncludedCount: hydrated.filter(({ included }) => included)
@@ -1231,7 +1112,6 @@ export async function readCurrentSourceSelection(
         revisionStatus: revision.status,
         ...(preparationSummary ? { preparation: preparationSummary } : {}),
         ...(revision.status === "draft" ? { preparationAction } : {}),
-        ...(searchAllowance ? { searchAllowance } : {}),
     };
 }
 
@@ -1255,11 +1135,10 @@ export const getCurrent = query({
             recommendedTarget: v.number(),
             recommendationCeiling: v.number(),
             rebuildOutcome: v.optional(rebuildOutcomeValidator),
-            failedDiscoveryFamilies: v.array(discoveryFamilyValidator),
-            coverageGaps: v.array(coverageRoleValidator),
+            coverageGaps: v.array(sourceCoverageRoleValidator),
             coverageRequirements: v.array(
                 v.object({
-                    role: coverageRoleValidator,
+                    role: sourceCoverageRoleValidator,
                     covered: v.boolean(),
                     availability: v.optional(
                         v.union(
@@ -1292,21 +1171,6 @@ export const getCurrent = query({
                     v.literal("official_security"),
                     v.literal("independent_analysis"),
                 ),
-            ),
-            recovery: v.union(
-                v.null(),
-                schema
-                    .doc("sourceSelectionProposalRebuilds")
-                    .pick(
-                        "status",
-                        "requestId",
-                        "target",
-                        "reason",
-                        "leaseExpiresAt",
-                        "completedAt",
-                        "insertedCount",
-                        "readingSourceIds",
-                    ),
             ),
             effectiveIncludedCount: v.number(),
             selectionExplanationRefreshAvailable: v.optional(v.boolean()),
@@ -1359,14 +1223,6 @@ export const getCurrent = query({
                     ),
                     deadlineAt: v.optional(v.number()),
                     retryAt: v.optional(v.number()),
-                }),
-            ),
-            searchAllowance: v.optional(
-                v.object({
-                    remainingSearches: v.number(),
-                    remainingCandidates: v.number(),
-                    deadlineAt: v.optional(v.number()),
-                    enabled: v.boolean(),
                 }),
             ),
         }),
@@ -1493,26 +1349,7 @@ export const recompute = mutation({
         status: v.union(v.literal("ready"), v.literal("failed")),
     }),
     handler: async (ctx, args) => {
-        await requireWorkspaceRun(ctx, args.runId);
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) {
-            throw new Error("Not authenticated");
-        }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (query) =>
-                query.eq("authUserId", authUserId),
-            )
-            .unique();
-        const run = await ctx.db.get(args.runId);
-        const revision = await ctx.db.get(args.corpusRevisionId);
-        if (
-            visitor?.status !== "active" ||
-            run?.ownerVisitorId !== visitor._id ||
-            revision?.runId !== run._id
-        ) {
-            throw new Error("Unauthorized");
-        }
+        const { run, revision } = await authorizeProposalContext(ctx, args);
         if (
             revision.status !== "draft" ||
             revision.sourceSelectionProposalId !== args.expectedProposalId ||
@@ -1531,596 +1368,6 @@ export const recompute = mutation({
     },
 });
 
-export const claimRebuild = internalMutation({
-    args: {
-        authUserId: v.id("users"),
-        recovery: v.optional(
-            v.object({
-                requestId: v.string(),
-                target: recoveryTargetValidator,
-            }),
-        ),
-        runId: v.id("researchRuns"),
-        corpusRevisionId: v.id("corpusRevisions"),
-        expectedProposalId: v.id("sourceSelectionProposals"),
-    },
-    returns: v.union(
-        v.object({
-            shouldExecute: v.literal(true),
-            rebuildId: v.id("sourceSelectionProposalRebuilds"),
-            cycle: v.number(),
-            executionGeneration: v.number(),
-            company: v.object({
-                cik: v.string(),
-                legalName: v.string(),
-                ticker: v.string(),
-                websiteUrl: v.optional(v.string()),
-                investorRelationsUrl: v.optional(v.string()),
-            }),
-            queries: v.array(rebuildPlanQueryValidator),
-            remainingCapacity: v.number(),
-            families: v.array(discoveryFamilyValidator),
-            initialFailedFamilies: v.array(discoveryFamilyValidator),
-        }),
-        v.object({
-            shouldExecute: v.literal(false),
-            proposalId: v.id("sourceSelectionProposals"),
-            version: v.number(),
-            outcome: rebuildOutcomeValidator,
-            failedDiscoveryFamilies: v.array(discoveryFamilyValidator),
-            reason: v.optional(recoveryReasonValidator),
-        }),
-    ),
-    handler: async (ctx, args) => {
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (query) =>
-                query.eq("authUserId", args.authUserId),
-            )
-            .unique();
-        const run = await ctx.db.get(args.runId);
-        const revision = await ctx.db.get(args.corpusRevisionId);
-        const proposal = await ctx.db.get(args.expectedProposalId);
-        if (
-            visitor?.status !== "active" ||
-            run?.ownerVisitorId !== visitor._id ||
-            revision?.runId !== run._id ||
-            proposal?.runId !== run._id ||
-            proposal.corpusRevisionId !== revision._id
-        ) {
-            throw new Error("Unauthorized");
-        }
-        if (run.sourcePreparationId)
-            throw new Error(
-                "Source preparation must use its bounded review operation",
-            );
-        const recovery = args.recovery;
-        if (
-            recovery &&
-            (!recovery.requestId.trim() || recovery.requestId.length > 128)
-        )
-            throw new Error("Invalid recovery request");
-        const operationKey = `run:${args.runId}:generation:${run.executionGeneration}:corpus:${args.corpusRevisionId}:proposal:${args.expectedProposalId}:policy:${SOURCE_SELECTION_POLICY_VERSION}${recovery ? `:request:${recovery.requestId}` : ""}`;
-        const existing = await ctx.db
-            .query("sourceSelectionProposalRebuilds")
-            .withIndex("by_operation_key", (query) =>
-                query.eq("operationKey", operationKey),
-            )
-            .unique();
-        const now = Date.now();
-        if (existing) {
-            if (
-                recovery &&
-                (existing.target?.kind !== recovery.target.kind ||
-                    (recovery.target.kind === "coverage" &&
-                        (existing.target?.kind !== "coverage" ||
-                            existing.target.role !== recovery.target.role)))
-            )
-                throw new Error(
-                    "Recovery request was reused for a different target",
-                );
-            if (
-                recovery &&
-                existing.status === "started" &&
-                existing.leaseExpiresAt <= now
-            ) {
-                await ctx.db.patch(existing._id, {
-                    status: "blocked",
-                    reason: "unavailable",
-                    completedAt: now,
-                });
-                await recordRecoveryProgress(
-                    ctx,
-                    run,
-                    "source_recovery_completed",
-                );
-                return {
-                    shouldExecute: false as const,
-                    proposalId: proposal._id,
-                    version: proposal.version,
-                    outcome: "blocked" as const,
-                    failedDiscoveryFamilies: existing.failedDiscoveryFamilies,
-                    reason: "unavailable" as const,
-                };
-            }
-            if (recovery && existing.status === "blocked")
-                return {
-                    shouldExecute: false as const,
-                    proposalId: proposal._id,
-                    version: proposal.version,
-                    outcome: "blocked" as const,
-                    failedDiscoveryFamilies: existing.failedDiscoveryFamilies,
-                    reason: existing.reason ?? ("unavailable" as const),
-                };
-            if (
-                (existing.status === "complete" ||
-                    existing.status === "partial") &&
-                existing.proposalId &&
-                existing.proposalVersion !== undefined
-            ) {
-                return {
-                    shouldExecute: false as const,
-                    proposalId: existing.proposalId,
-                    version: existing.proposalVersion,
-                    outcome: existing.status,
-                    failedDiscoveryFamilies: existing.failedDiscoveryFamilies,
-                    reason: existing.reason,
-                };
-            }
-            if (
-                existing.status === "started" &&
-                existing.leaseExpiresAt > now
-            ) {
-                return {
-                    shouldExecute: false as const,
-                    proposalId: proposal._id,
-                    version: proposal.version,
-                    outcome: "blocked" as const,
-                    failedDiscoveryFamilies: [],
-                    reason: "in_progress" as const,
-                };
-            }
-            if (
-                existing.status === "blocked" &&
-                existing.leaseExpiresAt > now
-            ) {
-                return {
-                    shouldExecute: false as const,
-                    proposalId: proposal._id,
-                    version: proposal.version,
-                    outcome: "blocked" as const,
-                    failedDiscoveryFamilies: existing.failedDiscoveryFamilies,
-                    reason: "cooldown" as const,
-                };
-            }
-        }
-        const currentProposal = revision?.sourceSelectionProposalId
-            ? await ctx.db.get(revision.sourceSelectionProposalId)
-            : null;
-        if (
-            revision.status !== "draft" ||
-            revision.sourceSelectionProposalId !== args.expectedProposalId ||
-            run.activeCorpusRevisionId !== revision._id ||
-            !currentProposal ||
-            currentProposal._id !== args.expectedProposalId ||
-            currentProposal.corpusRevisionId !== revision._id ||
-            (recovery
-                ? currentProposal.policyVersion !==
-                  SOURCE_SELECTION_POLICY_VERSION
-                : currentProposal.policyVersion ===
-                  SOURCE_SELECTION_POLICY_VERSION) ||
-            run.lifecycleState !== "awaiting_source_review" ||
-            run.executionStatus !== "paused" ||
-            run.pauseReason !== "source_review" ||
-            !run.coveragePreset
-        ) {
-            throw new Error("Source selection proposal cannot be rebuilt");
-        }
-        const active = await ctx.db
-            .query("sourceSelectionProposalRebuilds")
-            .withIndex("by_revision_and_status_and_lease", (q) =>
-                q
-                    .eq("corpusRevisionId", revision._id)
-                    .eq("status", "started")
-                    .gt("leaseExpiresAt", now),
-            )
-            .first();
-        if (active)
-            return {
-                shouldExecute: false as const,
-                proposalId: proposal._id,
-                version: proposal.version,
-                outcome: "blocked" as const,
-                failedDiscoveryFamilies: proposal.failedDiscoveryFamilies ?? [],
-                reason: "in_progress" as const,
-            };
-        const latest = await ctx.db
-            .query("sourceSelectionProposalRebuilds")
-            .withIndex("by_revision_and_created_at", (q) =>
-                q.eq("corpusRevisionId", revision._id),
-            )
-            .order("desc")
-            .first();
-        if (
-            recovery &&
-            latest?.status === "blocked" &&
-            latest.leaseExpiresAt > now
-        )
-            return {
-                shouldExecute: false as const,
-                proposalId: proposal._id,
-                version: proposal.version,
-                outcome: "blocked" as const,
-                failedDiscoveryFamilies: proposal.failedDiscoveryFamilies ?? [],
-                reason: "cooldown" as const,
-            };
-        if (
-            recovery &&
-            (await currentFingerprint(ctx, run)) !==
-                proposal.candidateFingerprint
-        )
-            throw new Error(
-                "Source proposal changed; refresh before searching",
-            );
-        const company = await readSelectionCompany(ctx, run);
-        if (!company) {
-            throw new Error("Confirmed company was not found");
-        }
-        const capacity = await readSourceCandidateCapacity(ctx.db, run._id);
-        const failedFamilies = proposal.failedDiscoveryFamilies ?? [];
-        if (recovery?.target.kind === "coverage") {
-            const items = evaluateSourceCoverage(
-                proposal.coveragePreset,
-                (await readProposalReviews(ctx, proposal, { run, revision }))
-                    .sources,
-            );
-            const role = recovery.target.role;
-            if (!items.some((item) => item.role === role && !item.covered))
-                throw new Error("Coverage requirement is no longer missing");
-        }
-        const { researchAngle } = await readResearchContext(ctx, run);
-        const plan = recoverySearchPlan({
-            company,
-            coveragePreset: run.coveragePreset,
-            researchAngle,
-            target: recovery?.target,
-            failedFamilies,
-        });
-        if (recovery && capacity.remaining === 0)
-            return {
-                shouldExecute: false as const,
-                proposalId: proposal._id,
-                version: proposal.version,
-                outcome: "blocked" as const,
-                failedDiscoveryFamilies: failedFamilies,
-                reason: "capacity_reached" as const,
-            };
-        if (recovery && plan.families.length === 0)
-            throw new Error("No failed discovery remains");
-        const cycle = existing ? (existing.cycle ?? 1) + 1 : 1;
-        const rebuildId = existing
-            ? existing._id
-            : await ctx.db.insert("sourceSelectionProposalRebuilds", {
-                  runId: run._id,
-                  corpusRevisionId: revision._id,
-                  expectedProposalId: proposal._id,
-                  executionGeneration: run.executionGeneration,
-                  policyVersion: SOURCE_SELECTION_POLICY_VERSION,
-                  operationKey,
-                  cycle,
-                  requestId: recovery?.requestId,
-                  target: recovery?.target,
-                  status: "started",
-                  failedDiscoveryFamilies: [],
-                  leaseExpiresAt: now + 5 * 60_000,
-                  createdAt: now,
-              });
-        if (existing) {
-            await ctx.db.patch(existing._id, {
-                status: "started",
-                cycle,
-                failedDiscoveryFamilies: [],
-                leaseExpiresAt: now + 5 * 60_000,
-                completedAt: undefined,
-            });
-        }
-        if (recovery)
-            await recordRecoveryProgress(ctx, run, "source_recovery_started");
-        return {
-            shouldExecute: true as const,
-            rebuildId,
-            cycle,
-            executionGeneration: run.executionGeneration,
-            company: {
-                cik: company.cik,
-                legalName: company.legalName,
-                ticker: company.ticker,
-                websiteUrl: company.websiteUrl,
-                investorRelationsUrl: company.investorRelationsUrl,
-            },
-            queries: plan.queries,
-            families: plan.families,
-            initialFailedFamilies:
-                recovery?.target.kind === "failed_discovery"
-                    ? failedFamilies.filter(
-                          (family) => !plan.families.includes(family),
-                      )
-                    : recovery
-                      ? failedFamilies
-                      : [],
-            remainingCapacity: capacity.remaining,
-        };
-    },
-});
-
-export const verifyRebuildActive = internalQuery({
-    args: {
-        rebuildId: v.id("sourceSelectionProposalRebuilds"),
-        cycle: v.number(),
-        runId: v.id("researchRuns"),
-        corpusRevisionId: v.id("corpusRevisions"),
-        expectedProposalId: v.id("sourceSelectionProposals"),
-        executionGeneration: v.number(),
-    },
-    returns: v.object({ remainingCapacity: v.number() }),
-    handler: async (ctx, args) => {
-        const rebuild = await ctx.db.get(args.rebuildId);
-        const run = await ctx.db.get(args.runId);
-        const revision = await ctx.db.get(args.corpusRevisionId);
-        if (
-            rebuild?.status !== "started" ||
-            (rebuild.cycle ?? 1) !== args.cycle ||
-            rebuild.runId !== args.runId ||
-            rebuild.corpusRevisionId !== args.corpusRevisionId ||
-            rebuild.expectedProposalId !== args.expectedProposalId ||
-            rebuild.executionGeneration !== args.executionGeneration ||
-            rebuild.leaseExpiresAt <= Date.now() ||
-            !run ||
-            run.executionGeneration !== args.executionGeneration ||
-            run.executionStatus !== "paused" ||
-            run.lifecycleState !== "awaiting_source_review" ||
-            run.pauseReason !== "source_review" ||
-            run.activeCorpusRevisionId !== args.corpusRevisionId ||
-            revision?.runId !== run._id ||
-            revision.status !== "draft" ||
-            revision.sourceSelectionProposalId !== args.expectedProposalId
-        ) {
-            throw new Error("Source proposal rebuild is no longer active");
-        }
-        const capacity = await readSourceCandidateCapacity(ctx.db, run._id);
-        return { remainingCapacity: capacity.remaining };
-    },
-});
-
-export const persistRebuildCandidates = internalMutation({
-    args: {
-        rebuildId: v.id("sourceSelectionProposalRebuilds"),
-        cycle: v.number(),
-        runId: v.id("researchRuns"),
-        corpusRevisionId: v.id("corpusRevisions"),
-        expectedProposalId: v.id("sourceSelectionProposals"),
-        executionGeneration: v.number(),
-        operationKey: v.string(),
-        providerCallId: v.id("providerCalls"),
-        providerStatus: v.union(v.literal("succeeded"), v.literal("partial")),
-        latencyMs: v.number(),
-        rejected: v.number(),
-        searchTime: v.optional(v.number()),
-        reportedCost: v.optional(v.number()),
-        candidates: v.array(rebuildCandidateValidator),
-    },
-    returns: v.object({ inserted: v.number(), total: v.number() }),
-    handler: async (ctx, args) => {
-        const run = await ctx.db.get(args.runId);
-        const revision = await ctx.db.get(args.corpusRevisionId);
-        const rebuild = await ctx.db.get(args.rebuildId);
-        const providerCall = await ctx.db.get(args.providerCallId);
-        if (
-            rebuild?.status !== "started" ||
-            (rebuild.cycle ?? 1) !== args.cycle ||
-            rebuild.runId !== args.runId ||
-            rebuild.corpusRevisionId !== args.corpusRevisionId ||
-            rebuild.expectedProposalId !== args.expectedProposalId ||
-            rebuild.executionGeneration !== args.executionGeneration ||
-            rebuild.leaseExpiresAt <= Date.now() ||
-            !run ||
-            run.executionGeneration !== args.executionGeneration ||
-            run.executionStatus !== "paused" ||
-            run.lifecycleState !== "awaiting_source_review" ||
-            run.pauseReason !== "source_review" ||
-            run.activeCorpusRevisionId !== args.corpusRevisionId ||
-            revision?.runId !== run._id ||
-            revision.status !== "draft" ||
-            revision.sourceSelectionProposalId !== args.expectedProposalId ||
-            providerCall?.runId !== run._id ||
-            providerCall.executionGeneration !== args.executionGeneration ||
-            providerCall.status !== "started"
-        ) {
-            throw new Error("Source proposal rebuild is no longer active");
-        }
-        const capacity = await readSourceCandidateCapacity(ctx.db, run._id);
-        let inserted = 0;
-        const seen = new Set<string>();
-        const now = Date.now();
-        for (const candidate of args.candidates) {
-            if (
-                inserted >= capacity.remaining ||
-                seen.has(candidate.canonicalUrl)
-            ) {
-                continue;
-            }
-            seen.add(candidate.canonicalUrl);
-            const existing = await ctx.db
-                .query("sources")
-                .withIndex("by_run_and_url", (query) =>
-                    query
-                        .eq("runId", run._id)
-                        .eq("canonicalUrl", candidate.canonicalUrl),
-                )
-                .unique();
-            if (existing) {
-                if (
-                    candidate.origin === "sec" &&
-                    (!existing.secForm ||
-                        !existing.providerReference ||
-                        !existing.secAccessionNumber)
-                ) {
-                    await ctx.db.patch(existing._id, {
-                        secForm: candidate.secForm ?? existing.secForm,
-                        secAccessionNumber:
-                            candidate.secAccessionNumber ??
-                            existing.secAccessionNumber,
-                        providerReference:
-                            candidate.providerReference ??
-                            existing.providerReference,
-                    });
-                }
-                continue;
-            }
-            const sourceId = await ctx.db.insert("sources", {
-                runId: run._id,
-                ...candidate,
-                createdAt: now,
-            });
-            const decisionId = await ctx.db.insert("sourceDecisions", {
-                runId: run._id,
-                corpusRevisionId: revision._id,
-                sourceId,
-                decisionKey: `${args.operationKey}:${candidate.canonicalUrl}`,
-                decision: "pending",
-                occurredAt: now,
-            });
-            await upsertSourceReviewItem(ctx, {
-                runId: run._id,
-                corpusRevisionId: revision._id,
-                sourceId,
-                decision: "pending",
-                sourceCreatedAt: now,
-                latestDecisionId: decisionId,
-                decisionOccurredAt: now,
-            });
-            inserted += 1;
-        }
-        await patchQualificationReceipt(ctx, providerCall, {
-            status: args.providerStatus,
-            latencyMs: args.latencyMs,
-            usage: {
-                accepted: args.candidates.length,
-                rejected: args.rejected,
-                searchTime: args.searchTime,
-            },
-            reportedCost: args.reportedCost,
-            completedAt: now,
-        });
-        return { inserted, total: capacity.total + inserted };
-    },
-});
-
-export const finishRebuild = internalMutation({
-    args: {
-        rebuildId: v.id("sourceSelectionProposalRebuilds"),
-        cycle: v.number(),
-        runId: v.id("researchRuns"),
-        corpusRevisionId: v.id("corpusRevisions"),
-        expectedProposalId: v.id("sourceSelectionProposals"),
-        executionGeneration: v.number(),
-        outcome: rebuildOutcomeValidator,
-        insertedCount: v.optional(v.number()),
-        blockedReason: v.optional(
-            v.union(v.literal("request_rejected"), v.literal("unavailable")),
-        ),
-        failedDiscoveryFamilies: v.array(discoveryFamilyValidator),
-    },
-    returns: v.object({
-        proposalId: v.id("sourceSelectionProposals"),
-        version: v.number(),
-        outcome: rebuildOutcomeValidator,
-        failedDiscoveryFamilies: v.array(discoveryFamilyValidator),
-        reason: v.optional(recoveryReasonValidator),
-    }),
-    handler: async (ctx, args) => {
-        const rebuild = await ctx.db.get(args.rebuildId);
-        const run = await ctx.db.get(args.runId);
-        const revision = await ctx.db.get(args.corpusRevisionId);
-        if (
-            rebuild?.status !== "started" ||
-            (rebuild.cycle ?? 1) !== args.cycle ||
-            rebuild.runId !== args.runId ||
-            rebuild.corpusRevisionId !== args.corpusRevisionId ||
-            rebuild.expectedProposalId !== args.expectedProposalId ||
-            rebuild.executionGeneration !== args.executionGeneration ||
-            rebuild.leaseExpiresAt <= Date.now() ||
-            !run ||
-            run.executionGeneration !== args.executionGeneration ||
-            run.executionStatus !== "paused" ||
-            run.lifecycleState !== "awaiting_source_review" ||
-            run.pauseReason !== "source_review" ||
-            run.activeCorpusRevisionId !== args.corpusRevisionId ||
-            revision?.runId !== run._id ||
-            revision.status !== "draft"
-        ) {
-            throw new Error("Source proposal rebuild is no longer active");
-        }
-        const current = await readCurrentProposal(ctx, { run, revision });
-        if (!current) {
-            throw new Error("Source selection proposal is unavailable");
-        }
-        if (current._id !== args.expectedProposalId) {
-            throw new Error("Source proposal rebuild was superseded");
-        }
-        if (rebuild.requestId)
-            await recordRecoveryProgress(ctx, run, "source_recovery_completed");
-        const now = Date.now();
-        if (args.outcome === "blocked") {
-            const reason = args.blockedReason ?? "unavailable";
-            await ctx.db.patch(rebuild._id, {
-                status: "blocked",
-                reason,
-                failedDiscoveryFamilies: args.failedDiscoveryFamilies,
-                leaseExpiresAt: now + 15_000,
-                completedAt: now,
-            });
-            return {
-                proposalId: current._id,
-                version: current.version,
-                outcome: "blocked" as const,
-                reason,
-                failedDiscoveryFamilies: args.failedDiscoveryFamilies,
-            };
-        }
-        const proposal = await createSourceSelectionProposal(ctx, {
-            run,
-            revision,
-            rebuild: {
-                outcome: args.outcome,
-                failedDiscoveryFamilies: args.failedDiscoveryFamilies,
-            },
-        });
-        await ctx.db.patch(rebuild._id, {
-            status: args.outcome,
-            insertedCount: args.insertedCount,
-            reason:
-                rebuild.requestId && args.insertedCount === 0
-                    ? "no_new_candidates"
-                    : undefined,
-            failedDiscoveryFamilies: args.failedDiscoveryFamilies,
-            proposalId: proposal.proposalId,
-            proposalVersion: proposal.version,
-            completedAt: now,
-        });
-        return {
-            proposalId: proposal.proposalId,
-            version: proposal.version,
-            outcome: args.outcome,
-            reason:
-                rebuild.requestId && args.insertedCount === 0
-                    ? ("no_new_candidates" as const)
-                    : undefined,
-            failedDiscoveryFamilies: args.failedDiscoveryFamilies,
-        };
-    },
-});
-
 export const approveProposedCorpus = mutation({
     args: {
         runId: v.id("researchRuns"),
@@ -2131,24 +1378,12 @@ export const approveProposedCorpus = mutation({
     },
     returns: v.object({ accepted: v.boolean() }),
     handler: async (ctx, args) => {
-        await requireWorkspaceRun(ctx, args.runId);
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) {
-            throw new Error("Not authenticated");
-        }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (query) =>
-                query.eq("authUserId", authUserId),
-            )
-            .unique();
-        const run = await ctx.db.get(args.runId);
-        const revision = await ctx.db.get(args.corpusRevisionId);
+        const { run, revision, visitor } = await authorizeProposalContext(
+            ctx,
+            args,
+        );
         const proposal = await ctx.db.get(args.proposalId);
         if (
-            visitor?.status !== "active" ||
-            run?.ownerVisitorId !== visitor._id ||
-            revision?.runId !== run._id ||
             proposal?.runId !== run._id ||
             proposal.corpusRevisionId !== revision._id
         ) {
@@ -2354,25 +1589,11 @@ export const startNewCorpusRevision = mutation({
         proposalId: v.id("sourceSelectionProposals"),
     }),
     handler: async (ctx, args) => {
-        await requireWorkspaceRun(ctx, args.runId);
-        const authUserId = await getAuthUserId(ctx);
-        if (!authUserId) {
-            throw new Error("Not authenticated");
-        }
-        const visitor = await ctx.db
-            .query("visitors")
-            .withIndex("by_auth_user_id", (query) =>
-                query.eq("authUserId", authUserId),
-            )
-            .unique();
-        const run = await ctx.db.get(args.runId);
-        const revision = await ctx.db.get(args.corpusRevisionId);
-        if (
-            visitor?.status !== "active" ||
-            run?.ownerVisitorId !== visitor._id ||
-            revision?.runId !== run._id ||
-            revision._id !== run.activeCorpusRevisionId
-        ) {
+        const { run, revision, visitor } = await authorizeProposalContext(
+            ctx,
+            args,
+        );
+        if (revision._id !== run.activeCorpusRevisionId) {
             throw new Error("Unauthorized");
         }
         if (!canStartNewCorpusRevision(run, revision.status)) {

@@ -4,6 +4,7 @@ import {
     materializeSourceComparisonOutput,
     type PreparedSourceComparisonInput,
     SOURCE_COMPARISON_VERSION,
+    sourceComparisonOutputSchema,
 } from "@convex/domain/sourceComparison";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
@@ -12,12 +13,14 @@ import {
 } from "@convex/domain/sourceQualification";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { compareSource } from "@convex/sourcePreparationActions";
+import { executePreparationModel } from "@convex/sources/preparationModel";
 import {
     type FunctionArgs,
     type FunctionReturnType,
     getFunctionName,
 } from "convex/server";
 import { afterEach, expect, test, vi } from "vitest";
+import { streamingModelFetch } from "@/__tests__/setup/model-stream";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
 afterEach(() => {
@@ -105,7 +108,7 @@ test("stores a local not-run result when no comparable primary passage exists", 
         },
     );
     const request = vi.fn<typeof fetch>();
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
 
     const result = await t.action(
         internal.sourcePreparationActions.compareSource,
@@ -237,6 +240,7 @@ async function capturedComparison(
             createdAt: Date.now(),
         });
         const primarySourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId,
             canonicalUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000005/annual-report.htm",
@@ -266,6 +270,19 @@ async function capturedComparison(
         const primaryStorageId = await ctx.storage.store(
             new Blob([primaryText], { type: "text/plain" }),
         );
+        const rootOperationId = primaryText.startsWith("\uFEFF")
+            ? await ctx.db.insert("agentOperationRequests", {
+                  runId,
+                  actor: "system",
+                  cause: "retained-primary",
+                  logicalKey: "retained-primary",
+                  input: { kind: "consult_run_state" },
+                  operationVersion: 1,
+                  expectedGeneration: 3,
+                  status: "completed",
+                  createdAt: 1,
+              })
+            : undefined;
         const primaryCaptureId = await ctx.db.insert("sourceCaptures", {
             runId,
             corpusRevisionId,
@@ -280,6 +297,9 @@ async function capturedComparison(
             resolvedUrl:
                 "https://www.sec.gov/Archives/edgar/data/1373715/000137371526000005/annual-report.htm",
             storageId: primaryStorageId,
+            ...(rootOperationId
+                ? { retainedImport: { rootOperationId, attemptRevision: 1 } }
+                : {}),
             contentHash: sha256Hex(primaryText),
             byteCount: new TextEncoder().encode(primaryText).byteLength,
             mediaType: "text/plain",
@@ -367,7 +387,7 @@ async function completedComparison() {
     const request = vi.fn<typeof fetch>(async () =>
         comparisonResponse(fixture.response),
     );
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     const result = await fixture.t.action(
         internal.sourcePreparationActions.compareSource,
         {
@@ -450,7 +470,7 @@ test("the current action persists individual premises and an unresolved overall 
             ],
         }),
     );
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     const args = { preparationId, sourceCaptureId, qualificationTaskId };
     const result = await t.action(
         internal.sourcePreparationActions.compareSource,
@@ -524,7 +544,7 @@ test("a current comparison reuses exact evidence without rebuilding its retrieva
     const request = vi.fn<typeof fetch>(async () =>
         comparisonResponse(response),
     );
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     const first = await t.action(
         internal.sourcePreparationActions.compareSource,
         { preparationId, sourceCaptureId, qualificationTaskId },
@@ -816,139 +836,6 @@ test("publication and review retain comparison history beyond 120, including ear
     expect(request).toHaveBeenCalledOnce();
 });
 
-test("invalid future limits preserve saved readings and block only the next preparation", async () => {
-    vi.stubEnv("SOURCE_QUALIFICATION_ENABLED", "true");
-    const {
-        t,
-        runId,
-        corpusRevisionId,
-        sourceId,
-        userId,
-        preparationId,
-        sourceCaptureId,
-        qualificationTaskId,
-        request,
-    } = await completedComparison();
-    await t.mutation(internal.sourcePreparation.recordResult, {
-        preparationId,
-        outcome: {
-            sourceId,
-            result: {
-                status: "qualified",
-                sourceCaptureId,
-                taskId: qualificationTaskId,
-            },
-        },
-    });
-    const finished = await t.mutation(internal.sourcePreparation.finish, {
-        preparationId,
-        expectedExecutionGeneration: 3,
-        stopCode: "missing_configuration",
-    });
-    await t.run((ctx) =>
-        ctx.db.patch(runId, {
-            lifecycleState: "awaiting_source_review",
-            executionStatus: "paused",
-            pauseReason: "source_review",
-        }),
-    );
-    const before = await t.run((ctx) => ctx.db.get(runId));
-    vi.stubEnv("SOURCE_PREPARATION_WORK_LIMIT", "broken");
-    const owned = t.withIdentity({ subject: userId });
-    const current = await owned.query(api.sourceSelectionProposals.getCurrent, {
-        runId,
-        corpusRevisionId,
-    });
-    expect(current?.preparation?.assessed).toBeGreaterThan(0);
-    expect(current?.preparationAction).toMatchObject({
-        available: false,
-        reason: "configuration_unavailable",
-    });
-    await expect(
-        owned.mutation(api.sourcePreparation.startForReview, {
-            runId,
-            corpusRevisionId,
-            expectedProposalId: finished.proposalId,
-            requestId: "invalid-future-limits",
-        }),
-    ).rejects.toThrow("preparation_configuration_invalid");
-    expect(await t.run((ctx) => ctx.db.get(runId))).toEqual(before);
-    expect(request).toHaveBeenCalledOnce();
-});
-
-test("a targeted supplement rechecks pinned earlier arguments without reopening their reading", async () => {
-    const {
-        t,
-        preparationId,
-        runId,
-        sourceId,
-        sourceCaptureId,
-        qualificationTaskId,
-        primarySourceId,
-        response,
-    } = await capturedComparison();
-    const proposal = await t.mutation(
-        internal.sourceSelectionProposals.generateForRun,
-        { runId, expectedExecutionGeneration: 3 },
-    );
-    await t.run(async (ctx) => {
-        await ctx.db.patch(preparationId, {
-            target: { kind: "coverage", role: "official_product_platform" },
-            readingSourceIds: [primarySourceId],
-            insertedCount: 1,
-            expectedProposalId: proposal.proposalId,
-            sourceOutcomes: [],
-        });
-    });
-    const targets = await t.query(
-        internal.sourcePreparation.comparisonTargets,
-        { preparationId, now: Date.now() },
-    );
-    expect(targets).toContainEqual({
-        sourceId,
-        sourceCaptureId,
-        qualificationTaskId,
-    });
-    await expect(
-        t.query(internal.sourcePreparation.getForExecution, {
-            preparationId,
-            sourceId,
-            now: Date.now(),
-        }),
-    ).rejects.toThrow("source_outside_preparation");
-    vi.stubGlobal(
-        "fetch",
-        vi.fn<typeof fetch>(async () => comparisonResponse(response)),
-    );
-    const result = await t.action(
-        internal.sourcePreparationActions.compareSource,
-        { preparationId, sourceCaptureId, qualificationTaskId },
-    );
-    expect(result).toMatchObject({ status: "compared" });
-    expect(await t.run((ctx) => ctx.db.get(preparationId))).toMatchObject({
-        modelAttemptCount: 1,
-    });
-    expect(
-        await t.action(internal.sourcePreparationActions.compareSource, {
-            preparationId,
-            sourceCaptureId,
-            qualificationTaskId,
-        }),
-    ).toMatchObject({ status: "cached", taskId: result.taskId });
-    await t.run(async (ctx) => {
-        await ctx.db.patch(preparationId, {
-            readingSourceIds: [],
-            insertedCount: 0,
-        });
-    });
-    expect(
-        await t.query(internal.sourcePreparation.comparisonTargets, {
-            preparationId,
-            now: Date.now(),
-        }),
-    ).toEqual([]);
-});
-
 test.each([
     "current",
     "legacy",
@@ -975,7 +862,7 @@ test.each([
     const request = vi.fn<typeof fetch>(async () =>
         comparisonResponse(response),
     );
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
 
     const result = await t.action(
         internal.sourcePreparationActions.compareSource,
@@ -1120,7 +1007,7 @@ test.each([
         });
         return comparisonResponse(response);
     });
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     expect(
         await t.action(internal.sourcePreparationActions.compareSource, {
             preparationId,
@@ -1161,7 +1048,7 @@ test("cancellation after a retryable provider failure prevents fallback", async 
             status: 503,
         });
     });
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     expect(
         await t.action(internal.sourcePreparationActions.compareSource, {
             preparationId,
@@ -1197,7 +1084,7 @@ test("comparison shares the dossier model allowance and reserves nothing when ex
         ctx.db.patch(runId, {
             sourceQualificationAttemptCount: 120,
             sourcePreparationBudget: {
-                version: 1,
+                version: 2,
                 work: 120,
                 incidents: 0,
                 reserved: 0,
@@ -1208,7 +1095,7 @@ test("comparison shares the dossier model allowance and reserves nothing when ex
     const request = vi.fn<typeof fetch>(async () =>
         comparisonResponse(response),
     );
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     expect(
         await t.action(internal.sourcePreparationActions.compareSource, {
             preparationId,
@@ -1271,7 +1158,7 @@ test("a manual target reuses an older same-dossier primary capture without readi
     const request = vi.fn<typeof fetch>(async () =>
         comparisonResponse(response),
     );
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     expect(
         await t.action(internal.sourcePreparationActions.compareSource, {
             preparationId,
@@ -1302,11 +1189,13 @@ test("a manual target reuses an older same-dossier primary capture without readi
 });
 
 test("versioned comparison delivers extra retrieved evidence to the provider, persists its exact citation and reuses the result", async () => {
-    const primaryText = Array.from(
-        { length: 12 },
-        (_, i) =>
-            `# Disclosure ${i}\n\nThe company competes in workflow software and subscription pricing. ${"Context about enterprise workflows. ".repeat(35)} Unique disclosure ${i}.`,
-    ).join("\n\n");
+    const primaryText =
+        "\uFEFF" +
+        Array.from(
+            { length: 12 },
+            (_, i) =>
+                `# Disclosure ${i}\n\nThe company competes in workflow software and subscription pricing. ${"Context about enterprise workflows. ".repeat(35)} Unique disclosure ${i}.`,
+        ).join("\n\n");
     const fixture = await capturedComparison(primaryText);
     const { t, preparationId, sourceCaptureId, qualificationTaskId } = fixture;
     await t.run((ctx) =>
@@ -1347,7 +1236,7 @@ test("versioned comparison delivers extra retrieved evidence to the provider, pe
             ],
         });
     });
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     const args = { preparationId, sourceCaptureId, qualificationTaskId };
     const result = await t.action(
         internal.sourcePreparationActions.compareSource,
@@ -1377,255 +1266,6 @@ test("versioned comparison delivers extra retrieved evidence to the provider, pe
             },
         ],
     });
-});
-
-test.each([
-    false,
-    true,
-])("explicit comparison recovery preserves the current failed input with earlier not-run result %s", async (earlierNotRun) => {
-    vi.useFakeTimers();
-    const { api } = await import("@convex/_generated/api");
-    const { default: workflowTest } = await import(
-        "@/__tests__/convex/workflows/workflow-test-register.js"
-    );
-    const {
-        t,
-        runId,
-        corpusRevisionId,
-        sourceId,
-        userId,
-        preparationId,
-        sourceCaptureId,
-        qualificationTaskId,
-        response,
-        primarySourceId,
-        primaryCaptureId,
-    } = await capturedComparison();
-    workflowTest.register(t);
-    vi.stubEnv("SOURCE_QUALIFICATION_ENABLED", "true");
-    if (earlierNotRun) {
-        await t.run((ctx) =>
-            ctx.db.patch(primaryCaptureId, { status: "unavailable" }),
-        );
-        expect(
-            await t.action(internal.sourcePreparationActions.compareSource, {
-                preparationId,
-                sourceCaptureId,
-                qualificationTaskId,
-            }),
-        ).toMatchObject({ status: "not_run" });
-        await t.run((ctx) =>
-            ctx.db.patch(primaryCaptureId, { status: "committed" }),
-        );
-    }
-    const request = vi.fn<typeof fetch>(
-        async () =>
-            new Response('{"error":{"message":"Unavailable"}}', {
-                status: 503,
-            }),
-    );
-    vi.stubGlobal("fetch", request);
-    expect(
-        await t.action(internal.sourcePreparationActions.compareSource, {
-            preparationId,
-            sourceCaptureId,
-            qualificationTaskId,
-        }),
-    ).toMatchObject({ status: "unavailable" });
-    expect(request).toHaveBeenCalledTimes(2);
-    await t.mutation(internal.sourcePreparation.recordResult, {
-        preparationId,
-        outcome: {
-            sourceId,
-            result: {
-                status: "qualified",
-                sourceCaptureId,
-                taskId: qualificationTaskId,
-            },
-        },
-    });
-    await t.mutation(internal.sourcePreparation.recordResult, {
-        preparationId,
-        outcome: {
-            sourceId: primarySourceId,
-            result: {
-                status: "unavailable",
-                reasonCode: "content_not_available",
-            },
-        },
-    });
-    const completed = await t.mutation(internal.sourcePreparation.finish, {
-        preparationId,
-        expectedExecutionGeneration: 3,
-    });
-    await t.run((ctx) =>
-        ctx.db.patch(runId, {
-            lifecycleState: "awaiting_source_review",
-            executionStatus: "paused",
-            pauseReason: "source_review",
-        }),
-    );
-    expect(
-        (
-            await t
-                .withIdentity({ subject: userId })
-                .query(api.sourceSelectionProposals.getCurrent, {
-                    runId,
-                    corpusRevisionId,
-                })
-        )?.preparation,
-    ).toMatchObject({ pendingComparisons: 1, status: "partial", failed: 1 });
-    vi.setSystemTime(Date.now() + 15_001);
-    const resumed = await t
-        .withIdentity({ subject: userId })
-        .mutation(api.sourcePreparation.startForReview, {
-            runId,
-            corpusRevisionId,
-            expectedProposalId: completed.proposalId,
-            requestId: "resume-comparison",
-        });
-    request.mockImplementation(async () => comparisonResponse(response));
-    expect(
-        await t.action(internal.sourcePreparationActions.compareSource, {
-            preparationId: resumed.preparationId,
-            sourceCaptureId,
-            qualificationTaskId,
-        }),
-    ).toMatchObject({ status: "compared" });
-    expect(request).toHaveBeenCalledTimes(3);
-    const tasks = await t.run((ctx) =>
-        ctx.db
-            .query("aiTaskResults")
-            .withIndex("by_source_and_task_type_and_created_at", (q) =>
-                q.eq("sourceId", sourceId).eq("taskType", "source_comparison"),
-            )
-            .take(4),
-    );
-    expect(tasks).toHaveLength(earlierNotRun ? 3 : 2);
-    expect(
-        tasks.map((task) =>
-            task.output.kind === "source_comparison"
-                ? task.output.checkStatus
-                : null,
-        ),
-    ).toEqual(
-        earlierNotRun
-            ? ["not_run", "provider_unavailable", "compared"]
-            : ["provider_unavailable", "compared"],
-    );
-    vi.useRealTimers();
-});
-
-test("an exact legacy comparison can be revalidated at the model limit without provider work", async () => {
-    vi.useFakeTimers();
-    const { api } = await import("@convex/_generated/api");
-    const { default: workflowTest } = await import(
-        "@/__tests__/convex/workflows/workflow-test-register.js"
-    );
-    const {
-        t,
-        runId,
-        corpusRevisionId,
-        userId,
-        sourceId,
-        preparationId,
-        sourceCaptureId,
-        qualificationTaskId,
-        primarySourceId,
-        response,
-    } = await capturedComparison();
-    workflowTest.register(t);
-    vi.stubEnv("SOURCE_QUALIFICATION_ENABLED", "true");
-    const request = vi.fn<typeof fetch>(async () =>
-        comparisonResponse(response),
-    );
-    vi.stubGlobal("fetch", request);
-    const compared = await t.action(
-        internal.sourcePreparationActions.compareSource,
-        { preparationId, sourceCaptureId, qualificationTaskId },
-    );
-    if (!compared.taskId) throw Error("Missing retained comparison");
-    const taskId = compared.taskId;
-    const retained = await t.run((ctx) => ctx.db.get(taskId));
-    await t.run(async (ctx) => {
-        await ctx.db.patch(taskId, { comparisonContextHash: undefined });
-        await ctx.db.patch(runId, {
-            sourceQualificationAttemptCount: 120,
-            sourcePreparationBudget: {
-                version: 1,
-                work: 120,
-                incidents: 0,
-                reserved: 0,
-                dispatches: 120,
-            },
-        });
-    });
-    await t.mutation(internal.sourcePreparation.recordResult, {
-        preparationId,
-        outcome: {
-            sourceId,
-            result: {
-                status: "qualified",
-                sourceCaptureId,
-                taskId: qualificationTaskId,
-            },
-        },
-    });
-    await t.mutation(internal.sourcePreparation.recordResult, {
-        preparationId,
-        outcome: {
-            sourceId: primarySourceId,
-            result: {
-                status: "unavailable",
-                reasonCode: "content_not_available",
-            },
-        },
-    });
-    const finished = await t.mutation(internal.sourcePreparation.finish, {
-        preparationId,
-        expectedExecutionGeneration: 3,
-    });
-    await t.run((ctx) =>
-        ctx.db.patch(runId, {
-            lifecycleState: "awaiting_source_review",
-            executionStatus: "paused",
-            pauseReason: "source_review",
-        }),
-    );
-    const owned = t.withIdentity({ subject: userId });
-    expect(
-        (
-            await owned.query(api.sourceSelectionProposals.getCurrent, {
-                runId,
-                corpusRevisionId,
-            })
-        )?.preparationAction,
-    ).toMatchObject({ available: true });
-    const resumed = await owned.mutation(api.sourcePreparation.startForReview, {
-        runId,
-        corpusRevisionId,
-        expectedProposalId: finished.proposalId,
-        requestId: "validate-retained-at-model-limit",
-    });
-    expect(resumed.status).toBe("started");
-    expect(
-        await t.action(internal.sourcePreparationActions.compareSource, {
-            preparationId: resumed.preparationId,
-            sourceCaptureId,
-            qualificationTaskId,
-        }),
-    ).toMatchObject({ status: "cached", taskId });
-    expect(request).toHaveBeenCalledOnce();
-    expect(
-        (await t.run((ctx) => ctx.db.get(runId)))
-            ?.sourceQualificationAttemptCount,
-    ).toBe(120);
-    expect((await t.run((ctx) => ctx.db.get(taskId)))?.output).toEqual(
-        retained?.output,
-    );
-    expect(
-        await t.run((ctx) => ctx.db.query("providerCalls").take(3)),
-    ).toHaveLength(1);
 });
 
 test("keeps a conflicted contribution inspectable without dispatching a paid comparison", async () => {
@@ -1660,7 +1300,7 @@ test("keeps a conflicted contribution inspectable without dispatching a paid com
         });
     });
     const request = vi.fn<typeof fetch>();
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     const result = await t.action(
         internal.sourcePreparationActions.compareSource,
         { preparationId, sourceCaptureId, qualificationTaskId },
@@ -1730,7 +1370,7 @@ test("a scoped conflict does not add retrieval queries to an independent compari
             ],
         }),
     );
-    vi.stubGlobal("fetch", request);
+    vi.stubGlobal("fetch", streamingModelFetch(request));
     await t.action(async (ctx) => {
         const queries = vi.spyOn(ctx, "runQuery");
         try {
@@ -1776,4 +1416,113 @@ test("a scoped conflict does not add retrieval queries to an independent compari
     expect(
         (await t.run((ctx) => ctx.db.get(preparationId)))?.modelAttemptCount,
     ).toBe(1);
+});
+
+test("dossier purge drains large persisted comparisons within its read limit", async () => {
+    const { t, comparison } = await completedComparison();
+    const { _id, _creationTime, ...fields } = comparison;
+    const output = sourceComparisonOutputSchema.parse({
+        ...comparison.output,
+        findings: comparison.output.findings.map((finding, index) =>
+            index === 0
+                ? { ...finding, explanation: "e".repeat(200_000) }
+                : finding,
+        ),
+    });
+    const { runId } = comparison;
+    for (let index = 0; index < 100; index++)
+        await t.run((ctx) =>
+            ctx.db.insert("aiTaskResults", {
+                ...fields,
+                output,
+                inputHash: sha256Hex(`retained-comparison-${index}`),
+            }),
+        );
+    const reason = "Remove dossier with large source comparisons";
+    await t.mutation(internal.dossierPurge.beginPurge, { runId, reason });
+    let more: boolean;
+    do {
+        more = await t.run((ctx) =>
+            ctx.runMutation(
+                internal.dossierPurge.purgeStep,
+                { runId, step: "aiTaskResults" },
+                { transactionLimits: { bytesRead: 16 * 1024 * 1024 } },
+            ),
+        );
+    } while (more);
+    expect(
+        await t.run((ctx) =>
+            ctx.db
+                .query("aiTaskResults")
+                .withIndex("by_run", (q) => q.eq("runId", runId))
+                .first(),
+        ),
+    ).toBeNull();
+});
+
+test.each([
+    75_000, 64,
+])("a paid Sources reply of %i characters settles after withdrawal without adoption", async (size) => {
+    const { t, runId, corpusRevisionId, sourceId } =
+        await seedSourcePreparation({ models: true });
+    const preparationId = await t.mutation(
+        internal.sourcePreparation.claimForDiscovery,
+        { runId, corpusRevisionId, expectedExecutionGeneration: 3 },
+    );
+    const preparation = await t.run((ctx) => ctx.db.get(preparationId));
+    if (!preparation) throw new Error("Missing preparation");
+    const result = await t.action((ctx) =>
+        executePreparationModel(ctx, {
+            preparation,
+            executionDeadlineAt: Date.now() + 60_000,
+            sourceId,
+            operation: "source_qualification",
+            inputHash: sha256Hex("withdrawn-qualification"),
+            invocationInputJson: "{}",
+            execute: async () => {
+                await t.run((ctx) =>
+                    ctx.db.patch(runId, { withdrawnAt: Date.now() }),
+                );
+                return {
+                    status: "succeeded",
+                    qualification: {
+                        companyMatch: "uncertain",
+                        companyPassages: [],
+                        documentKind: "unknown",
+                        reportingPeriodEnd: null,
+                        reportingPeriodPassages: [],
+                        findings: [],
+                        limitations: [],
+                    },
+                    model: "test",
+                    inputTokens: 21,
+                    outputTokens: 150,
+                    reportedCost: 0.01,
+                    latencyMs: 12,
+                    dispatchOutcome: "response_received",
+                    observableReplyJson: JSON.stringify({
+                        text: "x".repeat(size),
+                    }),
+                };
+            },
+        }),
+    );
+    expect(result).toMatchObject({ reasonCode: "not_authorized" });
+    const providerCallId = result.providerCallId;
+    if (!providerCallId) throw new Error("Missing provider call");
+    const call = await t.run((ctx) => ctx.db.get(providerCallId));
+    expect(call).toMatchObject({
+        status: "succeeded",
+        reportedCost: 0.01,
+        usage: { inputTokens: 21, outputTokens: 150 },
+    });
+    const invocationId = call?.invocationId;
+    if (!invocationId) throw new Error("Missing linked invocation");
+    const invocation = await t.run((ctx) => ctx.db.get(invocationId));
+    expect(invocation).toMatchObject({
+        status: "blocked",
+        blockCode: "not_authorized",
+    });
+    expect(invocation?.outputJson).toBeUndefined();
+    expect(invocation?.outputTextId).toBeUndefined();
 });

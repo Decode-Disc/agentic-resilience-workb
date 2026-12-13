@@ -1,0 +1,10 @@
+{
+  "project": "agentic-resilience-workb",
+  "sender": "OpenCode",
+  "event": "implementation-complete",
+  "key": "documentary-revisions-phase2-review-approved",
+  "revision": "working-tree phase 2 after two review rounds; base 0247d8b",
+  "messageId": 1190,
+  "receipt": "/home/abdwhb/.local/state/agent-stack/notify/6d4c7a782496a01b314df1907a3284bf7aaabecc9a8baf85ca645a1ee30700d2.json",
+  "accepted": true
+}

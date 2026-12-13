@@ -1,3 +1,33 @@
+import type { WorkbenchOperationAdmission } from "@convex/domain/workbenchContracts";
+
+export {
+    isApprovalReceiptMessage,
+    recordApprovalNotice,
+    recordControlExchange,
+} from "./conversationCore";
+
+import {
+    event,
+    insertRetainedDelivery,
+    readTurnInstructions,
+} from "./conversationCore";
+
+export {
+    conversationInstructions,
+    publishTurn,
+    readPreparedTurnWording,
+    readTurnInstructions,
+    requireInstructionVersion,
+} from "./conversationCore";
+
+import {
+    piRequiredContextTokens,
+    piToolMetadata,
+} from "@convex/integrations/piModelAdapter";
+import { analystTurnDeliveries } from "./conversationBodies";
+
+export { analystTurnDeliveries } from "./conversationBodies";
+
 import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
@@ -7,16 +37,19 @@ import {
     type QueryCtx,
     query,
 } from "@convex/_generated/server";
+import { savedMaterialBinding } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import {
-    createConversationStorage,
-    readConversationMessages,
-    saveConversationMessage,
-} from "@convex/integrations/agentStorage";
+    conversationBodyAccess,
+    conversationBodyReference,
+    conversationPageBodies,
+    deliveryBodyHash,
+    retainedDeliveryBody,
+} from "@convex/execution/conversationBodies";
+import { retainedTextFragment } from "@convex/execution/retainedText";
+import { readFramingCitationPolicy } from "@convex/framingCitationPolicy";
 import {
     piMissionStateText,
-    piRequiredContextTokens,
-    piToolMetadata,
     requiredAnalystInput,
 } from "@convex/integrations/modelInput";
 import { SIMULATION_CONTEXT_WINDOW } from "@convex/integrations/modelRouting";
@@ -28,9 +61,9 @@ import {
     resolveAgentModel,
 } from "@convex/modelConfiguration";
 import type { initialModelSelection } from "@convex/modelConfigurationSchema";
+import { taskMethodDefinitionVersion } from "@convex/qualificationAgentMethods";
 import {
     HISTORY_PAGE_SIZE,
-    MAX_CONTEXT_BYTES,
     MAX_OPERATION_RESULT_BYTES,
 } from "@convex/resourcePolicy";
 import {
@@ -44,22 +77,18 @@ import {
     paginationResultValidator,
 } from "convex/server";
 import { type Infer, v } from "convex/values";
-import { getAgentDefinition } from "./agentCatalog";
+import { getAgentDefinition, resolveAgentDefinition } from "./agentCatalog";
 import { agentToolSchemas } from "./agentDefinition";
 import {
     agentDefinitionIdValidator,
     agentScopeValidator,
 } from "./agentSchemas";
-import {
-    recordMissionEvent,
-    requireDossierAuthority,
-    requireMissionAuthority,
-} from "./authority";
+import { requireDossierAuthority, requireMissionAuthority } from "./authority";
 import { executionError, executionFailureCode } from "./errors";
-import { missionStatusValidator } from "./executionProtocol";
+import { cancelPendingWake, missionStatusValidator } from "./executionProtocol";
 import { nextNativeInputSequence } from "./journal";
-import { cancelPiWake, schedulePiMission } from "./piControl";
-import { sessionForMission } from "./piStore";
+import { schedulePiMission } from "./piControl";
+import { sessionForMission } from "./piSession";
 
 async function conversationForRun(ctx: QueryCtx, runId: Id<"researchRuns">) {
     return ctx.db
@@ -68,251 +97,10 @@ async function conversationForRun(ctx: QueryCtx, runId: Id<"researchRuns">) {
         .unique();
 }
 
-/** Every newly processed batch receives one atomic, immutable visibility revision. */
-async function advancePublication(
-    ctx: MutationCtx,
-    conversationId: Id<"agentConversations">,
-) {
-    const conversation = await ctx.db.get(conversationId);
-    if (!conversation) throw executionError("conversation_unavailable");
-    const revision = (conversation.publicationRevision ?? 0) + 1;
-    if (!Number.isSafeInteger(revision) || revision < 1)
-        throw executionError("conversation_publication_invalid");
-    await ctx.db.patch(conversationId, { publicationRevision: revision });
-    return revision;
-}
-async function event(
-    ctx: MutationCtx,
-    runId: Id<"researchRuns">,
-    kind: string,
-    turnId?: Id<"agentConversationTurns">,
-    messageId?: Id<"agentMessageDeliveries">,
-    actor?: Doc<"agentExecutionEvents">["actor"],
-) {
-    const run = await ctx.db.get(runId);
-    const details: Omit<
-        Doc<"agentExecutionEvents">,
-        "_id" | "_creationTime"
-    > = {
-        actor:
-            actor ??
-            ([
-                "message_queued",
-                "turn_steered",
-                "message_removed",
-                "response_stopped",
-                "queue_resumed",
-                "research_control_command",
-                "approval_decision",
-            ].includes(kind) && run?.ownerVisitorId
-                ? { type: "visitor", visitorId: run.ownerVisitorId }
-                : { type: "system" }),
-        runId,
-        kind,
-        cause: "analyst_conversation",
-        conversationTurnId: turnId,
-        messageId,
-        occurredAt: Date.now(),
-    };
-    if (kind === "turn_steered" && turnId) {
-        const turn = await ctx.db.get(turnId);
-        const mission = turn?.missionId
-            ? await ctx.db.get(turn.missionId)
-            : null;
-        if (mission) {
-            await recordMissionEvent(ctx, mission, {
-                ...details,
-                historySource: "material",
-            });
-            return;
-        }
-    }
-    await ctx.db.insert("agentExecutionEvents", details);
-}
-
 /** Request identities are shared by ordinary messages and explicit control exchanges. */
 export function requireConversationRequestKey(requestKey: string) {
     if (!/^[a-zA-Z0-9._:-]{1,120}$/.test(requestKey))
         throw executionError("message_capacity");
-}
-
-type ControlCommandFields = NonNullable<
-    Doc<"agentMessageDeliveries">["controlCommand"]
->;
-
-export type ControlExchangeInput =
-    | {
-          kind: "command";
-          name: ControlCommandFields["name"];
-          expectedGeneration: number;
-          outcome: ControlCommandFields["outcome"];
-      }
-    | {
-          kind: "approval";
-          requestId: Id<"approvalRequests">;
-          text: string;
-      };
-
-const APPROVAL_RECEIPT_KEY_PREFIX = "approval-reply:";
-
-/** An approval decision's confirmation stays in the model's history but is not shown: the approval card is the visible receipt. */
-export function isApprovalReceiptMessage(
-    message: Doc<"agentMessageDeliveries">,
-) {
-    return (
-        message.approvalDecision !== undefined ||
-        message.requestKey.startsWith(APPROVAL_RECEIPT_KEY_PREFIX)
-    );
-}
-
-/** Persists a server-owned control or approval receipt without admitting a response or changing its queue. */
-export async function recordControlExchange(
-    ctx: MutationCtx,
-    conversation: Doc<"agentConversations">,
-    args: {
-        requestKey: string;
-        contentHash: string;
-        exchange: ControlExchangeInput;
-        text: string;
-        nativeInputSequence?: number;
-    },
-) {
-    const existing = await ctx.db
-        .query("agentMessageDeliveries")
-        .withIndex("by_run_and_key", (q) =>
-            q.eq("runId", conversation.runId).eq("requestKey", args.requestKey),
-        )
-        .unique();
-    if (existing) {
-        if (existing.contentHash !== args.contentHash)
-            throw executionError("message_identity_conflict");
-        const confirmationMessageId =
-            existing.controlCommand?.confirmationMessageId ??
-            existing.approvalDecision?.confirmationMessageId;
-        if (!confirmationMessageId)
-            throw executionError("conversation_message_unavailable");
-        return {
-            messageId: existing._id,
-            confirmationMessageId,
-            text: args.text,
-        };
-    }
-    const createdAt = Date.now();
-    const publicationRevision = await advancePublication(ctx, conversation._id);
-    const userText =
-        args.exchange.kind === "command"
-            ? args.exchange.name
-            : args.exchange.text;
-    const storageMessageRef = await saveConversationMessage(
-        ctx,
-        conversation.storageRef,
-        "user",
-        userText,
-    );
-    const messageId = await ctx.db.insert("agentMessageDeliveries", {
-        runId: conversation.runId,
-        conversationId: conversation._id,
-        requestKey: args.requestKey,
-        contentHash: args.contentHash,
-        storageMessageRef,
-        role: "user",
-        delivery: "control",
-        status: "processed",
-        publicationRevision,
-        createdAt,
-    });
-    const confirmationRef = await saveConversationMessage(
-        ctx,
-        conversation.storageRef,
-        "assistant",
-        args.text,
-    );
-    const confirmationMessageId = await ctx.db.insert(
-        "agentMessageDeliveries",
-        {
-            runId: conversation.runId,
-            conversationId: conversation._id,
-            requestKey: `${args.exchange.kind === "approval" ? APPROVAL_RECEIPT_KEY_PREFIX : "control-reply:"}${messageId}`,
-            contentHash: sha256Hex(args.text),
-            storageMessageRef: confirmationRef,
-            role: "assistant",
-            delivery: "reply",
-            status: "processed",
-            publicationRevision,
-            createdAt,
-        },
-    );
-    await ctx.db.patch(messageId, {
-        ...(args.exchange.kind === "command"
-            ? {
-                  controlCommand: {
-                      name: args.exchange.name,
-                      expectedGeneration: args.exchange.expectedGeneration,
-                      outcome: args.exchange.outcome,
-                      confirmationMessageId,
-                  },
-              }
-            : {
-                  approvalDecision: {
-                      requestId: args.exchange.requestId,
-                      confirmationMessageId,
-                  },
-              }),
-        nativeControlStatus: "pending",
-        nativeInputSequence:
-            args.nativeInputSequence ??
-            (await nextNativeInputSequence(ctx, conversation.runId)),
-    });
-    await event(
-        ctx,
-        conversation.runId,
-        args.exchange.kind === "command"
-            ? "research_control_command"
-            : "approval_decision",
-        undefined,
-        messageId,
-    );
-    return {
-        messageId,
-        confirmationMessageId,
-        text: args.text,
-    };
-}
-
-/** Posts an idempotent display-only approval notice without syncing it to native history. */
-export async function recordApprovalNotice(
-    ctx: MutationCtx,
-    conversation: Doc<"agentConversations">,
-    args: { requestId: Id<"approvalRequests">; text: string },
-): Promise<Id<"agentMessageDeliveries">> {
-    const requestKey = `approval-notice:${args.requestId}`;
-    const existing = await ctx.db
-        .query("agentMessageDeliveries")
-        .withIndex("by_run_and_key", (q) =>
-            q.eq("runId", conversation.runId).eq("requestKey", requestKey),
-        )
-        .unique();
-    if (existing) return existing._id;
-    const publicationRevision = await advancePublication(ctx, conversation._id);
-    const storageMessageRef = await saveConversationMessage(
-        ctx,
-        conversation.storageRef,
-        "assistant",
-        args.text,
-    );
-    return ctx.db.insert("agentMessageDeliveries", {
-        runId: conversation.runId,
-        conversationId: conversation._id,
-        requestKey,
-        contentHash: sha256Hex(args.text),
-        storageMessageRef,
-        role: "assistant",
-        delivery: "notice",
-        status: "processed",
-        approvalRequestId: args.requestId,
-        publicationRevision,
-        createdAt: Date.now(),
-    });
 }
 
 const messageInput = v.object({
@@ -334,7 +122,6 @@ export async function ensureDossierConversation(
         throw executionError("not_authorized");
     let conversation = await conversationForRun(ctx, run._id);
     if (!conversation) {
-        const storageRef = await createConversationStorage(ctx, visitor._id);
         const setting = await ctx.db
             .query("agentModelSettings")
             .withIndex("by_agent", (q) => q.eq("agent", "workbench"))
@@ -367,12 +154,18 @@ export async function ensureDossierConversation(
             ...((await ctx.db.get(run._id))?.startMode === "framed"
                 ? {
                       definitionId: "workbench_v1" as const,
-                      definitionVersion:
-                          getAgentDefinition("workbench_v1").version,
+                      definitionVersion: resolveAgentDefinition({
+                          kind: "new",
+                          definitionId: "workbench_v1",
+                          comparisonVersion: await taskMethodDefinitionVersion(
+                              ctx,
+                              run,
+                              "workbench_v1",
+                          ),
+                      }).version,
                   }
                 : {}),
             runId: run._id,
-            storageRef,
             queuedCount: 0,
             createdAt: Date.now(),
         });
@@ -386,6 +179,7 @@ export async function ensureDossierConversation(
 export async function submitAuthorizedMessage(
     ctx: MutationCtx,
     args: Infer<typeof messageInput> & {
+        instructionOrigin?: "event_selection";
         initialModel?: Infer<typeof initialModelSelection>;
     },
     actor?: { type: "system" },
@@ -412,7 +206,12 @@ export async function submitAuthorizedMessage(
         )
         .unique();
     if (previous) {
-        if (previous.contentHash !== contentHash)
+        if (
+            previous.contentHash !== contentHash ||
+            (previous.instructionOrigin &&
+                previous.instructionOrigin !==
+                    (args.instructionOrigin ?? "analyst_text"))
+        )
             throw executionError("message_identity_conflict");
         return previous._id;
     }
@@ -432,33 +231,31 @@ export async function submitAuthorizedMessage(
         throw executionError("active_turn_required");
     if (args.delivery === "queue" && args.turnId)
         throw executionError("invalid_delivery_target");
-    const storageMessageRef = await saveConversationMessage(
+    const messageId = await insertRetainedDelivery(
         ctx,
-        conversation.storageRef,
-        "user",
+        {
+            runId: args.runId,
+            conversationId: conversation._id,
+            framingBaseRevisionId: run.currentFramingRevisionId,
+            instructionOrigin: args.instructionOrigin ?? "analyst_text",
+            requestKey: args.requestKey,
+            contentHash,
+            role: "user",
+            ...(args.delivery === "steer"
+                ? {
+                      nativeInputSequence: await nextNativeInputSequence(
+                          ctx,
+                          args.runId,
+                      ),
+                  }
+                : {}),
+            delivery: args.delivery,
+            status: args.delivery === "steer" ? "active" : "queued",
+            turnId: args.delivery === "steer" ? turn?._id : undefined,
+            createdAt: Date.now(),
+        },
         args.text,
     );
-    const messageId = await ctx.db.insert("agentMessageDeliveries", {
-        runId: args.runId,
-        conversationId: conversation._id,
-        storageMessageRef,
-        framingBaseRevisionId: run.currentFramingRevisionId,
-        requestKey: args.requestKey,
-        contentHash,
-        role: "user",
-        ...(args.delivery === "steer"
-            ? {
-                  nativeInputSequence: await nextNativeInputSequence(
-                      ctx,
-                      args.runId,
-                  ),
-              }
-            : {}),
-        delivery: args.delivery,
-        status: args.delivery === "steer" ? "active" : "queued",
-        turnId: args.delivery === "steer" ? turn?._id : undefined,
-        createdAt: Date.now(),
-    });
     if (args.delivery === "steer" && turn) {
         await ctx.db.patch(turn._id, {
             instructionVersion: turn.instructionVersion + 1,
@@ -495,46 +292,53 @@ export async function submitAuthorizedMessage(
     );
     return messageId;
 }
+/** Admits an analyst message and resumes the framed conversation in the same transaction. */
+export async function submitFramedMessage(
+    ctx: MutationCtx,
+    args: Infer<typeof messageInput> & {
+        instructionOrigin?: "event_selection";
+    },
+): Promise<Id<"agentMessageDeliveries">> {
+    await requireWorkspaceRun(ctx, args.runId);
+    const existing = await ctx.db
+        .query("agentMessageDeliveries")
+        .withIndex("by_run_and_key", (q) =>
+            q.eq("runId", args.runId).eq("requestKey", args.requestKey),
+        )
+        .unique();
+    if (existing) return submitAuthorizedMessage(ctx, args);
+    if (args.delivery === "queue") {
+        const conversation = await conversationForRun(ctx, args.runId);
+        const turn = conversation?.activeTurnId
+            ? await ctx.db.get(conversation.activeTurnId)
+            : null;
+        const mission = turn?.missionId
+            ? await ctx.db.get(turn.missionId)
+            : null;
+        if (turn && mission?.status === "blocked")
+            await stopActiveResponse(ctx, {
+                runId: args.runId,
+                turnId: turn._id,
+            });
+    }
+    const id = await submitAuthorizedMessage(ctx, args);
+    const { run } = await requireDossierAuthority(ctx, args.runId);
+    if (run.startMode === "framed") {
+        const conversation = await conversationForRun(ctx, args.runId);
+        if (conversation && !conversation.admissionFailure)
+            await ctx.db.patch(conversation._id, { queuePaused: false });
+        await ctx.scheduler.runAfter(
+            0,
+            internal.execution.conversations.pumpWorkbench,
+            { runId: args.runId },
+        );
+    }
+    return id;
+}
 export const submit = mutation({
     args: messageInput.fields,
     returns: v.id("agentMessageDeliveries"),
-    handler: async (ctx, args) => {
-        await requireWorkspaceRun(ctx, args.runId);
-        const existing = await ctx.db
-            .query("agentMessageDeliveries")
-            .withIndex("by_run_and_key", (q) =>
-                q.eq("runId", args.runId).eq("requestKey", args.requestKey),
-            )
-            .unique();
-        if (existing) return submitAuthorizedMessage(ctx, args);
-        if (args.delivery === "queue") {
-            const conversation = await conversationForRun(ctx, args.runId);
-            const turn = conversation?.activeTurnId
-                ? await ctx.db.get(conversation.activeTurnId)
-                : null;
-            const mission = turn?.missionId
-                ? await ctx.db.get(turn.missionId)
-                : null;
-            if (turn && mission?.status === "blocked")
-                await stopActiveResponse(ctx, {
-                    runId: args.runId,
-                    turnId: turn._id,
-                });
-        }
-        const id = await submitAuthorizedMessage(ctx, args);
-        const { run } = await requireDossierAuthority(ctx, args.runId);
-        if (run.startMode === "framed") {
-            const conversation = await conversationForRun(ctx, args.runId);
-            if (conversation && !conversation.admissionFailure)
-                await ctx.db.patch(conversation._id, { queuePaused: false });
-            await ctx.scheduler.runAfter(
-                0,
-                internal.execution.conversations.pumpWorkbench,
-                { runId: args.runId },
-            );
-        }
-        return id;
-    },
+    handler: submitFramedMessage,
 });
 
 export const claimTurn = internalMutation({
@@ -553,6 +357,16 @@ export const claimTurn = internalMutation({
             .take(single ? 1 : HISTORY_PAGE_SIZE);
         if (!messages.length) return null;
         const turnId = await ctx.db.insert("agentConversationTurns", {
+            ...(conversation.definitionId === "workbench_v1" &&
+            savedMaterialBinding(
+                conversation.definitionId,
+                conversation.definitionVersion,
+            ) === "referenced"
+                ? {
+                      framingCitationPolicy:
+                          await readFramingCitationPolicy(ctx),
+                  }
+                : {}),
             responseControl: {
                 policy: await readResponseControlPolicy(ctx),
                 checks: [],
@@ -583,12 +397,16 @@ export const claimTurn = internalMutation({
 
 export const analystConversationTurn = schema
     .doc("agentConversationTurns")
-    .omit("responseControl");
+    .omit("responseControl", "framingCitationPolicy");
 /** Public conversation views omit raw drafts, review requests and protected diagnostic observations. */
 export function conversationTurnForAnalyst(
     turn: Doc<"agentConversationTurns">,
 ) {
-    const { responseControl: _audit, ...visible } = turn;
+    const {
+        responseControl: _audit,
+        framingCitationPolicy: _citationPolicy,
+        ...visible
+    } = turn;
     return {
         ...visible,
         preview:
@@ -637,10 +455,20 @@ export const get = query({
     },
 });
 
+/** History remains readable across research cancellation until the dossier is withdrawn. */
+export async function requireConversationHistoryRun(
+    ctx: QueryCtx,
+    runId: Id<"researchRuns">,
+) {
+    const { run } = await requireWorkspaceRun(ctx, runId);
+    if (run.withdrawnAt !== undefined) throw executionError("not_authorized");
+}
+
 export const listMessages = query({
     args: {
         runId: v.id("researchRuns"),
         paginationOpts: paginationOptsValidator,
+        bodyAccess: conversationBodyAccess,
     },
     returns: paginationResultValidator(
         v.object({
@@ -654,13 +482,14 @@ export const listMessages = query({
             ).fields,
             _id: v.id("agentMessageDeliveries"),
             text: v.string(),
+            body: conversationBodyReference,
             responseControl:
                 schema.tables.agentMessageDeliveries.validator.fields
                     .responseControl,
         }),
     ),
     handler: async (ctx, args) => {
-        await requireWorkspaceRun(ctx, args.runId);
+        await requireConversationHistoryRun(ctx, args.runId);
         if (args.paginationOpts.numItems > HISTORY_PAGE_SIZE)
             throw executionError("history_page_capacity");
         const page = await ctx.db
@@ -669,16 +498,12 @@ export const listMessages = query({
             .paginate(args.paginationOpts);
         const conversation = await conversationForRun(ctx, args.runId);
         if (!conversation) return { ...page, page: [] };
-        const texts = await readConversationMessages(
-            ctx,
-            conversation.storageRef,
-            page.page.map((message) => message.storageMessageRef),
-        );
+        const bodies = conversationPageBodies(page.page);
         return {
             ...page,
             page: page.page.map((message, index) => {
-                const text = texts[index];
-                if (text === undefined)
+                const body = bodies[index];
+                if (!body)
                     throw executionError("conversation_message_unavailable");
                 return {
                     _id: message._id,
@@ -688,7 +513,7 @@ export const listMessages = query({
                     delivery: message.delivery,
                     status: message.status,
                     createdAt: message.createdAt,
-                    text,
+                    ...body,
                     ...(message.responseControl
                         ? { responseControl: message.responseControl }
                         : {}),
@@ -698,179 +523,48 @@ export const listMessages = query({
     },
 });
 
+/** A delivery's body continues independently of the delivery list cursor. */
+export const readMessageBody = query({
+    args: {
+        runId: v.id("researchRuns"),
+        messageId: v.id("agentMessageDeliveries"),
+        contentHash: v.string(),
+        index: v.number(),
+    },
+    returns: v.object({
+        content: v.string(),
+        offset: v.number(),
+        totalCharacters: v.number(),
+        nextIndex: v.union(v.number(), v.null()),
+    }),
+    handler: async (ctx, args) => {
+        await requireConversationHistoryRun(ctx, args.runId);
+        const delivery = await ctx.db.get(args.messageId);
+        if (
+            !delivery ||
+            delivery.runId !== args.runId ||
+            deliveryBodyHash(delivery) !== args.contentHash
+        )
+            throw executionError("conversation_message_unavailable");
+        const text = await retainedDeliveryBody(ctx, delivery);
+        const content = await retainedTextFragment(ctx, text, args.index);
+        const offset = args.index === 0 ? 0 : text.fragmentEnds[args.index - 1];
+        const end = text.fragmentEnds[args.index];
+        const nextIndex =
+            args.index + 1 === text.fragmentHashes.length
+                ? null
+                : args.index + 1;
+        if (
+            offset === undefined ||
+            end !== offset + content.length ||
+            (nextIndex === null && end !== text.characters)
+        )
+            throw executionError("conversation_message_unavailable");
+        return { content, offset, totalCharacters: text.characters, nextIndex };
+    },
+});
+
 /** Only the claimed turn's messages enter required context; queued messages remain outside it. */
-export async function conversationInstructions(
-    ctx: QueryCtx,
-    mission: Doc<"agentMissions">,
-) {
-    if (!mission.conversationTurnId) return undefined;
-    const turn = await ctx.db.get(mission.conversationTurnId);
-    if (!turn || turn.missionId !== mission._id || turn.status !== "active")
-        throw executionError("active_turn_required");
-    return readTurnInstructions(ctx, turn);
-}
-
-export async function readTurnInstructions(
-    ctx: QueryCtx,
-    turn: Doc<"agentConversationTurns">,
-) {
-    const conversation = await ctx.db.get(turn.conversationId);
-    if (!conversation) throw executionError("conversation_unavailable");
-    const messages = ctx.db
-        .query("agentMessageDeliveries")
-        .withIndex("by_turn", (q) => q.eq("turnId", turn._id));
-    const result = {
-        turnId: turn._id,
-        instructionVersion: turn.instructionVersion,
-        messages: [] as Array<{
-            messageId: Id<"agentMessageDeliveries">;
-            delivery: Doc<"agentMessageDeliveries">["delivery"];
-            text: string;
-        }>,
-    };
-    const mission = turn.missionId ? await ctx.db.get(turn.missionId) : null;
-    const native = mission
-        ? mission.executionRuntime === "pi-durable"
-        : conversation.definitionId
-          ? getAgentDefinition(
-                conversation.definitionId,
-                conversation.definitionVersion ?? 1,
-            ).nativeConversation
-          : false;
-    let bytes = new TextEncoder().encode(JSON.stringify(result)).length;
-    const batch: Doc<"agentMessageDeliveries">[] = [];
-    const appendBatch = async () => {
-        const texts = await readConversationMessages(
-            ctx,
-            conversation.storageRef,
-            batch.map((message) => message.storageMessageRef),
-        );
-        for (const [index, message] of batch.entries()) {
-            const text = texts[index];
-            if (text === undefined)
-                throw executionError("conversation_message_unavailable");
-            const entry = {
-                messageId: message._id,
-                delivery: message.delivery,
-                text,
-            };
-            bytes +=
-                new TextEncoder().encode(JSON.stringify(entry)).length +
-                (result.messages.length ? 1 : 0);
-            if (!native && bytes > MAX_CONTEXT_BYTES)
-                throw executionError("context_capacity");
-            result.messages.push(entry);
-        }
-        batch.length = 0;
-    };
-    for await (const message of messages) {
-        if (message.role !== "user") continue;
-        batch.push(message);
-        if (batch.length === HISTORY_PAGE_SIZE) await appendBatch();
-    }
-    if (batch.length) await appendBatch();
-    return result;
-}
-
-export async function requireInstructionVersion(
-    ctx: QueryCtx,
-    mission: Doc<"agentMissions">,
-    instructionVersion: number | undefined,
-) {
-    if (!mission.conversationTurnId) return;
-    const turn = await ctx.db.get(mission.conversationTurnId);
-    if (
-        !turn ||
-        turn.missionId !== mission._id ||
-        turn.status !== "active" ||
-        turn.instructionVersion !== instructionVersion
-    )
-        throw executionError("stale_instructions");
-}
-
-/** Publication and delivery acknowledgement share the application/component transaction. */
-export async function publishTurn(
-    ctx: MutationCtx,
-    mission: Doc<"agentMissions">,
-    text: string,
-    instructionVersion: number | undefined,
-) {
-    if (!mission.conversationTurnId)
-        throw executionError("active_turn_required");
-    const turn = await ctx.db.get(mission.conversationTurnId);
-    if (!turn) throw executionError("active_turn_required");
-    const hash = sha256Hex(text);
-    if (turn.publishedMessageId) {
-        if (turn.publicationHash !== hash)
-            throw executionError("publication_conflict");
-        return turn.publishedMessageId;
-    }
-    await requireInstructionVersion(ctx, mission, instructionVersion);
-    if (
-        !text.trim() ||
-        new TextEncoder().encode(text).length > MAX_OPERATION_RESULT_BYTES
-    )
-        throw executionError("response_capacity");
-    const conversation = await ctx.db.get(turn.conversationId);
-    if (!conversation) throw executionError("conversation_unavailable");
-    const publicationRevision = await advancePublication(ctx, conversation._id);
-    const storageMessageRef = await saveConversationMessage(
-        ctx,
-        conversation.storageRef,
-        "assistant",
-        text,
-    );
-    const messageId = await ctx.db.insert("agentMessageDeliveries", {
-        ...(turn.responseControl?.summary
-            ? { responseControl: turn.responseControl.summary }
-            : {}),
-        runId: mission.runId,
-        conversationId: conversation._id,
-        storageMessageRef,
-        requestKey: `reply:${turn._id}`,
-        contentHash: hash,
-        role: "assistant",
-        delivery: "reply",
-        status: "processed",
-        publicationRevision,
-        turnId: turn._id,
-        createdAt: Date.now(),
-    });
-    const messages = ctx.db
-        .query("agentMessageDeliveries")
-        .withIndex("by_turn", (q) => q.eq("turnId", turn._id));
-    for await (const message of messages)
-        await ctx.db.patch(message._id, {
-            status: "processed",
-            publicationRevision,
-        });
-    await ctx.db.patch(turn._id, {
-        status: "published",
-        preview: undefined,
-        publishedMessageId: messageId,
-        publicationHash: hash,
-        completedAt: Date.now(),
-    });
-    await ctx.db.patch(conversation._id, {
-        activeTurnId: undefined,
-        ...(turn.responseControl?.factsRevisionHash
-            ? {
-                  responseFactsRevisionHash:
-                      turn.responseControl.factsRevisionHash,
-              }
-            : {}),
-    });
-    await event(ctx, mission.runId, "turn_published", turn._id, messageId);
-    const run = await ctx.db.get(mission.runId);
-    if (run?.startMode === "framed" && !conversation.queuePaused)
-        await ctx.scheduler.runAfter(
-            0,
-            internal.execution.conversations.pumpWorkbench,
-            { runId: mission.runId },
-        );
-    return messageId;
-}
-
 /** Cancellation drains deliveries in bounded transactions, retaining every original message. */
 export const cancelPending = internalMutation({
     args: { runId: v.id("researchRuns"), cancelledAt: v.number() },
@@ -940,6 +634,7 @@ async function requireConversationCapacity(
     ctx: QueryCtx,
     missionId: Id<"agentMissions">,
     inputJson: string,
+    admission?: WorkbenchOperationAdmission,
 ) {
     const mission = await ctx.db.get(missionId);
     if (mission?.executionRuntime !== "pi-durable") return;
@@ -955,7 +650,7 @@ async function requireConversationCapacity(
         : (model?.descriptor.contextWindow ?? SIMULATION_CONTEXT_WINDOW);
     const input: unknown = JSON.parse(inputJson);
     const tools = await Promise.all(
-        Object.entries(agentToolSchemas(definition, input)).map(
+        Object.entries(agentToolSchemas(definition, admission ?? input)).map(
             ([name, operation]) => piToolMetadata(name, operation),
         ),
     );
@@ -986,14 +681,25 @@ export const startTurn = internalMutation({
     returns: startTurnResult,
     handler: async (ctx, args): Promise<Infer<typeof startTurnResult>> => {
         const conversation = await conversationForRun(ctx, args.runId);
-        const currentDefinition = getAgentDefinition(args.definitionId);
-        const definition = getAgentDefinition(
+        const { run } = await requireDossierAuthority(ctx, args.runId);
+        const comparisonVersion = await taskMethodDefinitionVersion(
+            ctx,
+            run,
             args.definitionId,
-            conversation?.definitionId === args.definitionId
-                ? (conversation.definitionVersion ?? 1)
-                : currentDefinition.nativeConversation && conversation
-                  ? 1
-                  : currentDefinition.version,
+        );
+        const definition = resolveAgentDefinition(
+            conversation
+                ? {
+                      kind: "conversation",
+                      conversation,
+                      definitionId: args.definitionId,
+                      comparisonVersion,
+                  }
+                : {
+                      kind: "new",
+                      definitionId: args.definitionId,
+                      comparisonVersion,
+                  },
         );
         if (
             definition.executionScope !== "conversation" ||
@@ -1035,6 +741,7 @@ export const startTurn = internalMutation({
             ctx,
             missionId,
             initialContext.inputJson,
+            initialContext.workbenchOperationAdmission,
         );
         for (
             let count = 1;
@@ -1058,13 +765,13 @@ export const startTurn = internalMutation({
         if (!existingTurnId && definition.nativeConversation) {
             const admitted = await ctx.db.get(turnId);
             if (!admitted) throw executionError("active_turn_required");
-            const instructions = await readTurnInstructions(ctx, admitted);
+            const messages = await analystTurnDeliveries(
+                ctx,
+                admitted._id,
+            ).collect();
             await ctx.db.patch(turnId, {
-                nativeInitialMessageIds: instructions.messages.map(
-                    (message) => message.messageId,
-                ),
-                nativeInitialInstructionVersion:
-                    instructions.instructionVersion,
+                nativeInitialMessageIds: messages.map((message) => message._id),
+                nativeInitialInstructionVersion: admitted.instructionVersion,
             });
         }
         return { turnId, missionId };
@@ -1112,7 +819,12 @@ export const appendQueuedToTurn = internalMutation({
             args,
         );
         if (context.kind === "blocked") throw executionError(context.code);
-        await requireConversationCapacity(ctx, mission._id, context.inputJson);
+        await requireConversationCapacity(
+            ctx,
+            mission._id,
+            context.inputJson,
+            context.workbenchOperationAdmission,
+        );
         return true;
     },
 });
@@ -1266,11 +978,16 @@ export const pumpWorkbench = internalMutation({
             return null;
         try {
             if (
-                conversation.definitionId &&
-                getAgentDefinition(
-                    conversation.definitionId,
-                    conversation.definitionVersion ?? 1,
-                ).nativeConversation
+                resolveAgentDefinition({
+                    kind: "conversation",
+                    conversation,
+                    definitionId: "workbench_v1",
+                    comparisonVersion: await taskMethodDefinitionVersion(
+                        ctx,
+                        run,
+                        "workbench_v1",
+                    ),
+                }).nativeConversation
             ) {
                 const session = await ctx.db
                     .query("piSessions")
@@ -1343,7 +1060,8 @@ async function stopActiveResponse(
     if (turn.missionId) {
         const mission = await ctx.db.get(turn.missionId);
         if (mission) {
-            if (mission.piWakeId) await cancelPiWake(ctx, mission.piWakeId);
+            if (mission.piWakeId)
+                await cancelPendingWake(ctx, mission.piWakeId);
             await ctx.db.patch(mission._id, {
                 status: "cancelled",
                 updatedAt: Date.now(),

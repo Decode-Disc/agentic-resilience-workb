@@ -1,45 +1,53 @@
 import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
+    type ActionCtx,
     internalAction,
     internalMutation,
     internalQuery,
     type MutationCtx,
     type QueryCtx,
 } from "@convex/_generated/server";
+import { REQUEST_APPROVAL_FIXTURE_CAUSE } from "@convex/domain/conversationValidationContracts";
 import {
     claimCorpusApprovedRunExecution,
     claimPausedRunExecution,
 } from "@convex/domain/executionClaim";
+import { readInContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import {
     activatedSourcesEnvelope,
+    initializeSources,
     readSourcesMission,
 } from "@convex/domain/sources";
+import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
+import { publishTurn } from "@convex/execution/conversationCore";
+import {
+    readResponseControlPolicy,
+    requireReasoningEffort,
+    resolveAgentModel,
+    revisionRoute,
+} from "@convex/execution/modelConfigurationCore";
 import { initializeFraming } from "@convex/framing";
 import {
     agentInputByteLength,
     preparePiSimulationRequest,
 } from "@convex/integrations/modelInput";
 import { resolveReasoningPreference } from "@convex/integrations/modelRouting";
-import {
-    readResponseControlPolicy,
-    requireReasoningEffort,
-    resolveAgentModel,
-    revisionRoute,
-} from "@convex/modelConfiguration";
-import {
-    effectiveModelConfiguration,
-    qualificationReasoningSelection,
-} from "@convex/modelConfigurationSchema";
+import { qualificationReasoningSelection } from "@convex/modelConfigurationSchema";
 import { requireQualifiedBrowserMission } from "@convex/providerCalls";
-import { campaignConfiguration } from "@convex/qualificationCampaignPolicy";
-import { requireCampaignLot } from "@convex/qualificationCampaigns";
 import {
-    initializeQualificationUsage,
-    readQualificationUsage,
-} from "@convex/qualificationUsage";
+    retainedMethodVersion,
+    taskMethodDefinitionVersion,
+} from "@convex/qualificationAgentMethods";
+import { campaignConfiguration } from "@convex/qualificationCampaignPolicy";
+import {
+    campaignConfigurationHash,
+    checkPrerequisiteReservations,
+    requireCampaignLot,
+} from "@convex/qualificationCampaigns";
+import { initializeQualificationUsage } from "@convex/qualificationUsage";
 import {
     BROWSER_QUALIFICATION_MAX_COST_USD,
     BROWSER_QUALIFICATION_MAX_REQUESTS,
@@ -49,7 +57,6 @@ import {
 } from "@convex/resourcePolicy";
 import {
     BROWSER_TEST_SLOT,
-    readWorkbenchQualification,
     requireBrowserFixtureContext,
     requireBrowserTestOwner,
     requireBrowserTestRunOwner,
@@ -57,58 +64,45 @@ import {
 import schema from "@convex/schema";
 import { workflow } from "@convex/workflow";
 import type { WorkflowId } from "@convex-dev/workflow";
-import {
-    paginationOptsValidator,
-    paginationResultValidator,
-} from "convex/server";
+import { paginationOptsValidator } from "convex/server";
 import { type Infer, v } from "convex/values";
+import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
 import { agentToolSchemas } from "./agentDefinition";
+import { agentResultValidator } from "./agentSchemas";
 import { requireMissionAuthority } from "./authority";
-import { publishTurn, submitAuthorizedMessage } from "./conversations";
+import { submitAuthorizedMessage } from "./conversations";
 import {
     agentBackendValidator,
     DEFAULT_AGENT_BACKEND,
 } from "./executionProtocol";
-import { admittedInputJson } from "./journal";
+import { withFixturePiWriter } from "./fixturePiWriter";
+import {
+    fixtureConversationSettled,
+    inspectQualificationPageHandler,
+    inspectQualificationPageReturns,
+    inspectSourcesInvocationsHandler,
+    inspectSourcesInvocationsReturns,
+    inspectSourcesQualificationHandler,
+    inspectSourcesQualificationReturns,
+    inspectSourcesTextFragmentsHandler,
+    inspectSourcesTextFragmentsReturns,
+    publishedReplyFragments,
+    qualificationContinuationHandler,
+    qualificationContinuationReturns,
+    qualificationRouteHandler,
+    qualificationRouteReturns,
+    qualificationSnapshotHandler,
+    qualificationSnapshotReturns,
+} from "./fixtureQualificationInspection";
+import { readLocalFixtureRun, requireLocalFixtureRun } from "./fixtureRunScope";
+import { admittedInputHash, hasReceivedResponse } from "./journal";
+import { retainedMissionResult } from "./missionData";
 import {
     completeRetainedText,
-    readRetainedText,
-    retainedTextPage,
+    retainedTextFragment,
+    verifyRetainedText,
 } from "./retainedText";
-
-/** Validates retained fixture provenance without granting or renewing execution authority. */
-async function readLocalFixtureRun(
-    ctx: MutationCtx | QueryCtx,
-    args: { runId: Id<"researchRuns">; fixtureKey: string },
-) {
-    const run = await ctx.db.get(args.runId);
-    if (!run || run.purpose !== "browser_test")
-        throw new Error("Local simulation scope required");
-    const visitor = await requireBrowserTestRunOwner(ctx, run);
-    const context = run.browserTestContextId
-        ? await ctx.db.get(run.browserTestContextId)
-        : null;
-    if (
-        !/^[a-z0-9-]{1,80}$/.test(args.fixtureKey) ||
-        run.ownerVisitorId !== visitor._id ||
-        context?.ownerVisitorId !== visitor._id ||
-        !run.reservationKey?.endsWith(`:${args.fixtureKey}`)
-    )
-        throw new Error("Local simulation scope required");
-    return { run, visitor, context };
-}
-
-export async function requireLocalFixtureRun(
-    ctx: MutationCtx | QueryCtx,
-    args: { runId: Id<"researchRuns">; fixtureKey: string },
-) {
-    const scope = await readLocalFixtureRun(ctx, args);
-    const contextId = await requireBrowserFixtureContext(ctx, scope.visitor);
-    if (scope.run.browserTestContextId !== contextId)
-        throw new Error("Local simulation scope required");
-    return scope;
-}
 
 const campaignDossier = v.object({
     runId: v.id("researchRuns"),
@@ -147,6 +141,8 @@ async function requireCampaignScenarios(
             !scenario ||
             run.companySnapshot?.cik.replace(/^0+/, "") !==
                 scenario.company.cik.replace(/^0+/, "") ||
+            (scenario.coveragePreset !== undefined &&
+                run.coveragePreset !== scenario.coveragePreset) ||
             run.researchStartedAt !== undefined ||
             run.lifecycleState !== "framing"
         )
@@ -160,26 +156,25 @@ async function requireCampaignScenarios(
 }
 /** Binds unpaid simulation dossiers before the first turn; the immutable mandate owns their identity. */
 
-/** The admitted input and, when recorded, the provider request snapshot of one invocation. */
-async function modelReceivedTexts(
-    ctx: QueryCtx,
-    invocation: Doc<"agentInvocations">,
-): Promise<string[]> {
-    const request = await ctx.db
-        .query("agentInvocationPayloads")
-        .withIndex("by_invocation_and_part", (q) =>
-            q.eq("invocationId", invocation._id).eq("part", "request"),
-        )
-        .unique();
-    const recorded =
-        request?.json ??
-        (request?.textId
-            ? await readRetainedText(ctx, request.textId)
-            : undefined);
-    return [
-        await admittedInputJson(ctx, invocation),
-        ...(recorded === undefined ? [] : [recorded]),
-    ];
+/** Match exact decoded input strings, including nested JSON retained as message text. */
+function inputContainsQuotation(input: string, quotation: string) {
+    let pending: unknown[];
+    try {
+        pending = [JSON.parse(input)];
+    } catch {
+        throw new Error("Invalid retained simulation input");
+    }
+    const escaped = JSON.stringify(quotation).slice(1, -1);
+    while (pending.length) {
+        const value = pending.pop();
+        if (typeof value === "string") {
+            if (value.includes(quotation) || value.includes(escaped))
+                return true;
+        } else if (Array.isArray(value)) pending.push(...value);
+        else if (value && typeof value === "object")
+            pending.push(...Object.values(value));
+    }
+    return false;
 }
 
 export const bindCampaignScenarios = internalMutation({
@@ -320,55 +315,72 @@ export const activateValidation = internalMutation({
             expectedGeneration: generation,
             simulation: true,
         });
-        if (args.largeJournal) {
-            const begun = await ctx.runMutation(
-                internal.execution.invocations.begin,
-                {
-                    missionId,
-                    expectedGeneration: generation,
-                    taskKey: "fragmented-journal-fixture",
-                    provenance: "simulation",
-                },
-            );
-            if (begun.kind !== "ready")
-                throw new Error("Local journal fixture could not be admitted");
-            const observation = {
-                kind: "blocked" as const,
-                code: "fixture_inspection_only",
-            };
-            await ctx.runMutation(
-                internal.execution.invocations.retainRequest,
-                {
-                    invocationId: begun.invocationId,
-                    expectedGeneration: generation,
-                    requestJson: preparePiSimulationRequest([
+        if (args.largeJournal)
+            await withFixturePiWriter(
+                ctx,
+                { missionId, expectedGeneration: generation },
+                "fixture:large-journal",
+                async (piLease) => {
+                    const begun = await ctx.runMutation(
+                        internal.execution.invocations.begin,
                         {
-                            role: "user",
-                            content:
-                                "Retained local verification text. ".repeat(
-                                    23000,
-                                ),
-                            timestamp: 0,
+                            missionId,
+                            expectedGeneration: generation,
+                            taskKey: "fragmented-journal-fixture",
+                            piLease,
+                            provenance: "simulation",
                         },
-                    ]).json,
+                    );
+                    if (begun.kind !== "ready")
+                        throw new Error(
+                            "Local journal fixture could not be admitted",
+                        );
+                    const observation = {
+                        kind: "blocked" as const,
+                        code: "fixture_inspection_only",
+                    };
+                    await ctx.runMutation(
+                        internal.execution.invocations.retainRequest,
+                        {
+                            invocationId: begun.invocationId,
+                            expectedGeneration: generation,
+                            piLease,
+                            requestJson: preparePiSimulationRequest([
+                                {
+                                    role: "user",
+                                    content:
+                                        "Retained local verification text. ".repeat(
+                                            23000,
+                                        ),
+                                    timestamp: 0,
+                                },
+                            ]).json,
+                        },
+                    );
+                    await ctx.runMutation(
+                        internal.execution.invocations.retainOutput,
+                        {
+                            invocationId: begun.invocationId,
+                            expectedGeneration: generation,
+                            piLease,
+                            responseJson: JSON.stringify(observation),
+                            observableReplyJson: JSON.stringify({
+                                version: 1,
+                                provenance: "simulation",
+                                response: observation,
+                            }),
+                        },
+                    );
+                    await ctx.runMutation(
+                        internal.execution.invocations.finish,
+                        {
+                            invocationId: begun.invocationId,
+                            expectedGeneration: generation,
+                            response: observation,
+                        },
+                    );
                 },
             );
-            await ctx.runMutation(internal.execution.invocations.retainOutput, {
-                invocationId: begun.invocationId,
-                expectedGeneration: generation,
-                responseJson: JSON.stringify(observation),
-                observableReplyJson: JSON.stringify({
-                    version: 1,
-                    provenance: "simulation",
-                    response: observation,
-                }),
-            });
-            await ctx.runMutation(internal.execution.invocations.finish, {
-                invocationId: begun.invocationId,
-                expectedGeneration: generation,
-                response: observation,
-            });
-        }
         return missionId;
     },
 });
@@ -540,45 +552,61 @@ export const activate = internalMutation({
     },
 });
 
-export const inspect = internalQuery({
+const simulationInspection = v.object({
+    runId: v.id("researchRuns"),
+    status: v.string(),
+    blockCode: v.union(v.string(), v.null()),
+    provenance: v.optional(v.union(v.literal("live"), v.literal("simulation"))),
+    operations: v.array(v.string()),
+    outcomes: v.array(v.union(v.string(), v.null())),
+    generationBackends: v.array(v.union(agentBackendValidator, v.null())),
+    backendStorageCount: v.number(),
+    invocationCount: v.number(),
+    observedInvocationCount: v.number(),
+    contextIncludesReturnedQuotation: v.boolean(),
+    providerCallCount: v.number(),
+    completionCount: v.number(),
+    runExecutionStatus: v.string(),
+    conversationTurnStatus: v.union(v.string(), v.null()),
+    conversationQueuedCount: v.number(),
+});
+
+async function requireSimulationInspection(
+    ctx: QueryCtx,
+    missionId: Id<"agentMissions">,
+) {
+    const mission = await ctx.db.get(missionId);
+    const run = mission ? await ctx.db.get(mission.runId) : null;
+    if (!mission || !run || run.purpose !== "browser_test")
+        throw new Error("Local simulation scope required");
+    const visitor = await requireBrowserTestRunOwner(ctx, run);
+    const contextId = await requireBrowserFixtureContext(ctx, visitor);
+    if (
+        run.ownerVisitorId !== visitor._id ||
+        run.browserTestContextId !== contextId ||
+        ![
+            "local-simulation",
+            "local-validation",
+            "local-conversation",
+        ].includes(mission.requestKey)
+    )
+        throw new Error("Local simulation scope required");
+    return { mission, run };
+}
+
+export const simulationInspectionSnapshot = internalQuery({
     args: { missionId: v.id("agentMissions") },
     returns: v.object({
-        runId: v.id("researchRuns"),
-        status: v.string(),
-        blockCode: v.union(v.string(), v.null()),
-        provenance: v.optional(
-            v.union(v.literal("live"), v.literal("simulation")),
-        ),
-        operations: v.array(v.string()),
-        outcomes: v.array(v.union(v.string(), v.null())),
-        generationBackends: v.array(v.union(agentBackendValidator, v.null())),
-        backendStorageCount: v.number(),
-        invocationCount: v.number(),
-        observedInvocationCount: v.number(),
-        contextIncludesReturnedQuotation: v.boolean(),
-        providerCallCount: v.number(),
-        completionCount: v.number(),
-        runExecutionStatus: v.string(),
-        conversationTurnStatus: v.union(v.string(), v.null()),
-        conversationQueuedCount: v.number(),
+        snapshot: simulationInspection,
+        invocationIds: v.array(v.id("agentInvocations")),
+        quotation: v.optional(v.string()),
+        resultHash: v.optional(v.string()),
     }),
     handler: async (ctx, args) => {
-        const mission = await ctx.db.get(args.missionId);
-        const run = mission ? await ctx.db.get(mission.runId) : null;
-        if (!mission || !run || run.purpose !== "browser_test")
-            throw new Error("Local simulation scope required");
-        const visitor = await requireBrowserTestRunOwner(ctx, run);
-        const contextId = await requireBrowserFixtureContext(ctx, visitor);
-        if (
-            run.ownerVisitorId !== visitor._id ||
-            run.browserTestContextId !== contextId ||
-            ![
-                "local-simulation",
-                "local-validation",
-                "local-conversation",
-            ].includes(mission.requestKey)
-        )
-            throw new Error("Local simulation scope required");
+        const { mission, run } = await requireSimulationInspection(
+            ctx,
+            args.missionId,
+        );
         const invocations = await ctx.db
             .query("agentInvocations")
             .withIndex("by_mission", (q) => q.eq("missionId", mission._id))
@@ -599,10 +627,13 @@ export const inspect = internalQuery({
         let quotation: string | undefined;
         if (quoted?.outcome?.kind === "success") {
             try {
-                const parsed = JSON.parse(quoted.outcome.valueJson) as {
-                    passage?: { exactQuote?: string };
-                };
-                quotation = parsed.passage?.exactQuote;
+                const parsed = readInContextResult.parse(
+                    JSON.parse(quoted.outcome.valueJson),
+                );
+                quotation =
+                    "passage" in parsed
+                        ? parsed.passage.exactQuote
+                        : parsed.text;
             } catch {
                 throw new Error("Invalid retained simulation result");
             }
@@ -613,49 +644,244 @@ export const inspect = internalQuery({
         const conversation = turn
             ? await ctx.db.get(turn.conversationId)
             : null;
+        const inspection =
+            mission.definitionId === "saved_material_inspection_v1" &&
+            "protocolVersion" in mission
+                ? mission
+                : undefined;
+        const retainedResult = inspection?.resultTextId
+            ? await retainedMissionResult(
+                  ctx,
+                  inspection,
+                  inspection.resultTextId,
+              )
+            : undefined;
         return {
-            runExecutionStatus: run.executionStatus,
-            conversationTurnStatus: turn?.status ?? null,
-            conversationQueuedCount: conversation?.queuedCount ?? 0,
-            runId: run._id,
-            status: mission.status,
-            blockCode: mission.blockCode ?? null,
-            provenance: mission.provenance,
-            operations: requests.map((request) => request.input.kind),
-            outcomes: requests.map((request) => request.outcome?.kind ?? null),
-            generationBackends: invocations.map(
-                (invocation) => invocation.generationBackend ?? null,
-            ),
-            backendStorageCount: invocations.filter(
-                (invocation) => invocation.generationStorageRef !== undefined,
-            ).length,
-            invocationCount: invocations.length,
-            observedInvocationCount: invocations.filter(
-                (invocation) => invocation.receivedOutputJson,
-            ).length,
-            // What the model received: the admitted state, or a native
-            // backend's recorded request, which carries its own tool results.
-            contextIncludesReturnedQuotation:
-                !!quotation &&
-                (
-                    await Promise.all(
-                        invocations.map((invocation) =>
-                            modelReceivedTexts(ctx, invocation),
-                        ),
-                    )
-                )
-                    .flat()
-                    .some((input) =>
-                        input.includes(JSON.stringify(quotation).slice(1, -1)),
-                    ),
-            providerCallCount: calls.length,
-            completionCount:
-                "protocolVersion" in mission
-                    ? mission.result?.kind === "saved_material_inspection_v1"
-                        ? mission.result.captureIds.length
-                        : 0
-                    : mission.completionRefs.length,
+            resultHash: retainedResult?.contentHash,
+            invocationIds: invocations.map((invocation) => invocation._id),
+            quotation,
+            snapshot: {
+                runExecutionStatus: run.executionStatus,
+                conversationTurnStatus: turn?.status ?? null,
+                conversationQueuedCount: conversation?.queuedCount ?? 0,
+                runId: run._id,
+                status: mission.status,
+                blockCode: mission.blockCode ?? null,
+                provenance: mission.provenance,
+                operations: requests.map((request) => request.input.kind),
+                outcomes: requests.map(
+                    (request) => request.outcome?.kind ?? null,
+                ),
+                generationBackends: invocations.map(
+                    (invocation) => invocation.generationBackend ?? null,
+                ),
+                backendStorageCount: invocations.filter(
+                    (invocation) =>
+                        invocation.generationStorageRef !== undefined,
+                ).length,
+                invocationCount: invocations.length,
+                observedInvocationCount: invocations.filter((invocation) =>
+                    hasReceivedResponse(invocation),
+                ).length,
+                contextIncludesReturnedQuotation: false,
+                providerCallCount: calls.length,
+                completionCount:
+                    "protocolVersion" in mission
+                        ? inspection?.result?.kind ===
+                          "saved_material_inspection_v1"
+                            ? inspection.result.captureIds.length
+                            : 0
+                        : mission.completionRefs.length,
+            },
         };
+    },
+});
+
+export const simulationInputFragment = internalQuery({
+    args: {
+        missionId: v.id("agentMissions"),
+        invocationId: v.id("agentInvocations"),
+        part: v.union(v.literal("admitted"), v.literal("request")),
+        index: v.number(),
+        contentHash: v.optional(v.string()),
+    },
+    returns: v.union(
+        v.null(),
+        v.object({
+            content: v.string(),
+            contentHash: v.string(),
+            sizeBytes: v.number(),
+            characters: v.number(),
+            fragmentCount: v.number(),
+        }),
+    ),
+    handler: async (ctx, args) => {
+        const { mission, run } = await requireSimulationInspection(
+            ctx,
+            args.missionId,
+        );
+        const invocation = await ctx.db.get(args.invocationId);
+        if (
+            !invocation ||
+            invocation.missionId !== mission._id ||
+            invocation.runId !== run._id
+        )
+            throw new Error("Local simulation scope required");
+        let textId = invocation.inputTextId;
+        let inline = invocation.inputJson;
+        let hash: string | undefined = admittedInputHash(invocation);
+        let sizeBytes: number | undefined;
+        let key = `${invocation._id}:input`;
+        if (args.part === "request") {
+            const request = await ctx.db
+                .query("agentInvocationPayloads")
+                .withIndex("by_invocation_and_part", (q) =>
+                    q.eq("invocationId", invocation._id).eq("part", "request"),
+                )
+                .unique();
+            if (request?.state !== "complete") return null;
+            if (request.runId !== run._id)
+                throw new Error("Local simulation scope required");
+            textId = request.textId;
+            inline = request.json ?? "";
+            hash = request.contentHash;
+            sizeBytes = request.sizeBytes;
+            key = `${invocation._id}:request`;
+        }
+        if (
+            !hash ||
+            (args.contentHash !== undefined && args.contentHash !== hash)
+        )
+            throw new Error("Invalid retained simulation input");
+        if (textId) {
+            const text = await completeRetainedText(ctx, textId);
+            if (
+                text.key !== key ||
+                text.contentHash !== hash ||
+                (sizeBytes !== undefined && text.sizeBytes !== sizeBytes)
+            )
+                throw new Error("Invalid retained simulation input");
+            return {
+                content: await retainedTextFragment(ctx, text, args.index),
+                contentHash: hash,
+                sizeBytes: text.sizeBytes,
+                characters: text.characters,
+                fragmentCount: text.fragmentHashes.length,
+            };
+        }
+        if (args.index !== 0 || sha256Hex(inline) !== hash)
+            throw new Error("Invalid retained simulation input");
+        return {
+            content: inline,
+            contentHash: hash,
+            sizeBytes: new TextEncoder().encode(inline).length,
+            characters: inline.length,
+            fragmentCount: 1,
+        };
+    },
+});
+
+async function simulationInput(
+    ctx: ActionCtx,
+    args: {
+        missionId: Id<"agentMissions">;
+        invocationId: Id<"agentInvocations">;
+        part: "admitted" | "request";
+    },
+) {
+    const reader = internal.execution.fixtures.simulationInputFragment;
+    const first = await ctx.runQuery(reader, { ...args, index: 0 });
+    if (!first) return null;
+    const fragments = [first.content];
+    for (let index = 1; index < first.fragmentCount; index++) {
+        const next = await ctx.runQuery(reader, {
+            ...args,
+            index,
+            contentHash: first.contentHash,
+        });
+        if (!next) throw new Error("Invalid retained simulation input");
+        fragments.push(next.content);
+    }
+    return verifyRetainedText(first, fragments.join(""));
+}
+
+export const simulationInspectionResultFragment = internalQuery({
+    args: {
+        missionId: v.id("agentMissions"),
+        contentHash: v.string(),
+        index: v.number(),
+    },
+    handler: async (ctx, args) => {
+        const { mission } = await requireSimulationInspection(
+            ctx,
+            args.missionId,
+        );
+        if (
+            mission.definitionId !== "saved_material_inspection_v1" ||
+            !("protocolVersion" in mission) ||
+            !mission.resultTextId
+        )
+            throw new Error("Invalid retained simulation result");
+        const text = await retainedMissionResult(
+            ctx,
+            mission,
+            mission.resultTextId,
+        );
+        if (text.contentHash !== args.contentHash)
+            throw new Error("Invalid retained simulation result");
+        return {
+            content: await retainedTextFragment(ctx, text, args.index),
+            contentHash: text.contentHash,
+            sizeBytes: text.sizeBytes,
+            characters: text.characters,
+            fragmentCount: text.fragmentHashes.length,
+        };
+    },
+});
+
+export const inspect = internalAction({
+    args: { missionId: v.id("agentMissions") },
+    returns: simulationInspection,
+    handler: async (ctx, args): Promise<Infer<typeof simulationInspection>> => {
+        const { snapshot, invocationIds, quotation, resultHash } =
+            await ctx.runQuery(
+                internal.execution.fixtures.simulationInspectionSnapshot,
+                args,
+            );
+        if (resultHash) {
+            const read =
+                internal.execution.fixtures.simulationInspectionResultFragment;
+            const scope = { ...args, contentHash: resultHash };
+            const first = await ctx.runQuery(read, { ...scope, index: 0 });
+            const fragments = [first.content];
+            for (let index = 1; index < first.fragmentCount; index++)
+                fragments.push(
+                    (await ctx.runQuery(read, { ...scope, index })).content,
+                );
+            const result: unknown = JSON.parse(
+                verifyRetainedText(first, fragments.join("")),
+            );
+            if (!validate(agentResultValidator, result))
+                throw new Error("Invalid retained simulation result");
+            snapshot.completionCount =
+                result.kind === "saved_material_inspection_v1"
+                    ? result.captureIds.length
+                    : 0;
+        }
+        if (!quotation) return snapshot;
+        let contextIncludesReturnedQuotation = false;
+        for (const invocationId of invocationIds) {
+            for (const part of ["admitted", "request"] as const) {
+                const input = await simulationInput(ctx, {
+                    ...args,
+                    invocationId,
+                    part,
+                });
+                if (input !== null && inputContainsQuotation(input, quotation))
+                    contextIncludesReturnedQuotation = true;
+            }
+        }
+        return { ...snapshot, contextIncludesReturnedQuotation };
     },
 });
 
@@ -791,10 +1017,25 @@ export const startConversation = internalAction({
             },
         );
         if (created.kind === "retained") return created.missionId;
-        await ctx.runAction(internal.execution.operations.dispatch, {
-            requestId: created.requestId,
-            expectedGeneration: 1,
-        });
+        const scope = { missionId: created.missionId, expectedGeneration: 1 };
+        const mission = await ctx.runQuery(
+            internal.execution.piControlReads.state,
+            scope,
+        );
+        const dispatch = (piLease?: import("./piSession").PiDispatchLease) =>
+            ctx.runAction(internal.execution.operations.dispatch, {
+                requestId: created.requestId,
+                expectedGeneration: 1,
+                piLease,
+            });
+        if (mission.executionRuntime === "pi-durable")
+            await withFixturePiWriter(
+                ctx,
+                scope,
+                "fixture:conversation-start",
+                dispatch,
+            );
+        else await dispatch();
         await ctx.runMutation(internal.execution.missions.resume, {
             missionId: created.missionId,
             expectedGeneration: 1,
@@ -846,7 +1087,10 @@ export const authorizeWorkbenchQualification = internalMutation({
             scope && scope.campaign.manifest.version !== 1
                 ? scope.campaign.manifest
                 : null;
-        if (configurable?.costAccountingPolicy === "conservative_v1")
+        if (
+            configurable &&
+            configurable.costAccountingPolicy !== "known_final_v1"
+        )
             throw new Error("resource_policy_unsupported");
         const dossierEntries =
             args.dossiers ??
@@ -860,18 +1104,23 @@ export const authorizeWorkbenchQualification = internalMutation({
                 : null;
         if (configurable && !scenarioScope)
             throw new Error("Declared campaign scenarios required");
-        const requestCeiling =
-            configurable?.perLot.model ??
-            (args.sourcesLot ? 40 : BROWSER_QUALIFICATION_MAX_REQUESTS);
+        const requestCeiling = configurable
+            ? configurable.perLot.model
+            : args.sourcesLot
+              ? 40
+              : BROWSER_QUALIFICATION_MAX_REQUESTS;
         const costCeiling =
             configurable?.perLot.costUsd ??
             (args.sourcesLot ? 2 : BROWSER_QUALIFICATION_MAX_COST_USD);
         const maximumRequests = args.maximumRequests ?? requestCeiling;
         const maximumCostUsd = args.maximumCostUsd ?? costCeiling;
         if (
-            !Number.isSafeInteger(maximumRequests) ||
-            maximumRequests < 1 ||
-            maximumRequests > requestCeiling ||
+            (maximumRequests !== undefined &&
+                (!Number.isSafeInteger(maximumRequests) ||
+                    maximumRequests < 1 ||
+                    (requestCeiling !== undefined &&
+                        maximumRequests > requestCeiling))) ||
+            (!configurable && maximumRequests === undefined) ||
             !Number.isFinite(maximumCostUsd) ||
             maximumCostUsd <= 0 ||
             maximumCostUsd > costCeiling
@@ -963,10 +1212,24 @@ export const authorizeWorkbenchQualification = internalMutation({
                 !sourcesModel
             )
                 throw new Error("Invalid Sources qualification lot");
-            const definition = getAgentDefinition("sources_v1");
-            for (const operations of definition.nativeToolSets?.(
-                definition.operations,
-            ) ?? [agentToolSchemas(definition)]) {
+            const definition = getAgentDefinition(
+                "sources_v1",
+                configurable &&
+                    scope &&
+                    campaignConfiguration(
+                        configurable,
+                        scope.lot.configurationId,
+                    ).taskMethods === "retained_control"
+                    ? retainedMethodVersion("sources_v1")
+                    : undefined,
+            );
+            const variants = definition.nativeToolSets?.(definition.operations);
+            for (const variant of variants ?? [undefined]) {
+                const operations = agentToolSchemas(
+                    definition,
+                    undefined,
+                    variant,
+                );
                 await agentInputByteLength(
                     {
                         instructions: definition.instructions,
@@ -975,6 +1238,7 @@ export const authorizeWorkbenchQualification = internalMutation({
                         definitionVersion: definition.version,
                         nativeConversation: definition.nativeConversation,
                         contextRendering: definition.contextRendering,
+                        completionTransport: definition.completionTransport,
                         nativeRoute: revisionRoute(sourcesModel),
                     },
                     async (key) =>
@@ -997,6 +1261,9 @@ export const authorizeWorkbenchQualification = internalMutation({
                         args.sourcesLot.filter(
                             (e) => e.scenarioId === scenario.id,
                         ).length !== 1 ||
+                        (scenario.coveragePreset !== undefined &&
+                            owned.run.coveragePreset !==
+                                scenario.coveragePreset) ||
                         owned.run.companySnapshot?.cik.replace(/^0+/, "") !==
                             scenario.company.cik.replace(/^0+/, "")
                     )
@@ -1016,8 +1283,7 @@ export const authorizeWorkbenchQualification = internalMutation({
                 : undefined;
         if (
             responseControl &&
-            (!args.sourcesLot ||
-                !responseControl.enabled ||
+            (!responseControl.enabled ||
                 responseControl.model !== args.responseControllerModel)
         )
             throw new Error("Qualification controller configuration mismatch");
@@ -1032,7 +1298,9 @@ export const authorizeWorkbenchQualification = internalMutation({
                 lot.contextId !== context._id ||
                 m.mode !== "live" ||
                 (m.capability === "sources") !== !!sourcesLot ||
-                maximumRequests > lot.allocation.model ||
+                (lot.allocation.model !== undefined &&
+                    (maximumRequests === undefined ||
+                        maximumRequests > lot.allocation.model)) ||
                 maximumCostUsd > lot.allocation.costUsd
             )
                 throw new Error("Campaign grant exceeds its reservation");
@@ -1068,27 +1336,17 @@ export const authorizeWorkbenchQualification = internalMutation({
                     profile.controllerModel !== policy.model)
             )
                 throw new Error("Campaign controller configuration mismatch");
-            const configurationHash = sha256Hex(
-                stableStringify({
-                    configurations: configurations.map(
-                        ({ role, configuration: c }) => ({
-                            role,
-                            model: c.model,
-                            provider: c.provider,
-                            descriptor: c.descriptor,
-                            effort: c.reasoningEffort,
-                        }),
-                    ),
-                    controller: policy.enabled
-                        ? {
-                              enabled: true,
-                              model: policy.model,
-                              contradictionThreshold:
-                                  policy.contradictionThreshold,
-                              supportThreshold: policy.supportThreshold,
-                          }
-                        : { enabled: false },
-                }),
+            const binding = configurations.map(({ role, configuration }) => ({
+                role,
+                model: configuration.model,
+                provider: configuration.provider,
+                descriptor: configuration.descriptor,
+                effort: configuration.reasoningEffort,
+            }));
+            const configurationHash = campaignConfigurationHash(
+                binding,
+                policy.enabled ? policy.model : undefined,
+                policy,
             );
             const expectedHash =
                 m.version !== 1
@@ -1101,6 +1359,11 @@ export const authorizeWorkbenchQualification = internalMutation({
                 (expectedHash && expectedHash !== configurationHash)
             )
                 throw new Error("Campaign route or price drift");
+            if (m.version !== 1 && !context.paidQualification)
+                await checkPrerequisiteReservations(ctx, m, profile, binding, {
+                    model: maximumRequests,
+                    costUsd: maximumCostUsd,
+                });
             if (m.version === 1)
                 await ctx.db.patch(campaign._id, { configurationHash });
             await ctx.db.patch(lot._id, { configurationHash });
@@ -1228,6 +1491,26 @@ export async function initialCampaignWorkbenchModel(
     return initialModel;
 }
 
+async function pinCampaignWorkbench(
+    ctx: MutationCtx,
+    run: Doc<"researchRuns">,
+) {
+    const version = await taskMethodDefinitionVersion(ctx, run, "workbench_v1");
+    if (version === undefined) return;
+    const conversation = await ctx.db
+        .query("agentConversations")
+        .withIndex("by_run", (q) => q.eq("runId", run._id))
+        .unique();
+    if (!conversation || conversation.definitionVersion === version) return;
+    const started = await ctx.db
+        .query("agentMissions")
+        .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
+        .first();
+    if (started || conversation.activeTurnId)
+        throw new Error("Fresh comparison conversation required");
+    await ctx.db.patch(conversation._id, { definitionVersion: version });
+}
+
 export const activateWorkbench = internalMutation({
     args: {
         runId: v.id("researchRuns"),
@@ -1236,8 +1519,31 @@ export const activateWorkbench = internalMutation({
     },
     returns: v.id("researchRuns"),
     handler: async (ctx, args): Promise<Id<"researchRuns">> => {
-        const { run } = await requireLocalFixtureRun(ctx, args);
-        if (run.startMode === "framed") return run._id;
+        const { run, context } = await requireLocalFixtureRun(ctx, args);
+        const bindings =
+            context.paidQualification?.scenarios ?? context.simulatedScenarios;
+        const binding = bindings?.find((entry) => entry.runId === run._id);
+        let framingRequest: { text: string; receivedAt: string } | undefined;
+        if (context.campaignLotId && binding) {
+            const { campaign } = await requireCampaignLot(
+                ctx,
+                context.campaignLotId,
+            );
+            if (campaign.manifest.version !== 1)
+                framingRequest = campaign.manifest.scenarios.find(
+                    (entry) => entry.id === binding.id,
+                )?.framingRequest;
+        }
+        if (
+            framingRequest &&
+            args.researchAngle !== undefined &&
+            args.researchAngle !== framingRequest.text
+        )
+            throw new Error("Campaign framing request mismatch");
+        if (run.startMode === "framed") {
+            await pinCampaignWorkbench(ctx, run);
+            return run._id;
+        }
         if (run.workflowId)
             await workflow.cancel(ctx, run.workflowId as WorkflowId);
         await ctx.db.patch(run._id, {
@@ -1248,11 +1554,29 @@ export const activateWorkbench = internalMutation({
             workflowId: undefined,
             pauseReason: undefined,
             researchAngle:
+                framingRequest?.text ??
                 args.researchAngle?.trim().slice(0, 2000) ??
                 "Simulation: propose a claims workflow research program.",
         });
         const initialModel = await initialCampaignWorkbenchModel(ctx, run);
         await initializeFraming(ctx, run._id, initialModel);
+        await pinCampaignWorkbench(ctx, run);
+        if (framingRequest) {
+            const delivery = await ctx.db
+                .query("agentMessageDeliveries")
+                .withIndex("by_run_and_key", (q) =>
+                    q
+                        .eq("runId", run._id)
+                        .eq("requestKey", INITIAL_FRAMING_MESSAGE_KEY),
+                )
+                .unique();
+            if (delivery?.status !== "queued" || delivery.turnId)
+                throw new Error("Fresh initial delivery required");
+            // This fixture-only historical date is bound by the immutable campaign, before the scheduled pump can run.
+            await ctx.db.patch(delivery._id, {
+                createdAt: Date.parse(framingRequest.receivedAt),
+            });
+        }
         return run._id;
     },
 });
@@ -1287,6 +1611,20 @@ export const revealWorkbenchSources = internalMutation({
             pauseReason: "source_review",
             workflowId,
         });
+        return null;
+    },
+});
+
+/** Frees the browser-test visitor's analysis quota so a fixture can exercise the real Start transaction. */
+export const resetBrowserTestUsage = internalMutation({
+    args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
+    returns: v.null(),
+    handler: async (ctx, args): Promise<null> => {
+        const { run, visitor } = await requireLocalFixtureRun(ctx, args);
+        if (run.researchStartedAt !== undefined)
+            throw new Error("An unlaunched dossier is required");
+        if (visitor.analysesReserved !== 0)
+            await ctx.db.patch(visitor._id, { analysesReserved: 0 });
         return null;
     },
 });
@@ -1355,25 +1693,6 @@ export const interruptWorkbench = internalMutation({
         return null;
     },
 });
-
-/** No native session is expected before the first turn; a missing session after a turn is unresolved. */
-async function fixtureConversationSettled(
-    ctx: QueryCtx,
-    conversation: Doc<"agentConversations"> | null,
-    session: Doc<"piSessions"> | null,
-) {
-    if (session)
-        return (
-            session.settledSequence === session.sequence &&
-            session.leaseUntil <= Date.now()
-        );
-    if (!conversation || conversation.activeTurnId || conversation.queuedCount)
-        return false;
-    return !(await ctx.db
-        .query("agentConversationTurns")
-        .withIndex("by_run", (q) => q.eq("runId", conversation.runId))
-        .first());
-}
 
 export const inspectWorkbench = internalQuery({
     args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
@@ -1479,7 +1798,10 @@ export const inspectWorkbench = internalQuery({
 /** Rechecks the active local grant at the actual transport boundary. */
 export const workbenchRelay = internalQuery({
     args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
-    returns: v.union(v.string(), v.null()),
+    returns: v.union(
+        v.object({ origin: v.string(), fixtureKey: v.string() }),
+        v.null(),
+    ),
     handler: async (ctx, args) => {
         const mission = await ctx.db.get(args.missionId);
         if (!mission?.runId) return null;
@@ -1492,81 +1814,18 @@ export const workbenchRelay = internalQuery({
         );
         const grant = await requireQualifiedBrowserMission(ctx, run, mission);
         if (!grant) throw new Error("evaluation_dossier_not_authorized");
-        return grant.relayOrigin ?? null;
+        if (!grant.relayOrigin) return null;
+        const fixtureKey = run.reservationKey?.split(":").at(-1);
+        if (!fixtureKey) throw new Error("evaluation_dossier_not_authorized");
+        return { origin: grant.relayOrigin, fixtureKey };
     },
 });
 
 /** Bounded evidence export for an owned local Sources qualification; never grants execution. */
 export const inspectSourcesQualification = internalQuery({
     args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
-    returns: v.object({
-        run: schema.doc("researchRuns"),
-        preparation: v.union(
-            schema.doc("sourceSelectionProposalRebuilds"),
-            v.null(),
-        ),
-        sources: v.array(schema.doc("sources")),
-        captures: v.array(schema.doc("sourceCaptures")),
-        tasks: v.array(schema.doc("aiTaskResults")),
-        requests: v.array(schema.doc("agentOperationRequests")),
-        captureDownloads: v.array(
-            v.object({ captureId: v.id("sourceCaptures"), url: v.string() }),
-        ),
-    }),
-    handler: async (ctx, args) => {
-        const { run } = await readLocalFixtureRun(ctx, args);
-        const preparation = run.sourcePreparationId
-            ? await ctx.db.get(run.sourcePreparationId)
-            : null;
-        const [sources, tasks, requests, captures] = await Promise.all([
-            ctx.db
-                .query("sources")
-                .withIndex("by_run_and_url", (q) => q.eq("runId", run._id))
-                .take(61),
-            ctx.db
-                .query("aiTaskResults")
-                .withIndex("by_run", (q) => q.eq("runId", run._id))
-                .take(33),
-            ctx.db
-                .query("agentOperationRequests")
-                .withIndex("by_run_and_logical_key", (q) =>
-                    q.eq("runId", run._id),
-                )
-                .take(101),
-            preparation
-                ? ctx.db
-                      .query("sourceCaptures")
-                      .withIndex("by_preparation_and_source", (q) =>
-                          q.eq("preparationId", preparation._id),
-                      )
-                      .take(13)
-                : [],
-        ]);
-        if (
-            sources.length > 60 ||
-            tasks.length > 32 ||
-            requests.length > 100 ||
-            captures.length > 12
-        )
-            throw new Error(
-                "Sources qualification inspection capacity exceeded",
-            );
-        const captureDownloads = [];
-        for (const capture of captures) {
-            if (!capture.storageId) continue;
-            const url = await ctx.storage.getUrl(capture.storageId);
-            if (url) captureDownloads.push({ captureId: capture._id, url });
-        }
-        return {
-            run,
-            preparation,
-            sources,
-            tasks,
-            requests,
-            captures,
-            captureDownloads,
-        };
-    },
+    returns: inspectSourcesQualificationReturns,
+    handler: (ctx, args) => inspectSourcesQualificationHandler(ctx, args),
 });
 
 /** Keep transcript hydration in a separate, bounded transaction from documentary inventory. */
@@ -1574,36 +1833,11 @@ export const inspectSourcesInvocations = internalQuery({
     args: {
         runId: v.id("researchRuns"),
         fixtureKey: v.string(),
+        invocationId: v.optional(v.id("agentInvocations")),
         paginationOpts: paginationOptsValidator,
     },
-    returns: v.object({
-        ...paginationResultValidator(schema.doc("agentInvocations")).fields,
-        payloads: v.array(schema.doc("agentInvocationPayloads")),
-    }),
-    handler: async (ctx, args) => {
-        const { run } = await readLocalFixtureRun(ctx, args);
-        if (args.paginationOpts.numItems !== 1)
-            throw new Error(
-                "Sources transcript inspection requires one invocation per page",
-            );
-        const page = await ctx.db
-            .query("agentInvocations")
-            .withIndex("by_run_and_task_key", (q) => q.eq("runId", run._id))
-            .paginate(args.paginationOpts);
-        const payloads = (
-            await Promise.all(
-                page.page.map((invocation) =>
-                    ctx.db
-                        .query("agentInvocationPayloads")
-                        .withIndex("by_invocation_and_part", (q) =>
-                            q.eq("invocationId", invocation._id),
-                        )
-                        .take(2),
-                ),
-            )
-        ).flat();
-        return { ...page, payloads };
-    },
+    returns: inspectSourcesInvocationsReturns,
+    handler: (ctx, args) => inspectSourcesInvocationsHandler(ctx, args),
 });
 
 /** Exports immutable bytes under the same local dossier/fixture provenance as transcript metadata. */
@@ -1616,156 +1850,44 @@ export const inspectSourcesTextFragments = internalQuery({
             v.literal("input"),
             v.literal("request"),
             v.literal("reply"),
+            v.literal("visible"),
         ),
         paginationOpts: paginationOptsValidator,
     },
-    returns: paginationResultValidator(
-        v.object({ index: v.number(), content: v.string() }),
-    ),
-    handler: async (ctx, args) => {
-        await readLocalFixtureRun(ctx, args);
-        const invocation = await ctx.db.get(args.invocationId);
-        if (!invocation || invocation.runId !== args.runId)
-            throw new Error("Transcript correlation mismatch");
-        const payload =
-            args.part === "input"
-                ? null
-                : await ctx.db
-                      .query("agentInvocationPayloads")
-                      .withIndex("by_invocation_and_part", (q) =>
-                          q
-                              .eq("invocationId", invocation._id)
-                              .eq(
-                                  "part",
-                                  args.part === "input" ? "request" : args.part,
-                              ),
-                      )
-                      .unique();
-        const textId =
-            args.part === "input" ? invocation.inputTextId : payload?.textId;
-        const contentHash =
-            args.part === "input"
-                ? invocation.inputContentHash
-                : payload?.contentHash;
-        if (
-            !textId ||
-            (args.part !== "input" &&
-                (payload?.state !== "complete" || payload.runId !== args.runId))
-        )
-            throw new Error("Complete fragmented transcript not found");
-        const text = await completeRetainedText(ctx, textId);
-        if (
-            text.key !== `${invocation._id}:${args.part}` ||
-            text.contentHash !== contentHash ||
-            (payload && text.sizeBytes !== payload.sizeBytes)
-        )
-            throw new Error("Transcript correlation mismatch");
-        return retainedTextPage(ctx, text, args.paginationOpts);
-    },
+    returns: inspectSourcesTextFragmentsReturns,
+    handler: (ctx, args) => inspectSourcesTextFragmentsHandler(ctx, args),
 });
 
-/** Small polling snapshot: no transcript scan or sample-dependent ceiling. */
-export const qualificationSnapshot = internalQuery({
-    returns: v.object({
-        contextExpiresAt: v.number(),
-        accounting: v.union(schema.doc("qualificationUsage"), v.null()),
-        run: schema.doc("researchRuns"),
-        conversation: v.union(schema.doc("agentConversations"), v.null()),
-        mission: v.union(schema.doc("agentMissions"), v.null()),
-        sourcesMission: v.union(schema.doc("agentMissions"), v.null()),
-        lastMessage: v.union(schema.doc("agentMessageDeliveries"), v.null()),
-        preparation: v.union(
-            schema.doc("sourceSelectionProposalRebuilds"),
-            v.null(),
-        ),
-        framing: v.union(schema.doc("framingRevisions"), v.null()),
-        nativeSettled: v.boolean(),
-    }),
-    args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
-    handler: async (ctx, args) => {
-        const { run, context } = await readLocalFixtureRun(ctx, args);
-        const conversation = await ctx.db
-            .query("agentConversations")
-            .withIndex("by_run", (q) => q.eq("runId", run._id))
-            .unique();
-        const session = conversation
-            ? await ctx.db
-                  .query("piSessions")
-                  .withIndex("by_conversation", (q) =>
-                      q.eq("conversationId", conversation._id),
-                  )
-                  .unique()
-            : null;
-        const turn = conversation?.activeTurnId
-            ? await ctx.db.get(conversation.activeTurnId)
-            : null;
-        const mission = turn?.missionId
-            ? await ctx.db.get(turn.missionId)
-            : null;
-        const sourcesMission = run.sourcePreparationId
-            ? await ctx.db
-                  .query("agentMissions")
-                  .withIndex("by_run_and_request_key", (q) =>
-                      q
-                          .eq("runId", run._id)
-                          .eq(
-                              "requestKey",
-                              `sources:${run.sourcePreparationId}`,
-                          ),
-                  )
-                  .unique()
-            : null;
-        return {
-            contextExpiresAt: context.expiresAt,
-            accounting: run.browserTestContextId
-                ? await readQualificationUsage(
-                      ctx,
-                      run.browserTestContextId,
-                      run._id,
-                  )
-                : null,
-            run,
-            conversation,
-            mission,
-            sourcesMission,
-            lastMessage: await ctx.db
-                .query("agentMessageDeliveries")
-                .withIndex("by_run", (q) => q.eq("runId", run._id))
-                .order("desc")
-                .first(),
-            preparation: run.sourcePreparationId
-                ? await ctx.db.get(run.sourcePreparationId)
-                : null,
-            framing: run.currentFramingRevisionId
-                ? await ctx.db.get(run.currentFramingRevisionId)
-                : null,
-            nativeSettled: await fixtureConversationSettled(
-                ctx,
-                conversation,
-                session,
-            ),
-        };
+export const inspectPublishedReplyFragments = internalQuery({
+    args: {
+        runId: v.id("researchRuns"),
+        fixtureKey: v.string(),
+        messageId: v.id("agentMessageDeliveries"),
+        paginationOpts: paginationOptsValidator,
     },
+    returns: inspectSourcesTextFragmentsReturns,
+    handler: publishedReplyFragments,
+});
+
+export const qualificationSnapshot = internalQuery({
+    returns: qualificationSnapshotReturns,
+    args: {
+        runId: v.id("researchRuns"),
+        fixtureKey: v.string(),
+        includePublishedReply: v.optional(v.boolean()),
+        analystMessageAfter: v.optional(v.number()),
+    },
+    handler: (ctx, args) => qualificationSnapshotHandler(ctx, args),
+});
+
+export const qualificationContinuation = internalQuery({
+    args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
+    returns: qualificationContinuationReturns,
+    handler: (ctx, args) => qualificationContinuationHandler(ctx, args),
 });
 /** Audit pages are bounded per transaction; the host follows the cursor until completion. */
 export const inspectQualificationPage = internalQuery({
-    returns: v.union(
-        paginationResultValidator(schema.doc("providerCalls")),
-        paginationResultValidator(schema.doc("agentMissions")),
-        paginationResultValidator(schema.doc("agentOperationRequests")),
-        paginationResultValidator(schema.doc("sources")),
-        paginationResultValidator(schema.doc("aiTaskResults")),
-        paginationResultValidator(schema.doc("agentMessageDeliveries")),
-        v.object({
-            ...paginationResultValidator(schema.doc("sourceCaptures")).fields,
-            downloads: v.array(
-                v.object({
-                    captureId: v.id("sourceCaptures"),
-                    url: v.string(),
-                }),
-            ),
-        }),
-    ),
+    returns: inspectQualificationPageReturns,
     args: {
         runId: v.id("researchRuns"),
         fixtureKey: v.string(),
@@ -1780,118 +1902,14 @@ export const inspectQualificationPage = internalQuery({
         ),
         paginationOpts: paginationOptsValidator,
     },
-    handler: async (ctx, args) => {
-        const { run } = await readLocalFixtureRun(ctx, args);
-        if (
-            args.paginationOpts.numItems < 1 ||
-            args.paginationOpts.numItems > 32
-        )
-            throw new Error("Audit page size must be 1..32");
-        const o = args.paginationOpts;
-        switch (args.kind) {
-            case "receipts":
-                return ctx.db
-                    .query("providerCalls")
-                    .withIndex("by_run", (q) => q.eq("runId", run._id))
-                    .paginate(o);
-            case "missions":
-                return ctx.db
-                    .query("agentMissions")
-                    .withIndex("by_run_and_request_key", (q) =>
-                        q.eq("runId", run._id),
-                    )
-                    .paginate(o);
-            case "requests":
-                return ctx.db
-                    .query("agentOperationRequests")
-                    .withIndex("by_run_and_logical_key", (q) =>
-                        q.eq("runId", run._id),
-                    )
-                    .paginate(o);
-            case "sources":
-                return ctx.db
-                    .query("sources")
-                    .withIndex("by_run_and_url", (q) => q.eq("runId", run._id))
-                    .paginate(o);
-            case "tasks":
-                return ctx.db
-                    .query("aiTaskResults")
-                    .withIndex("by_run", (q) => q.eq("runId", run._id))
-                    .paginate(o);
-            case "messages":
-                return ctx.db
-                    .query("agentMessageDeliveries")
-                    .withIndex("by_run", (q) => q.eq("runId", run._id))
-                    .paginate(o);
-            case "captures": {
-                const preparationId = run.sourcePreparationId;
-                if (!preparationId)
-                    return {
-                        page: [],
-                        isDone: true,
-                        continueCursor: "",
-                        downloads: [],
-                    };
-                const page = await ctx.db
-                    .query("sourceCaptures")
-                    .withIndex("by_preparation_and_source", (q) =>
-                        q.eq("preparationId", preparationId),
-                    )
-                    .paginate(o);
-                const downloads = [];
-                for (const capture of page.page) {
-                    if (capture.storageId) {
-                        const url = await ctx.storage.getUrl(capture.storageId);
-                        if (url)
-                            downloads.push({ captureId: capture._id, url });
-                    }
-                }
-                return { ...page, downloads };
-            }
-        }
-    },
+    handler: (ctx, args) => inspectQualificationPageHandler(ctx, args),
 });
 
 /** Exports the immutable admitted route for the local diagnostic relay, never credentials. */
 export const qualificationRoute = internalQuery({
     args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
-    returns: effectiveModelConfiguration.extend({
-        resourcePolicy: v.string(),
-        deadlineAt: v.number(),
-    }),
-    handler: async (ctx, args) => {
-        const { run } = await requireLocalFixtureRun(ctx, args);
-        const context = run.browserTestContextId
-            ? await ctx.db.get(run.browserTestContextId)
-            : null;
-        const qualification = await readWorkbenchQualification(ctx, run);
-        if (!context || !qualification)
-            throw new Error("Admitted qualification route required");
-        const scope = context.campaignLotId
-            ? await requireCampaignLot(ctx, context.campaignLotId)
-            : null;
-        const revision = await ctx.db.get(qualification.modelRevisionId);
-        if (!revision) throw new Error("Missing route");
-        const profile = scope
-            ? campaignConfiguration(
-                  scope.campaign.manifest,
-                  scope.lot.configurationId,
-              )
-            : null;
-        return {
-            resourcePolicy: RESOURCE_POLICY_VERSION,
-            deadlineAt: qualification.deadlineAt,
-            model: revision.model,
-            provider: revision.provider,
-            descriptor: revision.descriptor,
-            reasoningEffort: profile
-                ? resolveReasoningPreference(
-                      revision.descriptor,
-                      profile.models.workbench.reasoning,
-                  )
-                : revision.reasoningEffort,
-        };
-    },
+    returns: qualificationRouteReturns,
+    handler: (ctx, args) => qualificationRouteHandler(ctx, args),
 });
 
 /** Reaches a Sources time limit with remaining capacity through the production claim, mission and handoff owners. No provider is called; the browser decides as an analyst would. */
@@ -2045,8 +2063,25 @@ export const prepareRequestApprovalFixture = internalMutation({
             )
             .unique();
         if (previous?.status === "processed") return { kind: "done" };
+        if (run.startMode !== "framed")
+            throw new Error("A framed fixture dossier is required");
         if (
-            run.startMode !== "framed" ||
+            run.lifecycleState === "framing" &&
+            run.executionStatus === "idle" &&
+            run.currentFramingRevisionId &&
+            !run.fixedFramingRevisionId &&
+            !run.sourcePreparationId &&
+            !run.workflowId
+        ) {
+            // Approval UI tests need stable running research while Workbench admits a turn.
+            await ctx.db.patch(run._id, {
+                fixedFramingRevisionId: run.currentFramingRevisionId,
+                researchStartedAt: Date.now(),
+                lifecycleState: "discovering_sources",
+                executionStatus: "running",
+                agentExecutionVersion: 3,
+            });
+        } else if (
             !run.fixedFramingRevisionId ||
             run.executionStatus !== "running"
         )
@@ -2100,7 +2135,7 @@ export const prepareRequestApprovalFixture = internalMutation({
             {
                 missionId: mission._id,
                 expectedGeneration: mission.generation,
-                cause: "fixture-request-approval",
+                cause: REQUEST_APPROVAL_FIXTURE_CAUSE,
                 input: {
                     kind: "request_approval",
                     action: "pause_research",
@@ -2188,10 +2223,19 @@ export const requestApprovalFixture = internalAction({
             }
         }
         if (prepared.kind === "done") return null;
+        const { sessionId, writer, epoch } = await ctx.runMutation(
+            internal.execution.piStore.claim,
+            {
+                missionId: prepared.missionId,
+                expectedGeneration: prepared.expectedGeneration,
+                writer: prepared.writer,
+            },
+        );
         const outcome = await ctx.runAction(
             internal.execution.operations.dispatch,
             {
                 requestId: prepared.operationId,
+                piLease: { sessionId, writer, epoch },
                 expectedGeneration: prepared.expectedGeneration,
             },
         );
@@ -2208,5 +2252,188 @@ export const requestApprovalFixture = internalAction({
             },
         );
         return null;
+    },
+});
+
+/** Model-free local proof of the deployed native reader through the admitted operation lifecycle. */
+export const prepareSkillReadFixture = internalMutation({
+    args: {
+        fixtureKey: v.string(),
+        slotKey: v.optional(v.string()),
+        agent: v.optional(
+            v.union(v.literal("workbench"), v.literal("sources")),
+        ),
+        path: v.optional(v.string()),
+    },
+    returns: v.object({
+        runId: v.id("researchRuns"),
+        requestId: v.id("agentOperationRequests"),
+        expectedGeneration: v.number(),
+        snapshotHash: v.string(),
+    }),
+    handler: async (
+        ctx,
+        args,
+    ): Promise<{
+        runId: Id<"researchRuns">;
+        requestId: Id<"agentOperationRequests">;
+        expectedGeneration: number;
+        snapshotHash: string;
+    }> => {
+        const slotKey = args.slotKey ?? BROWSER_TEST_SLOT;
+        await requireBrowserTestOwner(ctx, slotKey);
+        const base = await ctx.runMutation(
+            internal.e2eFixtures.seedSourceReviewScenario,
+            { slotKey, fixtureKey: args.fixtureKey },
+        );
+        if (args.agent === "sources") {
+            const owned = await requireLocalFixtureRun(ctx, {
+                runId: base.runId,
+                fixtureKey: args.fixtureKey,
+            });
+            const envelope = activatedSourcesEnvelope();
+            if (!envelope)
+                throw new Error("Sources fixture envelope unavailable");
+            await ctx.db.patch(base.runId, {
+                lifecycleState: "corpus_approved",
+                executionStatus: "idle",
+                pauseReason: undefined,
+            });
+            const run = await ctx.db.get(base.runId);
+            if (!run) throw new Error("Fixture run required");
+            const generation = await claimCorpusApprovedRunExecution(ctx, {
+                visitor: owned.visitor,
+                run,
+                now: Date.now(),
+            });
+            await ctx.db.patch(base.runId, {
+                lifecycleState: "discovering_sources",
+                sourcesProtocol: "sources_mission_v1",
+                sourcesEnvelope: envelope,
+            });
+            const preparationId = await ctx.runMutation(
+                internal.sourcePreparation.claimForDiscovery,
+                {
+                    runId: base.runId,
+                    corpusRevisionId: base.corpusRevisionId,
+                    expectedExecutionGeneration: generation,
+                },
+            );
+            const data = await initializeSources(ctx, preparationId, envelope);
+            await ctx.db.patch(preparationId, { sourcesMission: data });
+            const missionId = await ctx.runMutation(
+                internal.execution.missions.start,
+                {
+                    runId: base.runId,
+                    expectedGeneration: generation,
+                    definitionId: "sources_v1",
+                    scope: { kind: "sources_v1", preparationId },
+                    requestKey: "native-skill-fixture",
+                },
+            );
+            const requestId = await ctx.runMutation(
+                internal.execution.operations.enqueue,
+                {
+                    missionId,
+                    expectedGeneration: generation,
+                    cause: "native-skill-fixture",
+                    input: {
+                        kind: "read",
+                        path:
+                            args.path ??
+                            `/agent-skills/${getAgentDefinition("sources_v1").skills?.packageId}/source-preparation/SKILL.md`,
+                    },
+                },
+            );
+            return {
+                runId: base.runId,
+                requestId,
+                expectedGeneration: generation,
+                snapshotHash: await skillFixtureSnapshot(ctx, base.runId),
+            };
+        }
+        await ctx.runMutation(internal.execution.fixtures.activateWorkbench, {
+            runId: base.runId,
+            fixtureKey: args.fixtureKey,
+        });
+        const turn = await ctx.runMutation(
+            internal.execution.conversations.startTurn,
+            {
+                runId: base.runId,
+                definitionId: "workbench_v1",
+                scope: { kind: "workbench_v1" },
+                simulation: true,
+            },
+        );
+        if (!turn) throw new Error("Fixture turn required");
+        const mission = await ctx.db.get(turn.missionId);
+        if (!mission) throw new Error("Fixture mission required");
+        const requestId = await ctx.runMutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId: mission._id,
+                expectedGeneration: mission.generation,
+                cause: "native-skill-fixture",
+                input: {
+                    kind: "read",
+                    path:
+                        args.path ??
+                        `/agent-skills/${getAgentDefinition(mission.definitionId, mission.definitionVersion).skills?.packageId}/workbench-framing/SKILL.md`,
+                },
+            },
+        );
+        return {
+            runId: base.runId,
+            requestId,
+            expectedGeneration: mission.generation,
+            snapshotHash: await skillFixtureSnapshot(ctx, base.runId),
+        };
+    },
+});
+
+async function skillFixtureSnapshot(
+    ctx: QueryCtx,
+    runId: Id<"researchRuns">,
+): Promise<string> {
+    const run = await ctx.db.get(runId);
+    if (!run) throw new Error("Fixture run required");
+    return sha256Hex(
+        stableStringify({
+            corpus: run.activeCorpusRevisionId
+                ? await ctx.db.get(run.activeCorpusRevisionId)
+                : null,
+            preparation: run.sourcePreparationId
+                ? await ctx.db.get(run.sourcePreparationId)
+                : null,
+            sources: await ctx.db
+                .query("sources")
+                .withIndex("by_run_and_url", (q) => q.eq("runId", runId))
+                .take(9),
+        }),
+    );
+}
+
+export const inspectSkillReadFixture = internalQuery({
+    args: {
+        runId: v.id("researchRuns"),
+        fixtureKey: v.string(),
+        requestId: v.id("agentOperationRequests"),
+    },
+    returns: v.object({ snapshotHash: v.string(), requestJson: v.string() }),
+    handler: async (
+        ctx,
+        args,
+    ): Promise<{ snapshotHash: string; requestJson: string }> => {
+        await requireLocalFixtureRun(ctx, args);
+        const request = await ctx.db.get(args.requestId);
+        const mission = request?.missionId
+            ? await ctx.db.get(request.missionId)
+            : null;
+        if (mission?.runId !== args.runId)
+            throw new Error("Fixture request required");
+        return {
+            snapshotHash: await skillFixtureSnapshot(ctx, args.runId),
+            requestJson: JSON.stringify(request),
+        };
     },
 });

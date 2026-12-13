@@ -3,7 +3,16 @@ import {
     Cancel01Icon,
     Search01Icon,
 } from "@hugeicons/core-free-icons";
-import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import {
+    type ReactNode,
+    type Ref,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "react";
+import { AgentByline } from "@/components/chat/agent-identity";
+import { SOURCES_AGENT } from "@/components/chat/conversation-agent";
 import Icon from "@/components/icon";
 import { PaginationControls } from "@/components/pagination-controls";
 import { Badge } from "@/components/ui/badge";
@@ -74,19 +83,29 @@ import {
 /** Slots shared by every Sources screen. */
 export interface SourcesScreenFrame {
     navigation: ReactNode;
-    dock?: ReactNode;
 }
 
 export type DiscoveryOutcome = "found" | "none" | "unavailable";
 
 /** Presentation figures for one preparation; the consumer derives them from persisted work. */
 export interface SourcesPreparationView {
-    eyebrow: string;
-    title: string;
-    /** What was prepared and what happens next, supplied by the consumer; never a verdict on the questions. */
+    /** What was prepared, supplied by the consumer; never a verdict on the questions. */
     summary: string;
+    /** The one explanation of why Sources stopped, stated with the summary. */
+    stop?: string;
+    /** An earlier explanation recorded at handoff that differs from the current stop. */
+    handoffNote?: string;
     description?: string;
-    outcome: { label: string; settled: boolean };
+    coverage?: {
+        label: string;
+        description: string;
+        searches: readonly { id: string; focus: string; status: string }[];
+        assessments: readonly {
+            needId: string;
+            statement: string;
+            sources: readonly { sourceId: string; label: string }[];
+        }[];
+    };
     collect: {
         candidates: number;
         /** Omitted when the preparation does not record reuse. */
@@ -97,6 +116,8 @@ export interface SourcesPreparationView {
             outcome: DiscoveryOutcome;
         }[];
         note?: string;
+        /** How candidates were found, derived from the run; omitted when nothing is recorded. */
+        description?: string;
     };
     reading: {
         captured: number;
@@ -104,7 +125,13 @@ export interface SourcesPreparationView {
         passages?: number;
         full: number;
         partial: number;
+        unknown?: number;
         unavailable: number;
+        /** Candidates never captured: open leads, not judged irrelevant. */
+        notCaptured?: number;
+        /** `retained`: controls on the handed-off material; `checked`: everything controlled so far. */
+        controlScope?: "retained" | "checked";
+        /** Counts of controlled contributions, not documents. */
         controls: {
             supported: number;
             conflict: number;
@@ -118,13 +145,21 @@ export interface SourcesPreparationView {
         context: number;
         uses: readonly {
             id: string;
-            role: "primary" | "opposing" | "excluded";
+            /** `conflict`: sources disagree; `unused`: captured but not retained; `lead`: no available capture; `excluded`: removed by the analyst. */
+            role:
+                | "primary"
+                | "opposing"
+                | "conflict"
+                | "unused"
+                | "lead"
+                | "excluded";
             text: string;
         }[];
         handoff?: string;
     };
     questions: readonly NeedQuestion[];
     needs: readonly DocumentaryNeed[];
+    researchNotice?: string;
 }
 
 const discoveryMeta: Record<DiscoveryOutcome, string> = {
@@ -140,127 +175,65 @@ const roleBadges = {
             Opposing
         </Badge>
     ),
+    conflict: (
+        <Badge tone="counter">
+            <ClaimGlyph kind="counter" />
+            Conflict
+        </Badge>
+    ),
+    unused: <Badge tone="unknown">Not retained</Badge>,
+    lead: <Badge tone="dashed">Not captured</Badge>,
     excluded: <Badge tone="unknown">Excluded</Badge>,
 };
 const check = <WorkbenchIcon name="check" size={11} strokeWidth={2.4} />;
 
-/** Initial preparation: documentary needs against the questions they serve, with how preparation ran on demand. */
-export function SourcesPreparationScreen({
-    frame,
+/** What Sources handed off: needs against the questions they serve, then how preparation ran on demand. */
+export function SourcesPreparationResult({
     view,
-    onInspectSources,
-    inspectEmphasis = "primary",
-    actions,
-    notices,
+    onOpenSource,
+    runOpen,
+    onRunOpenChange,
+    runTriggerRef,
 }: {
-    frame: SourcesScreenFrame;
     view: SourcesPreparationView;
-    onInspectSources: () => void;
-    /** Demotes "Inspect sources" when an urgent decision sits beside it. */
-    inspectEmphasis?: "primary" | "secondary";
-    /** Consumer decisions placed after "Inspect sources", such as a checkpoint approval. */
-    actions?: ReactNode;
-    /** Recovery, failed-search or availability notices shown above the needs. */
-    notices?: ReactNode;
+    /** Opens one of a need's documents in the reader. */
+    onOpenSource?: (sourceId: string, needId: string) => void;
+    runOpen?: boolean;
+    onRunOpenChange?: (open: boolean) => void;
+    runTriggerRef?: Ref<HTMLButtonElement>;
 }) {
-    const [runOpen, setRunOpen] = useState(false);
-    const runTrigger = useRef<HTMLButtonElement>(null);
-    // The run sits below the needs; this brings it into view with focus, then opens it.
-    const showRun = () => {
-        const trigger = runTrigger.current;
-        if (!trigger) return;
-        trigger.focus({ preventScroll: true });
-        const reduced = window.matchMedia(
-            "(prefers-reduced-motion: reduce)",
-        ).matches;
-        if (reduced || Math.abs(trigger.getBoundingClientRect().top) < 2) {
-            trigger.scrollIntoView({ block: "start" });
-            setRunOpen(true);
-            return;
-        }
-        // Opening animates the panel's height, which cancels a smooth scroll in progress.
-        let opened = false;
-        const open = () => {
-            if (opened) return;
-            opened = true;
-            document.removeEventListener("scrollend", open, true);
-            setRunOpen(true);
-        };
-        document.addEventListener("scrollend", open, true);
-        window.setTimeout(open, 700);
-        trigger.scrollIntoView({ block: "start", behavior: "smooth" });
-    };
+    const [localRunOpen, setLocalRunOpen] = useState(false);
     return (
-        <SourcesWorkspaceFrame
-            {...frame}
-            prominent
-            eyebrow={view.eyebrow}
-            title={view.title}
-            description={view.summary}
-            headingAside={
-                <div className={cn("wb-glass", styles.outcome)}>
-                    <span className={styles.outcomeText}>
-                        <span className="wb-label">Outcome</span>
-                        <span className={styles.outcomeLabel}>
-                            <WorkbenchIcon
-                                name={
-                                    view.outcome.settled
-                                        ? "check"
-                                        : "unfinished"
-                                }
-                                size={16}
-                                strokeWidth={2}
-                            />
-                            {view.outcome.label}
-                        </span>
-                    </span>
-                    <span className={styles.outcomeActions}>
-                        <Button
-                            variant="outline"
-                            size="lg"
-                            className={styles.secondaryAction}
-                            onClick={showRun}>
-                            How it ran
-                            <Icon iconNode={ArrowDown01Icon} size={14} />
-                        </Button>
-                        <Button
-                            variant={
-                                inspectEmphasis === "secondary"
-                                    ? "outline"
-                                    : undefined
-                            }
-                            className={
-                                inspectEmphasis === "secondary"
-                                    ? styles.secondaryAction
-                                    : styles.primaryAction
-                            }
-                            size="lg"
-                            onClick={onInspectSources}>
-                            Inspect sources
-                            <WorkbenchIcon
-                                name="chevron"
-                                size={14}
-                                strokeWidth={2}
-                            />
-                        </Button>
-                        {actions}
-                    </span>
-                </div>
-            }>
-            {notices}
-            <DocumentaryNeeds questions={view.questions} needs={view.needs} />
+        <>
+            <div className={styles.stageSummary} role="status">
+                <p>
+                    {view.summary}
+                    {view.stop && ` ${view.stop}`}
+                </p>
+                {view.handoffNote && (
+                    <p className="wb-meta">{view.handoffNote}</p>
+                )}
+                {view.researchNotice && <p>{view.researchNotice}</p>}
+                <AgentByline agent={SOURCES_AGENT} />
+            </div>
+            <DocumentaryNeeds
+                questions={view.questions}
+                needs={view.needs}
+                onOpenSource={onOpenSource}
+            />
             <PreparationRun
                 view={view}
-                open={runOpen}
-                onOpenChange={setRunOpen}
-                triggerRef={runTrigger}
+                open={runOpen ?? localRunOpen}
+                onOpenChange={onRunOpenChange ?? setLocalRunOpen}
+                triggerRef={runTriggerRef}
+                onOpenSource={onOpenSource}
             />
             {view.description && (
                 <p className={cn("wb-meta", styles.preparationNote)}>
                     {view.description}
                 </p>
             )}
-        </SourcesWorkspaceFrame>
+        </>
     );
 }
 
@@ -270,61 +243,73 @@ function PreparationRun({
     open,
     onOpenChange,
     triggerRef,
+    onOpenSource,
 }: {
     view: SourcesPreparationView;
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    triggerRef: Ref<HTMLButtonElement>;
+    triggerRef?: Ref<HTMLButtonElement>;
+    onOpenSource?: (sourceId: string, needId: string) => void;
 }) {
     const { collect, reading, organize } = view;
     return (
         <Collapsible
             open={open}
             onOpenChange={onOpenChange}
-            className={cn("wb-glass", styles.process)}>
+            className={styles.process}>
             <CollapsibleTrigger
                 ref={triggerRef}
                 render={
                     <Button variant="unstyled" className={styles.processLine} />
                 }>
-                <span className={cn("wb-label", styles.processLabel)}>
-                    How preparation ran
-                </span>
-                <span className={styles.flow}>
-                    <span className={styles.flowStep}>
-                        <span>
-                            <b>{collect.candidates}</b> collected
-                        </span>
-                    </span>
-                    <StageArrow />
-                    <span className={styles.flowStep}>
-                        <span>
-                            <b>{reading.captured}</b> read · {reading.full}{" "}
-                            full, {reading.partial} partial,{" "}
-                            {reading.unavailable} unavailable
-                        </span>
-                        <ReadingBar
-                            height={5}
-                            counts={{
-                                full: reading.full,
-                                partial: reading.partial,
-                                unavailable: reading.unavailable,
-                            }}
-                        />
-                    </span>
-                    <StageArrow />
-                    <span className={styles.flowStep}>
-                        <span>
-                            <b>{organize.selected}</b> retained ·{" "}
-                            {organize.context} kept as context
-                        </span>
-                    </span>
-                </span>
                 <span className={styles.processChevron} aria-hidden="true">
-                    <WorkbenchIcon name="chevron" size={14} strokeWidth={2} />
+                    <WorkbenchIcon name="chevron" size={12} strokeWidth={2} />
+                </span>
+                <span className={styles.processLabel}>How preparation ran</span>
+                <span className={styles.flow}>
+                    {collect.candidates} collected → {reading.captured} captured
+                    → {organize.selected} retained
                 </span>
             </CollapsibleTrigger>
             <CollapsibleContent>
+                {view.coverage && (
+                    <div className="space-y-2 py-3 text-sm">
+                        <p>
+                            <strong>{view.coverage.label}</strong> ·{" "}
+                            {view.coverage.description}
+                        </p>
+                        {view.coverage.searches.length > 0 && (
+                            <ul
+                                aria-label="Coverage searches"
+                                className="max-h-36 space-y-1 overflow-y-auto">
+                                {view.coverage.searches.map((search) => (
+                                    <li key={search.id}>
+                                        {search.focus} · {search.status}
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        {view.coverage.assessments.map((assessment) => (
+                            <div key={assessment.needId}>
+                                <p>{assessment.statement}</p>
+                                {onOpenSource &&
+                                    assessment.sources.map((source) => (
+                                        <Button
+                                            key={source.sourceId}
+                                            variant="link"
+                                            onClick={() =>
+                                                onOpenSource(
+                                                    source.sourceId,
+                                                    assessment.needId,
+                                                )
+                                            }>
+                                            {source.label}
+                                        </Button>
+                                    ))}
+                            </div>
+                        ))}
+                    </div>
+                )}
                 <PreparationStages view={view} />
             </CollapsibleContent>
         </Collapsible>
@@ -338,7 +323,7 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
             <PreparationStageCard
                 step="01"
                 title="Collect sources"
-                description="Planned discovery within the allowance"
+                description={collect.description}
                 metrics={[
                     {
                         id: "candidates",
@@ -387,7 +372,7 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
             <PreparationStageCard
                 step="02"
                 title="Read and check"
-                description="Capture, passages, documentary controls"
+                description="Captures and documentary controls"
                 metrics={[
                     {
                         id: "captured",
@@ -411,36 +396,55 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
                         counts={{
                             full: reading.full,
                             partial: reading.partial,
+                            unknown: reading.unknown,
                             unavailable: reading.unavailable,
+                            notCaptured: reading.notCaptured,
                         }}
                     />
                     <span className={styles.readingLegend}>
                         <span>
-                            <b>{reading.full}</b> full reading
+                            <b>{reading.full}</b> complete
                         </span>
                         <span>
                             <b>{reading.partial}</b> partial
                         </span>
-                        <span>
-                            <b>{reading.unavailable}</b> unavailable
-                        </span>
+                        {(reading.unknown ?? 0) > 0 && (
+                            <span>
+                                <b>{reading.unknown}</b> completeness unverified
+                            </span>
+                        )}
+                        {reading.unavailable > 0 && (
+                            <span>
+                                <b>{reading.unavailable}</b> unavailable
+                            </span>
+                        )}
+                        {(reading.notCaptured ?? 0) > 0 && (
+                            <span>
+                                <b>{reading.notCaptured}</b> not captured
+                            </span>
+                        )}
                     </span>
                 </span>
                 <span className={styles.controls}>
-                    <span className="wb-label">Documentary controls</span>
+                    <span className="wb-label">
+                        Controls on {controlTotal(reading.controls)}
+                        {reading.controlScope === "retained" ? " retained" : ""}{" "}
+                        contributions
+                    </span>
                     <span className={styles.badges}>
                         <Badge tone="ink">
-                            {check}Supported {reading.controls.supported}
+                            {check}
+                            {reading.controls.supported} supported
                         </Badge>
                         <Badge tone="counter">
                             <ClaimGlyph kind="counter" />
-                            Conflict {reading.controls.conflict}
+                            {reading.controls.conflict} in conflict
                         </Badge>
                         <Badge tone="unknown">
-                            Not established {reading.controls.notEstablished}
+                            {reading.controls.notEstablished} not established
                         </Badge>
                         <Badge tone="dashed">
-                            Unfinished {reading.controls.unfinished}
+                            {reading.controls.unfinished} unchecked
                         </Badge>
                     </span>
                 </span>
@@ -488,6 +492,15 @@ function PreparationStages({ view }: { view: SourcesPreparationView }) {
     );
 }
 
+function controlTotal(controls: SourcesPreparationView["reading"]["controls"]) {
+    return (
+        controls.supported +
+        controls.conflict +
+        controls.notEstablished +
+        controls.unfinished
+    );
+}
+
 function StageArrow() {
     return (
         <span className={styles.stageArrow} aria-hidden="true">
@@ -523,7 +536,7 @@ export function SourcesMatrixScreen({
     contributionTerms,
 }: {
     frame: SourcesScreenFrame;
-    trail: readonly SourcesTrailStep[];
+    trail?: readonly SourcesTrailStep[];
     rows: readonly SourceMatrixRow[];
     total: number;
     currentId?: string;
@@ -564,7 +577,7 @@ export function SourcesMatrixScreen({
             {...frame}
             trail={trail}
             eyebrow="Source matrix"
-            title="Every source, what was read, what it gives"
+            title="Sources, captures and contributions"
             headingAside={
                 <span className={styles.matrixActions}>
                     {headingActions}
@@ -674,6 +687,7 @@ export function SourcesMatrixScreen({
                 rows={pageItems}
                 currentId={currentId}
                 onOpen={onOpenSource}
+                availabilityHelp="Whether a document was captured, and whether the stored copy is complete. Reading and qualification are tracked separately."
                 contributionTerms={contributionTerms}
                 contributionScale={18}
                 note="Included, read, contributing and usable are four separate facts."
@@ -714,8 +728,8 @@ export function SourcesMatrixScreen({
     );
 }
 
-/** Below this width the reader's three columns no longer fit; the document and its contributions share tabs beside the list. */
-const splitReaderQuery = "(max-width: 1279px)";
+/** From this width notes sit in the document's margin; below it they open under their passage. */
+const marginNotesQuery = "(min-width: 1280px)";
 /** Below this width the list takes the screen and each source opens in a drawer. */
 const compactReaderQuery = "(max-width: 767px)";
 
@@ -726,6 +740,9 @@ export function SourcesReaderScreen({
     sources,
     selectedId,
     onSelectSource,
+    onOpenConflict,
+    openOnArrival = false,
+    onCloseSource,
     summary,
     matrixLabel,
     onOpenMatrix,
@@ -744,10 +761,25 @@ export function SourcesReaderScreen({
     }[];
     selectedId: string;
     onSelectSource: (id: string) => void;
+    /** Opens a source on its first conflicting citation. */
+    onOpenConflict?: (id: string) => void;
+    /** The screen was opened on a chosen source; on narrow screens it starts in its drawer. */
+    openOnArrival?: boolean;
+    /** The drawer finished closing; the open source is no longer chosen. */
+    onCloseSource?: () => void;
     summary: ReactNode;
     matrixLabel: string;
     onOpenMatrix: () => void;
-    document: Omit<SourceReaderProps, "navigation" | "actions" | "layout">;
+    document: Omit<
+        SourceReaderProps,
+        | "followUps"
+        | "decision"
+        | "noteMode"
+        | "notesShown"
+        | "onNotesShownChange"
+        | "dismiss"
+        | "arriving"
+    >;
     onRequestCheck?: () => void;
     onChallengeSelection?: () => void;
     /** Consumer-owned decision controls for the open source, such as include or remove. */
@@ -755,26 +787,40 @@ export function SourcesReaderScreen({
     /** Shown above the reader, such as a preview-only or unavailable-reading notice. */
     notices?: ReactNode;
 }) {
-    const split = useMediaQuery(splitReaderQuery);
+    const marginNotes = useMediaQuery(marginNotesQuery);
     const compact = useMediaQuery(compactReaderQuery);
-    const [drawerOpen, setDrawerOpen] = useState(false);
+    const noteMode = marginNotes && !compact ? "margin" : "inline";
+    // The analyst's show/hide choice holds while they move between sources.
+    const [notesPreference, setNotesPreference] = useState<boolean>();
+    const notes = {
+        noteMode,
+        notesShown: notesPreference ?? noteMode === "margin",
+        onNotesShownChange: setNotesPreference,
+    } as const;
+    const [drawerOpen, setDrawerOpen] = useState(openOnArrival);
     /** The source the screen opened on appears at once; later selections arrive. */
     const [arriving, setArriving] = useState(false);
     const opener = useRef<HTMLElement | null>(null);
+    // Selecting a source, or its conflict, opens it; on narrow screens in the drawer.
+    const open = (id: string, select: (id: string) => void) => {
+        if (id !== selectedId) setArriving(true);
+        select(id);
+        if (!compact) return;
+        opener.current =
+            globalThis.document.activeElement instanceof HTMLElement
+                ? globalThis.document.activeElement
+                : null;
+        setDrawerOpen(true);
+    };
     const list = (
         <SourceReaderList
             groups={sources}
-            selectedId={selectedId}
-            onSelect={(id) => {
-                if (id !== selectedId) setArriving(true);
-                onSelectSource(id);
-                if (!compact) return;
-                opener.current =
-                    globalThis.document.activeElement instanceof HTMLElement
-                        ? globalThis.document.activeElement
-                        : null;
-                setDrawerOpen(true);
-            }}
+            // In the drawer layout a source is chosen only while its drawer is open.
+            selectedId={!compact || drawerOpen ? selectedId : undefined}
+            onSelect={(id) => open(id, onSelectSource)}
+            onOpenConflict={
+                onOpenConflict ? (id) => open(id, onOpenConflict) : undefined
+            }
             summary={summary}
             footer={
                 <Button
@@ -786,26 +832,60 @@ export function SourcesReaderScreen({
             }
         />
     );
-    const actions = (onRequestCheck || onChallengeSelection || decision) && (
-        <span className={styles.readerActions}>
-            {decision}
-            {onRequestCheck && (
-                <Button
-                    className={styles.readerPrimary}
-                    onClick={onRequestCheck}>
-                    Request a targeted check
-                </Button>
-            )}
-            {onChallengeSelection && (
-                <Button
-                    variant="outline"
-                    className={styles.readerSecondary}
-                    onClick={onChallengeSelection}>
-                    Challenge this selection
-                </Button>
-            )}
-        </span>
-    );
+    const followUps = [
+        ...(onRequestCheck
+            ? [
+                  {
+                      id: "check",
+                      label: "Request a targeted check",
+                      onSelect: onRequestCheck,
+                  },
+              ]
+            : []),
+        ...(onChallengeSelection
+            ? [
+                  {
+                      id: "challenge",
+                      label: "Challenge this selection",
+                      onSelect: onChallengeSelection,
+                  },
+              ]
+            : []),
+    ];
+    // The workspace ends at the viewport's bottom edge, measured from where it actually starts.
+    const workspace = useRef<HTMLDivElement>(null);
+    const [workspaceTop, setWorkspaceTop] = useState<number>();
+    // biome-ignore lint/correctness/useExhaustiveDependencies: the measured element changes when the layout switches between list and workspace.
+    useLayoutEffect(() => {
+        const element = workspace.current;
+        if (!element) return;
+        const measure = () =>
+            setWorkspaceTop(
+                element.getBoundingClientRect().top + window.scrollY,
+            );
+        measure();
+        const observer = new ResizeObserver(measure);
+        // Wrapping navigation, notices and loaded fonts can move the reader without a window resize.
+        for (
+            let ancestor = element.parentElement;
+            ancestor;
+            ancestor = ancestor.parentElement
+        ) {
+            observer.observe(ancestor);
+        }
+        window.addEventListener("resize", measure);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener("resize", measure);
+        };
+    }, [compact]);
+    // Both layouts end at the viewport's bottom edge, so long lists scroll inside their card.
+    const viewportHeight =
+        workspaceTop === undefined
+            ? undefined
+            : {
+                  height: `max(${compact ? 360 : 520}px, calc(100dvh - ${Math.round(workspaceTop)}px - ${compact ? 16 : 24}px))`,
+              };
     return (
         <SourcesWorkspaceFrame
             {...frame}
@@ -815,10 +895,18 @@ export function SourcesReaderScreen({
             {notices}
             {compact ? (
                 <>
-                    <div className={styles.compactList}>{list}</div>
+                    <div
+                        ref={workspace}
+                        className={styles.compactList}
+                        style={viewportHeight}>
+                        {list}
+                    </div>
                     <Drawer
                         open={drawerOpen}
                         onOpenChange={setDrawerOpen}
+                        onOpenChangeComplete={(next) => {
+                            if (!next) onCloseSource?.();
+                        }}
                         showSwipeHandle>
                         <DrawerContent
                             aria-label={document.title}
@@ -826,10 +914,11 @@ export function SourcesReaderScreen({
                             className={styles.drawer}>
                             <WorkbenchUiRoot className={styles.drawerBody}>
                                 <SourceReader
-                                    sourceId={selectedId}
                                     {...document}
-                                    layout="tabs"
-                                    actions={actions}
+                                    sourceId={document.sourceId ?? selectedId}
+                                    {...notes}
+                                    followUps={followUps}
+                                    decision={decision}
                                     dismiss={
                                         <DrawerClose
                                             render={
@@ -853,27 +942,23 @@ export function SourcesReaderScreen({
                         </DrawerContent>
                     </Drawer>
                 </>
-            ) : split ? (
-                <div className={styles.split}>
+            ) : (
+                <div
+                    ref={workspace}
+                    className={styles.readerWorkspace}
+                    style={viewportHeight}>
                     {list}
-                    <div className={cn("wb-glass", styles.splitDocument)}>
+                    <div className={cn("wb-glass", styles.readerDocument)}>
                         <SourceReader
-                            sourceId={selectedId}
                             {...document}
+                            sourceId={document.sourceId ?? selectedId}
+                            {...notes}
                             arriving={arriving}
-                            layout="tabs"
-                            actions={actions}
+                            followUps={followUps}
+                            decision={decision}
                         />
                     </div>
                 </div>
-            ) : (
-                <SourceReader
-                    sourceId={selectedId}
-                    {...document}
-                    arriving={arriving}
-                    navigation={list}
-                    actions={actions}
-                />
             )}
         </SourcesWorkspaceFrame>
     );

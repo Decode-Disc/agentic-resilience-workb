@@ -7,6 +7,7 @@ import { extractObservedDestinations } from "@convex/integrations/evidenceNormal
 import { getDocumentSize } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
+    dispatchSourcesOperation,
     recordDocumentaryRead,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
@@ -160,15 +161,29 @@ test.each([
                     preparationId: f.preparationId,
                     evidence: contributions.flatMap((c) => c.evidence),
                     inputHash: `control-${i}`,
-                    control: {
-                        coherence: true,
-                        limitations: [],
-                        findings: contributions.map((c) => ({
-                            contributionId: c.id,
-                            conclusion: "supported" as const,
-                            permittedUse: "context_only" as const,
-                            diagnostic: "Controlled contextual contribution.",
-                        })),
+                    examination: {
+                        state: "examined",
+                        contractVersion: 2,
+                        control: {
+                            findings: Object.fromEntries(
+                                contributions.map((c) => [
+                                    c.id,
+                                    {
+                                        conclusion: "supported" as const,
+                                        permittedUse: "context_only" as const,
+                                        diagnostic:
+                                            "Controlled contextual contribution.",
+                                        needs: Object.fromEntries(
+                                            c.needIds.map((needId) => [
+                                                needId,
+                                                "context_only" as const,
+                                            ]),
+                                        ),
+                                    },
+                                ]),
+                            ),
+                            objections: [],
+                        },
                     },
                 },
             });
@@ -272,8 +287,13 @@ test.each([
                 requestId,
                 expectedGeneration: 4,
             });
+            await ctx.runMutation(
+                internal.execution.operations.beginScheduledExecution,
+                { epoch: 1, requestId, expectedGeneration: 4 },
+            );
             await expect(
                 ctx.runMutation(internal.sourcesMission.reserve, {
+                    epoch: 1,
                     requestId,
                     expectedGeneration: 4,
                 }),
@@ -360,8 +380,8 @@ test.each([
             expectedGeneration: 1,
         });
         assert(context.kind === "ready");
-        const status = JSON.parse(context.inputJson).domain
-            .documentaryPreparation;
+        const domain = JSON.parse(context.inputJson).domain;
+        const status = domain.documentaryPreparation;
         expect(status.result).toMatchObject({
             outcome: "complete",
             documentCount: 48,
@@ -370,6 +390,11 @@ test.each([
             new TextEncoder().encode(JSON.stringify(status)).length,
         ).toBeGreaterThan(32 * 1024);
         expect(status.controlledContributions.length).toBeGreaterThan(0);
+        const material = domain.availableMaterials.find(
+            (item: { sourceId: string }) => item.sourceId === f.sourceId,
+        );
+        const reference = material?.readingReferences[0]?.reference;
+        assert(reference);
         const requestId = await f.t.mutation(
             internal.execution.operations.enqueue,
             {
@@ -378,13 +403,13 @@ test.each([
                 cause: "inspect-retained",
                 input: {
                     kind: "search_available_material",
-                    sourceId: f.sourceId,
+                    reference,
                     query: "workflow",
                 },
             },
         );
         expect(
-            await f.t.action(internal.execution.operations.dispatch, {
+            await dispatchSourcesOperation(f.t, {
                 requestId,
                 expectedGeneration: 1,
             }),

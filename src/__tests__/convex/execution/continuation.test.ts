@@ -3,22 +3,28 @@ import type { Id } from "@convex/_generated/dataModel";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import type { OperationOutcome } from "@convex/execution/agentDefinition";
-import type { WorkflowId } from "@convex-dev/workflow";
-import { afterEach, expect, test, vi } from "vitest";
+import { stageObservedBody } from "@convex/execution/observedReply";
+import { expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { installModel } from "@/__tests__/setup/model-configuration";
+import {
+    beginFixtureInvocation,
+    dispatchFixtureOperation,
+    recordFixtureAttempt,
+    retainFixtureOutput,
+    seedSettledFixtureReceipt,
+} from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
+import {
+    seedInspectedEvidence,
+    startRetainedInspection,
+} from "@/__tests__/setup/source-preparation";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 test.each([
     "resume",
-    "next",
     "finish",
 ] as const)("%s refuses a response first observed without authority after same-generation readmission", async (entry) => {
     vi.useFakeTimers();
@@ -32,11 +38,11 @@ test.each([
         requestKey: "readmission",
         expectedGeneration: 4,
     });
-    const workflowId = await t.mutation(internal.execution.missions.resume, {
+    await t.mutation(internal.execution.missions.resume, {
         missionId,
         expectedGeneration: 4,
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "before-rotation",
@@ -58,7 +64,7 @@ test.each([
         attempt: 1,
         inputHash: sha256Hex(invocation.inputJson),
     };
-    await t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(t, {
         ...attempt,
         status: "started",
     });
@@ -77,7 +83,7 @@ test.each([
             })),
         ],
     });
-    await t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(t, {
         ...attempt,
         status: "succeeded",
         dispatchOutcome: "response_received",
@@ -92,17 +98,11 @@ test.each([
             },
         ],
     };
-    await t.mutation(internal.execution.invocations.retainOutput, {
+    await retainFixtureOutput(t, {
         invocationId: invocation.invocationId,
         expectedGeneration: 4,
         responseJson: JSON.stringify(response),
     });
-    if (entry === "resume")
-        await t.mutation(internal.execution.missionWorkflow.onComplete, {
-            workflowId: workflowId as WorkflowId,
-            context: { missionId },
-            result: { kind: "failed", error: "Simulated process interruption" },
-        });
     const userId = await t.run((ctx) =>
         ctx.db.insert("users", { isAnonymous: true }),
     );
@@ -120,13 +120,6 @@ test.each([
                 expectedGeneration: 4,
             }),
         ).rejects.toThrow("retained_response_not_reusable");
-    else if (entry === "next")
-        expect(
-            await t.mutation(internal.execution.missionWorkflow.next, {
-                missionId,
-                expectedGeneration: 4,
-            }),
-        ).toEqual({ kind: "stopped" });
     else
         expect(
             await t.mutation(internal.execution.invocations.finish, {
@@ -148,10 +141,9 @@ test.each([
 
 test("duplicate completion references are refused before accepting an artifact", async () => {
     const { t, args, sourceId, captureId } = await seedInspectedEvidence();
-    const missionId = await t.mutation(internal.execution.missions.start, {
+    const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
-        definitionId: "saved_material_inspection_v1",
         requestKey: "duplicate-completion",
         expectedGeneration: 4,
     });
@@ -162,12 +154,12 @@ test("duplicate completion references are refused before accepting an artifact",
         input: { kind: "read_in_context", sourceId, passageOrder: 0 },
     });
     expect(
-        await t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(t, {
             requestId,
             expectedGeneration: 4,
         }),
     ).toMatchObject({ kind: "success" });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "complete",
@@ -191,10 +183,9 @@ test("duplicate completion references are refused before accepting an artifact",
 
 test("a reused earlier request supplies its awaited result after newer requests", async () => {
     const { t, args, sourceId } = await seedInspectedEvidence();
-    const missionId = await t.mutation(internal.execution.missions.start, {
+    const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
-        definitionId: "saved_material_inspection_v1",
         requestKey: "reused-context",
         expectedGeneration: 4,
     });
@@ -204,7 +195,7 @@ test("a reused earlier request supplies its awaited result after newer requests"
         cause: "first-read",
         input: { kind: "read_in_context", sourceId, passageOrder: 0 },
     });
-    const outcome = await t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 4,
     });
@@ -216,12 +207,12 @@ test("a reused earlier request supplies its awaited result after newer requests"
             cause: query,
             input: { kind: "search_available_material", sourceId, query },
         });
-        await t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(t, {
             requestId: newer,
             expectedGeneration: 4,
         });
     }
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "repeat-read",
@@ -281,7 +272,7 @@ test("a recreated invocation receives retained notes, human instructions and obl
             obligations: ["inspect_saved_material", "examine_counter_evidence"],
         }),
     );
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "turn-0",
@@ -330,14 +321,13 @@ test("required context over capacity blocks without discarding notes or obligati
 
 test("a returned batch is persisted before dispatch and cannot complete with unfinished obligations", async () => {
     const { t, args, sourceId } = await seedInspectedEvidence();
-    const missionId = await t.mutation(internal.execution.missions.start, {
+    const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
-        definitionId: "saved_material_inspection_v1",
         requestKey: "handoff",
         expectedGeneration: 4,
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "turn-0",
@@ -371,7 +361,7 @@ test("a returned batch is persisted before dispatch and cannot complete with unf
         cause: "read-1",
         input: { kind: "read_in_context", sourceId, passageOrder: 0 },
     });
-    const next = await t.mutation(internal.execution.invocations.begin, {
+    const next = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "turn-1",
@@ -390,7 +380,7 @@ test("late cancelled output is retained but cannot create requests or advance th
         requestKey: "cancelled",
         expectedGeneration: 4,
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "turn-0",
@@ -398,6 +388,7 @@ test("late cancelled output is retained but cannot create requests or advance th
     });
     if (invocation.kind !== "ready")
         throw new Error("Expected ready invocation");
+    await seedSettledFixtureReceipt(t, invocation.invocationId);
     await t.run((ctx) =>
         ctx.db.patch(args.runId, {
             executionStatus: "cancelled",
@@ -410,7 +401,7 @@ test("late cancelled output is retained but cannot create requests or advance th
             { callId: "late", name: "consult_mission_state", inputJson: "{}" },
         ],
     };
-    await t.mutation(internal.execution.invocations.retainOutput, {
+    await retainFixtureOutput(t, {
         invocationId: invocation.invocationId,
         expectedGeneration: 4,
         responseJson: JSON.stringify(response),
@@ -441,14 +432,13 @@ test("late cancelled output is retained but cannot create requests or advance th
 
 test("logical request identity ignores JSON argument key order", async () => {
     const { t, args, sourceId } = await seedInspectedEvidence();
-    const missionId = await t.mutation(internal.execution.missions.start, {
+    const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
-        definitionId: "saved_material_inspection_v1",
         requestKey: "logical-identity",
         expectedGeneration: 4,
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "turn-0",
@@ -487,7 +477,7 @@ test("saying complete without inspected artifacts cannot satisfy the mission", a
         requestKey: "completion",
         expectedGeneration: 4,
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "turn-0",
@@ -525,7 +515,7 @@ test.each([
         requestKey: "observed-recovery",
         expectedGeneration: 4,
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "turn-0",
@@ -549,11 +539,11 @@ test.each([
         attempt: 1,
         inputHash: sha256Hex(invocation.inputJson),
     };
-    await t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(t, {
         ...attempt,
         status: "started",
     });
-    await t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(t, {
         ...attempt,
         status: "succeeded",
         dispatchOutcome: "response_received",
@@ -568,7 +558,7 @@ test.each([
             },
         ],
     };
-    await t.mutation(internal.execution.invocations.retainOutput, {
+    await retainFixtureOutput(t, {
         invocationId: invocation.invocationId,
         expectedGeneration: 4,
         responseJson: JSON.stringify(response),
@@ -605,22 +595,11 @@ test.each([
             expectedGeneration: recoveredGeneration,
         });
     }
-    const next = await t.mutation(internal.execution.missionWorkflow.next, {
-        missionId,
-        expectedGeneration: recoveredGeneration,
-    });
-    expect(next).toMatchObject({
-        kind: "adopt",
-        invocationId: invocation.invocationId,
-        response,
-    });
-    if (next.kind !== "adopt")
-        throw new Error("Expected retained response adoption");
     expect(
         await t.mutation(internal.execution.invocations.finish, {
             invocationId: invocation.invocationId,
             expectedGeneration: recoveredGeneration,
-            response: next.response,
+            response,
         }),
     ).toMatchObject({ kind: "waiting" });
     expect(
@@ -641,7 +620,7 @@ test("exact history pagination reconstructs large observable records without gap
         requestKey: "history",
         expectedGeneration: 4,
     });
-    const begun = await t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "large-history",
@@ -649,8 +628,16 @@ test("exact history pagination reconstructs large observable records without gap
     });
     if (begun.kind !== "ready") throw new Error("Expected invocation");
     const rawOutputJson = JSON.stringify({
-        text: "Quoted evidence 😀".repeat(1200),
+        text: "Quoted evidence 😀".repeat(4000),
     });
+    await t.action((ctx) =>
+        stageObservedBody(
+            ctx,
+            { invocationId: begun.invocationId, expectedGeneration: 4 },
+            "raw",
+            rawOutputJson,
+        ),
+    );
     await t.mutation(internal.execution.invocations.finish, {
         invocationId: begun.invocationId,
         expectedGeneration: 4,
@@ -674,10 +661,10 @@ test("exact history pagination reconstructs large observable records without gap
                 },
             },
         );
-        const outcome: OperationOutcome = await t.action(
-            internal.execution.operations.dispatch,
-            { requestId, expectedGeneration: 4 },
-        );
+        const outcome: OperationOutcome = await dispatchFixtureOperation(t, {
+            requestId,
+            expectedGeneration: 4,
+        });
         expect(outcome.kind).toBe("success");
         if (outcome.kind !== "success") throw new Error("Expected history");
         const page = JSON.parse(outcome.valueJson).history;
@@ -712,7 +699,7 @@ test.each([
         requestKey: "invalid-correlation",
         expectedGeneration: 4,
     });
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
         taskKey: "turn-0",
@@ -746,43 +733,77 @@ test.each([
     ).toEqual([]);
 });
 
-test("the fresh context automatically carries the previous observable assistant reply", async () => {
+test("saved-material inspection receives the fixed framing condition", async () => {
     const { t, args } = await seedInspectedEvidence();
     await installModel(t, nativePiFixtureRoute, "saved_material_inspection");
+    const hypothesis = "The analyst means the October 2026 announcement.";
+    const scope = "Claims coordination after the October 2026 acquisition.";
+    await t.run(async (ctx) => {
+        const framingId = await ctx.db.insert("framingRevisions", {
+            runId: args.runId,
+            revision: 2,
+            content: {
+                scope,
+                questions: [
+                    {
+                        id: "q1",
+                        shortLabel: "Coordination",
+                        text: "Who controls coordination?",
+                        rationale: "Identify workflow authority.",
+                    },
+                    {
+                        id: "q2",
+                        shortLabel: "Bypass",
+                        text: "Could insurers bypass review?",
+                        rationale: "Test substitution.",
+                    },
+                ],
+            },
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: scope,
+                conditions: [
+                    {
+                        questionId: "q2",
+                        hypothesis,
+                        basis: { kind: "public", references: ["passage-a"] },
+                    },
+                ],
+            },
+            contentHash: "framed-condition",
+            requestKey: "framed-condition",
+            origin: "analyst",
+            createdAt: Date.now(),
+        });
+        await ctx.db.patch(args.runId, {
+            startMode: "framed",
+            currentFramingRevisionId: framingId,
+            fixedFramingRevisionId: framingId,
+        });
+    });
     const missionId = await t.mutation(internal.execution.missions.start, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
         definitionId: "saved_material_inspection_v1",
-        requestKey: "assistant-continuity",
-        generationBackend: { id: "convex-agent", version: 2 },
+        requestKey: "framed-context",
         expectedGeneration: 4,
     });
-    const first = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
-        taskKey: "first",
+        taskKey: "framed-context",
         provenance: "simulation",
     });
-    if (first.kind !== "ready") throw new Error("Expected invocation");
-    const rawOutputJson = JSON.stringify({
-        assistantOutput:
-            "Hypothesis remains open; reject the distribution interpretation if the cited passage concerns only product scope.",
-    });
-    await t.mutation(internal.execution.invocations.finish, {
-        invocationId: first.invocationId,
-        expectedGeneration: 4,
-        response: { kind: "operations", requests: [] },
-        rawOutputJson,
-    });
-    const next = await t.mutation(internal.execution.invocations.begin, {
-        missionId,
-        expectedGeneration: 4,
-        taskKey: "second",
-        provenance: "simulation",
-    });
-    if (next.kind !== "ready") throw new Error("Expected continuation");
-    expect(JSON.parse(next.inputJson).lastObservableInvocation).toMatchObject({
-        invocationId: first.invocationId,
-        rawOutputJson,
-    });
+    if (invocation.kind !== "ready") throw new Error("Expected invocation");
+    const input = JSON.parse(invocation.inputJson);
+    expect(input.domain.humanInstructions.researchAngle).toContain(
+        `If ${hypothesis}, Could insurers bypass review?`,
+    );
+    expect(input.domain.humanInstructions.researchAngle).toContain(
+        "Who controls coordination?",
+    );
+    expect(
+        input.domain.humanInstructions.researchAngle.split(`If ${hypothesis},`)
+            .length - 1,
+    ).toBe(1);
 });

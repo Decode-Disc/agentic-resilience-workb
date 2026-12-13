@@ -1,11 +1,20 @@
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    within,
+} from "@testing-library/react";
 import type { FunctionReturnType } from "convex/server";
 import type { ComponentProps } from "react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { assert, beforeEach, expect, test, vi } from "vitest";
 import { convexReactHarness } from "@/__tests__/helpers/convex-react-harness";
-import { ConnectedSources } from "@/components/workspace/sources/connected-sources";
+import {
+    ConnectedSources,
+    ProgressSourcesResult,
+} from "@/components/workspace/sources/connected-sources";
 
 vi.mock(
     "convex/react",
@@ -40,9 +49,41 @@ const tally = {
     notEstablished: 0,
     unchecked: 0,
     restricted: 0,
+    effectiveUses: {
+        documentary: 1,
+        attributed_argument_only: 0,
+        context_only: 0,
+        blocked: 1,
+    },
     inspectionOnly: 1,
 };
+const unavailableAction: Overview["research"]["actions"]["resume"] = {
+    actor: "analyst_or_authorized_workbench",
+    applicable: false,
+    reason: "unavailable",
+};
 const overview: Overview = {
+    research: {
+        phase: "discovering_sources",
+        status: "running",
+        executionGeneration: 4,
+        started: true,
+        controlAvailable: true,
+        pauseReason: null,
+        pauseRequested: false,
+        approvals: { pending: [], grants: [] },
+        actions: {
+            start: { ...unavailableAction, actor: "analyst_only" },
+            pause: { ...unavailableAction, applicable: true, reason: null },
+            resume: unavailableAction,
+            continuePreparation: unavailableAction,
+            usePrepared: unavailableAction,
+        },
+        sources: null,
+        nextCapability: null,
+    },
+    researchSummary: "Research is running.",
+    currentStop: null,
     preparationId: "prep-1" as Overview["preparationId"],
     preparationStatus: "started",
     missionStatus: "running",
@@ -58,6 +99,7 @@ const overview: Overview = {
             outcome: "in_progress",
             unfinished: [],
             documents: 1,
+            sourceIds: [sourceId],
             contributions: 2,
             conflicts: 1,
         },
@@ -68,33 +110,49 @@ const overview: Overview = {
             outcome: "in_progress",
             unfinished: [],
             documents: 0,
+            sourceIds: [],
             contributions: 0,
             conflicts: 0,
         },
     ],
     collect: {
         candidates: 2,
-        failedFamilies: ["independent_analysis"],
         searches: 1,
         acquisitions: 0,
     },
-    reading: { captured: 1, full: 1, partial: 0, unavailable: 0, capturing: 1 },
+    reading: {
+        captured: 1,
+        full: 1,
+        partial: 0,
+        unknown: 0,
+        unavailable: 0,
+        capturing: 1,
+        notCaptured: 0,
+    },
     contributions: tally,
+    retainedContributions: tally,
     organize: {
         retained: 0,
         contextOnly: 0,
         notRetained: 0,
+        notRetainedCaptured: 0,
+        notRetainedWithoutAvailableCapture: 0,
         excluded: 0,
         restricted: 0,
     },
 };
 const rows: Row[] = [
     {
+        preparationId: overview.preparationId,
+        capture: null,
+        retainedSnapshot: null,
+        qualification: { status: "not_recorded" },
         sourceId,
         title: "Form 10-K · FY2025",
         url: "https://www.sec.gov/annual",
         host: "sec.gov",
         origin: "sec",
+        analystSupplied: false,
         secForm: "10-K",
         family: "regulatory",
         documentKind: "regulatory_annual",
@@ -106,11 +164,16 @@ const rows: Row[] = [
         limitations: [],
     },
     {
+        preparationId: overview.preparationId,
+        capture: null,
+        retainedSnapshot: null,
+        qualification: { status: "not_recorded" },
         sourceId: otherId,
         title: "Industry blog post",
         url: "https://blog.example.com/post",
         host: "blog.example.com",
         origin: "exa",
+        analystSupplied: false,
         family: "unrecognized",
         documentKind: "community_content",
         authorityTier: "unverified",
@@ -145,13 +208,14 @@ const reading: Reading = {
             needIds: ["workflow"],
             passageOrders: [3],
             permittedUse: "blocked",
+            needs: { workflow: "blocked" },
+            objections: [],
             reportedUse: "attributed_argument_only",
             conclusion: "documentary_conflict",
             diagnostic: "The call defines scope differently.",
             restricted: false,
         },
     ],
-    coherence: false,
     observedLinks: [
         {
             index: 0,
@@ -160,6 +224,7 @@ const reading: Reading = {
             captured: false,
         },
     ],
+    historyStatus: "available",
 };
 
 const run: ComponentProps<typeof ConnectedSources>["run"] = {
@@ -182,6 +247,7 @@ const run: ComponentProps<typeof ConnectedSources>["run"] = {
     executionGeneration: 4,
     sourcesPhase: "collecting",
     sourcesDecisionRequestId: null,
+    sourcesSettlementAvailable: false,
 };
 
 function renderSources(
@@ -197,7 +263,6 @@ function renderSources(
             onSearchChange={onSearchChange}
             navigation={<nav aria-label="Research workspace sections" />}
             fallback={<p>Corpus review</p>}
-            dock={<p>Inventory dock</p>}
             onFollowUp={onFollowUp}
             {...props}
         />,
@@ -223,26 +288,165 @@ test("dossiers on the corpus-approval path keep their existing review", () => {
     convexReactHarness.query(api.sourcesWorkspace.overview).returns(null);
     renderSources();
     expect(screen.getByText("Corpus review")).toBeTruthy();
-    expect(screen.queryByText("Inventory dock")).toBeNull();
 });
 
-test("preparation under way shows unsettled needs without backend vocabulary", () => {
-    const { onSearchChange } = renderSources();
+test("Sources opens on the document matrix without a preparation step", () => {
+    renderSources();
     expect(
         screen.getByRole("heading", {
-            name: "Collecting the documentary material",
+            name: "Sources, captures and contributions",
         }),
     ).toBeTruthy();
+    expect(screen.getByText("Form 10-K · FY2025")).toBeTruthy();
+    expect(
+        screen.queryByRole("button", { name: /Inspect sources/ }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preparation" })).toBeNull();
+    expect(document.body.textContent).not.toMatch(rawValues);
+});
+
+test("the Progress Sources result accounts for every candidate and names conflicts and leads for what they are", () => {
+    convexReactHarness.query(api.sourcesWorkspace.listSources).returns(
+        rows.map((row) => ({
+            ...row,
+            analystSupplied: row.sourceId === sourceId,
+        })),
+    );
+    convexReactHarness.query(api.sourcesWorkspace.overview).returns({
+        ...overview,
+        materialOutcome: "partial",
+        coverage: {
+            policy: {
+                version: "sources_coverage_v1",
+                preset: "independent_scrutiny",
+            },
+            searches: [
+                {
+                    requestId:
+                        "search-coverage" as Id<"agentOperationRequests">,
+                    needIds: ["common-context"],
+                    query: "workflow terms",
+                    focus: "independent",
+                    outcome: "unfinished",
+                    reasonCode: "operation_outcome_unknown",
+                },
+            ],
+            assessments: [
+                {
+                    needId: "common-context",
+                    statement: "No usable independent material found",
+                    author: {
+                        type: "agent",
+                        missionId: "sources" as Id<"agentMissions">,
+                        invocationId:
+                            "sources-invocation" as Id<"agentInvocations">,
+                    },
+                    readings: [
+                        {
+                            sourceId,
+                            captureId: "capture" as Id<"sourceCaptures">,
+                            passageOrder: 0,
+                        },
+                    ],
+                },
+            ],
+        },
+        collect: { ...overview.collect, candidates: 9, acquisitions: 5 },
+        reading: {
+            captured: 5,
+            full: 3,
+            partial: 2,
+            unknown: 0,
+            unavailable: 0,
+            capturing: 0,
+            notCaptured: 4,
+        },
+        contributions: {
+            ...tally,
+            total: 38,
+            supported: 36,
+            conflict: 1,
+            notEstablished: 1,
+        },
+        retainedContributions: {
+            ...tally,
+            total: 29,
+            supported: 28,
+            conflict: 1,
+            notEstablished: 0,
+        },
+        organize: {
+            retained: 4,
+            contextOnly: 0,
+            notRetained: 5,
+            notRetainedCaptured: 1,
+            notRetainedWithoutAvailableCapture: 4,
+            excluded: 0,
+            restricted: 0,
+        },
+    });
+    const onOpenSource = vi.fn();
+    render(
+        <ProgressSourcesResult
+            runId={runId}
+            run={{ ...run, sourcesPhase: "completed" }}
+            onOpenSource={onOpenSource}
+        />,
+    );
+    fireEvent.click(
+        screen.getByRole("button", {
+            name: /How preparation ran.*9 collected → 5 captured → 4 retained/,
+        }),
+    );
+    expect(screen.getByText("Independent scrutiny")).toBeTruthy();
+    expect(screen.getByText("Added by analyst")).toBeTruthy();
+    expect(screen.getByText("SEC filings")).toBeTruthy();
     expect(
         screen.getByText(
-            "The Sources Agent is collecting and reading material for 2 documentary needs. Outcomes settle when it hands off.",
+            "Sources assessment: No usable independent material found",
         ),
     ).toBeTruthy();
-    expect(screen.getAllByText("In progress").length).toBeGreaterThan(0);
-    expect(screen.getByText("Inventory dock")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(
+        /sources_coverage_v1|operation_outcome_unknown/,
+    );
+    expect(
+        screen.getByText(
+            (_, element) =>
+                element?.tagName === "SPAN" &&
+                element.textContent === "4 not captured",
+        ),
+    ).toBeTruthy();
+    expect(
+        screen.getByText("Controls on 29 retained contributions"),
+    ).toBeTruthy();
+    expect(screen.getByText("1 captured, not retained")).toBeTruthy();
+    expect(
+        screen.getByText("4 candidates without an available capture"),
+    ).toBeTruthy();
+    expect(
+        screen.getByText("1 contribution in documentary conflict"),
+    ).toBeTruthy();
+    expect(
+        screen.getByText("1 targeted search · 5 documents acquired"),
+    ).toBeTruthy();
+    // Documents open from the outcome; the narrow-layout copy is hidden by CSS jsdom does not apply.
+    fireEvent.click(
+        screen.getAllByRole("button", {
+            name: /^1 document/,
+        })[0] as HTMLElement,
+    );
+    fireEvent.click(
+        within(
+            screen.getAllByRole("list", {
+                name: "Documents for this need",
+            })[0] as HTMLElement,
+        ).getByRole("button", { name: /Form 10-K · FY2025/ }),
+    );
+    expect(onOpenSource).toHaveBeenCalledWith(sourceId, "workflow");
+    expect(screen.queryByText("Opposing")).toBeNull();
+    expect(screen.queryByText("Excluded")).toBeNull();
+    expect(screen.queryByText(/Planned discovery|full reading/i)).toBeNull();
     expect(document.body.textContent).not.toMatch(rawValues);
-    fireEvent.click(screen.getByRole("button", { name: /Inspect sources/ }));
-    expect(onSearchChange).toHaveBeenCalledWith({ sourcesView: "matrix" });
 });
 
 test("the matrix keeps reading, documentary contributions and selection separate", () => {
@@ -255,7 +459,7 @@ test("the matrix keeps reading, documentary contributions and selection separate
         .closest("tr");
     expect(annual).not.toBeNull();
     const row = within(annual as HTMLElement);
-    expect(row.getByText("Full reading")).toBeTruthy();
+    expect(row.getByText("Complete capture")).toBeTruthy();
     expect(
         row.getByRole("button", {
             name: "2 contributions: 1 asserted fact, 1 attributed argument",
@@ -279,6 +483,45 @@ test("the matrix keeps reading, documentary contributions and selection separate
     });
 });
 
+test.each([
+    "matrix",
+    "reader",
+] as const)("the Sources %s labels an analyst-added SEC filing", (sourcesView) => {
+    const source = { ...reading.source, analystSupplied: true };
+    convexReactHarness
+        .query(api.sourcesWorkspace.listSources)
+        .returns([source]);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns({ ...reading, source });
+
+    renderSources({ search: { sourcesView, source: sourceId } });
+
+    expect(screen.getAllByText(/Added by analyst/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(
+        /analyst_supplied|regulator_primary/,
+    );
+});
+
+test.each([
+    "capturing",
+    "unavailable",
+] as const)("the reader preserves %s acquisition metadata without a saved capture", (status) => {
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        source: { ...reading.source, reading: status, capture: null },
+        capture: null,
+        excerpts: "none",
+        sections: [],
+        contributions: [],
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    expect(
+        screen.getAllByText(new RegExp(`sec.gov · ${status}`)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText(/sec.gov · not captured/)).toBeNull();
+});
+
 test("the reader shows effective use apart from the reported one and hands a follow-up to Workbench", () => {
     const { onFollowUp } = renderSources({
         search: { sourcesView: "reader", source: sourceId },
@@ -286,9 +529,15 @@ test("the reader shows effective use apart from the reported one and hands a fol
     expect(
         screen.getAllByText("The platform connects insurers.").length,
     ).toBeGreaterThan(0);
+    // Below the margin width, a citation's note opens from its note line.
+    fireEvent.click(
+        screen.getAllByRole("button", {
+            name: /^Show note for citation 1/,
+        })[0] as HTMLElement,
+    );
     expect(
         screen.getAllByText(
-            /Inspection only · The call defines scope differently\. · Control reported attributed argument only; effective use is inspection only\./,
+            /Inspection only · Review reason: The call defines scope differently\. · Control reported attributed argument only; effective use is inspection only\./,
         ).length,
     ).toBeGreaterThan(0);
     expect(screen.getAllByText("Attributed argument").length).toBeGreaterThan(
@@ -296,9 +545,10 @@ test("the reader shows effective use apart from the reported one and hands a fol
     );
     expect(document.body.textContent).not.toMatch(rawValues);
     fireEvent.click(
-        screen.getAllByRole("button", {
-            name: "Request a targeted check",
-        })[0] as HTMLElement,
+        screen.getAllByRole("button", { name: "Follow up" })[0] as HTMLElement,
+    );
+    fireEvent.click(
+        screen.getByRole("menuitem", { name: "Request a targeted check" }),
     );
     expect(onFollowUp).toHaveBeenCalledWith(
         expect.stringContaining(
@@ -307,73 +557,1176 @@ test("the reader shows effective use apart from the reported one and hands a fol
     );
 });
 
+test("the citation note distinguishes a blocked question from an allowed contextual use", () => {
+    const [original] = reading.contributions;
+    assert(original);
+    const objection =
+        "This passage does not establish who controls coordination.";
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: [
+            {
+                ...original,
+                conclusion: "supported",
+                diagnostic: "The report attributes this view to management.",
+                needIds: ["context", "workflow"],
+                permittedUse: "attributed_argument_only",
+                needs: {
+                    context: "attributed_argument_only",
+                    workflow: "blocked",
+                },
+                objections: [
+                    {
+                        needIds: ["workflow"],
+                        maximumUse: "blocked",
+                        diagnosticPreview: objection,
+                        diagnosticComplete: true,
+                    },
+                ],
+            },
+        ],
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    fireEvent.click(
+        screen.getAllByRole("button", {
+            name: /^Show note for citation 1/,
+        })[0] as HTMLElement,
+    );
+    expect(document.body.textContent).toMatch(/Q1[^·]*inspection only/i);
+    expect(document.body.textContent).toContain(objection);
+    expect(document.body.textContent).toMatch(/attributed argument only/i);
+    expect(document.body.textContent).not.toMatch(rawValues);
+});
+
+test.each([
+    {
+        field: "statement",
+        value: "See abcdef0123456789abcdef0123456789.",
+    },
+    {
+        field: "diagnostic",
+        value: "documentary_conflict: ECONNRESET during source_qualification.",
+    },
+    { field: "attribution", value: "SOURCE_QUALIFICATION_ENABLED" },
+    {
+        field: "attribution",
+        value: "request id: 550e8400-e29b-41d4-a716-446655440000",
+    },
+    { field: "statement", value: "api key: sk.test.redacted" },
+    { field: "period", value: "target-42" },
+    { field: "statement", value: "   " },
+] as const)("the reader withholds unusable model $field wording: $value", ({
+    field,
+    value,
+}) => {
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: reading.contributions.map((contribution) => ({
+            ...contribution,
+            [field]: value,
+        })),
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    fireEvent.click(
+        screen.getAllByRole("button", {
+            name: /^Show note for citation 1/,
+        })[0] as HTMLElement,
+    );
+    if (value.trim()) expect(document.body.textContent).not.toContain(value);
+    expect(
+        screen.getAllByText(
+            field === "diagnostic"
+                ? /Explanation unavailable\. Inspect the cited passage\./
+                : /Some contribution wording is unavailable\. Inspect the cited passage\./,
+        ).length,
+    ).toBeGreaterThan(0);
+    expect(
+        screen.getAllByText("The platform connects insurers.").length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Inspection only/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Conflict").length).toBeGreaterThan(0);
+});
+
+test.each([
+    ":g5566066:",
+    ":x42:",
+    "n/a",
+    "null",
+    "supported",
+    "objection",
+    "issuer_product_claim_no_outcome",
+    "",
+    "   ",
+    "S&P describes issuer_product_claim_no_outcome as a reporting label.",
+])("shows the recorded finding or an actionable explanation for %j", (diagnostic) => {
+    const fallback = "Explanation unavailable. Inspect the cited passage.";
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: reading.contributions.map((c) => ({
+            ...c,
+            diagnostic,
+            conclusion: "supported",
+            permittedUse: "attributed_argument_only",
+        })),
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    fireEvent.click(
+        screen.getAllByRole("button", {
+            name: /^Show note for citation 1/,
+        })[0] as HTMLElement,
+    );
+    const note = document.body.textContent ?? "";
+    expect(note).toContain(
+        diagnostic.startsWith("S&P") ? diagnostic : fallback,
+    );
+    expect(note).not.toMatch(/:g5566066:|:x42:/);
+    expect(note).toMatch(/Attributed argument only/i);
+    expect(note).toContain("The platform connects insurers.");
+});
+
+test("the reader preserves long ordinary model prose and exact quoted technical text", () => {
+    const statement =
+        "The 10-K discusses EBITDA, AWS and API key ownership; the economic evidence is inconclusive. "
+            .repeat(16)
+            .trim();
+    const quotation = "The configuration uses SOURCE_QUALIFICATION_ENABLED.";
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        sections: [
+            {
+                id: "excerpt-3",
+                heading: "Business",
+                passages: [{ order: 3, quotation }],
+            },
+        ],
+        contributions: reading.contributions.map((contribution) => ({
+            ...contribution,
+            statement,
+            diagnostic: undefined,
+        })),
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    fireEvent.click(
+        screen.getAllByRole("button", {
+            name: /^Show note for citation 1/,
+        })[0] as HTMLElement,
+    );
+    expect(screen.getAllByText(statement).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(quotation).length).toBeGreaterThan(0);
+    expect(
+        screen.queryByText(/Some contribution wording is unavailable/),
+    ).toBeNull();
+});
+
+test("the reader keeps documentary commentary that names HTTP statuses and business identifiers", () => {
+    const statement =
+        "The documented API returns HTTP 429 when a customer's rate allowance is exhausted. " +
+        "Customers map CUSTOMER_ID between the platform and their system of record. " +
+        "Filing passage 12 sets the retention period.";
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: reading.contributions.map((contribution) => ({
+            ...contribution,
+            statement,
+            diagnostic: undefined,
+            attribution: undefined,
+            period: undefined,
+        })),
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    fireEvent.click(
+        screen.getAllByRole("button", {
+            name: /^Show note for citation 1/,
+        })[0] as HTMLElement,
+    );
+    expect(screen.getAllByText(statement).length).toBeGreaterThan(0);
+    expect(
+        screen.queryByText(/Some contribution wording is unavailable/),
+    ).toBeNull();
+});
+
+test("going to a conflict in another source starts on it once that document arrives", () => {
+    const blog: Reading = {
+        ...reading,
+        source: rows[1] as Row,
+        contributions: [
+            {
+                ...(reading
+                    .contributions[0] as Reading["contributions"][number]),
+                conclusion: "supported",
+            },
+        ],
+    };
+    let loaded = false;
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returnsFrom(({ args }) =>
+            args !== "skip" && args.sourceId === otherId
+                ? blog
+                : loaded
+                  ? reading
+                  : undefined,
+        );
+    const props = {
+        runId,
+        run,
+        onSearchChange: vi.fn(),
+        navigation: <nav aria-label="Research workspace sections" />,
+        fallback: <p>Corpus review</p>,
+    };
+    const { rerender } = render(
+        <ConnectedSources
+            {...props}
+            search={{ sourcesView: "reader", source: otherId }}
+        />,
+    );
+    // The previous document stays on screen while the conflicting one loads.
+    rerender(
+        <ConnectedSources
+            {...props}
+            search={{
+                sourcesView: "reader",
+                source: sourceId,
+                focus: "conflict",
+            }}
+        />,
+    );
+    loaded = true;
+    rerender(
+        <ConnectedSources
+            {...props}
+            search={{
+                sourcesView: "reader",
+                source: sourceId,
+                focus: "conflict",
+            }}
+        />,
+    );
+    expect(
+        screen
+            .getByRole("button", { name: /^Conflicts/ })
+            .getAttribute("aria-pressed"),
+    ).toBe("true");
+});
+
+test("on a phone, a source opened from preparation opens straight in its drawer, and closing it forgets the source", async () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = (query: string) => ({
+        ...matchMedia(query),
+        matches: query === "(max-width: 767px)",
+    });
+    try {
+        const { onSearchChange } = renderSources({
+            search: {
+                sourcesView: "reader",
+                source: sourceId,
+                need: "workflow",
+            },
+        });
+        const drawer = screen.getByRole("dialog", {
+            name: "Form 10-K · FY2025",
+        });
+        fireEvent.click(
+            within(drawer).getByRole("button", { name: "Close source" }),
+        );
+        // Reloading the address afterwards shows the list, not the drawer again.
+        await waitFor(() =>
+            expect(onSearchChange).toHaveBeenCalledWith(
+                { source: undefined, need: undefined, focus: undefined },
+                true,
+            ),
+        );
+    } finally {
+        window.matchMedia = matchMedia;
+    }
+});
+
 test("without a Workbench conversation the reader offers no follow-up it cannot deliver", () => {
     renderSources({
         search: { sourcesView: "reader", source: sourceId },
         onFollowUp: undefined,
     });
+    expect(screen.queryByRole("button", { name: "Follow up" })).toBeNull();
+});
+
+test("captured-only row does not imply qualification", () => {
+    const captured = rows[0];
+    assert(captured);
+    convexReactHarness.query(api.sourcesWorkspace.listSources).returns([
+        {
+            ...captured,
+            membership: "not_retained",
+            contributions: null,
+            qualification: { status: "not_recorded" },
+        },
+    ]);
+    renderSources({ search: { sourcesView: "matrix" } });
+    expect(screen.getByText("Complete capture")).toBeTruthy();
+    expect(screen.getByText("Not retained")).toBeTruthy();
+    expect(screen.getByText("No qualification recorded")).toBeTruthy();
+    expect(screen.queryByText(/nothing usable|0 contributions/)).toBeNull();
+});
+
+test("supported attribution-only use stays visible without an additional restriction record", () => {
+    const captured = rows[0];
+    assert(captured);
+    convexReactHarness.query(api.sourcesWorkspace.listSources).returns([
+        {
+            ...captured,
+            contributions: {
+                ...tally,
+                total: 1,
+                supported: 1,
+                conflict: 0,
+                inspectionOnly: 0,
+                restricted: 0,
+                effectiveUses: {
+                    documentary: 0,
+                    attributed_argument_only: 1,
+                    context_only: 0,
+                    blocked: 0,
+                },
+            },
+        },
+    ]);
+    renderSources({ search: { sourcesView: "matrix" } });
+    expect(screen.getByText("1 attribution only")).toBeTruthy();
+});
+
+test("conflict leaves every effective-use restriction and the retained capture distinction visible", () => {
+    const captured = rows[0];
+    assert(captured);
+    convexReactHarness.query(api.sourcesWorkspace.listSources).returns([
+        {
+            ...captured,
+            membership: "retained",
+            capture: {
+                captureId: "capture-new" as Id<"sourceCaptures">,
+                contentHash: "new-hash",
+            },
+            retainedSnapshot: {
+                needsRevision: 1,
+                captureId: "capture-retained" as Id<"sourceCaptures">,
+                contentHash: "retained-hash",
+                qualificationTaskId:
+                    "qualification-retained" as Id<"aiTaskResults">,
+                qualificationVersion: 1,
+            },
+            contributions: {
+                ...tally,
+                total: 3,
+                supported: 2,
+                kinds: {
+                    asserted_fact: 1,
+                    attributed_argument: 1,
+                    forecast: 0,
+                    context: 1,
+                },
+                effectiveUses: {
+                    documentary: 0,
+                    attributed_argument_only: 1,
+                    context_only: 1,
+                    blocked: 1,
+                },
+            },
+        },
+    ]);
+    renderSources({ search: { sourcesView: "matrix" } });
+    expect(screen.getByText("Conflict 1")).toBeTruthy();
     expect(
-        screen.queryByRole("button", { name: "Request a targeted check" }),
+        screen.getByText(
+            /1 for inspection only.*1 attribution only.*1 context only/,
+        ),
+    ).toBeTruthy();
+    expect(screen.getByText("Retained from another capture")).toBeTruthy();
+});
+
+test("the Progress Sources result states the current stop once and keeps a different handoff note as recorded history", () => {
+    convexReactHarness.query(api.sourcesWorkspace.overview).returns({
+        ...overview,
+        materialOutcome: "partial",
+        research: { ...overview.research, status: "paused" },
+        researchSummary:
+            "Research is paused. Recorded stop: The Sources Agent stopped because its model response could not be used.",
+        currentStop:
+            "The Sources Agent stopped because its model response could not be used.",
+        needs: overview.needs.map((need) => ({
+            ...need,
+            outcome: "unfinished",
+            unfinished: ["The time window ended."],
+        })),
+    });
+    render(
+        <ProgressSourcesResult
+            runId={runId}
+            run={{ ...run, sourcesPhase: "completed_with_limits" }}
+            onOpenSource={vi.fn()}
+        />,
+    );
+    expect(
+        screen.getAllByText(/model response could not be used/),
+    ).toHaveLength(1);
+    expect(
+        screen.getAllByText(/Recorded at handoff:.*time window ended/),
+    ).toHaveLength(1);
+    // The dossier pause is not restated by the Sources stage.
+    expect(screen.queryByText(/Dossier status:/)).toBeNull();
+    expect(screen.queryByText(/Investigation is not available yet/)).toBeNull();
+    expect(screen.queryByText(/Start a new analysis/)).toBeNull();
+});
+
+test.each([
+    "running",
+    "paused",
+    "failed",
+    "cancelled",
+] as const)("later dossier activity keeps Sources completion and global status separate (%s)", (status) => {
+    convexReactHarness.query(api.sourcesWorkspace.overview).returns({
+        ...overview,
+        materialOutcome: "partial",
+        research: {
+            ...overview.research,
+            phase: "extracting_evidence",
+            status,
+        },
+        researchSummary: "The dossier needs attention.",
+    });
+    render(
+        <ProgressSourcesResult
+            runId={runId}
+            run={{
+                ...run,
+                sourcesPhase: "completed_with_limits",
+                executionStatus: status,
+                lifecycleState: "extracting_evidence",
+            }}
+            onOpenSource={vi.fn()}
+        />,
+    );
+    expect(
+        screen.getByRole("table", { name: "Documentary needs" }),
+    ).toBeTruthy();
+    if (status === "failed" || status === "cancelled")
+        expect(
+            screen.getByText("Dossier status: The dossier needs attention."),
+        ).toBeTruthy();
+    else expect(screen.queryByText(/Dossier status:/)).toBeNull();
+});
+
+// Phase 2 — documentary decision history in the citation note.
+type Earlier = NonNullable<Reading["contributions"][number]["earlierDecision"]>;
+
+const normalPrior = (overrides: Partial<Earlier> = {}): Earlier => ({
+    id: "c1",
+    version: 1,
+    statement:
+        "Users have access to our network of insurers, which can accelerate estimate reviews.",
+    needIds: ["workflow"],
+    evidence: [
+        { captureId: "capture-1" as Id<"sourceCaptures">, passageOrder: 3 },
+    ],
+    contentHash: "hash-1",
+    qualificationTaskId: "qualification-1" as Id<"aiTaskResults">,
+    controlTaskId: "control-1" as Id<"aiTaskResults">,
+    reference: "reference-1" as Id<"agentExecutionEvents">,
+    sequence: 10,
+    permittedUse: "context_only",
+    needs: { workflow: "context_only" },
+    useBasis: "effective",
+    reason: "The passage records a claim from CCC and gives no independent customer measurements.",
+    objections: [],
+    comparison: "changed_from",
+    ...overrides,
+});
+
+const readingWithPrior = (
+    prior: Earlier,
+    checkReason?: string | null,
+    currentUse?: Reading["contributions"][number]["permittedUse"],
+    options: {
+        checkNeedId?: string | null;
+        currentDecisionId?: string;
+        historyStatus?: Reading["historyStatus"];
+    } = {},
+): Reading => {
+    const [base] = reading.contributions;
+    assert(base);
+    return {
+        ...reading,
+        ...(options.historyStatus
+            ? { historyStatus: options.historyStatus }
+            : {}),
+        contributions: [
+            {
+                ...base,
+                ...(checkReason !== undefined
+                    ? {
+                          checkReasons: [
+                              {
+                                  reason: checkReason,
+                                  needId: options.checkNeedId ?? null,
+                              },
+                          ],
+                      }
+                    : {}),
+                ...(options.currentDecisionId
+                    ? { currentDecisionId: options.currentDecisionId }
+                    : {}),
+                ...(currentUse ? { permittedUse: currentUse } : {}),
+                earlierDecision: prior,
+            },
+        ],
+    };
+};
+
+const readerProps = {
+    runId,
+    run,
+    onSearchChange: vi.fn(),
+    navigation: <nav aria-label="Research workspace sections" />,
+    fallback: <p>Corpus review</p>,
+};
+
+const openCitationNote = () => {
+    fireEvent.click(
+        screen.getAllByRole("button", {
+            name: /^Show note for citation 1/,
+        })[0] as HTMLElement,
+    );
+};
+
+const priorDisclosure = () =>
+    screen.queryByRole("button", {
+        name: /Why the use changed|Why the statement changed|Earlier decision/,
+    });
+
+test("the citation note attributes the current reason and keeps the earlier decision collapsed", () => {
+    const earlierReason = normalPrior().reason;
+    assert(earlierReason);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(normalPrior()));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    expect(document.body.textContent).toContain(
+        "Review reason: The call defines scope differently.",
+    );
+    expect(document.body.textContent).toContain("Inspection only");
+    const disclosure = priorDisclosure();
+    assert(disclosure);
+    expect(disclosure.textContent).toContain("Why the use changed");
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).not.toContain(earlierReason);
+    expect(document.body.textContent).not.toMatch(rawValues);
+});
+
+test("the collapsed prior decision opens with its effective use and attributed reason", () => {
+    const prior = normalPrior();
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.textContent).toContain("Earlier use · Context only");
+    expect(document.body.textContent).toContain(
+        `Earlier review reason: ${prior.reason}`,
+    );
+    expect(document.body.textContent).not.toMatch(rawValues);
+});
+
+test("an amended statement shows its earlier wording, scoped objection and revision together", () => {
+    const prior = normalPrior({
+        comparison: "amended_from",
+        statement: "CCC makes final claim decisions independently of insurers.",
+        reason: null,
+        permittedUse: "context_only",
+        objections: [
+            {
+                needIds: ["workflow"],
+                maximumUse: "context_only",
+                diagnostic:
+                    "The reviewed passages cannot establish absence across the filing.",
+            },
+        ],
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const copy = document.body.textContent ?? "";
+    expect(copy).toContain("Why the statement changed");
+    expect(copy).toContain(prior.statement);
+    expect(copy).toContain(
+        "Q1 — Where the platform sits in the claims workflow: The reviewed passages cannot establish absence across the filing.",
+    );
+    expect(copy).toContain(
+        "Revised wording · Management argues the platform coordinates claims.",
+    );
+    expect(copy).not.toMatch(rawValues);
+});
+
+test("a reported earlier use is named as reported rather than an established change", () => {
+    const prior = normalPrior({
+        useBasis: "reported",
+        reportedUse: "context_only",
+        permittedUse: "attributed_argument_only",
+        reason: null,
+        comparison: undefined,
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const copy = document.body.textContent ?? "";
+    expect(copy).toContain("Earlier decision");
+    expect(copy).toContain("Reported earlier use · Context only");
+    expect(copy).not.toContain("changed from");
+    expect(copy).not.toMatch(rawValues);
+});
+
+test("an unavailable earlier effective use says so without inventing a comparison", () => {
+    const prior = normalPrior({
+        useBasis: "unavailable",
+        reason: null,
+        comparison: undefined,
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const copy = document.body.textContent ?? "";
+    expect(copy).toContain("Earlier use unavailable");
+    expect(copy).not.toContain("changed from");
+    expect(copy).not.toContain("amended from");
+});
+
+test("the first qualification has no disclosure and switching source shows that source's own decision", () => {
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    expect(priorDisclosure()).toBeNull();
+    const other: Reading = {
+        ...readingWithPrior(normalPrior()),
+        source: rows[1] as Row,
+    };
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returnsFrom(({ args }) =>
+            args !== "skip" && args.sourceId === otherId ? other : reading,
+        );
+    rerender(
+        <ConnectedSources
+            {...props}
+            search={{ sourcesView: "reader", source: otherId }}
+        />,
+    );
+    openCitationNote();
+    const disclosure = priorDisclosure();
+    assert(disclosure);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(disclosure);
+    expect(document.body.textContent).toContain(
+        "Earlier review reason: The passage records a claim from CCC and gives no independent customer measurements.",
+    );
+});
+
+test("a requalification resets only the disclosure and keeps the note, passage and follow-up", () => {
+    const first = normalPrior();
+    const second = normalPrior({
+        reference: "reference-2" as Id<"agentExecutionEvents">,
+        sequence: 11,
+        reason: "A fresh examination recorded a different explanation.",
+    });
+    const firstReason = first.reason;
+    const secondReason = second.reason;
+    assert(firstReason && secondReason);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(first));
+    const onFollowUp = vi.fn();
+    const props = {
+        ...readerProps,
+        onFollowUp,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(document.body.textContent).toContain(firstReason);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(second));
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).not.toContain(secondReason);
+    expect(document.body.textContent).toContain(
+        "The platform connects insurers.",
+    );
+    expect(
+        screen.queryByRole("button", { name: /^Show note for citation 1/ }),
     ).toBeNull();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(document.body.textContent).toContain(secondReason);
+    fireEvent.click(
+        screen.getAllByRole("button", { name: "Follow up" })[0] as HTMLElement,
+    );
+    fireEvent.click(
+        screen.getByRole("menuitem", { name: "Request a targeted check" }),
+    );
+    expect(onFollowUp).toHaveBeenCalled();
+});
+
+test("a restriction-only update resets the disclosure and keeps the current check reason", () => {
+    const prior = normalPrior();
+    const onFollowUp = vi.fn();
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(
+            readingWithPrior(prior, "The first targeted check narrowed use."),
+        );
+    const props = {
+        ...readerProps,
+        onFollowUp,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(document.body.textContent).toContain(
+        "Check reason: The first targeted check narrowed use.",
+    );
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(
+            readingWithPrior(prior, "The second targeted check narrowed use."),
+        );
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).not.toContain(
+        "Check reason: The first targeted check narrowed use.",
+    );
+    expect(document.body.textContent).toContain(
+        "Check reason: The second targeted check narrowed use.",
+    );
+    expect(document.body.textContent).toContain(
+        "The platform connects insurers.",
+    );
     expect(
-        screen.queryByRole("button", { name: "Challenge this selection" }),
+        screen.queryByRole("button", { name: /^Show note for citation 1/ }),
+    ).toBeNull();
+    fireEvent.click(
+        screen.getAllByRole("button", { name: "Follow up" })[0] as HTMLElement,
+    );
+    fireEvent.click(
+        screen.getByRole("menuitem", { name: "Request a targeted check" }),
+    );
+    expect(onFollowUp).toHaveBeenCalled();
+});
+
+test("the disclosure withholds raw identifiers and placeholder explanations", () => {
+    const prior = normalPrior({
+        comparison: "amended_from",
+        statement: "target-42",
+        reason: "source_qualification: ECONNRESET",
+        objections: [
+            {
+                needIds: ["workflow"],
+                maximumUse: "context_only",
+                diagnostic: "request id: 550e8400-e29b-41d4-a716-446655440000",
+            },
+        ],
+        checkReasons: [
+            { reason: "SOURCES_QUALIFICATION_ENABLED", needId: "workflow" },
+        ],
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const copy = document.body.textContent ?? "";
+    for (const raw of [
+        "target-42",
+        "source_qualification",
+        "ECONNRESET",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "SOURCES_QUALIFICATION_ENABLED",
+    ])
+        expect(copy).not.toContain(raw);
+    expect(copy).toContain("Earlier wording unavailable.");
+    expect(copy).toContain(
+        "No readable explanation was recorded for this earlier decision.",
+    );
+    expect(copy).toContain("Objection details unavailable.");
+});
+
+const twoPassageReading = (prior: Earlier): Reading => {
+    const [first] = reading.contributions;
+    assert(first);
+    return {
+        ...readingWithPrior(prior),
+        sections: [
+            {
+                id: "excerpt-3",
+                heading: "Business",
+                passages: [
+                    { order: 3, quotation: "The platform connects insurers." },
+                ],
+            },
+            {
+                id: "excerpt-4",
+                heading: "Operations",
+                passages: [
+                    {
+                        order: 5,
+                        quotation: "The platform lists insurer requirements.",
+                    },
+                    {
+                        order: 7,
+                        quotation: "The platform records claim notes.",
+                    },
+                ],
+            },
+        ],
+        contributions: [
+            { ...first, earlierDecision: prior },
+            {
+                ...first,
+                id: "c2",
+                statement: "The platform lists insurer requirements.",
+                passageOrders: [5],
+            },
+        ],
+    };
+};
+
+test("an earlier citation opens its visible passage only from the same capture", () => {
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 5,
+                    },
+                ],
+            }),
+        ),
+    );
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    const lines = document.querySelectorAll("[data-citation]");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]?.hasAttribute("data-active")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "View cited passage" }));
+    const after = document.querySelectorAll("[data-citation]");
+    expect(after[1]?.hasAttribute("data-active")).toBe(true);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "other-capture" as Id<"sourceCaptures">,
+                        passageOrder: 5,
+                    },
+                ],
+            }),
+        ),
+    );
+    rerender(<ConnectedSources {...props} />);
+    // Following the link moves to the second citation, so reopen the first note to inspect its disclosure.
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(
+        screen.queryByRole("button", { name: "View cited passage" }),
+    ).toBeNull();
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 7,
+                    },
+                ],
+            }),
+        ),
+    );
+    rerender(<ConnectedSources {...props} />);
+    // A visible but uncited passage cannot be opened from the disclosure.
+    expect(
+        screen.queryByRole("button", { name: "View cited passage" }),
+    ).toBeNull();
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 99,
+                    },
+                ],
+            }),
+        ),
+    );
+    rerender(<ConnectedSources {...props} />);
+    expect(
+        screen.queryByRole("button", { name: "View cited passage" }),
     ).toBeNull();
 });
 
-test("the time-limit card replaces the old decision buttons on the Sources page", async () => {
-    const requestId = "approval-sources-1" as Id<"approvalRequests">;
-    const decide = vi.fn().mockResolvedValue(null);
-    convexReactHarness.query(api.execution.approvals.get).returns({
-        id: requestId,
-        runId,
-        action: "continue_sources_preparation",
-        alternative: "settle_sources_preparation",
-        requestedBy: { type: "system" },
-        status: "pending",
-        block: null,
-        decision: null,
-        grantActive: false,
-        createdAt: 1,
+test("an unavailable history says so instead of looking like no change", () => {
+    const [base] = reading.contributions;
+    assert(base);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        historyStatus: "unavailable",
+        contributions: [{ ...base }],
     });
-    convexReactHarness.mutation(api.execution.approvals.decide).uses(decide);
-    renderSources({
-        run: {
-            ...run,
-            executionStatus: "paused",
-            pauseReason: "sources_time_limit",
-            executionGeneration: 5,
-            sourcesPhase: "time_limit",
-            sourcesDecisionRequestId: requestId,
-        },
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    expect(document.body.textContent).toContain(
+        "Earlier decisions unavailable.",
+    );
+    expect(priorDisclosure()).toBeNull();
+});
+
+test("a note distinguishes no targeted check from a check with no readable reason", () => {
+    const [base] = reading.contributions;
+    assert(base);
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: [{ ...base }],
     });
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    expect(document.body.textContent).not.toContain("Check reason:");
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: [
+            { ...base, checkReasons: [{ reason: null, needId: "workflow" }] },
+        ],
+    });
+    rerender(<ConnectedSources {...props} />);
+    expect(document.body.textContent).toMatch(
+        /Check reason \(.+\): No readable explanation was recorded for this check\./,
+    );
+});
+
+test("a same-numbered passage from another capture cannot be opened from the disclosure", () => {
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        twoPassageReading(
+            normalPrior({
+                evidence: [
+                    {
+                        captureId: "other-capture" as Id<"sourceCaptures">,
+                        passageOrder: 3,
+                    },
+                    {
+                        captureId: "capture-1" as Id<"sourceCaptures">,
+                        passageOrder: 5,
+                    },
+                ],
+            }),
+        ),
+    );
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "View cited passage" }));
+    const after = document.querySelectorAll("[data-citation]");
+    expect(after[0]?.hasAttribute("data-active")).toBe(false);
+    expect(after[1]?.hasAttribute("data-active")).toBe(true);
+});
+
+test("the disclosure shows the before and after uses when only a research need changes", () => {
+    const prior = normalPrior({
+        needIds: ["workflow", "context"],
+        needs: { workflow: "blocked", context: "blocked" },
+    });
+    const result = readingWithPrior(prior, undefined, "context_only");
+    const [current] = result.contributions;
+    assert(current);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...result,
+        contributions: [
+            {
+                ...current,
+                needIds: ["workflow", "context"],
+                needs: { workflow: "context_only", context: "blocked" },
+                checkReasons: [
+                    {
+                        needId: "workflow",
+                        reason: "The change is limited to the claims process.",
+                    },
+                    {
+                        needId: "context",
+                        reason: "The source does not establish company-wide results.",
+                    },
+                ],
+            },
+        ],
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    const disclosure = priorDisclosure();
+    assert(disclosure);
+    fireEvent.click(disclosure);
     expect(
-        screen.getByRole("heading", {
-            name: "The Sources Agent reached its time limit",
+        screen.getByText(
+            /Where the platform sits in the claims workflow.*Earlier use.*Inspection only.*Current use.*Context only/,
+        ),
+    ).toBeDefined();
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.textContent).toMatch(
+        /Check reason \([^)]*claims workflow[^)]*\): The change is limited to the claims process/,
+    );
+    expect(document.body.textContent).toMatch(
+        /Check reason \(Company context: segments and periods\): The source does not establish company-wide results/,
+    );
+});
+
+test("a new decision with unchanged copy still resets the disclosure", () => {
+    const prior = normalPrior();
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        readingWithPrior(prior, undefined, undefined, {
+            currentDecisionId: "decision-1",
         }),
-    ).toBeTruthy();
-    expect(screen.getAllByText("Decision needed").length).toBeGreaterThan(0);
-    expect(
-        screen.getByRole("group", {
-            name: "The Sources Agent reached its time limit",
+    );
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("true");
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns(
+        readingWithPrior(prior, undefined, undefined, {
+            currentDecisionId: "decision-2",
         }),
-    ).toBeTruthy();
+    );
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("an unchecked contribution does not print an undefined qualification reason", () => {
+    const [base] = reading.contributions;
+    assert(base);
+    convexReactHarness.query(api.sourcesWorkspace.getSource).returns({
+        ...reading,
+        contributions: [
+            { ...base, conclusion: undefined, diagnostic: undefined },
+        ],
+    });
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    const copy = document.body.textContent ?? "";
+    expect(copy).not.toContain("undefined");
+    expect(document.body.textContent).toContain("Unchecked");
+});
+
+test("a reported earlier use without a recorded use says it is unavailable", () => {
+    const prior = normalPrior({
+        useBasis: "reported",
+        reportedUse: undefined,
+        permittedUse: "attributed_argument_only",
+        reason: null,
+        comparison: undefined,
+    });
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    renderSources({ search: { sourcesView: "reader", source: sourceId } });
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    expect(document.body.textContent).toContain(
+        "Reported earlier use unavailable",
+    );
+    expect(document.body.textContent).not.toContain("changed from");
+});
+
+test("a current use change resets the disclosure without moving the reader", () => {
+    const prior = normalPrior();
+    const onFollowUp = vi.fn();
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(
+            readingWithPrior(prior, undefined, "attributed_argument_only"),
+        );
+    const props = {
+        ...readerProps,
+        onFollowUp,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior, undefined, "blocked"));
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).toContain(
+        "The platform connects insurers.",
+    );
     expect(
-        screen.queryByRole("button", { name: "Continue preparation" }),
+        screen.queryByRole("button", { name: /^Show note for citation 1/ }),
     ).toBeNull();
-    expect(screen.getByRole("button", { name: "Continue once" })).toBeTruthy();
-    expect(
-        screen.getByRole("button", { name: "Always continue" }),
-    ).toBeTruthy();
+    expect(screen.getAllByText("Attributed argument").length).toBeGreaterThan(
+        0,
+    );
     fireEvent.click(
-        screen.getByRole("button", { name: "Use what's prepared" }),
+        screen.getAllByRole("button", { name: "Follow up" })[0] as HTMLElement,
     );
-    await vi.waitFor(() =>
-        expect(decide).toHaveBeenCalledWith({
-            requestId,
-            choice: "alternative",
-        }),
+    fireEvent.click(
+        screen.getByRole("menuitem", { name: "Request a targeted check" }),
     );
-    expect(document.body.textContent).not.toMatch(
-        /sources_time_limit|time_limit/,
+    expect(onFollowUp).toHaveBeenCalled();
+});
+
+test("an adopted check with no readable reason still resets the disclosure", () => {
+    const prior = normalPrior();
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior));
+    const props = {
+        ...readerProps,
+        search: { sourcesView: "reader" as const, source: sourceId },
+    };
+    const { rerender } = render(<ConnectedSources {...props} />);
+    openCitationNote();
+    fireEvent.click(priorDisclosure() as HTMLElement);
+    convexReactHarness
+        .query(api.sourcesWorkspace.getSource)
+        .returns(readingWithPrior(prior, null));
+    rerender(<ConnectedSources {...props} />);
+    expect(priorDisclosure()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).toContain(
+        "Check reason: No readable explanation was recorded for this check.",
     );
 });

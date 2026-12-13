@@ -1,18 +1,22 @@
-import "@convex/evidenceActions";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 /// <reference types="vite/client" />
+import "@/__tests__/setup/public-dns";
+import "@/__tests__/setup/mock-framing-publisher";
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
     extractPassagesFromNormalizedText,
     LOCATOR_VERSION,
-    reproducePassage,
+    preparePassageReproduction,
     sha256Hex,
 } from "@convex/domain/sourcePassages";
+import { createSecCompanyResolver } from "@convex/integrations/sec";
+import { retrieveAndNormalizeSecFiling } from "@convex/integrations/secEvidence";
 import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-
+import { simulatePublisher } from "@/__tests__/setup/framing-publisher";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
 
@@ -124,11 +128,10 @@ async function createSecApprovedCorpusScenario(
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -191,6 +194,7 @@ async function createSecApprovedCorpusScenario(
                 runId,
                 canonicalUrl: src.url,
                 title: src.title,
+                dateEvidence: [],
                 origin: src.origin ?? "sec",
                 category: "regulatory",
                 secAccessionNumber: src.secAccessionNumber,
@@ -339,7 +343,7 @@ describe("SEC HTML Provenance Tracer", () => {
     });
 
     describe("Passage Reproduction & Replay Invariants (H5)", () => {
-        test("exact quotation replay succeeds with valid hash and character offsets", async () => {
+        test("exact quotation replay succeeds with valid hash and character offsets", () => {
             const rawText =
                 "# Overview\n\nCCC Intelligent Solutions delivers cloud workflows.\n\n## Resilience\n\nMulti-region active-active deployment.";
             const hash = sha256Hex(new TextEncoder().encode(rawText));
@@ -350,16 +354,14 @@ describe("SEC HTML Provenance Tracer", () => {
             });
 
             expect(passages.length).toBeGreaterThanOrEqual(2);
+            const reproduce = preparePassageReproduction(rawText);
             for (const passage of passages) {
-                const replayed = await reproducePassage(
-                    rawText,
-                    passage.locator,
-                );
+                const replayed = reproduce(passage.locator);
                 expect(replayed).toBe(passage.exactQuotation);
             }
         });
 
-        test("reproducePassage rejects hash mismatch", async () => {
+        test("passage reproduction rejects hash mismatch", () => {
             const rawText = "Verified content";
             const wrongHash = sha256Hex("different content");
             const locator = {
@@ -371,18 +373,18 @@ describe("SEC HTML Provenance Tracer", () => {
                 endOffset: 16,
             };
 
-            await expect(reproducePassage(rawText, locator)).rejects.toThrow(
+            expect(() => preparePassageReproduction(rawText)(locator)).toThrow(
                 /Source version hash mismatch/,
             );
         });
 
-        test("reproducePassage rejects corrupt and out-of-bounds offsets", async () => {
+        test("passage reproduction rejects corrupt and out-of-bounds offsets", () => {
             const rawText = "Short text";
             const hash = sha256Hex(new TextEncoder().encode(rawText));
 
             // Out of bounds
-            await expect(
-                reproducePassage(rawText, {
+            expect(() =>
+                preparePassageReproduction(rawText)({
                     kind: "web",
                     canonicalUrl: "https://example.com/doc",
                     sourceVersionHash: hash,
@@ -390,11 +392,11 @@ describe("SEC HTML Provenance Tracer", () => {
                     startOffset: 0,
                     endOffset: 999,
                 }),
-            ).rejects.toThrow(/Invalid passage character offsets/);
+            ).toThrow(/Invalid passage character offsets/);
 
             // Negative offset
-            await expect(
-                reproducePassage(rawText, {
+            expect(() =>
+                preparePassageReproduction(rawText)({
                     kind: "web",
                     canonicalUrl: "https://example.com/doc",
                     sourceVersionHash: hash,
@@ -402,11 +404,11 @@ describe("SEC HTML Provenance Tracer", () => {
                     startOffset: -1,
                     endOffset: 5,
                 }),
-            ).rejects.toThrow(/Invalid passage character offsets/);
+            ).toThrow(/Invalid passage character offsets/);
 
             // startOffset > endOffset
-            await expect(
-                reproducePassage(rawText, {
+            expect(() =>
+                preparePassageReproduction(rawText)({
                     kind: "web",
                     canonicalUrl: "https://example.com/doc",
                     sourceVersionHash: hash,
@@ -414,16 +416,16 @@ describe("SEC HTML Provenance Tracer", () => {
                     startOffset: 6,
                     endOffset: 2,
                 }),
-            ).rejects.toThrow(/Invalid passage character offsets/);
+            ).toThrow(/Invalid passage character offsets/);
         });
 
-        test("reproducePassage rejects offset quotation mismatch without fuzzy fallback", async () => {
+        test("passage reproduction rejects offset quotation mismatch without fuzzy fallback", () => {
             const rawText = "Hello beautiful world";
             const hash = sha256Hex(new TextEncoder().encode(rawText));
 
             // Offsets point to "beautiful" but exactQuotation claims "world"
-            await expect(
-                reproducePassage(rawText, {
+            expect(() =>
+                preparePassageReproduction(rawText)({
                     kind: "web",
                     canonicalUrl: "https://example.com/doc",
                     sourceVersionHash: hash,
@@ -431,8 +433,70 @@ describe("SEC HTML Provenance Tracer", () => {
                     startOffset: 6,
                     endOffset: 15,
                 }),
-            ).rejects.toThrow(/Passage quotation mismatch/);
+            ).toThrow(/Passage quotation mismatch/);
         });
+    });
+
+    test("without SEC_USER_AGENT, retrieval records a configuration failure and sends no SEC request", async () => {
+        vi.stubEnv("SEC_USER_AGENT", "");
+        const t = convexTest(schema, modules);
+        workflowTest.register(t);
+        rateLimiterTest.register(t);
+        const fetchSpy = vi.fn();
+        simulatePublisher(fetchSpy);
+        const scenario = await createSecApprovedCorpusScenario(t);
+        const { executionGeneration } = await scenario.asOwner.mutation(
+            startPhase5,
+            { runId: scenario.runId, requestKey: "sec-not-configured" },
+        );
+        const source = getRequiredSource(scenario, 0);
+
+        const result = await t.action(retrieveAndNormalizeSecSource, {
+            runId: scenario.runId,
+            corpusRevisionId: scenario.corpusRevisionId,
+            sourceId: source.sourceId,
+            acceptedDecisionId: source.lastDecisionId,
+            executionGeneration,
+        });
+
+        expect(result).toEqual({
+            status: "failed",
+            failureReason: "sec_not_configured",
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        const persisted = await t.run(async (ctx) => ({
+            calls: await ctx.db
+                .query("providerCalls")
+                .withIndex("by_run", (q) => q.eq("runId", scenario.runId))
+                .collect(),
+            status: await ctx.db
+                .query("evidenceSourceStatuses")
+                .withIndex("by_run_and_execution_generation_and_source", (q) =>
+                    q
+                        .eq("runId", scenario.runId)
+                        .eq("executionGeneration", executionGeneration)
+                        .eq("sourceId", source.sourceId),
+                )
+                .unique(),
+            versions: await ctx.db
+                .query("sourceVersions")
+                .withIndex("by_run", (q) => q.eq("runId", scenario.runId))
+                .collect(),
+        }));
+        expect(persisted.calls).toMatchObject([
+            {
+                service: "sec",
+                operation: "retrieve_filing_html",
+                status: "failed",
+                errorCode: "sec_not_configured",
+                dispatchOutcome: "not_dispatched",
+            },
+        ]);
+        expect(persisted.status).toMatchObject({
+            status: "failed",
+            failureReason: "sec_not_configured",
+        });
+        expect(persisted.versions).toEqual([]);
     });
 
     test("happy path: retrieves, normalizes, stores in Convex storage, commits SourceVersion, and reproduces passages", async () => {
@@ -451,7 +515,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 });
             },
         );
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -513,6 +577,7 @@ describe("SEC HTML Provenance Tracer", () => {
         });
 
         expect(passages.length).toBeGreaterThanOrEqual(2);
+        const reproduce = preparePassageReproduction(storedArtifactBytes);
         for (const passage of passages) {
             expect(passage.locatorVersion).toBe(LOCATOR_VERSION);
             expect(passage.locator.sourceVersionHash).toBe(
@@ -520,10 +585,7 @@ describe("SEC HTML Provenance Tracer", () => {
             );
 
             // Verify reproducibility gate
-            const replayed = await reproducePassage(
-                storedArtifactBytes,
-                passage.locator,
-            );
+            const replayed = reproduce(passage.locator);
             expect(replayed).toBe(passage.exactQuotation);
         }
 
@@ -556,7 +618,7 @@ describe("SEC HTML Provenance Tracer", () => {
                     headers: { "Content-Type": "text/html" },
                 }),
         );
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
         const scenario = await createSecApprovedCorpusScenario(t);
         const { executionGeneration } = await scenario.asOwner.mutation(
             startPhase5,
@@ -635,7 +697,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html; charset=utf-8" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -725,7 +787,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -755,8 +817,8 @@ describe("SEC HTML Provenance Tracer", () => {
             }),
         ]);
 
-        expect(action1.status).toBe("succeeded");
-        expect(action2.status).toBe("succeeded");
+        expect(action1).toMatchObject({ status: "succeeded" });
+        expect(action2).toMatchObject({ status: "succeeded" });
 
         // One is the winner (reused: false), one is the concurrent loser that adopted the winner (reused: true)
         const results = [action1, action2];
@@ -854,7 +916,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const actionResult = await t.action(retrieveAndNormalizeSecSource, {
             runId: scenario.runId,
@@ -914,7 +976,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const actionResult = await t.action(retrieveAndNormalizeSecSource, {
             runId: scenario.runId,
@@ -999,6 +1061,7 @@ describe("SEC HTML Provenance Tracer", () => {
         await t.run(async (ctx) => {
             for (let i = 1; i <= 50; i++) {
                 const dummySourceId = await ctx.db.insert("sources", {
+                    dateEvidence: [],
                     runId: scenario.runId,
                     canonicalUrl: `https://www.sec.gov/doc${i}.htm`,
                     title: `Doc ${i}`,
@@ -1047,7 +1110,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html; charset=utf-8" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -1122,7 +1185,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t, {
             sources: [
@@ -1167,6 +1230,42 @@ describe("SEC HTML Provenance Tracer", () => {
 
         expect(frozen.length).toBe(1);
         expect(frozen[0]?.sourceId).toBe(scenario.createdSources[0]?.sourceId);
+
+        const rejected = getRequiredSource(scenario, 1);
+        const superseded = getRequiredSource(scenario, 2);
+        const previousAcceptance = await t.run(async (ctx) => {
+            const latest = await ctx.db.get(superseded.lastDecisionId);
+            if (!latest?.supersedesDecisionId)
+                throw new Error("Missing superseded acceptance in fixture");
+            return latest.supersedesDecisionId;
+        });
+        for (const [sourceId, acceptedDecisionId] of [
+            [rejected.sourceId, rejected.lastDecisionId],
+            [superseded.sourceId, previousAcceptance],
+        ] as const) {
+            expect(
+                await t.action(retrieveAndNormalizeSecSource, {
+                    runId: scenario.runId,
+                    corpusRevisionId: scenario.corpusRevisionId,
+                    sourceId,
+                    acceptedDecisionId,
+                    executionGeneration: startResult.executionGeneration,
+                }),
+            ).toMatchObject({ status: "failed" });
+        }
+        expect(fetchSpy).not.toHaveBeenCalled();
+        const artifacts = await t.run(async (ctx) => ({
+            versions: await ctx.db.query("sourceVersions").collect(),
+            passages: await ctx.db.query("sourcePassages").collect(),
+            storage: await ctx.db.system.query("_storage").collect(),
+            calls: await ctx.db.query("providerCalls").collect(),
+        }));
+        expect(artifacts).toEqual({
+            versions: [],
+            passages: [],
+            storage: [],
+            calls: [],
+        });
     });
 
     test("cancellation / stale generation before dispatch rejects execution", async () => {
@@ -1206,8 +1305,7 @@ describe("SEC HTML Provenance Tracer", () => {
         expect(versions.length).toBe(0);
     });
 
-    test("timeout retries up to 2 attempts then marks source status failed", async () => {
-        vi.stubEnv("SEC_TIMEOUT_MS", "10");
+    test("a timeout settles the source without dispatching another attempt", async () => {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         rateLimiterTest.register(t);
@@ -1220,7 +1318,7 @@ describe("SEC HTML Provenance Tracer", () => {
                     );
                 }),
         );
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -1230,7 +1328,7 @@ describe("SEC HTML Provenance Tracer", () => {
 
         const secSource = getRequiredSource(scenario, 0);
         await t.finishAllScheduledFunctions(vi.runAllTimers);
-        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
 
         const statusDoc = await t.run(async (ctx) => {
             return await ctx.db
@@ -1264,7 +1362,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {
@@ -1290,50 +1388,105 @@ describe("SEC HTML Provenance Tracer", () => {
         expect(versions.length).toBe(0);
     });
 
-    test("resolves primary document from SEC submissions when canonicalUrl is root accession URL", async () => {
+    test.each([
+        {
+            missing: "primary document",
+            accession: "0001818201-24-000010",
+            errorCode: "sec_primary_document_not_found",
+        },
+        {
+            missing: "accession",
+            accession: undefined,
+            errorCode: "sec_missing_identity",
+        },
+    ])("refuses a non-direct SEC URL without a $missing before dispatch", async ({
+        accession,
+        errorCode,
+    }) => {
+        const canonicalUrl =
+            "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/";
+        const fetchSpy = vi.fn(async (input: string | URL | Request) => {
+            if (String(input).includes("/submissions/CIK")) {
+                return Response.json({
+                    cik: "1818201",
+                    name: "CCC Intelligent Solutions Holdings Inc.",
+                    tickers: ["CCCS"],
+                    exchanges: ["Nasdaq"],
+                    filings: {
+                        recent: {
+                            accessionNumber: ["0001818201-24-000010"],
+                            form: ["10-K"],
+                            filingDate: ["2024-02-29"],
+                            primaryDocument: ["cccs-20231231.htm"],
+                        },
+                    },
+                });
+            }
+            return new Response(SAMPLE_10K_HTML, {
+                headers: { "Content-Type": "text/html" },
+            });
+        });
+        const resolver = createSecCompanyResolver({
+            fetch: fetchSpy,
+            now: () => 1_000,
+            recordAttempt: async () => ({ shouldExecute: true }),
+        });
+        const result = await retrieveAndNormalizeSecFiling(resolver, {
+            canonicalUrl,
+            origin: "sec",
+            companyCik: "1818201",
+            secAccessionNumber: accession,
+        });
+
+        expect.soft(fetchSpy).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+            status: "failed",
+            canonicalUrl,
+            errorCode,
+        });
+    });
+
+    test.each([
+        {
+            filename: "cccs-20231231.htm",
+            mediaType: "text/html",
+            body: SAMPLE_10K_HTML,
+        },
+        {
+            filename: "cccs-20231231.xml",
+            mediaType: "application/xml",
+            body: "<filing><section>CCC operates a software platform for claims processing.</section></filing>",
+        },
+    ])("resolves and captures the SEC primary document $filename from the accession root", async ({
+        filename,
+        mediaType,
+        body,
+    }) => {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         rateLimiterTest.register(t);
 
+        const accessionRoot =
+            "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/";
+        const documentUrl = `${accessionRoot}${filename}`;
         const fetchSpy = vi.fn(async (input: string | URL | Request) => {
-            const url = String(input);
-            if (url.includes("/submissions/CIK")) {
-                return new Response(
-                    JSON.stringify({
-                        cik: "0001818201",
-                        name: "CCC Intelligent Solutions Holdings Inc.",
-                        tickers: ["CCCS"],
-                        exchanges: ["Nasdaq"],
-                        filings: {
-                            recent: {
-                                accessionNumber: ["0001818201-24-000010"],
-                                form: ["10-K"],
-                                filingDate: ["2024-02-29"],
-                                primaryDocument: ["cccs-20231231.htm"],
-                            },
-                        },
-                    }),
-                    { status: 200 },
-                );
-            }
-            if (url.includes("cccs-20231231.htm")) {
-                return new Response(SAMPLE_10K_HTML, {
-                    status: 200,
-                    headers: { "Content-Type": "text/html" },
-                });
-            }
-            throw new Error(`Unexpected SEC URL: ${url}`);
+            expect(String(input)).toBe(documentUrl);
+            return new Response(body, {
+                status: 200,
+                headers: { "Content-Type": mediaType },
+            });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t, {
             sources: [
                 {
-                    url: "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/",
+                    url: accessionRoot,
                     title: "10-K · 2024-02-29",
                     origin: "sec",
                     secAccessionNumber: "0001818201-24-000010",
                     secForm: "10-K",
+                    secPrimaryDocument: filename,
                     decisions: ["accepted"],
                 },
             ],
@@ -1361,9 +1514,67 @@ describe("SEC HTML Provenance Tracer", () => {
         if (!versionId) throw new Error("Expected versionId");
 
         const versionDoc = await t.run(async (ctx) => ctx.db.get(versionId));
-        expect(versionDoc?.canonicalUrl).toBe(
-            "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/cccs-20231231.htm",
+        expect(versionDoc?.canonicalUrl).toBe(documentUrl);
+        expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
+    test.each([
+        { status: 403, media: "text/html", errorCode: "http_403" },
+        {
+            status: 200,
+            media: "application/msword",
+            errorCode: "source_read_unavailable",
+        },
+    ])("a refused SEC filing with HTTP $status and $media retains telemetry without retry", async ({
+        status,
+        media,
+        errorCode,
+    }) => {
+        const t = convexTest(schema, modules);
+        workflowTest.register(t);
+        rateLimiterTest.register(t);
+        const external = vi.fn(
+            async () =>
+                new Response("<p>Fixture response</p>", {
+                    status,
+                    headers: {
+                        "content-type": media,
+                        "retry-after": "20",
+                    },
+                }),
         );
+        simulatePublisher(external);
+        const scenario = await createSecApprovedCorpusScenario(t);
+        const start = await scenario.asOwner.mutation(startPhase5, {
+            runId: scenario.runId,
+            requestKey: "sec-tracer-forbidden",
+        });
+        const secSource = getRequiredSource(scenario, 0);
+        vi.setSystemTime(new Date("2026-08-06T00:00:00.000Z"));
+        const before = Date.now();
+        const result = await t.action(retrieveAndNormalizeSecSource, {
+            runId: scenario.runId,
+            corpusRevisionId: scenario.corpusRevisionId,
+            sourceId: secSource.sourceId,
+            acceptedDecisionId: secSource.lastDecisionId,
+            executionGeneration: start.executionGeneration,
+        });
+        expect(result.status).toBe("failed");
+        expect(external).toHaveBeenCalledOnce();
+        expect(
+            await t.run((ctx) => ctx.db.query("providerCalls").collect()),
+        ).toMatchObject([
+            {
+                service: "sec",
+                operation: "retrieve_filing_html",
+                status: "failed",
+                httpStatus: status,
+                errorCode,
+                retryAfterAt: before + 20_000,
+                dispatchOutcome: "response_received",
+                attempt: 1,
+            },
+        ]);
     });
 
     test("end-to-end: workflow execution drives SEC provenance tracer to terminal source status and clears handle on success", async () => {
@@ -1378,7 +1589,7 @@ describe("SEC HTML Provenance Tracer", () => {
                 headers: { "Content-Type": "text/html" },
             });
         });
-        vi.stubGlobal("fetch", fetchSpy);
+        simulatePublisher(fetchSpy);
 
         const scenario = await createSecApprovedCorpusScenario(t);
         const startResult = await scenario.asOwner.mutation(startPhase5, {

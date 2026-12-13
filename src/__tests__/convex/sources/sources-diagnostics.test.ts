@@ -2,7 +2,9 @@ import { internal } from "@convex/_generated/api";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
+    dispatchSourcesOperation,
     recordDocumentaryRead,
     seedCapturedSources,
     seedObservedSources,
@@ -59,18 +61,20 @@ test.each([
                   cause: "diagnose-passage",
                   input,
               });
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
     expect(outcome).toMatchObject({
         kind: "unavailable",
         code: "documentary_quote_invalid",
-        validation: {
-            path: "changes[1].contribution.evidence[1].passageOrder",
-            expected:
-                "A passageOrder actually returned by the selected adopted readRequestId; use its returned passages or search/read again.",
-        },
+        issues: [
+            {
+                path: "changes[1].contribution.evidence[1].passageOrder",
+                expected:
+                    "A passageOrder actually returned by the selected adopted readRequestId; use its returned passages or search/read again.",
+            },
+        ],
     });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission,
@@ -78,7 +82,7 @@ test.each([
     expect(
         JSON.parse(
             modelOperationOutcome(getAgentDefinition("sources_v1"), outcome),
-        ).validation.path,
+        ).issues[0].path,
     ).toBe("changes[1].contribution.evidence[1].passageOrder");
     expect(
         await f.t.run((ctx) =>
@@ -161,18 +165,20 @@ test.each([
                   cause: "diagnose",
                   input,
               });
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
     expect(outcome).toMatchObject({
         kind: "unavailable",
         code: "qualification_invalid",
-        validation: {
-            path: "changes[0].contribution.evidence",
-            expected:
-                "At least one exact evidence reference from the submission's primary captureId; submit contributions supported only by another capture separately.",
-        },
+        issues: [
+            {
+                path: "changes[0].contribution.evidence",
+                expected:
+                    "At least one exact evidence reference from the submission's primary captureId; submit contributions supported only by another capture separately.",
+            },
+        ],
     });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
@@ -189,6 +195,118 @@ test.each([
     expect(
         JSON.parse(
             modelOperationOutcome(getAgentDefinition("sources_v1"), outcome),
-        ).validation.path,
+        ).issues[0].path,
     ).toBe("changes[0].contribution.evidence");
+});
+
+test("Sources normalization refusal preserves qualification_observation_unavailable and its diagnostic", async () => {
+    const f = await seedObservedSources();
+    await f.t.run(async (ctx) => {
+        const preparation = await ctx.db.get(f.preparationId);
+        const capture = await ctx.db.get(f.captureId);
+        assert(preparation?.sourcesMission && capture?.contentHash);
+        const controlTaskId = await ctx.db.insert("aiTaskResults", {
+            runId: f.runId,
+            corpusRevisionId: preparation.corpusRevisionId,
+            taskType: "documentary_control",
+            schemaVersion: "1",
+            adapterVersion: "1",
+            inputHash: "fixture-control",
+            output: {
+                kind: "documentary_control",
+                preparationId: f.preparationId,
+                evidence: [],
+                inputHash: "fixture-control",
+                examination: {
+                    state: "examined",
+                    contractVersion: 2,
+                    control: { findings: {}, objections: [] },
+                },
+            },
+            executionMode: "showcase",
+            createdAt: 1,
+        });
+        const qualificationTaskId = await ctx.db.insert("aiTaskResults", {
+            runId: f.runId,
+            corpusRevisionId: preparation.corpusRevisionId,
+            taskType: "documentary_qualification",
+            schemaVersion: "1",
+            adapterVersion: "1",
+            inputHash: "fixture-qualification",
+            output: {
+                kind: "documentary_qualification",
+                preparationId: f.preparationId,
+                captureId: f.captureId,
+                contentHash: capture.contentHash,
+                version: 1,
+                contributions: [],
+                controlTaskId,
+            },
+            executionMode: "showcase",
+            createdAt: 1,
+        });
+        await ctx.db.patch(f.preparationId, {
+            sourcesMission: {
+                ...preparation.sourcesMission,
+                qualifications: [qualificationTaskId, qualificationTaskId],
+            },
+        });
+    });
+    const begun = await beginFixtureInvocation(f.t, {
+        missionId: f.missionId,
+        expectedGeneration: 4,
+        taskKey: "sources-normalization-refusal",
+        provenance: "simulation",
+    });
+    assert(begun.kind === "ready");
+    const finished = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 4,
+        response: {
+            kind: "operations",
+            requests: [
+                {
+                    callId: "ambiguous-qualification-observation",
+                    name: "submit_documentary_qualification",
+                    inputJson: JSON.stringify({
+                        sourceId: f.sourceId,
+                        captureId: f.captureId,
+                        changes: [
+                            {
+                                contribution: {
+                                    needIds: ["common-context"],
+                                    statement: "Attributed context.",
+                                    attribution: "Publisher",
+                                    period: "undated",
+                                    modality: "description",
+                                    kind: "context",
+                                    evidence: [
+                                        {
+                                            readRequestId: f.readRequestId,
+                                            passageOrder: f.passage.order,
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    }),
+                },
+            ],
+        },
+    });
+    const requestId = finished.requestIds[0];
+    assert(requestId);
+    const outcome = await dispatchSourcesOperation(f.t, {
+        requestId,
+        expectedGeneration: 4,
+    });
+    expect(outcome).toMatchObject({
+        kind: "refused",
+        code: "qualification_observation_unavailable",
+    });
+    expect(
+        JSON.parse(
+            modelOperationOutcome(getAgentDefinition("sources_v1"), outcome),
+        ).diagnostic,
+    ).toContain("qualification");
 });

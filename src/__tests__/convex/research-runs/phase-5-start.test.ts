@@ -1,3 +1,4 @@
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 /// <reference types="vite/client" />
 
 import { api, internal } from "@convex/_generated/api";
@@ -80,19 +81,17 @@ async function createApprovedCorpusScenario(
             status: "claimed",
             createdAt: 100,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
-        const otherVisitorId = await ctx.db.insert("visitors", {
+        const otherVisitorId = await seedAdmittedVisitor(ctx, {
             authUserId: otherUserId,
             invitationId: otherInvitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 1,
             admittedAt: 100,
         });
@@ -155,6 +154,7 @@ async function createApprovedCorpusScenario(
                 runId,
                 canonicalUrl: src.url,
                 title: src.title,
+                dateEvidence: [],
                 origin: src.origin ?? "exa",
                 category: "independent_analysis",
                 createdAt: timeOffset++,
@@ -776,6 +776,7 @@ test("rejects and writes no frozen sources when decision sourceId does not match
 
     await t.run(async (ctx) => {
         const otherSourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
             runId: scenario.runId,
             canonicalUrl: "https://example.com/other-source",
             title: "Other Source",
@@ -1161,7 +1162,6 @@ test("freezes and replays sixty accepted candidates from a prepared corpus witho
                 policyVersion: "source-qualification-v2",
                 operationKey: "prepared-sixty-candidate-fixture",
                 status: "complete",
-                failedDiscoveryFamilies: [],
                 leaseExpiresAt: 100,
                 deadlineAt: 100,
                 createdAt: 1,

@@ -56,6 +56,8 @@ const initialQuestions: StartFramingQuestion[] = [
         text: "Is its operational context durable beyond contracts?",
         rationale:
             "Examine what remains useful and difficult to reproduce across renewals.",
+        condition:
+            "The analyst means the October 15, 2026 acquisition announcement.",
     },
     {
         id: "q3",
@@ -126,7 +128,7 @@ export type PreviewConversation = {
     missions: ConversationMissionSnapshot[];
     pendingReports: { missionId: string; text: string }[];
     sourcePreparationMissionId?: string;
-    questionAction?: { id?: string; text: string } | null;
+    questionAction?: { id?: string; text: string; error?: string } | null;
     selectedQuestionId?: string;
     contextDraft?: string;
     contextChoice?: string;
@@ -410,7 +412,9 @@ function validFraming(data: Record<string, unknown>): boolean {
             (record(data.questionAction) &&
                 typeof data.questionAction.text === "string" &&
                 (data.questionAction.id === undefined ||
-                    typeof data.questionAction.id === "string"))) &&
+                    typeof data.questionAction.id === "string") &&
+                (data.questionAction.error === undefined ||
+                    typeof data.questionAction.error === "string"))) &&
         (data.analystQuestionIds === undefined ||
             (Array.isArray(data.analystQuestionIds) &&
                 data.analystQuestionIds.every(
@@ -1451,17 +1455,41 @@ export function useStartConversationPreview(
         draft:
             !state.launched && needsContext
                 ? (state.contextDraft ?? "")
-                : ((!state.launched ? questionAction?.text : undefined) ??
-                  state.draft),
+                : state.draft,
         isRunning: responseRunning(state),
         onDraftChange: (text) =>
             !state.launched && needsContext
                 ? update({ contextDraft: text })
-                : !state.launched && questionAction
-                  ? setQuestionAction({ ...questionAction, text })
-                  : setRefinement(text),
+                : setRefinement(text),
         onSend: send,
     });
+    /** Records an analyst's added or reworded question in the illustrative program. */
+    function commitQuestion(
+        action: { id?: string; text: string },
+        text: string,
+    ) {
+        const id = action.id ?? crypto.randomUUID();
+        update({
+            analystQuestionIds: [
+                ...new Set([...(state.analystQuestionIds ?? []), id]),
+            ],
+            messages: [
+                ...getMessages(state),
+                createPreviewMessage({
+                    from: "user",
+                    text: `${action.id ? "Updated" : "Added"} research question: ${text}`,
+                }),
+            ],
+            questions: action.id
+                ? state.questions.map((q) => (q.id === id ? { ...q, text } : q))
+                : [
+                      ...state.questions,
+                      { id, label: `Q${state.questions.length + 1}`, text },
+                  ],
+        });
+        setSelectedQuestionId(id);
+        setQuestionAction(null);
+    }
     async function send(text: string, delivery: "queue" | "steer" = "queue") {
         if (failNext) {
             setFailNext(false);
@@ -1469,7 +1497,6 @@ export function useStartConversationPreview(
         }
         if (
             !needsContext &&
-            !questionAction &&
             (responseRunning(state) ||
                 getMessages(state).some(
                     (message) => message.delivery === "queued",
@@ -1501,32 +1528,6 @@ export function useStartConversationPreview(
         }
         if (needsContext) {
             applyContext(text);
-            return;
-        }
-        if (questionAction) {
-            const id = questionAction.id ?? crypto.randomUUID();
-            update({
-                analystQuestionIds: [
-                    ...new Set([...(state.analystQuestionIds ?? []), id]),
-                ],
-                messages: [
-                    ...getMessages(state),
-                    createPreviewMessage({
-                        from: "user",
-                        text: `${questionAction.id ? "Updated" : "Added"} research question: ${text}`,
-                    }),
-                ],
-                questions: questionAction.id
-                    ? state.questions.map((q) =>
-                          q.id === id ? { ...q, text } : q,
-                      )
-                    : [
-                          ...state.questions,
-                          { id, label: `Q${state.questions.length + 1}`, text },
-                      ],
-            });
-            setSelectedQuestionId(id);
-            setQuestionAction(null);
             return;
         }
 
@@ -1722,6 +1723,20 @@ export function useStartConversationPreview(
         setExample,
         setFailNext,
         setQuestionAction,
+        saveQuestion: () => {
+            // Questions are edited and added in the program list.
+            if (questionAction && failNext) {
+                // The wording stays in the row; saving again retries once.
+                setFailNext(false);
+                setQuestionAction({
+                    ...questionAction,
+                    error: "The research program could not be saved. If it changed, cancel this edit and review the latest version before trying again.",
+                });
+                return;
+            }
+            if (questionAction?.text.trim())
+                commitQuestion(questionAction, questionAction.text.trim());
+        },
         setRefinement,
         selectScenario,
         requestScopeChange,

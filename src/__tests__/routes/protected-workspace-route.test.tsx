@@ -1,12 +1,7 @@
 import { api } from "@convex/_generated/api";
-import {
-    fireEvent,
-    render,
-    screen,
-    waitFor,
-    within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { submitWorkspaceAccessCode } from "@/__tests__/helpers/workspace-access";
 
 const { claimInvitation, navigate, retrySession, useAnonymousSession } =
     vi.hoisted(() => ({
@@ -83,6 +78,7 @@ describe("ProtectedWorkspaceRoute", () => {
             _id: "visitor-analyst",
             role: "analyst",
             status: "active",
+            admitted: true,
         } as never);
         rerender(
             <InvitationAccessProvider>
@@ -101,9 +97,11 @@ describe("ProtectedWorkspaceRoute", () => {
     });
 
     test("renders protected content for an active visitor", () => {
-        convexReactHarness
-            .query(api.visitors.current)
-            .returns({ role: "analyst", status: "active" } as never);
+        convexReactHarness.query(api.visitors.current).returns({
+            role: "analyst",
+            status: "active",
+            admitted: true,
+        } as never);
 
         render(
             <InvitationAccessProvider>
@@ -130,13 +128,7 @@ describe("ProtectedWorkspaceRoute", () => {
             </InvitationAccessProvider>,
         );
 
-        const accessCodeForm = screen.getByRole("form", {
-            name: /Workspace access/i,
-        });
-        fireEvent.change(within(accessCodeForm).getByRole("textbox"), {
-            target: { value: "4207" },
-        });
-        fireEvent.submit(accessCodeForm);
+        submitWorkspaceAccessCode("4207");
 
         await waitFor(() =>
             expect(navigate).toHaveBeenLastCalledWith({
@@ -149,6 +141,28 @@ describe("ProtectedWorkspaceRoute", () => {
             ).toBeNull(),
         );
         expect(navigate).not.toHaveBeenCalledWith({ to: "/workspace/start" });
+    });
+
+    test("keeps admission closed after the visitor cancels it while leaving the route", async () => {
+        convexReactHarness.query(api.visitors.current).returns(null);
+
+        render(
+            <InvitationAccessProvider>
+                <ProtectedWorkspaceRoute />
+            </InvitationAccessProvider>,
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+        expect(navigate).toHaveBeenCalledExactlyOnceWith({
+            to: "/workspace/start",
+        });
+        await waitFor(() =>
+            expect(
+                screen.queryByRole("form", { name: "Workspace access" }),
+            ).toBeNull(),
+        );
+        expect(screen.queryByText("Protected route content")).toBeNull();
     });
 
     test("retries anonymous session preparation", () => {
@@ -183,10 +197,37 @@ describe("ProtectedWorkspaceRoute", () => {
             </InvitationAccessProvider>,
         );
 
-        visitorQuery.returns({ role: "analyst", status: "active" } as never);
+        visitorQuery.returns({
+            role: "analyst",
+            status: "active",
+            admitted: true,
+        } as never);
         fireEvent.click(screen.getByRole("button", { name: /Try again/i }));
 
         expect(screen.getByText("Protected route content")).toBeTruthy();
         consoleError.mockRestore();
     });
+});
+
+test("an active but non-admitted visitor sees invitation access instead of protected content", () => {
+    convexReactHarness.reset();
+    convexReactHarness.action(api.invitations.claim).uses(claimInvitation);
+    convexReactHarness.query(api.visitors.current).returns({
+        status: "active",
+        admitted: false,
+        workspace: null,
+    } as never);
+    useAnonymousSession.mockReturnValue({
+        isSessionLoading: false,
+        isSessionReady: true,
+        sessionError: null,
+        retrySession,
+    });
+    render(
+        <InvitationAccessProvider>
+            <ProtectedWorkspaceRoute />
+        </InvitationAccessProvider>,
+    );
+    expect(screen.queryByText("Protected route content")).toBeNull();
+    expect(screen.getByRole("form", { name: "Workspace access" })).toBeTruthy();
 });

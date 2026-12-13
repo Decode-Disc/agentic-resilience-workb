@@ -3,6 +3,8 @@ import schema from "@convex/schema";
 import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
+import { seedHistoricalResearch } from "@/__tests__/setup/research-launch";
 import workflowTest from "./workflow-test-register.js";
 
 const modules = import.meta.glob("/convex/**/*.ts");
@@ -11,15 +13,7 @@ const reserve = makeFunctionReference<
     { idempotencyKey: string },
     { runId: Id<"researchRuns">; remainingAnalyses: number }
 >("researchRuns:reserve");
-const confirmAndStart = makeFunctionReference<
-    "action",
-    {
-        preflightId: Id<"companyPreflights">;
-        idempotencyKey: string;
-        coveragePreset: "balanced";
-    },
-    { runId: Id<"researchRuns">; remainingAnalyses: number }
->("researchLaunch:confirmAndStart");
+
 const cancelRun = makeFunctionReference<
     "mutation",
     { runId: Id<"researchRuns"> },
@@ -55,11 +49,10 @@ async function createVisitor(t: ReturnType<typeof convexTest>) {
             status: "claimed",
             createdAt: 1,
         });
-        const visitorId = await ctx.db.insert("visitors", {
+        const visitorId = await seedAdmittedVisitor(ctx, {
             authUserId: userId,
             invitationId,
             role: "analyst",
-            status: "active",
             analysesReserved: 0,
             admittedAt: 1,
         });
@@ -103,7 +96,7 @@ test("cancellation of a confirmed workflow is terminal and idempotent", async ()
         });
     });
     const analyst = t.withIdentity({ subject: `${userId}|cancel` });
-    const { runId } = await analyst.action(confirmAndStart, {
+    const { runId } = await seedHistoricalResearch(t, {
         preflightId,
         idempotencyKey: "cancel-confirmed",
         coveragePreset: "balanced",

@@ -17,6 +17,8 @@ For evaluation-only work, use [workbench-evaluation](../workbench-evaluation/SKI
 
 ## 1. Locate the Contract and Its Owner
 
+For an agent capability, start with the useful result the analyst needs at that stage of the dossier. Identify the observations available to the agent, the decision the analyst retains and the actor or operation that must be able to continue from the result. Use that path to determine whether the change belongs in instructions, tools, or the handoff between them.
+
 Use the [technical contract](../../../context/TECH.md) as architectural authority. Inspect the current implementation before choosing where to change it:
 
 - [Agent catalogue](../../../convex/execution/agentCatalog.ts) and [definition contract](../../../convex/execution/agentDefinition.ts): registered versions, scopes, permitted operation references and domain completion.
@@ -40,6 +42,12 @@ For instruction or context changes, use the definition's current composition and
 
 When relocating existing operations, move their bodies mechanically and establish preservation before rewriting behavior. Respect pinned records and versions; do not introduce an implicit migration or an extra compatibility layer.
 
+### Hot-Path Execution and Isolation Invariants
+
+`convex-local-backend` reuses warm V8 isolates for queries but evaluates the full transitive module closure on every mutation and V8 action. Keep Tier 1 execution modules (`piStore`, `piControl`, `piControlReads`, `providerCallReceipts`) restricted to the `check-execution-boundaries.ts` external allowlist (`convex/server`, `convex/values`, `convex-helpers/validators`) and within the loaded-size ceiling of `check-hot-path-bundles.ts`; route pure `ctx.db` local operations through `operations.executeLocal` instead of adding a V8 `internalAction` hop.
+
+Enforce `piLease` (`sessionId`, `writer`, `epoch`, `leaseUntil > now`) at every paid or mutating `pi-durable` boundary (`invocations.begin`, `stageRequest`, `retainRequest`, `authorizeDispatch`, `recordMissionModelAttempt`/`recordAttempt`, `operations.claim`/`executeLocal`/`settleLocalRollback`), while keeping post-dispatch factual retention (`recordModelReply`, `observeGeneration`, `requestBilling`) generation-only and never retaining `pi_writer_fenced` as an invocation output. In `scripts/evaluations/workbench-browser/protocol.ts` tests, use temporary `git init` checkouts when testing preflight mechanics instead of hashing the full repository repeatedly.
+
 **Exit:** the real registered path uses the existing executor and owners, with no copied business rule or second retry, budget, history or publication mechanism.
 
 ## 3. Convert Qualification Failures into Shared Regressions
@@ -54,7 +62,7 @@ Choose the correction boundary:
 
 Use TDD through the real public boundary. Reproduce the observed failure, then test the shared invariant and its important negative case. Exercise the consuming module rather than a copied helper. If a supposed shared correction requires patches in each agent, inspect the ownership leak before proceeding.
 
-Keep raw observations and meaningful failure states inspectable. Do not turn unknown effects into retries, rewrite failed evidence or silently replace an invalid continuation with a different read.
+Keep raw observations and meaningful failure states inspectable. Do not turn unknown effects into retries, rewrite failed evidence or silently replace an invalid continuation with a different read. Before dispatching a new provider call during recovery, check whether a retained response is already recorded for that invocation, and keep provider completion separate from cost settlement so a recoverable response can be adopted while settlement remains pending without dispatching a duplicate paid call. When changing how calls or reservations are classified or counted, verify already-stored usage projections as well: start a regression from a pre-change stored state and deliver a late settlement so missed reservations or double deductions fail immediately.
 
 A semantic failure does not by itself justify another phrase filter. Establish whether authoritative facts were missing, execution violated its contract, or the model misinterpreted valid input. Preserve the approved closed vocabulary; broader wording requires semantic assessment rather than an expanding list of model-specific exceptions. Locate the current hybrid response-control contract in [TECH](../../../context/TECH.md) before changing its behavior.
 
@@ -74,7 +82,7 @@ Exercise cancellation, uncertain dispatch and settlement-acknowledgement loss se
 
 Use the existing [registry-wide conformance suite](../../../src/__tests__/convex/execution/operation-conformance.test.ts) and [execution ownership checker](../../../scripts/check-execution-boundaries.ts). Ensure a new binding is discovered and its fixture supplies its real scope; do not copy the same checks into a per-agent suite or bypass them with an allowlist.
 
-Select checks for the changed contract: capabilities, authorization and generation fences; idempotency and retained effects; refusal recovery; history membership and progress; native continuation and published truth. Shared rules need representative coverage across affected definitions; domain rules need their authorized domain boundary.
+Select checks for the changed contract: capabilities, authorization and generation fences; idempotency and retained effects; refusal recovery; history membership and progress; native continuation and published truth. For a recovery fix, exercise the actual worker wake-up after interruption rather than an isolated helper and assert the terminal state: one adoption and no duplicate provider call for an already-available result. Shared rules need representative coverage across affected definitions; domain rules need their authorized domain boundary.
 
 Start with focused regressions. After behavior stabilizes, run the affected conformance, ownership and type checks. Use the installed owner to regenerate changed model-input profiles or bindings.
 

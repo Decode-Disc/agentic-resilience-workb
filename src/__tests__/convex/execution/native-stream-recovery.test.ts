@@ -1,6 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
@@ -24,7 +25,10 @@ function response(content: string | Record<string, unknown>) {
                           type: "function",
                           function: {
                               name: "adjust_framing",
-                              arguments: JSON.stringify(content),
+                              arguments: JSON.stringify({
+                                  ...content,
+                                  eventBasis: { kind: "none" },
+                              }),
                           },
                       },
                   ],
@@ -221,7 +225,11 @@ test("a new analyst message preserves saved effects after an incomplete native S
 
 test.each([
     ["incomplete stream", "Stream ended without finish_reason", 200],
-    ["connection failure", "Connection error.", undefined],
+    [
+        "connection failure",
+        "Connection error.: Injected offline connection failure",
+        undefined,
+    ],
 ] as const)("a native %s retains its cause without inventing a generation identity or replay", async (kind, message, status) => {
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -452,13 +460,10 @@ test("an admitted native reply exposes committed public text before EOF and publ
             },
             { timeout: 5000 },
         );
-        const history = await client.query(
-            api.execution.conversations.listMessages,
-            {
-                runId,
-                paginationOpts: { numItems: 20, cursor: null },
-            },
-        );
+        const history = await readConversationPageWithBodies(client, {
+            runId,
+            paginationOpts: { numItems: 20, cursor: null },
+        });
         expect(
             history.page.filter((message) => message.role === "assistant"),
         ).toEqual([]);
@@ -538,13 +543,10 @@ test("an admitted native reply exposes committed public text before EOF and publ
         }
         await execution;
     }
-    const history = await client.query(
-        api.execution.conversations.listMessages,
-        {
-            runId,
-            paginationOpts: { numItems: 20, cursor: null },
-        },
-    );
+    const history = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
     expect(
         history.page.filter((message) => message.role === "assistant"),
     ).toEqual([
@@ -569,10 +571,10 @@ test("the admitted local simulation respects the current Sources question capaci
     const snapshot = await client.query(api.workbench.snapshot, { runId });
     expect(snapshot.researchStart.questionCapacity).toBe(3);
     expect(snapshot.framing?.content.questions).toHaveLength(3);
-    const history = await client.query(
-        api.execution.conversations.listMessages,
-        { runId, paginationOpts: { numItems: 20, cursor: null } },
-    );
+    const history = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
     expect(
         history.page.filter((message) => message.role === "assistant"),
     ).toEqual([

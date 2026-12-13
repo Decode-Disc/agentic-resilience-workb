@@ -1,13 +1,16 @@
-import { api } from "@convex/_generated/api";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { internal } from "@convex/_generated/api";
+import { assert, expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import {
+    beginFixtureInvocation,
+    dispatchFixtureOperation,
+} from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
+import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
+import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 test.each([
     "consult_conversation",
     "consult_mission_state",
@@ -56,11 +59,78 @@ test.each([
     assert(requests[0]);
     expect(requests[0].input).toEqual({ kind: name });
     expect(requests[0].outcome?.kind).toBe("success");
-    const page = await client.query(api.execution.conversations.listMessages, {
+    const page = await readConversationPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
     expect(page.page.find((m) => m.role === "assistant")?.text).toBe(
         "The retained conversation is available.",
     );
+});
+
+test.each([
+    "consult_mission_state",
+    "consult_conversation",
+] as const)("Sources admits first-page arguments and refuses the literal null cursor for %s", async (name) => {
+    vi.useFakeTimers();
+    const f = await seedCapturedSources();
+    await f.t.run((ctx) =>
+        ctx.db.insert("agentConversations", {
+            runId: f.runId,
+            queuedCount: 0,
+            createdAt: Date.now(),
+        }),
+    );
+    for (const [i, input] of [
+        {},
+        { cursor: "" },
+        { cursor: "null" },
+    ].entries()) {
+        const begun = await beginFixtureInvocation(f.t, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            taskKey: `history-${i}`,
+            provenance: "simulation",
+        });
+        assert(begun.kind === "ready");
+        const finished = await f.t.mutation(
+            internal.execution.invocations.finish,
+            {
+                invocationId: begun.invocationId,
+                expectedGeneration: 4,
+                response: {
+                    kind: "operations",
+                    requests: [
+                        {
+                            callId: `history-${i}`,
+                            name,
+                            inputJson: JSON.stringify(input),
+                        },
+                    ],
+                },
+            },
+        );
+        assert(finished.kind === "waiting");
+        const [requestId] = finished.requestIds;
+        assert(requestId);
+        const outcome = await dispatchFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        });
+        if (input.cursor === "null")
+            expect(outcome).toMatchObject({
+                kind: "refused",
+                code: "history_cursor_invalid",
+            });
+        else {
+            expect(
+                (await f.t.run((ctx) => ctx.db.get(requestId)))?.input,
+            ).toEqual({ kind: name });
+            expect(outcome.kind).toBe("success");
+        }
+        await f.t.mutation(internal.execution.invocations.settle, {
+            invocationId: begun.invocationId,
+            expectedGeneration: 4,
+        });
+    }
 });

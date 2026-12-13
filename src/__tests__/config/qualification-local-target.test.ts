@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
     existsSync,
     mkdirSync,
@@ -11,18 +12,50 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { campaignManifestSchema } from "@convex/qualificationCampaignPolicy";
 import {
     campaignReviewTemplate,
     runCampaign,
 } from "@evaluations/workbench-browser/campaign";
+import { runQualificationCommand } from "@evaluations/workbench-browser/qualify";
 import { afterEach, expect, test, vi } from "vitest";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 
 const cli = vi.hoisted(() => vi.fn());
-vi.mock("node:child_process", async (original) => ({
-    ...(await original<typeof import("node:child_process")>()),
-    spawnSync: cli,
-}));
+vi.mock("node:child_process", async (original) => {
+    const real = await original<typeof import("node:child_process")>();
+    return {
+        ...real,
+        spawnSync: cli,
+        spawn: (
+            command: string,
+            args: readonly string[] = [],
+            options?: Parameters<typeof real.spawn>[2],
+        ) => {
+            if (command === "flock")
+                return real.spawn(command, args, options ?? {});
+            const child = Object.assign(new EventEmitter(), {
+                stdout: new PassThrough(),
+                stderr: new PassThrough(),
+                kill: () => true,
+            });
+            queueMicrotask(() => {
+                const result = cli(command, [...args], options) ?? {
+                    status: 0,
+                    stdout: "",
+                    stderr: "",
+                };
+                if (result.stdout) child.stdout.end(result.stdout);
+                else child.stdout.end();
+                if (result.stderr) child.stderr.end(result.stderr);
+                else child.stderr.end();
+                child.emit("close", result.status ?? 0, null);
+            });
+            return child;
+        },
+    };
+});
 vi.mock("../../../scripts/local-runtime.ts", () => ({
     resolveLocalRuntime: async () => ({
         origins: { convex: "http://127.0.0.1:3216" },
@@ -52,10 +85,13 @@ test.each([
     "SEC_USER_AGENT",
     "EXA_API_KEY",
     "OPENROUTER_API_KEY",
+    "SOURCES_PREPARATION_WINDOW_MINUTES",
+    "SOURCES_MISSION_ENVELOPE",
     "configured",
 ])("live research preflight checks configuration before admission: %s", async (missing) => {
     const root = mkdtempSync(join(tmpdir(), "campaign-sec-preflight-"));
     roots.push(root);
+    isolatePreflightCache();
     const input = configurableCampaign();
     const manifest = {
         ...input,
@@ -94,15 +130,39 @@ test.each([
         status: args.includes("env") && args.includes("set") ? 1 : 0,
         stdout:
             args.includes("env") && args.includes("list")
-                ? ["OPENROUTER_API_KEY", "EXA_API_KEY", "SEC_USER_AGENT"]
+                ? [
+                      "OPENROUTER_API_KEY",
+                      "EXA_API_KEY",
+                      "SEC_USER_AGENT",
+                      "SOURCES_PREPARATION_WINDOW_MINUTES",
+                      "SOURCES_MISSION_ENVELOPE",
+                  ]
                       .filter((name) => name !== missing)
-                      .map((name) => `${name}=fixture-only`)
+                      .map(
+                          (name) =>
+                              `${name}=${
+                                  name === "SOURCES_PREPARATION_WINDOW_MINUTES"
+                                      ? "30"
+                                      : name === "SOURCES_MISSION_ENVELOPE"
+                                        ? JSON.stringify({
+                                              version: 1,
+                                              maxNeeds: 4,
+                                              initialSearches: 1,
+                                              complementSearches: 1,
+                                              acquisitions: 1,
+                                              controls: 1,
+                                          })
+                                        : "fixture-only"
+                              }`,
+                      )
                       .join("\n")
                 : "",
         stderr: "",
     }));
     await expect(runCampaign("run", root, {})).rejects.toThrow(
-        missing === "configured" ? "Campaign stopped" : missing,
+        missing === "configured"
+            ? "Campaign stopped"
+            : `configuration_missing:${missing}`,
     );
     expect(paths).not.toContain("qualificationCampaigns:admit");
     expect(
@@ -122,25 +182,69 @@ test.each([
     );
     expect(JSON.parse(readiness)).toMatchObject({
         missing: missing === "configured" ? [] : [missing],
+        failures:
+            missing === "configured"
+                ? []
+                : [`configuration_missing:${missing}`],
     });
     expect(readiness).not.toContain("fixture-only");
 });
 
 const roots: string[] = [];
 
-test("closing an unsettled lot preserves its initial failure and publishes a valid evidence revision", async () => {
+function isolatePreflightCache() {
+    const cache = mkdtempSync(
+        join(process.cwd(), "node_modules", "qualification-test-cache-"),
+    );
+    roots.push(cache);
+    vi.stubEnv("XDG_CACHE_HOME", cache);
+}
+
+test.each([
+    "recover",
+    "deadline",
+    "refusal",
+] as const)("campaign retains %s failure and completes cleanup before reporting", async (failure) => {
     const root = mkdtempSync(join(tmpdir(), "campaign-unsettled-close-"));
     roots.push(root);
+    isolatePreflightCache();
+    const recovery = failure === "recover";
+    const secret = "fixture-secret-in-backend-exception";
     const raw = configurableCampaign();
-    const manifest = {
+    const source = raw.scenarios[0];
+    const draft = campaignManifestSchema.parse({
         ...raw,
         executionSurface: "backend",
+        batteryHash: "a".repeat(64),
+        ...(!recovery && {
+            mode: "deterministic",
+            perLot: { model: 0, search: 0, acquisition: 0, costUsd: 0 },
+            total: { model: 0, search: 0, acquisition: 0, costUsd: 0 },
+            scenarios: [
+                {
+                    ...source,
+                    steps: [
+                        failure === "deadline"
+                            ? {
+                                  id: "handoff",
+                                  action: "wait_for",
+                                  state: "sources_prepared",
+                              }
+                            : { id: "start", action: "start_research" },
+                    ],
+                },
+            ],
+            expectations: [raw.expectations[0]],
+        }),
+    });
+    if (draft.version !== 2) throw new Error("Expected a configurable fixture");
+    const manifest = {
+        ...draft,
         batteryHash: createHash("sha256")
-            .update(JSON.stringify(raw.scenarios))
+            .update(JSON.stringify(draft.scenarios))
             .digest("hex"),
     };
     const directory = join(root, "lots", "lot-1");
-    mkdirSync(directory, { recursive: true });
     writeFileSync(
         join(root, "campaign.json"),
         JSON.stringify({
@@ -149,45 +253,85 @@ test("closing an unsettled lot preserves its initial failure and publishes a val
             campaignId: "fixture-campaign",
         }),
     );
-    writeFileSync(
-        join(directory, "campaign-lot.json"),
-        JSON.stringify({
-            manifest,
-            fingerprints: {},
-            candidateHash: "b".repeat(64),
-        }),
-    );
-    writeFileSync(
-        join(directory, "campaign-result.json"),
-        JSON.stringify({
-            completed: false,
-            cleanupCompleted: true,
-            evidenceCaptureFailed: false,
-            failure: "Original interrupted generation",
-            diagnostics: [],
-        }),
-    );
-    writeFileSync(
-        join(directory, "reconciliation.json"),
-        JSON.stringify({ reconciled: false, usage: manifest.perLot }),
-    );
-    writeFileSync(
-        join(directory, "prepared.json"),
-        JSON.stringify({
-            cases: [{ id: "claims", runId: "run", fixtureKey: "fixture" }],
-        }),
-    );
-    const first = campaignReviewTemplate(directory);
-    writeFileSync(
-        join(directory, "review-template.json"),
-        JSON.stringify(first),
-    );
-    const originalIndex = readFileSync(
-        join(directory, `evidence-index-${first.evidenceHash}.json`),
-        "utf8",
-    );
+    const previousEvidence = () => {
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(
+            join(directory, "campaign-lot.json"),
+            JSON.stringify({
+                manifest,
+                fingerprints: {},
+                candidateHash: "b".repeat(64),
+            }),
+        );
+        writeFileSync(
+            join(directory, "campaign-result.json"),
+            JSON.stringify({
+                completed: false,
+                cleanupCompleted: true,
+                evidenceCaptureFailed: false,
+                failure: "Original interrupted generation",
+                diagnostics: [],
+            }),
+        );
+        writeFileSync(
+            join(directory, "reconciliation.json"),
+            JSON.stringify({ reconciled: false, usage: manifest.perLot }),
+        );
+        writeFileSync(
+            join(directory, "prepared.json"),
+            JSON.stringify({
+                cases: [{ id: "claims", runId: "run", fixtureKey: "fixture" }],
+            }),
+        );
+        const first = campaignReviewTemplate(directory);
+        writeFileSync(
+            join(directory, "review-template.json"),
+            JSON.stringify(first),
+        );
+        const originalIndex = readFileSync(
+            join(directory, `evidence-index-${first.evidenceHash}.json`),
+            "utf8",
+        );
+        return { first, originalIndex };
+    };
+    const prior = recovery ? previousEvidence() : undefined;
     const flags = new Map<string, string>();
     cli.mockImplementation((_binary, args: string[]) => {
+        if (args[0] === "evaluation:archive") {
+            const recordDirIndex = args.indexOf("--record-dir");
+            const records =
+                (recordDirIndex !== -1
+                    ? args[recordDirIndex + 1]
+                    : undefined) ?? join(root, "archives");
+            const recordDir = join(records, "verified-unsettled-close");
+            mkdirSync(recordDir, { recursive: true });
+            const archivePath = join(root, "verified-unsettled-close.tar.gz");
+            const recordPath = join(recordDir, "record.json");
+            const bytes = "verified archive fixture";
+            writeFileSync(archivePath, bytes);
+            writeFileSync(
+                recordPath,
+                JSON.stringify({
+                    verification: "restored_and_verified",
+                    archive: {
+                        path: archivePath,
+                        bytes: Buffer.byteLength(bytes),
+                        sha256: createHash("sha256")
+                            .update(bytes)
+                            .digest("hex"),
+                    },
+                }),
+            );
+            return {
+                status: 0,
+                stdout: JSON.stringify({
+                    status: "verified",
+                    archive: archivePath,
+                    record: recordPath,
+                }),
+                stderr: "",
+            };
+        }
         const env = args.indexOf("env");
         if (env !== -1) {
             const operation = args[env + 1];
@@ -215,6 +359,7 @@ test("closing an unsettled lot preserves its initial failure and publishes a val
     });
     let closed = false;
     let contextClosed = false;
+    let admitted = recovery;
     const paths: string[] = [];
     vi.stubGlobal(
         "fetch",
@@ -228,18 +373,22 @@ test("closing an unsettled lot preserves its initial failure and publishes a val
                     value = {
                         campaign: {
                             manifest,
-                            activeLotId: "lot",
+                            activeLotId: admitted ? "lot" : undefined,
+                            lots: admitted ? 1 : 0,
                             status: closed ? "closed" : "active",
                         },
-                        lots: [
-                            {
-                                _id: "lot",
-                                key: "lot-1",
-                                status: "closing",
-                                contextId: "context",
-                                contextKey: "owned-context",
-                            },
-                        ],
+                        lots: admitted
+                            ? [
+                                  {
+                                      _id: "lot",
+                                      key: "lot-1",
+                                      status: recovery ? "closing" : "running",
+                                      configurationId: "first",
+                                      contextId: "context",
+                                      contextKey: "owned-context",
+                                  },
+                              ]
+                            : [],
                         coverage: [],
                         continueCursor: null,
                     };
@@ -247,6 +396,41 @@ test("closing an unsettled lot preserves its initial failure and publishes a val
                 case "qualificationCampaigns:close":
                     closed = true;
                     value = null;
+                    break;
+                case "qualificationCampaigns:admit":
+                    admitted = true;
+                    value = "lot";
+                    break;
+                case "runWorkspace:openBrowserTestContext":
+                    value = "context";
+                    break;
+                case "e2eFixtures:seedSourceReviewScenario":
+                    value = { runId: "run" };
+                    break;
+                case "qualificationCampaigns:bind":
+                case "execution/fixtures:bindCampaignScenarios":
+                case "execution/fixtures:activateWorkbench":
+                    value = null;
+                    break;
+                case "visitors:current":
+                    value = { status: "active" };
+                    break;
+                case "framing:startResearch":
+                    return Response.json({
+                        status: "error",
+                        errorMessage: secret,
+                    });
+                case "workbench:snapshot":
+                    value = {
+                        research: {
+                            started: false,
+                            actions: {
+                                start: {
+                                    reason: "sources_configuration_unavailable",
+                                },
+                            },
+                        },
+                    };
                     break;
                 case "qualificationCampaigns:beginCleanup":
                     value = null;
@@ -277,11 +461,21 @@ test("closing an unsettled lot preserves its initial failure and publishes a val
                     break;
                 case "execution/fixtures:qualificationSnapshot":
                     value = {
+                        nativeSettled: true,
+                        contextExpiresAt: manifest.expiresAt,
+                        framing: { revision: 1 },
                         run: {
                             executionStatus: contextClosed ? "idle" : "running",
+                            lifecycleState:
+                                failure === "refusal"
+                                    ? "framing"
+                                    : "discovering_sources",
                         },
                         preparation: {
                             status: contextClosed ? "partial" : "started",
+                            ...(failure === "deadline"
+                                ? { deadlineAt: Date.now() - 60_000 }
+                                : {}),
                         },
                         accounting: { pending: contextClosed ? 0 : 1 },
                     };
@@ -289,7 +483,7 @@ test("closing an unsettled lot preserves its initial failure and publishes a val
                 case "execution/fixtures:inspectQualificationPage":
                     value = {
                         page:
-                            request.args[0].kind === "receipts"
+                            recovery && request.args[0].kind === "receipts"
                                 ? [
                                       {
                                           status: contextClosed
@@ -326,33 +520,64 @@ test("closing an unsettled lot preserves its initial failure and publishes a val
             return Response.json({ status: "success", value });
         }),
     );
-    await runCampaign("close", root, {});
-    expect(closed).toBe(true);
+    const expected = recovery
+        ? "Original interrupted generation"
+        : failure === "deadline"
+          ? "step_deadline_exceeded:handoff"
+          : "start_refused:sources_configuration_unavailable";
+    if (recovery) await runCampaign("close", root, {});
+    else {
+        const previousExitCode = process.exitCode;
+        const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            await runQualificationCommand([
+                "--campaign",
+                "run",
+                "--output",
+                root,
+            ]);
+            expect(process.exitCode).toBe(1);
+            expect(stderr.mock.calls.flat().join("\n")).toContain(expected);
+            expect(stderr.mock.calls.flat().join("\n")).not.toContain(secret);
+        } finally {
+            process.exitCode = previousExitCode;
+            stderr.mockRestore();
+        }
+    }
+    expect(closed).toBe(recovery);
+    expect(contextClosed).toBe(true);
     expect(
         JSON.parse(readFileSync(join(root, "cleanup.json"), "utf8")),
     ).toMatchObject({ completed: true });
-    expect(
-        JSON.parse(
-            readFileSync(join(directory, "campaign-result.json"), "utf8"),
-        ),
-    ).toMatchObject({
-        failure: "Original interrupted generation",
+    const retainedResult = readFileSync(
+        join(directory, "campaign-result.json"),
+        "utf8",
+    );
+    expect(retainedResult).not.toContain(secret);
+    const result = JSON.parse(retainedResult);
+    expect(result).toMatchObject({
+        failure: expected,
         completed: false,
+        cleanupCompleted: true,
     });
-    expect(
-        readFileSync(
-            join(directory, `evidence-index-${first.evidenceHash}.json`),
-            "utf8",
-        ),
-    ).toBe(originalIndex);
+    if (prior)
+        expect(
+            readFileSync(
+                join(
+                    directory,
+                    `evidence-index-${prior.first.evidenceHash}.json`,
+                ),
+                "utf8",
+            ),
+        ).toBe(prior.originalIndex);
     const latest = JSON.parse(
         readFileSync(join(directory, "review-template.json"), "utf8"),
     );
     expect(campaignReviewTemplate(directory)).toEqual(latest);
     expect(flags.size).toBe(0);
-    expect(paths).not.toContain("qualificationCampaigns:admit");
-    const result = JSON.parse(
-        readFileSync(join(directory, "campaign-result.json"), "utf8"),
+    expect(paths.includes("qualificationCampaigns:admit")).toBe(!recovery);
+    expect(paths.indexOf("qualificationCampaigns:beginCleanup")).toBeLessThan(
+        paths.indexOf("runWorkspace:closeBrowserTestContext"),
     );
     expect(typeof result.cleanupObservation).toBe("string");
     const retained = join(directory, result.cleanupObservation);
@@ -368,9 +593,17 @@ test("closing an unsettled lot preserves its initial failure and publishes a val
         JSON.parse(
             readFileSync(join(retained, "claims/receipts-1.json"), "utf8"),
         ).page,
-    ).toEqual([
-        { status: "failed", billing: { state: "confirmed" }, reportedCost: 0 },
-    ]);
+    ).toEqual(
+        recovery
+            ? [
+                  {
+                      status: "failed",
+                      billing: { state: "confirmed" },
+                      reportedCost: 0,
+                  },
+              ]
+            : [],
+    );
     expect(
         JSON.parse(readFileSync(join(retained, "inspection.json"), "utf8")),
     ).toMatchObject({
@@ -393,6 +626,7 @@ test("closing an unsettled lot preserves its initial failure and publishes a val
 
 afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     cli.mockReset();
     for (const root of roots.splice(0)) rmSync(root, { recursive: true });
 });
@@ -426,6 +660,7 @@ test("campaign environment inspection targets the verified loopback origin witho
         "node_modules/convex/bin/main.js",
         "env",
         "list",
+        "--include-values",
         "--url",
         "http://127.0.0.1:3216",
     ]);

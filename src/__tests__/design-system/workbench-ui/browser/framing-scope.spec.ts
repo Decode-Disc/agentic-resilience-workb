@@ -1,10 +1,14 @@
 import { expect, test } from "@playwright/test";
 import {
     changeResearchScope,
+    addResearchQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
-for (const width of [1440, 390]) {
+for (const { width, theme } of [
+    { width: 1440, theme: "light" },
+    { width: 390, theme: "dark" },
+]) {
     test(`scope clarification stays separate from research questions ${width}`, async ({
         page,
     }) => {
@@ -12,11 +16,14 @@ for (const width of [1440, 390]) {
             width,
             height: width === 390 ? 844 : 1000,
         });
-        await page.goto("/?layout=start&screen=framing&theme=dark");
+        await page.goto(`/?layout=start&screen=framing&theme=${theme}`);
         await reviewResearchProgram(page);
-        await page
-            .getByRole("button", { name: "Add research question", exact: true })
-            .waitFor();
+        await expect(
+            page.getByRole("button", {
+                name: "Add research question",
+                exact: true,
+            }),
+        ).toBeVisible();
         await page.screenshot({
             path: `/tmp/framing-scope-after-${width}.png`,
         });
@@ -34,13 +41,13 @@ for (const width of [1440, 390]) {
         ).toBeVisible();
         if (width === 1440)
             await expect(
-                page.getByRole("region", { name: "Plan", exact: true }),
+                page.getByRole("region", { name: "Scope", exact: true }),
             ).toBeVisible();
         await expect(
             page
                 .getByRole("region", { name: "Clarify research context" })
-                .getByRole("combobox", {
-                    name: "Research question",
+                .getByRole("list", {
+                    name: "Research questions",
                     exact: true,
                 }),
         ).toHaveCount(0);
@@ -55,26 +62,24 @@ for (const width of [1440, 390]) {
             page.getByRole("region", { name: "Clarify research context" }),
         ).toHaveCount(0);
         await reviewResearchProgram(page);
-        await expect(
-            page
-                .getByRole("region", { name: "Research framing" })
-                .getByRole("combobox", {
-                    name: "Research question",
-                    exact: true,
-                }),
-        ).toBeVisible();
+        const questions = page
+            .getByRole("region", { name: "Research framing" })
+            .getByRole("list", {
+                name: "Research questions",
+                exact: true,
+            });
+        await expect(questions).toBeVisible();
+        await expect(questions.getByRole("listitem")).toHaveCount(3);
+        await expect(questions).toContainText(
+            "Who controls access to the repair network?",
+        );
+        await expect(page).toHaveURL(/screen=framing/);
         if (width === 390)
             await page
                 .getByRole("button", { name: "Research context", exact: true })
                 .click();
-        await page
-            .getByRole("button", {
-                name: "Back to research context",
-                exact: true,
-            })
-            .click();
         await expect(
-            page.getByRole("region", { name: "Plan", exact: true }),
+            page.getByRole("region", { name: "Scope", exact: true }),
         ).toContainText("Repair network management");
         await expect(
             page.getByRole("button", { name: "Start research", exact: true }),
@@ -88,13 +93,7 @@ test("changing scope keeps an analyst-added question and the ordinary draft", as
     await page.goto("/?layout=start&screen=framing&theme=dark");
     await page.getByRole("textbox").fill("Keep my ordinary draft.");
     await reviewResearchProgram(page);
-    await page
-        .getByRole("button", { name: "Add research question", exact: true })
-        .click();
-    await page.getByRole("textbox").fill("Who can redirect the work?");
-    await page
-        .getByRole("button", { name: "Add question", exact: true })
-        .click();
+    await addResearchQuestion(page, "Who can redirect the work?");
     await changeResearchScope(page);
     await page
         .getByRole("radio", { name: "Repair network management", exact: true })
@@ -130,7 +129,7 @@ test("the open context card stays beside the program while entering a question",
         }),
     ).toBeFocused();
     await expect(
-        page.getByRole("region", { name: "Plan", exact: true }),
+        page.getByRole("region", { name: "Scope", exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await reviewResearchProgram(page);
@@ -139,11 +138,11 @@ test("the open context card stays beside the program while entering a question",
         .click();
     await expect(
         page.getByRole("textbox", {
-            name: "Add research question",
+            name: "New research question",
             exact: true,
         }),
     ).toBeFocused();
     await expect(
-        page.getByRole("region", { name: "Plan", exact: true }),
+        page.getByRole("region", { name: "Scope", exact: true }),
     ).toBeVisible();
 });

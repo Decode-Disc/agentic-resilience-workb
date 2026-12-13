@@ -1,6 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { completeSources } from "@convex/domain/sources";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { completionFeedbackValidator } from "@convex/execution/operationContracts";
 import {
@@ -11,7 +12,10 @@ import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
 import { ConvexError } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { seedObservedSources } from "@/__tests__/setup/sources-mission";
+import {
+    seedObservedSources,
+    startSourcesOperation,
+} from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
@@ -303,11 +307,12 @@ test("Sources distinguishes reserved work observations from exact completion ref
             },
         },
     );
-    await f.t.mutation(internal.execution.operations.claim, {
+    await startSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
     await f.t.mutation(internal.sourcesMission.reserve, {
+        epoch: 1,
         requestId,
         expectedGeneration: 4,
     });
@@ -321,7 +326,7 @@ test("Sources distinguishes reserved work observations from exact completion ref
     expect(context.context.activeWork.workOutcomes).toEqual([
         expect.objectContaining({
             requestId,
-            status: "running",
+            status: "waiting",
             outcome: null,
         }),
     ]);
@@ -423,11 +428,12 @@ test("all maximum-need accounting defects fit one correction without omitting af
             },
         },
     );
-    await f.t.mutation(internal.execution.operations.claim, {
+    await startSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });
     await f.t.mutation(internal.sourcesMission.reserve, {
+        epoch: 1,
         requestId,
         expectedGeneration: 4,
     });
@@ -464,4 +470,47 @@ test("all maximum-need accounting defects fit one correction without omitting af
             expect(paths.has(`needs[${index}].gap`)).toBe(true);
         }
     }
+});
+
+test("directed framing selects the current method while retaining explicit historical definitions", () => {
+    const retained = getAgentDefinition("workbench_v1", 4);
+    const directed = getAgentDefinition("workbench_v1", 5);
+    expect(getAgentDefinition("workbench_v1").version).toBe(
+        currentVersions.workbench_v1,
+    );
+    for (const version of [6, 7, 8, 9])
+        expect(getAgentDefinition("workbench_v1", version).version).toBe(
+            version,
+        );
+    expect(directed.version).toBe(5);
+    expect(directed.operations).toHaveProperty("search_public_context");
+    expect(directed.operations).not.toHaveProperty("verify_public_context");
+    for (const [name, operation] of Object.entries(retained.operations)) {
+        if (name !== "verify_public_context")
+            expect(directed.operations[name]).toBe(operation);
+    }
+    expect(() => getAgentDefinition("workbench_v1", 3)).toThrow();
+});
+
+test.each([
+    "independent_scrutiny",
+    undefined,
+] as const)("coverage priority survives factual consultation including historical absence (%s)", async (preset) => {
+    const f = await seedWorkbench();
+    await f.t.run((ctx) => ctx.db.patch(f.runId, { coveragePreset: preset }));
+    const facts = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        return readWorkbenchFacts(ctx, run);
+    });
+    assert(facts.kind === "ready");
+    const consult = getAgentDefinition("workbench_v1", 5).consultationContext?.(
+        { contextRendering: "separated_v1", domain: facts.context },
+    );
+    expect(consult?.coveragePreset).toBe(preset ?? null);
+    expect(consult?.coverageGuidance).toBe(
+        preset
+            ? "Prioritize independent material that can test the account."
+            : "Coverage priority is unknown for this historical dossier.",
+    );
 });

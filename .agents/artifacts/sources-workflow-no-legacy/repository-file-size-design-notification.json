@@ -1,0 +1,9 @@
+{
+    "project": "agentic-resilience-workbench",
+    "sender": "Codex",
+    "event": "design-approved",
+    "key": "repository-file-size-limit-57-b5752a39",
+    "revision": "b5752a39c5d7f975c9c956146954e070115b1bbd",
+    "messageId": 1217,
+    "receipt": "/home/abdwhb/.local/state/agent-stack/notify/c97e6b01579c1420093cd617037ac8b278c0382555086d56db5fd9c6721631d3.json"
+}

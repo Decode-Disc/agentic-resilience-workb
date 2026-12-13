@@ -1,4 +1,5 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
+import { activeDocumentaryCaptureOwner } from "@convex/domain/documentaryAccess";
 import { readPreparationSourceDecision } from "@convex/domain/sourcePreparationAuthority";
 import { SOURCE_RETRIEVAL_VERSION } from "@convex/domain/sourceRetrievalPolicy";
 import {
@@ -9,7 +10,6 @@ import {
     ARTIFACT_CLEANUP_PAGE_SIZE,
     ARTIFACT_CLEANUP_SAFETY_INTERVAL_DEFAULT_MS,
 } from "@convex/resourcePolicy";
-import { getAuthUserId } from "@convex-dev/auth/server";
 import { type Infer, v } from "convex/values";
 import { doc } from "convex-helpers/validators";
 import {
@@ -20,6 +20,7 @@ import {
     mutation,
     type QueryCtx,
 } from "./_generated/server";
+import { requireAdmin } from "./administrationAuthority";
 import { assertEvidenceExecutionFence } from "./domain/evidenceAuthority";
 import { computePassageKey } from "./domain/sourcePassages";
 import { sourceDossierCandidateLimit } from "./resourceLimits";
@@ -975,22 +976,6 @@ function artifactCleanupSafetyIntervalMs(): number {
     return parsed;
 }
 
-async function requireArtifactCleanupAdmin(ctx: MutationCtx) {
-    const authUserId = await getAuthUserId(ctx);
-    if (!authUserId) {
-        throw new Error("Not authenticated");
-    }
-    const visitor = await ctx.db
-        .query("visitors")
-        .withIndex("by_auth_user_id", (index) =>
-            index.eq("authUserId", authUserId),
-        )
-        .unique();
-    if (visitor?.status !== "active" || visitor.role !== "admin") {
-        throw new Error("Unauthorized");
-    }
-}
-
 function forceStorageDeleteFailure(): boolean {
     if (env.E2E_FIXTURES_ENABLED !== "true") {
         // Test-only seam: forcing delete failures outside a fixture-enabled
@@ -1027,6 +1012,17 @@ async function hasRetainedArtifactReference(
             })
             .first();
         if (capture) return true;
+        if (status === "committed") continue;
+        const expired = ctx.db
+            .query("sourceCaptures")
+            .withIndex("by_storage_id_and_status_and_updated_at", (q) =>
+                q
+                    .eq("storageId", storageId)
+                    .eq("status", status)
+                    .lte("updatedAt", cutoff),
+            );
+        for await (const owner of expired)
+            if (await activeDocumentaryCaptureOwner(ctx, owner)) return true;
     }
     const lease = await ctx.db
         .query("artifactUploadLeases")
@@ -1171,6 +1167,11 @@ async function reconcileArtifactStorageCore(
             if (lease.updatedAt > cutoff) {
                 continue;
             }
+            if (
+                "captureKey" in lease &&
+                (await activeDocumentaryCaptureOwner(ctx, lease))
+            )
+                continue;
             let objectConfirmedAbsent = !lease.storageId;
             if (lease.storageId) {
                 const referenced = await hasRetainedArtifactReference(
@@ -1204,9 +1205,8 @@ async function reconcileArtifactStorageCore(
     }
 
     // ---- _storage orphan phase (single paginated query) ----
-    // Committed SourceVersion rows own referenced artifact identity. Only an
-    // active (reserved/uploaded) lease still inside its safety window protects
-    // its object; reconciled and expired orphaned leases do not protect forever.
+    // Current operation owners and attachments inside the upload grace window
+    // protect their objects alongside committed capture and version references.
     const storageResult = await ctx.db.system
         .query("_storage")
         .withIndex("by_creation_time", (index) =>
@@ -1275,7 +1275,7 @@ export const adminReconcileArtifactStorage = mutation({
     args: reconcileCleanupArgs,
     returns: reconcileCleanupReturns,
     handler: async (ctx, args) => {
-        await requireArtifactCleanupAdmin(ctx);
+        await requireAdmin(ctx);
         return reconcileArtifactStorageCore(ctx, args);
     },
 });

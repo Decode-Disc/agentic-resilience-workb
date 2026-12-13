@@ -18,7 +18,6 @@ import {
     approvalStatusValidator,
     storedApprovalStatusValidator,
 } from "@convex/execution/approvalContracts";
-import { executionTables } from "@convex/execution/schema";
 import schema from "@convex/schema";
 import { validate } from "convex-helpers/validators";
 import { convexTest } from "convex-test";
@@ -133,9 +132,6 @@ test("approval contract validators enforce allowed actions, statuses, choices, a
 });
 
 test("execution schema persists approvalRequests, approvalGrants, and notice deliveries with their indexes", async () => {
-    expect(executionTables.approvalRequests).toBeDefined();
-    expect(executionTables.approvalGrants).toBeDefined();
-
     const t = convexTest(schema, modules);
     await t.run(async (ctx) => {
         const now = 1_700_000_000_000;
@@ -151,7 +147,7 @@ test("execution schema persists approvalRequests, approvalGrants, and notice del
         });
         const conversationId = await ctx.db.insert("agentConversations", {
             runId,
-            storageRef: "conv_1",
+
             queuedCount: 0,
             createdAt: now,
         });
@@ -205,7 +201,7 @@ test("execution schema persists approvalRequests, approvalGrants, and notice del
             {
                 runId,
                 conversationId,
-                storageMessageRef: "msg_confirm",
+
                 requestKey: "confirm_1",
                 contentHash: "hash_confirm",
                 role: "assistant",
@@ -217,7 +213,7 @@ test("execution schema persists approvalRequests, approvalGrants, and notice del
         const noticeMessageId = await ctx.db.insert("agentMessageDeliveries", {
             runId,
             conversationId,
-            storageMessageRef: "msg_notice",
+
             requestKey: "notice_1",
             contentHash: "hash_notice",
             role: "assistant",
@@ -279,9 +275,9 @@ test("approval copy provides action data and distinguishes requests from applied
     );
     expect(approvalActionCopy.pause_research.systemTitle).toBeNull();
     expect(approvalActionCopy.resume_research.systemTitle).toBeNull();
-    expect(
-        approvalActionCopy.settle_sources_preparation.systemTitle,
-    ).toBeNull();
+    expect(approvalActionCopy.settle_sources_preparation.systemTitle).toBe(
+        "The Sources Agent needs a decision",
+    );
 
     for (const action of ALL_ACTIONS) {
         const entry = approvalActionCopy[action];

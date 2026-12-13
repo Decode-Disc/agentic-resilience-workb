@@ -7,6 +7,85 @@ import { runCampaign } from "../../../scripts/evaluations/workbench-browser/camp
 
 import { configurableCampaign } from "../setup/qualification-v2.ts";
 
+test("preparation stores one complete filing for four independent scenarios", async () => {
+    const root = mkdtempSync(join(tmpdir(), "qualification-shared-filing-"));
+    const text = readFileSync(
+        "scripts/evaluations/workbench-browser/fixtures/documentary-operations-20261121/nvidia-annual-report.txt",
+        "utf8",
+    );
+    const draft = configurableCampaign();
+    draft.configurations = draft.configurations.slice(0, 1);
+    draft.scenarios = Array.from({ length: 4 }, (_, index) => ({
+        ...draft.scenarios[0],
+        id: `shared-filing-${index}`,
+        framingRequest: {
+            text: "Investigate the supplied filing.",
+            receivedAt: "2026-11-21T16:00:00.000Z",
+        },
+        framingPublicContext: true,
+        framingReplay: {
+            materialHash: "a".repeat(64),
+            case: "heldout",
+            unavailable: false,
+            documents: [
+                {
+                    url: "https://example.com/filing",
+                    title: "Retained complete filing",
+                    text,
+                },
+            ],
+        },
+        steps: [
+            {
+                id: "settled",
+                action: "wait_for",
+                state: "conversation_settled",
+            },
+        ],
+    }));
+    draft.expectations = draft.scenarios.map((s) => ({
+        id: s.id,
+        checks: ["complete-independent-reading"],
+    }));
+    const input = join(root, "input.json");
+    writeFileSync(input, JSON.stringify(draft));
+    await runCampaign("prepare", root, { manifest: input });
+    const prepared = JSON.parse(
+        readFileSync(join(root, "campaign.json"), "utf8"),
+    );
+    assert(
+        Buffer.byteLength(JSON.stringify(prepared.manifest)) < 1024 * 1024,
+        "The prepared four-dossier mandate must fit the observed Convex value boundary",
+    );
+    assert.equal(
+        Object.keys(prepared.manifest.sharedFramingDocuments).length,
+        1,
+    );
+    const { resolveFramingReplay } = await import(
+        "../../../convex/qualificationCampaignPolicy.ts"
+    );
+    for (const scenario of prepared.manifest.scenarios) {
+        assert.equal(scenario.framingReplay.documents, undefined);
+        assert.equal(
+            resolveFramingReplay(prepared.manifest, scenario).documents[0].text,
+            text,
+        );
+    }
+});
+
+test("preparation pins the accounting policy before mandate authorization", async () => {
+    const root = mkdtempSync(join(tmpdir(), "qualification-accounting-pin-"));
+    const input = join(root, "input.json");
+    const draft = configurableCampaign();
+    delete draft.costAccountingPolicy;
+    writeFileSync(input, JSON.stringify(draft));
+    await runCampaign("prepare", root, { manifest: input });
+    const prepared = JSON.parse(
+        readFileSync(join(root, "campaign.json"), "utf8"),
+    );
+    assert.equal(prepared.manifest.costAccountingPolicy, "known_final_v1");
+});
+
 test("new Sources preparation requires explicit research authority without changing historical parsing", async () => {
     const root = mkdtempSync(
         join(tmpdir(), "qualification-research-authority-"),
@@ -172,16 +251,85 @@ test("an unavailable retained capture fails export while preserving its metadata
     );
     assert.deepEqual(retained.page, [capture]);
     assert.equal("downloads" in retained, false);
+    const postCleanup = join(root, "post-cleanup");
+    await inspectCampaignScenarios(client, root, postCleanup, {
+        mode: "post_cleanup",
+    });
+    assert.deepEqual(
+        JSON.parse(
+            readFileSync(join(postCleanup, "retained/captures-1.json"), "utf8"),
+        ).page,
+        [capture],
+    );
+    assert.equal(existsSync(join(postCleanup, "retained/snapshot.json")), true);
+    assert.equal(
+        existsSync(join(postCleanup, "retained/invocations-1.json")),
+        false,
+    );
 });
+
+for (const scenarioQuiet of [false, true]) {
+    test(`full observation certifies cleanup reuse only for quiet Sources work=${scenarioQuiet}`, async () => {
+        const root = mkdtempSync(join(tmpdir(), "qualification-observation-"));
+        writeFileSync(
+            join(root, "prepared.json"),
+            JSON.stringify({
+                cases: [
+                    {
+                        id: "retained",
+                        runId: "fixture-run",
+                        fixtureKey: "fixture",
+                    },
+                ],
+            }),
+        );
+        const client = {
+            query: async (reference) => {
+                const name = getFunctionName(reference);
+                if (name.endsWith(":qualificationContinuation"))
+                    return {
+                        scenarioQuiet,
+                        accountingSettled: true,
+                        hasEngagedEffects: false,
+                    };
+                if (name.endsWith(":qualificationSnapshot"))
+                    return { run: { _id: "fixture-run" } };
+                return {
+                    page: [],
+                    payloads: [],
+                    isDone: true,
+                    continueCursor: "",
+                };
+            },
+        };
+        const result = await inspectCampaignScenarios(client, root, root, {
+            mode: "before_cleanup",
+        });
+        assert.equal(result.reusableAfterCleanup, scenarioQuiet);
+        assert.equal(
+            existsSync(join(root, "retained/invocations-1.json")),
+            true,
+        );
+    });
+}
 
 async function independentScenarioProbe(t, overrides = {}) {
     const root = mkdtempSync(join(tmpdir(), "qualification-independent-"));
     const input = configurableCampaign();
     const manifest = campaignManifestSchema.parse({
         ...input,
+        ...(overrides.backend ? { executionSurface: "backend" } : {}),
         batteryHash: "a".repeat(64),
         scenarios: input.scenarios.slice(0, 2).map((s) => ({
             ...s,
+            ...(overrides.freshFraming
+                ? {
+                      framingRequest: {
+                          text: "Which workflow remains durable?",
+                          receivedAt: new Date().toISOString(),
+                      },
+                  }
+                : {}),
             steps: [
                 {
                     id: "settled",
@@ -246,15 +394,82 @@ async function independentScenarioProbe(t, overrides = {}) {
         conversation: { queuedCount: 0 },
         nativeSettled: true,
         sourcesMission: null,
-        accounting: { pending: 0, unknown: 0, overruns: 0 },
+        accounting: {
+            pending: 0,
+            unknown: 0,
+            overruns: 0,
+            conflicts: 0,
+            usage: { model: 0, costUsd: 0 },
+        },
+        lotAccounting:
+            overrides.snapshot && "accounting" in overrides.snapshot
+                ? overrides.snapshot.accounting
+                : {
+                      pending: 0,
+                      unknown: 0,
+                      overruns: 0,
+                      conflicts: 0,
+                      usage: { model: 0, costUsd: 0 },
+                  },
+        hasEngagedEffects: false,
+        continuationAuthorized: true,
         ...overrides.snapshot,
     };
     const client = {
         mutation: async (_reference, args) => {
             activated.push(args.runId);
+            if (
+                overrides.backend &&
+                args.runId === "fixture-claims" &&
+                !overrides.freshFraming
+            )
+                throw new Error("Settled backend case failure");
         },
-        query: async (reference) => {
+        query: async (reference, args) => {
             const name = getFunctionName(reference);
+            if (overrides.observeQuery) {
+                const result = overrides.observeQuery(name, args, snapshot);
+                if (result !== undefined) return result;
+            }
+            if (name === "visitors:current") return { status: "active" };
+            if (name === "execution/fixtures:qualificationContinuation") {
+                const quietConversation =
+                    snapshot.nativeSettled &&
+                    !snapshot.conversation?.activeTurnId &&
+                    !snapshot.conversation?.queuedCount;
+                const sourcesQuiet =
+                    !snapshot.sourcesMission ||
+                    ["completed", "blocked", "failed", "cancelled"].includes(
+                        snapshot.sourcesMission.status,
+                    );
+                return {
+                    accounting: snapshot.lotAccounting,
+                    accountingSettled:
+                        !!snapshot.lotAccounting &&
+                        [
+                            snapshot.lotAccounting.pending,
+                            snapshot.lotAccounting.unknown,
+                            snapshot.lotAccounting.overruns,
+                            snapshot.lotAccounting.conflicts,
+                        ].every((v) => v === 0),
+                    hasEngagedEffects: snapshot.hasEngagedEffects,
+                    authorized: snapshot.continuationAuthorized,
+                    scenarioQuiet:
+                        snapshot.run.executionStatus === "idle" &&
+                        sourcesQuiet &&
+                        quietConversation,
+                    executionStatus: snapshot.run.executionStatus,
+                    sourcesStatus: snapshot.sourcesMission?.status ?? null,
+                    conversation: quietConversation
+                        ? { kind: "settled" }
+                        : {
+                              kind: "unsettled",
+                              ...(snapshot.mission?.blockCode
+                                  ? { code: snapshot.mission.blockCode }
+                                  : {}),
+                          },
+                };
+            }
             if (name === "execution/fixtures:qualificationSnapshot")
                 return snapshot;
             if (name === "execution/piControl:publicationStatus")
@@ -268,13 +483,14 @@ async function independentScenarioProbe(t, overrides = {}) {
     };
     await assert.rejects(() =>
         runCampaignScenarios(
-            page,
+            overrides.backend ? null : page,
             client,
             "http://localhost:5173",
             "http://localhost:3210",
             root,
             manifest,
             () => overrides.interrupted ?? false,
+            overrides.backend ? client : undefined,
         ),
     );
     return { root, activated };
@@ -301,6 +517,116 @@ test("a terminal scenario failure remains failed while a quiet independent scena
     );
 });
 
+test("backend failures preserve failure and continue quiet independent cases", async (t) => {
+    const { root, activated } = await independentScenarioProbe(t, {
+        backend: true,
+    });
+    assert.deepEqual(activated, ["fixture-claims", "fixture-creative"]);
+    const events = readFileSync(join(root, "progress.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map(JSON.parse)
+        .filter((e) => e.event === "finished");
+    assert.deepEqual(
+        events.map((e) => [e.scenario, e.executionIntegrity]),
+        [
+            ["claims", "failed"],
+            ["creative", "passed"],
+        ],
+    );
+});
+
+test("a saved framing milestone survives a later blocked turn", async (t) => {
+    const framing = {
+        _id: "framing-before-failure",
+        origin: "workbench",
+        content: { scope: "Retained program", questions: [] },
+    };
+    const { root } = await independentScenarioProbe(t, {
+        backend: true,
+        freshFraming: true,
+        snapshot: {
+            framing,
+            conversation: { activeTurnId: "blocked-turn" },
+            mission: { status: "blocked", blockCode: "control_failed" },
+        },
+    });
+    assert.deepEqual(
+        JSON.parse(
+            readFileSync(join(root, "claims/agent-saved-framing.json"), "utf8"),
+        ),
+        framing,
+    );
+    assert.equal(existsSync(join(root, "claims/latest-snapshot.json")), true);
+});
+
+test("a quiet local generation block continues independent scenarios while retaining the failed dossier", async (t) => {
+    const { root, activated } = await independentScenarioProbe(t, {
+        backend: true,
+        freshFraming: true,
+        snapshot: {
+            framing: {
+                _id: "framing-creative",
+                origin: "workbench",
+                content: { scope: "Creative program", questions: [] },
+            },
+        },
+        observeQuery: (name, args, snapshot) => {
+            if (args?.runId !== "fixture-claims") return undefined;
+            if (name === "execution/fixtures:qualificationSnapshot")
+                return {
+                    ...snapshot,
+                    nativeSettled: false,
+                    conversation: {
+                        activeTurnId: "blocked-turn",
+                        queuedCount: 0,
+                    },
+                    mission: {
+                        status: "blocked",
+                        blockCode: "repetition_stop",
+                    },
+                };
+            if (name === "execution/fixtures:qualificationContinuation")
+                return {
+                    accounting: snapshot.lotAccounting,
+                    accountingSettled: true,
+                    hasEngagedEffects: false,
+                    authorized: true,
+                    scenarioQuiet: true,
+                    executionStatus: "idle",
+                    sourcesStatus: null,
+                    conversation: {
+                        kind: "quiet_blocked",
+                        code: "repetition_stop",
+                    },
+                };
+            return undefined;
+        },
+    });
+    assert.deepEqual(activated, ["fixture-claims", "fixture-creative"]);
+    const events = readFileSync(join(root, "progress.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map(JSON.parse)
+        .filter((e) => e.event === "finished");
+    assert.deepEqual(
+        events.map((e) => [e.scenario, e.executionIntegrity]),
+        [
+            ["claims", "failed"],
+            ["creative", "passed"],
+        ],
+    );
+    assert.deepEqual(
+        JSON.parse(
+            readFileSync(
+                join(root, "claims/independent-continuation.json"),
+                "utf8",
+            ),
+        ).conversation,
+        { kind: "quiet_blocked", code: "repetition_stop" },
+    );
+});
+
 test("unsettled work, uncertain accounting, publication holds and interruption prevent independent continuation", async (t) => {
     for (const overrides of [
         { snapshot: { nativeSettled: false } },
@@ -310,13 +636,51 @@ test("unsettled work, uncertain accounting, publication holds and interruption p
         { snapshot: { accounting: { pending: 1, unknown: 0, overruns: 0 } } },
         { snapshot: { accounting: { pending: 0, unknown: 1, overruns: 0 } } },
         { snapshot: { accounting: { pending: 0, unknown: 0, overruns: 1 } } },
+        {
+            snapshot: {
+                accounting: {
+                    pending: 0,
+                    unknown: 0,
+                    overruns: 0,
+                    conflicts: 1,
+                },
+            },
+        },
+        { snapshot: { hasEngagedEffects: true } },
+        { snapshot: { continuationAuthorized: false } },
+        {
+            snapshot: {
+                accounting: {
+                    pending: 0,
+                    unknown: 0,
+                    overruns: 0,
+                    conflicts: 0,
+                    usage: { model: 60, costUsd: 0 },
+                },
+            },
+        },
         { publication: { hasActiveWorkers: true } },
         { publication: { held: true } },
         { interrupted: true },
         { screenshotFailure: true },
     ]) {
-        const { activated } = await independentScenarioProbe(t, overrides);
-        assert(!activated.includes("fixture-creative"));
+        const { root, activated } = await independentScenarioProbe(
+            t,
+            overrides,
+        );
+        const entries = readFileSync(join(root, "progress.jsonl"), "utf8")
+            .trim()
+            .split("\n")
+            .map(JSON.parse);
+        assert(
+            entries.some(
+                (e) => e.event === "unrun" && e.scenario === "creative",
+            ),
+        );
+        assert(
+            !activated.includes("fixture-creative"),
+            JSON.stringify(overrides),
+        );
     }
 });
 
@@ -528,9 +892,7 @@ test("the selected shared-model profile changes one catalogue default and restor
             return { revision: model.revision };
         },
         action: async () => {
-            throw new Error(
-                "No profile refresh expected for this prepared fixture",
-            );
+            return { isDone: true, continueCursor: null };
         },
     };
     await configureCampaign(client, m, root, "second");
@@ -583,6 +945,29 @@ test("campaign cleanup refuses a stalled backend cursor instead of looping silen
         /cursor did not advance/,
     );
     assert.equal(pages, 2);
+});
+
+test("browser campaigns can open the Sources section and refuse undeclared sections", () => {
+    const manifest = (target) => {
+        const value = {
+            ...configurableCampaign(),
+            batteryHash: "a".repeat(64),
+        };
+        value.scenarios[0].steps.push({
+            id: "open-section",
+            action: "navigate",
+            target,
+        });
+        return value;
+    };
+    assert.equal(
+        campaignManifestSchema.safeParse(manifest("sources")).success,
+        true,
+    );
+    assert.equal(
+        campaignManifestSchema.safeParse(manifest("investigation")).success,
+        false,
+    );
 });
 
 test("backend campaigns retain an explicit execution boundary without changing historical mandates", () => {
@@ -702,7 +1087,10 @@ for (const withInitialFixture of [false, true])
             mutation: async (reference, args) => {
                 effects.push(getFunctionName(reference));
                 if (getFunctionName(reference) === "framing:save")
-                    snapshot.framing.revision++;
+                    snapshot.framing = {
+                        revision: snapshot.framing.revision + 1,
+                        requestKey: args.requestKey,
+                    };
                 else {
                     assert.equal(
                         getFunctionName(reference),
@@ -713,7 +1101,10 @@ for (const withInitialFixture of [false, true])
                         _id: "reply",
                         text: "Scoped explanation retained",
                     };
+                    snapshot.lastAnalystMessage = { _id: "analyst" };
+                    return "analyst";
                 }
+                return snapshot.framing.revision;
             },
         };
         await runCampaignScenarios(
@@ -857,7 +1248,7 @@ test("backend authentication refreshes expiring credentials before protected req
     assert(signedOut);
 });
 
-for (const status of ["failed", "cancelled", "idle"])
+for (const status of ["failed", "cancelled", "idle", "paused"])
     test(`research handoff ${status === "idle" ? "accepts a blocked Sources mission after its idle partial handoff" : `stops on terminal ${status} state before another scenario`}`, async () => {
         const root = mkdtempSync(join(tmpdir(), "backend-terminal-research-"));
         const base = configurableCampaign();
@@ -903,6 +1294,13 @@ for (const status of ["failed", "cancelled", "idle"])
                 {
                     query: async (reference) => {
                         if (
+                            getFunctionName(reference) ===
+                            "execution/fixtures:qualificationContinuation"
+                        )
+                            return {
+                                terminalModelBudgetStop: status === "paused",
+                            };
+                        if (
                             getFunctionName(reference) !==
                             "execution/fixtures:qualificationSnapshot"
                         )
@@ -927,7 +1325,11 @@ for (const status of ["failed", "cancelled", "idle"])
                                         : "draft",
                                 executionStatus: status,
                             },
-                            sourcesMission: { status: "blocked" },
+                            sourcesMission: {
+                                status: "blocked",
+                                blockCode: "qualification_budget_exhausted",
+                                deadlineAt: Date.now() + 3600000,
+                            },
                         };
                     },
                     mutation: async (reference) => {
@@ -959,19 +1361,26 @@ for (const status of ["failed", "cancelled", "idle"])
             );
             return;
         }
-        await assert.rejects(execute, /first failing scenario/);
+        await assert.rejects(execute, {
+            code:
+                status === "paused"
+                    ? "sources_blocked:qualification_budget_exhausted"
+                    : `research_${status}`,
+        });
         const failure = JSON.parse(
             readFileSync(join(root, "claims/failure.json"), "utf8"),
         );
         assert.match(
             failure.reason,
-            new RegExp(`Research ${status} before sources_prepared`),
+            status === "paused"
+                ? /sources_blocked:qualification_budget_exhausted/
+                : new RegExp(`research_${status}`),
         );
         assert.equal(failure.step, "handoff");
         assert.equal(existsSync(join(root, "creative")), false);
     });
 
-test("backend execution records the first failure without starting another scenario", async () => {
+test("unsafe backend execution records the first failure without starting another scenario", async () => {
     const root = mkdtempSync(join(tmpdir(), "backend-first-failure-"));
     const original = configurableCampaign();
     const manifest = campaignManifestSchema.parse({
@@ -1019,11 +1428,11 @@ test("backend execution records the first failure without starting another scena
                     },
                 },
             ),
-        /first failing scenario/,
+        { code: "framing_save_refused:qualification_failed" },
     );
     assert.match(
         readFileSync(join(root, "claims/failure.json"), "utf8"),
-        /Known framing rejection/,
+        /framing_save_refused:qualification_failed/,
     );
     assert.match(
         readFileSync(join(root, "progress.jsonl"), "utf8"),
@@ -1106,6 +1515,9 @@ for (const workerCompletes of [false, true])
                               }
                             : null,
                     lastMessage: submitted ? { _id: "new-message" } : null,
+                    lastAnalystMessage: submitted
+                        ? { _id: "new-message" }
+                        : null,
                     run: { executionStatus: "idle" },
                 };
             },
@@ -1123,6 +1535,7 @@ for (const workerCompletes of [false, true])
                     query: async () => ({ status: "active" }),
                     mutation: async () => {
                         submitted = true;
+                        return "new-message";
                     },
                 },
             );
@@ -1134,7 +1547,9 @@ for (const workerCompletes of [false, true])
                 true,
             );
         } else {
-            await assert.rejects(execute, /first failing scenario/);
+            await assert.rejects(execute, {
+                code: "conversation_blocked:qualification_budget_exhausted",
+            });
             assert.match(
                 readFileSync(join(root, "claims/failure.json"), "utf8"),
                 /qualification_budget_exhausted/,
@@ -1160,4 +1575,556 @@ test("new campaign preparation defaults to backend and freezes the choice withou
         }).executionSurface,
         undefined,
     );
+});
+
+test("a first dispatched Sources request is hydrated once and survives blocked preparation", async (t) => {
+    const archive = process.env.SOURCES_REPLAY_INPUT
+        ? JSON.parse(readFileSync(process.env.SOURCES_REPLAY_INPUT, "utf8"))
+        : null;
+    const wire = archive
+        ? archive.payloads.find(
+              (p) => p.part === "request" && p.state === "complete",
+          ).json
+        : JSON.stringify({
+              messages: [
+                  {
+                      role: "user",
+                      content: "actual dispatched economic question",
+                  },
+              ],
+          });
+    const contentHash = sha256(wire);
+    let hydrated = 0,
+        snapshots = 0,
+        snapshotBytes = 0,
+        fragmentReads = 0;
+    const binding = {
+        runId: "fixture-claims",
+        framingRevisionId: "fixed-revision",
+        preset: "balanced",
+        preparationId: "preparation",
+        missionId: "sources",
+        invocationId: "first-sources",
+        providerCallId: "receipt",
+        contentHash,
+        dispatch: "observed",
+    };
+    const { root } = await independentScenarioProbe(t, {
+        backend: true,
+        freshFraming: true,
+        snapshot: {
+            firstSourcesInput: binding,
+            conversation: { activeTurnId: "blocked-turn" },
+            mission: { status: "blocked", blockCode: "control_failed" },
+        },
+        observeQuery: (name, _args, snapshot) => {
+            if (name === "execution/fixtures:qualificationSnapshot") {
+                snapshots++;
+                const polled =
+                    snapshots === 1
+                        ? {
+                              ...snapshot,
+                              contextExpiresAt: Date.now() + 60_000,
+                              nativeSettled: false,
+                              mission: {
+                                  status: "running",
+                                  piActiveWriter: "worker-1",
+                              },
+                          }
+                        : snapshot;
+                snapshotBytes += Buffer.byteLength(JSON.stringify(polled));
+                return polled;
+            }
+            if (name === "execution/fixtures:inspectSourcesTextFragments")
+                fragmentReads++;
+            if (name === "execution/fixtures:inspectSourcesInvocations") {
+                hydrated++;
+                return {
+                    page: [{ _id: "first-sources", inputJson: "{}" }],
+                    payloads: [
+                        {
+                            part: "request",
+                            state: "complete",
+                            contentHash,
+                            json: wire,
+                        },
+                    ],
+                    isDone: true,
+                    continueCursor: "",
+                };
+            }
+        },
+    });
+    const actual = JSON.parse(
+        readFileSync(join(root, "claims/actual-start-input.json"), "utf8"),
+    );
+    assert.deepEqual(actual.binding, binding);
+    assert.equal(actual.transcript.payloads[0].json, wire);
+    assert.equal(hydrated, 1);
+    assert(snapshots >= 2);
+    assert.equal(
+        JSON.parse(
+            readFileSync(join(root, "claims/latest-snapshot.json"), "utf8"),
+        ).run.executionStatus,
+        "idle",
+    );
+    if (process.env.SOURCES_REPLAY_METRICS)
+        writeFileSync(
+            process.env.SOURCES_REPLAY_METRICS,
+            JSON.stringify({
+                snapshotQueries: snapshots,
+                snapshotBytes,
+                requestBytes: Buffer.byteLength(wire),
+                hydrations: hydrated,
+                fragmentReads,
+                artifacts: 1,
+            }),
+        );
+});
+
+test("campaign preparation freezes Sources replay bytes and refuses a changed corpus", async () => {
+    const root = mkdtempSync(join(tmpdir(), "qualification-sources-replay-"));
+    const materialPath = join(root, "sources.json");
+    const documents = [
+        {
+            url: "https://example.org/report",
+            title: "Retained report",
+            acquisition: {
+                status: "partial",
+                text: "An incomplete independent report.",
+            },
+        },
+    ];
+    const material = JSON.stringify({ documents });
+    writeFileSync(materialPath, material);
+    const draft = configurableCampaign();
+    draft.scenarios[0].sourcesReplay = {
+        materialPath,
+        materialHash: sha256(material),
+    };
+    const input = join(root, "input.json");
+    writeFileSync(input, JSON.stringify(draft));
+    await runCampaign("prepare", root, { manifest: input });
+    const prepared = JSON.parse(
+        readFileSync(join(root, "campaign.json"), "utf8"),
+    );
+    assert.deepEqual(prepared.manifest.scenarios[0].sourcesReplay, {
+        materialHash: sha256(JSON.stringify(documents)),
+        documents,
+    });
+    assert.equal(prepared.campaignId, undefined);
+    writeFileSync(materialPath, JSON.stringify({ documents: [] }));
+    await assert.rejects(
+        runCampaign("prepare", join(root, "changed"), { manifest: input }),
+        /Frozen Sources material hash changed/,
+    );
+});
+
+for (const completedWithoutMaterial of [false, true])
+    test(`Sources retained-material pause: terminal without material=${completedWithoutMaterial}`, async () => {
+        const root = mkdtempSync(
+            join(tmpdir(), "qualification-retained-pause-"),
+        );
+        const base = configurableCampaign();
+        const manifest = campaignManifestSchema.parse({
+            ...base,
+            executionSurface: "backend",
+            batteryHash: "a".repeat(64),
+            scenarios: [
+                {
+                    ...base.scenarios[0],
+                    steps: [
+                        {
+                            id: "retained",
+                            action: "wait_for",
+                            state: "sources_material_available",
+                        },
+                        { id: "pause", action: "pause_research" },
+                    ],
+                },
+            ],
+            expectations: base.expectations.slice(0, 1),
+        });
+        writeFileSync(
+            join(root, "protocol.json"),
+            `${JSON.stringify({ boundary: "backend" }, null, 2)}\n`,
+        );
+        writeFileSync(
+            join(root, "prepared.json"),
+            JSON.stringify({
+                cases: [
+                    {
+                        id: base.scenarios[0].id,
+                        runId: "fixture",
+                        fixtureKey: "fixture",
+                    },
+                ],
+            }),
+        );
+        let observations = 0,
+            paused = false;
+        const client = {
+            mutation: async (reference) => {
+                if (
+                    getFunctionName(reference) ===
+                    "execution/researchControl:pause"
+                ) {
+                    assert(observations >= 6, "Pause must wait for material");
+                    paused = true;
+                }
+            },
+            query: async (reference) => {
+                const name = getFunctionName(reference);
+                if (name === "visitors:current") return { status: "active" };
+                if (name === "execution/fixtures:qualificationSnapshot") {
+                    observations++;
+                    return {
+                        run: {
+                            executionStatus: paused
+                                ? "paused"
+                                : completedWithoutMaterial
+                                  ? "idle"
+                                  : "running",
+                            executionGeneration: 1,
+                        },
+                        conversation: { queuedCount: 0 },
+                        nativeSettled: true,
+                        contextExpiresAt: manifest.expiresAt,
+                        sourcesMission: completedWithoutMaterial
+                            ? { status: "completed" }
+                            : { status: "running" },
+                        preparation: {
+                            sourcesMission: {
+                                captureIds:
+                                    !completedWithoutMaterial &&
+                                    observations >= 6
+                                        ? ["capture"]
+                                        : [],
+                            },
+                        },
+                    };
+                }
+                return {
+                    page: [],
+                    payloads: [],
+                    isDone: true,
+                    continueCursor: "",
+                };
+            },
+        };
+        const execute = () =>
+            runCampaignScenarios(
+                null,
+                client,
+                undefined,
+                "http://127.0.0.1:3210",
+                root,
+                manifest,
+                () => completedWithoutMaterial && observations > 4,
+                client,
+            );
+        if (completedWithoutMaterial) {
+            await assert.rejects(execute);
+            const failure = JSON.parse(
+                readFileSync(
+                    join(root, base.scenarios[0].id, "failure.json"),
+                    "utf8",
+                ),
+            );
+            assert.match(failure.reason, /sources_material_unavailable/);
+            assert.equal(paused, false);
+            return;
+        }
+        await execute();
+        assert.equal(paused, true);
+        const before = JSON.parse(
+            readFileSync(
+                join(root, base.scenarios[0].id, "pause-before.json"),
+                "utf8",
+            ),
+        );
+        assert.deepEqual(before.preparation.sourcesMission.captureIds, [
+            "capture",
+        ]);
+    });
+
+test("a held-out framing corpus is frozen separately from historical case identities", async () => {
+    const root = mkdtempSync(join(tmpdir(), "qualification-heldout-"));
+    const draft = configurableCampaign();
+    draft.scenarios[0] = {
+        ...draft.scenarios[0],
+        framingRequest: {
+            text: "Does this announcement change review authority?",
+            receivedAt: "2026-11-18T09:00:00.000Z",
+        },
+        framingPublicContext: true,
+        framingReplay: {
+            case: "heldout",
+            materialHash: "c".repeat(64),
+            unavailable: false,
+            documents: [],
+        },
+        steps: [
+            {
+                id: "settled",
+                action: "wait_for",
+                state: "conversation_settled",
+            },
+        ],
+    };
+    const input = join(root, "input.json");
+    writeFileSync(input, JSON.stringify(draft));
+    await runCampaign("prepare", root, { manifest: input });
+    const prepared = JSON.parse(
+        readFileSync(join(root, "campaign.json"), "utf8"),
+    );
+    assert.equal(prepared.manifest.scenarios[0].framingReplay.case, "heldout");
+});
+
+for (const { name, requested, resolved, prepared, rejects } of [
+    {
+        name: "omitted default",
+        requested: undefined,
+        resolved: "balanced",
+        prepared: "balanced",
+        rejects: false,
+    },
+    {
+        name: "explicit nondefault",
+        requested: "first_party_depth",
+        resolved: "first_party_depth",
+        prepared: "first_party_depth",
+        rejects: false,
+    },
+    {
+        name: "changed default",
+        requested: undefined,
+        resolved: "balanced",
+        prepared: "independent_scrutiny",
+        rejects: true,
+    },
+    {
+        name: "changed explicit",
+        requested: "first_party_depth",
+        resolved: "first_party_depth",
+        prepared: "balanced",
+        rejects: true,
+    },
+])
+    test(`Sources coverage handoff preserves the following consultation only for matching ${name} coverage`, async () => {
+        const root = mkdtempSync(join(tmpdir(), "coverage-handoff-default-"));
+        const base = configurableCampaign();
+        const scenario = {
+            ...base.scenarios[0],
+            framingRequest: {
+                text: base.scenarios[0].framing.scope,
+                receivedAt: "2026-11-21T00:00:00.000Z",
+            },
+            steps: [
+                {
+                    id: "handoff",
+                    action: "wait_for",
+                    state: "sources_prepared",
+                },
+                {
+                    id: "consult",
+                    action: "send_message",
+                    text: "Explain the prepared evidence.",
+                },
+            ],
+        };
+        if (requested) scenario.coveragePreset = requested;
+        else delete scenario.coveragePreset;
+        const manifest = campaignManifestSchema.parse({
+            ...base,
+            mode: "deterministic",
+            executionSurface: "backend",
+            scenarios: [scenario],
+            expectations: base.expectations.slice(0, 1),
+            perLot: { model: 0, search: 0, acquisition: 0, costUsd: 0 },
+            total: { model: 0, search: 0, acquisition: 0, costUsd: 0 },
+            batteryHash: "a".repeat(64),
+        });
+        writeFileSync(
+            join(root, "protocol.json"),
+            `${JSON.stringify({ boundary: "backend" }, null, 2)}\n`,
+        );
+        writeFileSync(
+            join(root, "prepared.json"),
+            JSON.stringify({
+                cases: [
+                    { id: scenario.id, runId: "run", fixtureKey: "fixture" },
+                ],
+            }),
+        );
+        const snapshot = {
+            nativeSettled: true,
+            conversation: { queuedCount: 0 },
+            framing: {
+                _id: "framing",
+                origin: "workbench",
+                revision: 2,
+                content: scenario.framing,
+            },
+            run: {
+                lifecycleState: "sources_prepared",
+                executionStatus: "idle",
+                coveragePreset: resolved,
+                fixedFramingRevisionId: "framing",
+            },
+            preparation: {
+                sourcesMission: {
+                    coveragePolicy: {
+                        preset: prepared,
+                        version: "sources_coverage_v1",
+                    },
+                    needs: [
+                        ...scenario.framing.questions.map((q) => ({
+                            questionIds: [q.id],
+                            information: q.text,
+                        })),
+                        {
+                            commonContext: true,
+                            questionIds: [],
+                            information: scenario.framing.scope,
+                        },
+                    ],
+                },
+            },
+            sourcesMission: { status: "completed" },
+            lastMessage: { _id: "initial" },
+        };
+        const submitted = [];
+        const client = {
+            query: async (reference) =>
+                getFunctionName(reference) ===
+                "execution/fixtures:qualificationSnapshot"
+                    ? structuredClone(snapshot)
+                    : {
+                          page: [],
+                          payloads: [],
+                          downloads: [],
+                          isDone: true,
+                          continueCursor: "",
+                      },
+            mutation: async (reference) => {
+                assert.equal(
+                    getFunctionName(reference),
+                    "execution/fixtures:activateWorkbench",
+                );
+            },
+        };
+        const execute = async () => {
+            try {
+                await runCampaignScenarios(
+                    null,
+                    client,
+                    undefined,
+                    "http://127.0.0.1:3210",
+                    root,
+                    manifest,
+                    () => false,
+                    {
+                        query: async () => ({ status: "active" }),
+                        mutation: async (reference, args) => {
+                            assert.equal(
+                                getFunctionName(reference),
+                                "execution/conversations:submit",
+                            );
+                            submitted.push(args.text);
+                            snapshot.lastMessage = {
+                                _id: "consultation-reply",
+                            };
+                            snapshot.lastAnalystMessage = {
+                                _id: "consultation",
+                            };
+                            return "consultation";
+                        },
+                    },
+                );
+            } catch (error) {
+                const path = join(root, scenario.id, "failure.json");
+                if (existsSync(path))
+                    throw new Error(
+                        JSON.parse(readFileSync(path, "utf8")).reason,
+                        { cause: error },
+                    );
+                throw error;
+            }
+        };
+        if (rejects) {
+            await assert.rejects(execute, /start_handoff_mismatch/);
+            assert.deepEqual(submitted, []);
+            const failure = JSON.parse(
+                readFileSync(join(root, scenario.id, "failure.json"), "utf8"),
+            );
+            assert.equal(failure.step, "handoff");
+            assert.equal(
+                existsSync(
+                    join(root, scenario.id, "actual-start-handoff.json"),
+                ),
+                false,
+            );
+            return;
+        }
+        await execute();
+        assert.deepEqual(submitted, ["Explain the prepared evidence."]);
+        assert.deepEqual(
+            JSON.parse(
+                readFileSync(
+                    join(root, scenario.id, "actual-start-handoff.json"),
+                    "utf8",
+                ),
+            ).coveragePolicy,
+            snapshot.preparation.sourcesMission.coveragePolicy,
+        );
+        assert.equal(
+            JSON.parse(
+                readFileSync(
+                    join(root, scenario.id, "consult-after.json"),
+                    "utf8",
+                ),
+            ).lastMessage._id,
+            "consultation-reply",
+        );
+        assert.equal(
+            existsSync(join(root, scenario.id, "failure.json")),
+            false,
+        );
+    });
+
+test("version 4 requires one defined criterion per check id and preserves version 3", () => {
+    const historical = JSON.parse(
+        readFileSync(
+            "scripts/evaluations/workbench-browser/fixtures/framing-product-aligned-20261201/manifest.json",
+            "utf8",
+        ),
+    );
+    historical.batteryHash = "a".repeat(64);
+    assert.equal(campaignManifestSchema.parse(historical).version, 3);
+    const check = {
+        id: "date-supported",
+        definition: "Compare the document date to the request date.",
+    };
+    const draft = {
+        ...historical,
+        version: 4,
+        expectations: [{ id: "ccc-balanced", checks: [check] }],
+    };
+    assert.deepEqual(
+        campaignManifestSchema.parse(draft).expectations,
+        draft.expectations,
+    );
+    for (const checks of [
+        [{ id: check.id }],
+        [check, { ...check, definition: "A different criterion." }],
+    ]) {
+        assert.equal(
+            campaignManifestSchema.safeParse({
+                ...draft,
+                expectations: [{ id: "ccc-balanced", checks }],
+            }).success,
+            false,
+        );
+    }
 });

@@ -163,3 +163,50 @@ export const runPauseReasonValidator = v.union(
     v.literal("execution_interrupted"),
     v.literal("sources_time_limit"),
 );
+
+export const sourcesPhaseValidator = v.union(
+    v.literal("collecting"),
+    v.literal("waiting"),
+    v.literal("paused"),
+    v.literal("time_limit"),
+    v.literal("completed"),
+    v.literal("completed_with_limits"),
+    v.literal("ended_without_material"),
+    v.literal("interrupted"),
+    v.literal("failed"),
+    v.literal("insufficient_evidence"),
+);
+
+export const preparedMaterialOutcomeValidator = v.union(
+    v.literal("complete"),
+    v.literal("partial"),
+    v.literal("blocked"),
+);
+
+export const documentaryEffectiveUsesValidator = v.object({
+    documentary: v.number(),
+    attributed_argument_only: v.number(),
+    context_only: v.number(),
+    blocked: v.number(),
+});
+
+export const sourcesPreparationProgressValidator = v.object({
+    version: v.literal(1),
+    handoff: v.union(v.literal("pending"), v.literal("settled")),
+    captures: v.object({
+        full: v.number(),
+        partial: v.number(),
+        unknown: v.number(),
+        capturing: v.number(),
+        unavailable: v.number(),
+        notCaptured: v.number(),
+    }),
+    qualifications: v.object({
+        recordedSources: v.number(),
+        effectiveUses: documentaryEffectiveUsesValidator,
+    }),
+    readings: v.object({
+        visibleReferenceCount: v.number(),
+        referencesComplete: v.boolean(),
+    }),
+});

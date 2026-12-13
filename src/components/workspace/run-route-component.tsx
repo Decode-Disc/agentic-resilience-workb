@@ -17,7 +17,10 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { EvidenceInventory } from "@/components/workspace/evidence-inventory";
 import { RunProgress } from "@/components/workspace/run-progress";
-import { ConnectedSources } from "@/components/workspace/sources/connected-sources";
+import {
+    ConnectedSources,
+    ProgressSourcesResult,
+} from "@/components/workspace/sources/connected-sources";
 import {
     ConnectedStartWorkspace,
     StartWorkspaceSkeleton,
@@ -25,17 +28,14 @@ import {
 import { WorkspaceNavigation } from "@/components/workspace/workspace-navigation";
 import { sourcesPhasePresentation } from "@/lib/presentation/sources";
 import {
-    type WorkspaceSearch,
+    type SourcesLocation,
     type WorkspaceSection,
     type WorkspaceSubsection,
     workspaceSections,
 } from "@/lib/workspace/navigation";
 import { stashWorkbenchDraft } from "@/lib/workspace/workbench-draft";
 
-type SourcesSearch = Pick<
-    WorkspaceSearch,
-    "sourcesView" | "source" | "q" | "kind" | "reading" | "use"
->;
+type SourcesSearch = SourcesLocation;
 
 /** Sources content before the mission records preparation, or for dossiers prepared by the retired corpus review. Follows the shared Sources mission state. */
 function sourcesFallbackCopy(
@@ -55,19 +55,12 @@ function sourcesFallbackCopy(
         };
     const presentation = sourcesPhasePresentation(run.sourcesPhase);
     const state = presentation.workState;
-    if (state === "running" || state === "waiting" || state === "paused")
+    if (state === "running")
         return {
-            title:
-                state === "paused"
-                    ? presentation.title
-                    : "Preparing documentary sources",
+            title: "Preparing documentary sources",
             description: `The ${agentName("sources")} is gathering public documents. Its preparation appears here as soon as discovery returns.`,
         };
-    return {
-        title: "Documentary preparation stopped",
-        description:
-            "Research stopped before Sources could prepare any material, so there is nothing to inspect here. Start a new analysis to try again.",
-    };
+    return { title: presentation.title, description: presentation.detail };
 }
 
 /** Owner-scoped production workspace backed only by reactive Convex state. */
@@ -96,23 +89,18 @@ export function RunRouteComponent({
     const events = useQuery(api.researchRuns.listMyEvents, { runId });
     const [localInventoryOpen, setLocalInventoryOpen] = useState(false);
 
+    // Framed dossiers load their events only when History is opened.
     const needsEvents =
-        section !== "progress" ||
-        detail === "timeline" ||
+        section !== "overview" ||
         (run !== undefined && run !== null && run.startMode !== "framed");
 
     if (run === undefined || (needsEvents && events === undefined)) {
-        if (section === "progress")
+        if (section === "overview")
             return (
                 <div
-                    data-workbench-layout={
-                        detail === "timeline" ? "document" : "viewport"
-                    }
+                    data-workbench-layout="viewport"
                     className="flex min-h-0 flex-1 flex-col">
-                    <StartWorkspaceSkeleton
-                        detail={detail}
-                        ariaLabel="Loading research workspace"
-                    />
+                    <StartWorkspaceSkeleton ariaLabel="Loading research workspace" />
                 </div>
             );
         return (
@@ -152,19 +140,36 @@ export function RunRouteComponent({
             search: { section: "sources" },
         });
 
-    if (run.startMode === "framed" && section === "progress")
+    const inventory = (
+        <EvidenceInventory
+            runId={runId}
+            open={onInventoryOpenChange ? inventoryOpen : localInventoryOpen}
+            onOpenChange={onInventoryOpenChange ?? setLocalInventoryOpen}
+        />
+    );
+    if (run.startMode === "framed" && section === "overview")
         return (
             <ConnectedStartWorkspace
                 runId={runId}
                 detail={detail}
-                progress={
-                    events ? (
-                        <RunProgress
-                            run={run}
-                            events={events}
-                            onOpenSources={openSources}
-                        />
-                    ) : undefined
+                navigationActions={inventory}
+                sourcesResult={
+                    <ProgressSourcesResult
+                        runId={runId}
+                        run={run}
+                        onOpenSource={(source, need) =>
+                            void navigate({
+                                to: "/workspace/$runId",
+                                params: { runId },
+                                search: {
+                                    section: "sources",
+                                    sourcesView: "reader",
+                                    source,
+                                    need,
+                                },
+                            })
+                        }
+                    />
                 }
             />
         );
@@ -174,14 +179,7 @@ export function RunRouteComponent({
             runId={runId}
             section={section}
             subsection={subsection}
-        />
-    );
-    const inventory = (
-        <EvidenceInventory
-            runId={runId}
-            open={onInventoryOpenChange ? inventoryOpen : localInventoryOpen}
-            onOpenChange={onInventoryOpenChange ?? setLocalInventoryOpen}
-            expanded={section === "progress"}
+            actions={inventory}
         />
     );
     const fallback = sourcesFallbackCopy(run);
@@ -203,7 +201,7 @@ export function RunRouteComponent({
                 </div>
             </header>
             <div className="min-w-0">
-                {section === "progress" ? (
+                {section === "overview" ? (
                     <RunProgress
                         run={run}
                         events={events ?? []}
@@ -239,7 +237,6 @@ export function RunRouteComponent({
                     </div>
                 )}
             </div>
-            {inventory}
         </div>
     );
     if (section !== "sources" || !onSourcesSearchChange) return generic;
@@ -251,7 +248,6 @@ export function RunRouteComponent({
             onSearchChange={onSourcesSearchChange}
             navigation={navigation}
             fallback={generic}
-            dock={inventory}
             onFollowUp={
                 run.startMode === "framed"
                     ? (draft) => {
@@ -259,7 +255,7 @@ export function RunRouteComponent({
                           void navigate({
                               to: "/workspace/$runId",
                               params: { runId },
-                              search: { section: "progress" },
+                              search: { section: "overview" },
                           });
                       }
                     : undefined

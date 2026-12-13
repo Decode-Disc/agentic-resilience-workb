@@ -1,16 +1,30 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
-import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import { isResumableResearchPause } from "@convex/domain/transitions";
+import {
+    runMatchesWorkspace,
+    workspaceForVisitor,
+} from "@convex/domain/browserFixtureAccess";
+import { sha256Hex, stableStringify } from "@convex/domain/hashing";
+import {
+    isResumableResearchPause,
+    isSourcesSettlementPause,
+} from "@convex/domain/transitions";
+import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
-import { runMatchesWorkspace, workspaceForVisitor } from "@convex/runWorkspace";
 import { validate } from "convex-helpers/validators";
-import { getAgentDefinition } from "./agentCatalog";
+import { getAgentAuthority } from "./agentAuthorityCatalog";
 import { executionError } from "./errors";
-import { retainExecutionEventPayload } from "./journal";
+import { retainExecutionEventPayload } from "./journalPayloads";
 import { missionScope, missionState } from "./missionData";
 
 export { executionError, executionFailureCode } from "./errors";
+
+export function publicationControl(ctx: QueryCtx) {
+    return ctx.db
+        .query("piPublication")
+        .withIndex("by_key", (q) => q.eq("key", "workers"))
+        .unique();
+}
 
 /** Logical results may serve several callers; each retained cause must still belong to that request. */
 export async function readOperationCause(
@@ -65,9 +79,7 @@ export async function requireDossierAuthority(
     const invitation = visitor ? await ctx.db.get(visitor.invitationId) : null;
     if (
         !run ||
-        visitor?.status !== "active" ||
-        invitation?.status !== "claimed" ||
-        invitation.claimedByVisitorId !== visitor._id ||
+        !isAdmitted(visitor, invitation) ||
         run.withdrawnAt !== undefined
     )
         throw executionError("not_authorized");
@@ -123,10 +135,7 @@ export async function requireSettlementAuthority(
     expectedGeneration: number,
 ) {
     const authority = await requireDossierAuthority(ctx, runId);
-    if (
-        authority.run.executionStatus === "paused" &&
-        authority.run.pauseReason === "sources_time_limit"
-    ) {
+    if (isSourcesSettlementPause(authority.run)) {
         if (authority.run.executionGeneration !== expectedGeneration)
             throw executionError("stale_execution");
         return authority;
@@ -142,7 +151,7 @@ async function requireMissionAccess(
 ) {
     const mission = await ctx.db.get(missionId);
     if (!mission) throw executionError("mission_unavailable");
-    const definition = getAgentDefinition(
+    const definition = getAgentAuthority(
         mission.definitionId,
         mission.definitionVersion,
     );
@@ -310,4 +319,13 @@ export async function recordInvocationEvent(
             occurredAt: Date.now(),
         });
     }
+}
+
+/** Cancellation can retain engaged diagnostics. Withdrawal starts permanent ownership removal. */
+export async function dossierAcceptsDiagnostics(
+    ctx: QueryCtx,
+    runId: Doc<"researchRuns">["_id"],
+) {
+    const run = await ctx.db.get(runId);
+    return !!run && run.withdrawnAt === undefined;
 }

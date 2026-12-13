@@ -1,8 +1,13 @@
 import { MotionConfig, motion } from "motion/react";
 import { type ReactNode, useId, useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import {
+    Collapsible,
+    CollapsibleContent,
+    CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import styles from "./documentary-needs.module.css";
+import { ReadingGlyph, type ReadingState, WorkbenchIcon } from "./glyphs";
 import { HelpTip } from "./help-tip";
 import { listTransition, markerTransition } from "./motion";
 
@@ -28,6 +33,15 @@ export interface DocumentaryNeed {
     /** Why the need ended this way, in the analyst's terms. */
     detail?: ReactNode;
     action?: ReactNode;
+    /** Documents serving this need; listed when the need is expanded. */
+    sources?: readonly NeedSource[];
+}
+
+export interface NeedSource {
+    id: string;
+    title: string;
+    meta: string;
+    reading: ReadingState;
 }
 
 export interface NeedQuestion {
@@ -53,6 +67,10 @@ const outcomeOrder: readonly NeedOutcome[] = [
     "gap",
     "unfinished",
 ];
+
+function countLabel(count: number, noun: string) {
+    return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
 
 function needCount(relied: readonly DocumentaryNeed[]) {
     return [
@@ -88,9 +106,9 @@ function MarkTip({
     question: NeedQuestion;
 }) {
     const counts = [
-        need.documents !== undefined && `${need.documents} documents`,
+        need.documents !== undefined && countLabel(need.documents, "document"),
         need.contributions !== undefined &&
-            `${need.contributions} contributions`,
+            countLabel(need.contributions, "contribution"),
     ].filter(Boolean);
     const outcome = [outcomes[need.outcome].legend, ...counts].join(" · ");
     return (
@@ -106,7 +124,6 @@ function MarkTip({
                 </button>
             }>
             <span className={styles.tip}>
-                <b className={styles.tipNeed}>{need.label}</b>
                 <span>
                     Serves <b>{question.label}</b> · {question.question}
                 </span>
@@ -119,7 +136,55 @@ function MarkTip({
     );
 }
 
-function NeedOutcomeSummary({ need }: { need: DocumentaryNeed }) {
+/** The need clamps to two lines; an explicit control shows the rest. */
+function NeedLabel({ need }: { need: DocumentaryNeed }) {
+    const [full, setFull] = useState(false);
+    const long = need.label.length > 110;
+    return (
+        <>
+            <span
+                className={styles.needLabel}
+                data-clamp={(long && !full) || undefined}>
+                {need.label}
+            </span>
+            {long && (
+                <button
+                    type="button"
+                    className={styles.moreToggle}
+                    aria-expanded={full}
+                    onClick={() => setFull(!full)}>
+                    {full ? "Show less" : "Show full need"}
+                </button>
+            )}
+            {need.detail && (
+                <span className={styles.detail}>{need.detail}</span>
+            )}
+        </>
+    );
+}
+
+/** Each count stays whole, so narrow cells wrap between counts rather than inside one. */
+function Counts({ counts }: { counts: readonly string[] }) {
+    return (
+        <span className={styles.counts}>
+            {counts.map((count, index) => (
+                <span key={count}>
+                    {count}
+                    {index < counts.length - 1 && " ·"}
+                </span>
+            ))}
+        </span>
+    );
+}
+
+/** Where the need ended, with its documents behind an explicit toggle. */
+function NeedOutcomeSummary({
+    need,
+    onOpenSource,
+}: {
+    need: DocumentaryNeed;
+    onOpenSource?: (sourceId: string, needId: string) => void;
+}) {
     if (need.outcome === "gap") return <Badge tone="review">Gap</Badge>;
     const badge =
         need.outcome === "in_progress" ? (
@@ -131,21 +196,70 @@ function NeedOutcomeSummary({ need }: { need: DocumentaryNeed }) {
         ) : null;
     const showCounts =
         !badge || Boolean(need.documents) || Boolean(need.contributions);
-    const counts = showCounts
-        ? [
-              need.documents !== undefined && `${need.documents} documents`,
-              need.contributions !== undefined &&
-                  `${need.contributions} contributions`,
-          ].filter(Boolean)
-        : [];
+    // Contributions stay in each mark's explanation and the document list; the cell keeps one count.
+    const counts =
+        showCounts && need.documents !== undefined
+            ? [countLabel(need.documents, "document")]
+            : [];
     if (!counts.length && !need.flag && badge) return badge;
+    const sources = need.sources ?? [];
     return (
         <span className={styles.prepared}>
-            {counts.length > 0 && (
-                <span className="wb-meta">{counts.join(" · ")}</span>
+            {sources.length > 0 ? (
+                <Collapsible className={styles.documents}>
+                    <span className={styles.documentsHead}>
+                        {badge}
+                        <CollapsibleTrigger className={styles.documentsToggle}>
+                            <WorkbenchIcon
+                                name="chevron"
+                                size={11}
+                                strokeWidth={2}
+                            />
+                            <Counts counts={counts} />
+                        </CollapsibleTrigger>
+                        {need.flag}
+                    </span>
+                    <CollapsibleContent>
+                        <ul
+                            className={styles.needSources}
+                            aria-label="Documents for this need">
+                            {sources.map((source) => (
+                                <li key={source.id}>
+                                    <button
+                                        type="button"
+                                        className={styles.needSource}
+                                        disabled={!onOpenSource}
+                                        onClick={() =>
+                                            onOpenSource?.(source.id, need.id)
+                                        }>
+                                        <ReadingGlyph
+                                            state={source.reading}
+                                            size={12}
+                                        />
+                                        <span
+                                            className={styles.needSourceTitle}>
+                                            {source.title}
+                                        </span>
+                                        <span className="wb-meta">
+                                            {source.meta}
+                                        </span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </CollapsibleContent>
+                </Collapsible>
+            ) : (
+                <>
+                    {counts.length > 0 && (
+                        <span className="wb-meta">
+                            <Counts counts={counts} />
+                        </span>
+                    )}
+                    {need.flag}
+                    {badge}
+                </>
             )}
-            {need.flag}
-            {badge}
         </span>
     );
 }
@@ -159,10 +273,13 @@ export function DocumentaryNeeds({
     title = "Documentary needs",
     questions,
     needs,
+    onOpenSource,
 }: {
     title?: string;
     questions: readonly NeedQuestion[];
     needs: readonly DocumentaryNeed[];
+    /** Opens a document from an expanded need. */
+    onOpenSource?: (sourceId: string, needId: string) => void;
 }) {
     const headingId = useId();
     const markerId = useId();
@@ -189,40 +306,54 @@ export function DocumentaryNeeds({
     return (
         <MotionConfig reducedMotion="user">
             <section
-                className={cn("wb-glass wb-focal", styles.panel)}
+                className={styles.panel}
                 aria-labelledby={headingId}
                 onKeyDown={(event) => {
                     if (event.key === "Escape" && lens) setLens(undefined);
                 }}>
                 <div className={styles.head}>
                     <h2 id={headingId}>{title}</h2>
-                    <p
-                        role="status"
-                        className={styles.lens}
-                        hidden={questions.length === 0}>
-                        {!focused ? (
-                            <span className={styles.lensLine} data-active>
-                                <span className={styles.hint}>
-                                    Select a question to see the needs it relies
-                                    on.
+                    <div className={styles.legend}>
+                        {outcomeOrder
+                            .filter(
+                                (outcome) =>
+                                    (outcome !== "in_progress" &&
+                                        outcome !== "on_hold") ||
+                                    needs.some(
+                                        (need) => need.outcome === outcome,
+                                    ),
+                            )
+                            .map((outcome) => (
+                                <span
+                                    key={outcome}
+                                    className={styles.legendItem}>
+                                    <NeedMark outcome={outcome} />
+                                    {outcomes[outcome].legend}
                                 </span>
-                            </span>
-                        ) : (
-                            <span className={styles.lensLine} data-active>
-                                <b>{focused.label}</b>
-                                {!repeatsNeed && (
-                                    <span>{focused.question}</span>
-                                )}
-                                <span className="wb-meta">
-                                    {needCount(relied)}
-                                </span>
-                            </span>
-                        )}
-                    </p>
+                            ))}
+                    </div>
                 </div>
+                <p
+                    role="status"
+                    className={styles.lens}
+                    hidden={questions.length === 0}>
+                    {!focused ? (
+                        <span className={styles.lensLine} data-active>
+                            <span className={styles.hint}>
+                                Select a question to see the needs it relies on.
+                            </span>
+                        </span>
+                    ) : (
+                        <span className={styles.lensLine} data-active>
+                            <b>{focused.label}</b>
+                            {!repeatsNeed && <span>{focused.question}</span>}
+                            <span className="wb-meta">{needCount(relied)}</span>
+                        </span>
+                    )}
+                </p>
                 <table className={styles.table} aria-labelledby={headingId}>
                     <colgroup>
-                        <col />
+                        <col className={styles.needCol} />
                         {questions.map((question) => (
                             <col
                                 key={question.id}
@@ -307,16 +438,12 @@ export function DocumentaryNeeds({
                                     undefined
                                 }>
                                 <th scope="row" className={styles.need}>
-                                    <span className={styles.needLabel}>
-                                        {need.label}
-                                    </span>
-                                    {need.detail && (
-                                        <span className={styles.detail}>
-                                            {need.detail}
-                                        </span>
-                                    )}
+                                    <NeedLabel need={need} />
                                     <span className={styles.inlineOutcome}>
-                                        <NeedOutcomeSummary need={need} />
+                                        <NeedOutcomeSummary
+                                            need={need}
+                                            onOpenSource={onOpenSource}
+                                        />
                                     </span>
                                     {need.action && (
                                         <span className={styles.action}>
@@ -357,27 +484,15 @@ export function DocumentaryNeeds({
                                     ))
                                 )}
                                 <td className={styles.outcome}>
-                                    <NeedOutcomeSummary need={need} />
+                                    <NeedOutcomeSummary
+                                        need={need}
+                                        onOpenSource={onOpenSource}
+                                    />
                                 </td>
                             </motion.tr>
                         ))}
                     </tbody>
                 </table>
-                <div className={styles.legend}>
-                    {outcomeOrder
-                        .filter(
-                            (outcome) =>
-                                (outcome !== "in_progress" &&
-                                    outcome !== "on_hold") ||
-                                needs.some((need) => need.outcome === outcome),
-                        )
-                        .map((outcome) => (
-                            <span key={outcome} className={styles.legendItem}>
-                                <NeedMark outcome={outcome} />
-                                {outcomes[outcome].legend}
-                            </span>
-                        ))}
-                </div>
             </section>
         </MotionConfig>
     );

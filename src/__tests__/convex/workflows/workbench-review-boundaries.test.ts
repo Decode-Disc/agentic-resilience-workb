@@ -1,20 +1,17 @@
 import { api, internal } from "@convex/_generated/api";
-import agentTest from "@convex-dev/agent/test";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
+import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 
 async function framedDiscovery() {
     vi.useFakeTimers();
     const fixture = await seedSourcePreparation();
     const { t, runId, userId } = fixture;
-    agentTest.register(t);
+
     workflowTest.register(t);
     await t.run(async (ctx) => {
         const framingId = await ctx.db.insert("framingRevisions", {
@@ -100,7 +97,7 @@ test("Workbench cannot start documentary preparation while qualification is disa
         },
     });
     expect(
-        await t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(t, {
             requestId,
             expectedGeneration: 1,
         }),
@@ -112,11 +109,7 @@ test("Workbench cannot start documentary preparation while qualification is disa
             .unique(),
     );
     if (!instruction) throw new Error("Expected retained instruction");
-    await expect(
-        t.mutation(internal.workbench.deliverSourceInstruction, {
-            instructionId: instruction._id,
-        }),
-    ).rejects.toThrow("preparation_disabled");
+    expect(instruction.status).toBe("limited");
     expect(await t.run((ctx) => ctx.db.get(runId))).toMatchObject({
         executionStatus: "paused",
         pauseReason: "source_review",

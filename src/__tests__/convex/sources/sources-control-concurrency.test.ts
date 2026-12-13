@@ -3,9 +3,12 @@ import { completeSources } from "@convex/domain/sources";
 import type { SourcesOperation } from "@convex/domain/sourcesContracts";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
+import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
+    dispatchSourcesOperation,
     recordDocumentaryRead,
     seedObservedSources,
+    startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 
 const examiner = vi.hoisted(() => vi.fn());
@@ -80,16 +83,18 @@ test.each([
         input: input(second, "Second contribution", f.readRequestId),
     });
     for (const requestId of [firstId, secondId])
-        await f.t.mutation(internal.execution.operations.claim, {
+        await startSourcesOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         });
     await f.t.mutation(internal.sourcesMission.reserve, {
+        epoch: 1,
         requestId: firstId,
         expectedGeneration: 4,
     });
     await expect(
         f.t.mutation(internal.sourcesMission.reserve, {
+            epoch: 1,
             requestId: secondId,
             expectedGeneration: 4,
         }),
@@ -105,6 +110,7 @@ test.each([
         }),
     );
     await f.t.mutation(internal.sourcesMission.reserve, {
+        epoch: 1,
         requestId: secondId,
         expectedGeneration: 4,
     });
@@ -140,6 +146,7 @@ test("overlapping native qualifications cannot admit material that exceeds final
         const documents = [{ sourceId: f.sourceId, captureId: f.captureId }];
         for (let i = 1; i < 6; i++) {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId: f.runId,
                 canonicalUrl: `https://example.com/control-${i}`,
                 title: `Document ${i}`,
@@ -204,16 +211,15 @@ test("overlapping native qualifications cannot admit material that exceeds final
             model: route.model,
             latencyMs: 1,
             dispatchOutcome: "response_received",
-            output: {
-                coherence: true,
-                limitations: [],
-                findings: input.contributions.map((c: { id: string }) => ({
+            output: scopedFixtureControl(
+                input.contributions,
+                input.contributions.map((c: { id: string }) => ({
                     contributionId: c.id,
                     conclusion: "supported",
                     permittedUse: "context_only",
                     diagnostic: "Controlled context.",
                 })),
-            },
+            ),
         };
     });
     const requestIds = [];
@@ -261,14 +267,14 @@ test("overlapping native qualifications cannot admit material that exceeds final
     }
     const firstId = requestIds[0];
     assert(firstId);
-    const first = f.t.action(internal.execution.operations.dispatch, {
+    const first = dispatchSourcesOperation(f.t, {
         requestId: firstId,
         expectedGeneration: 4,
     });
     await entered;
     const remaining = Promise.all(
         requestIds.slice(1).map((requestId) =>
-            f.t.action(internal.execution.operations.dispatch, {
+            dispatchSourcesOperation(f.t, {
                 requestId,
                 expectedGeneration: 4,
             }),

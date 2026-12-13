@@ -6,32 +6,64 @@ import {
     within,
 } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
+import {
+    researchRequest,
+    typeInResearchRequest,
+} from "@/__tests__/helpers/research-composer";
 import { ResearchComposerView } from "@/components/workspace/start/research-composer-view";
 import {
     CompanyMandatePanel,
     FramingClarification,
     FramingProposal,
+    StartAngleSuggestions,
 } from "@/components/workspace/start/start-screens";
+import { useCompanySearch } from "@/components/workspace/start/use-company-search";
 import { StartScreenPreview } from "@/development/workbench-ui/start-screen-examples";
 
 describe("Start presentation without backend providers", () => {
-    it("reports composer edits and leaves its supplied value under caller control", () => {
+    it("reports composer edits and shows a value supplied by the caller", async () => {
         const change = vi.fn();
+        const { rerender } = render(
+            <ComposerFixture value="Initial angle" onValueChange={change} />,
+        );
+        await waitFor(() =>
+            expect(researchRequest().textContent).toBe("Initial angle"),
+        );
+
+        await typeInResearchRequest("!");
+        expect(change).toHaveBeenLastCalledWith("Initial angle!");
+
+        rerender(
+            <ComposerFixture value="Preset angle" onValueChange={change} />,
+        );
+        await waitFor(() =>
+            expect(researchRequest().textContent).toBe("Preset angle"),
+        );
+    });
+    it("reveals the remaining suggested angles on request and moves focus to the first one", () => {
+        const select = vi.fn();
         render(
-            <ResearchComposerView
-                value="Initial angle"
-                onValueChange={change}
-                toolbar={<span>Supplied toolbar</span>}
+            <StartAngleSuggestions
+                angles={[
+                    { id: "first", label: "First angle" },
+                    { id: "second", label: "Second angle" },
+                    { id: "third", label: "Third angle" },
+                    { id: "fourth", label: "Fourth angle" },
+                ]}
+                onSelect={select}
             />,
         );
-        fireEvent.change(screen.getByRole("textbox"), {
-            target: { value: "Another angle" },
-        });
-        expect(change).toHaveBeenCalledWith("Another angle");
-        expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
-            "Initial angle",
+
+        fireEvent.click(
+            screen.getByRole("button", { name: "Show 2 more angles" }),
         );
+
+        expect(screen.queryByRole("button", { name: /more angle/ })).toBeNull();
+        const third = screen.getByRole("button", { name: "Third angle" });
+        expect(document.activeElement).toBe(third);
+        fireEvent.click(third);
+        expect(select).toHaveBeenCalledWith("third");
     });
     it("presents the research program directly without a questionnaire for each economic question", () => {
         render(<FramingFixture />);
@@ -115,30 +147,37 @@ describe("Start presentation without backend providers", () => {
             ).getByText("Claims intake"),
         ).toBeTruthy();
     });
-    it("preserves optional corrections through the shared composer", () => {
+    it("edits a question inline without taking over the conversation composer", () => {
         sessionStorage.clear();
         render(
             <StartScreenPreview
                 name="framing"
                 theme="light"
                 onNavigate={vi.fn()}
-                onOpenProgress={vi.fn()}
             />,
         );
         const program = within(
             screen.getByRole("region", { name: "Proposed framing" }),
         );
-        fireEvent.click(program.getByText("Proposed research program"));
         fireEvent.click(program.getByRole("button", { name: "Edit question" }));
-        fireEvent.change(program.getByRole("textbox"), {
+        const editor = within(
+            program.getByRole("region", { name: "Framing summary" }),
+        ).getByRole("textbox", { name: "Edit research question" });
+        expect(document.activeElement).toBe(editor);
+        fireEvent.change(editor, {
             target: { value: "Who can change routing rules?" },
         });
         expect(
-            program.queryByRole("button", {
-                name: "Start research",
+            program.getByRole("textbox", {
+                name: "Refine the framing in your own words",
             }),
-        ).toBeNull();
-        fireEvent.click(program.getByRole("button", { name: "Save changes" }));
+        ).toBeTruthy();
+        expect(
+            program.getByRole<HTMLButtonElement>("button", {
+                name: "Start research",
+            }).disabled,
+        ).toBe(true);
+        fireEvent.click(program.getByRole("button", { name: "Save question" }));
         expect(
             program.getByRole("heading", {
                 name: "Who can change routing rules?",
@@ -157,22 +196,21 @@ describe("Start presentation without backend providers", () => {
                 name="framing"
                 theme="light"
                 onNavigate={vi.fn()}
-                onOpenProgress={vi.fn()}
             />,
         );
         const program = within(
             screen.getByRole("region", { name: "Proposed framing" }),
         );
-        fireEvent.click(program.getByText("Proposed research program"));
         const original = program.getByRole("region", {
             name: "Framing summary",
         }).textContent;
         const edit = program.getByRole("button", { name: "Edit question" });
         edit.focus();
         fireEvent.click(edit);
-        fireEvent.change(program.getByRole("textbox"), {
-            target: { value: "Discard this change" },
-        });
+        fireEvent.change(
+            program.getByRole("textbox", { name: "Edit research question" }),
+            { target: { value: "Discard this change" } },
+        );
         fireEvent.click(program.getByRole("button", { name: "Cancel" }));
         expect(
             program.getByRole("region", { name: "Framing summary" })
@@ -187,7 +225,6 @@ describe("Start presentation without backend providers", () => {
                 name="framing"
                 theme="light"
                 onNavigate={vi.fn()}
-                onOpenProgress={vi.fn()}
             />,
         );
         const input = screen.getByRole<HTMLTextAreaElement>("textbox", {
@@ -318,13 +355,7 @@ it("keeps an unfinished question edit and launch guard when the pending program 
             name="framing"
             theme="light"
             onNavigate={vi.fn()}
-            onOpenProgress={vi.fn()}
         />,
-    );
-    fireEvent.click(
-        screen.getByText("Proposed research program", {
-            selector: "summary span",
-        }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
     const editor = screen.getByRole("textbox", {
@@ -344,10 +375,10 @@ it("keeps an unfinished question edit and launch guard when the pending program 
     );
     expect(disclosure.open).toBe(false);
     expect(
-        screen.queryByRole("button", {
+        screen.getByRole<HTMLButtonElement>("button", {
             name: "Start research",
-        }),
-    ).toBeNull();
+        }).disabled,
+    ).toBe(true);
     fireEvent.click(
         screen.getByText("Proposed research program", {
             selector: "summary span",
@@ -360,7 +391,7 @@ it("keeps an unfinished question edit and launch guard when the pending program 
     ).toBe("Who can replace a service?");
 });
 
-it("keeps a prepared program compact and reveals one freely selected question without a rationale wall", async () => {
+it("lists every question of a prepared program and opens one at a time with its rationale", () => {
     const questions = [
         {
             id: "a",
@@ -388,17 +419,323 @@ it("keeps a prepared program compact and reveals one freely selected question wi
             onAddRequest={vi.fn()}
         />,
     );
+    expect(screen.queryByRole("combobox")).toBeNull();
+    const first = screen.getByRole("button", { name: "1 Position" });
+    const second = screen.getByRole("button", { name: "2 Switching" });
+    expect(first.getAttribute("aria-expanded")).toBe("true");
+    expect(second.getAttribute("aria-expanded")).toBe("false");
+    expect(
+        screen.getByRole("heading", { name: "Who controls routing?" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Separate control from supply.")).toBeTruthy();
+    expect(screen.queryByText("What would a customer rebuild?")).toBeNull();
+
+    fireEvent.click(second);
+    expect(second.getAttribute("aria-expanded")).toBe("true");
+    expect(first.getAttribute("aria-expanded")).toBe("false");
+    expect(
+        screen.getByRole("heading", { name: "What would a customer rebuild?" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Who controls routing?")).toBeNull();
+
+    fireEvent.click(second);
+    expect(second.getAttribute("aria-expanded")).toBe("false");
     expect(
         screen.queryByRole("region", { name: "Framing summary" }),
     ).toBeNull();
-    expect(screen.getByRole("button", { name: "Start research" })).toBeTruthy();
-    fireEvent.click(screen.getByText("Proposed research program"));
-    expect(
-        await screen.findByRole("combobox", { name: "Research question" }),
-    ).toBeTruthy();
-    expect(screen.getByText("Who controls routing?")).toBeTruthy();
-    expect(screen.queryByText("What would a customer rebuild?")).toBeNull();
-    expect(screen.queryByText("Separate control from supply.")).toBeNull();
+
+    fireEvent.click(screen.getByText("Hide questions"));
+    expect(screen.queryByRole("button", { name: "1 Position" })).toBeNull();
+    expect(screen.queryByText("Position · Switching")).toBeNull();
+    expect(screen.getByText("2 questions")).toBeTruthy();
+    expect(screen.getByText("Show questions")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Start research" }));
     expect(start).toHaveBeenCalledOnce();
 });
+
+it("lets a clamped question reveal its full wording and rationale on request", () => {
+    render(
+        <FramingProposal
+            questions={[
+                {
+                    id: "a",
+                    label: "Q1",
+                    shortLabel: "Position",
+                    text: "Who controls routing?",
+                    rationale: "Separate control from supply.",
+                },
+            ]}
+            onStart={vi.fn()}
+        />,
+    );
+    const summary = screen.getByRole("region", { name: "Framing summary" });
+    const more = within(summary).getByRole("button", {
+        name: "Read more",
+    });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(summary.hasAttribute("data-full")).toBe(false);
+    fireEvent.click(more);
+    expect(
+        within(summary)
+            .getByRole("button", { name: "Show less" })
+            .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(summary.hasAttribute("data-full")).toBe(true);
+});
+
+it("keeps a conditional question collapsed beside clean, unmutated question text", () => {
+    const hypothesis = "The analyst means the July 2024 reinspection launch.";
+    const questions = [
+        {
+            id: "review",
+            label: "1 Review",
+            shortLabel: "Review",
+            text: "Who controls estimate review?",
+            rationale: "Identify workflow authority.",
+            condition: hypothesis,
+        },
+        {
+            id: "bypass",
+            label: "2 Bypass",
+            shortLabel: "Bypass",
+            text: "How does the launch affect bypass?",
+            rationale: "Test substitution.",
+        },
+    ];
+    const { rerender } = render(<FramingProposal questions={questions} />);
+    const first = screen.getByRole("button", { name: "1 Review" });
+    expect(first.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Who controls estimate review?")).toBeTruthy();
+    // The condition is available on demand and does not read as a description.
+    const summary = screen.getByText("Condition", {
+        selector: ".chat-question-condition > summary",
+    });
+    expect(summary.closest("details")?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(summary.closest("details")?.open).toBe(true);
+    expect(screen.getByText(hypothesis)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "2 Bypass" }));
+    expect(screen.queryByText(hypothesis)).toBeNull();
+    rerender(
+        <FramingProposal
+            questions={questions}
+            editing={{
+                questionId: "review",
+                text: "Who controls estimate review?",
+            }}
+            onEditChange={vi.fn()}
+            onEditCancel={vi.fn()}
+            onEditSave={vi.fn()}
+        />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "1 Review" }));
+    expect(
+        screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Edit research question",
+        }).value,
+    ).toBe("Who controls estimate review?");
+    const editingSummary = screen.getByText("Condition");
+    expect(editingSummary.closest("details")?.open).toBe(false);
+});
+
+it("keeps full questions visible while their rationales open and close independently", () => {
+    render(
+        <FramingProposal
+            questionTitles
+            questions={[
+                {
+                    id: "a",
+                    label: "Control",
+                    text: "Who controls routing?",
+                    rationale: "Locate the decision.",
+                },
+                {
+                    id: "b",
+                    label: "Cost",
+                    text: "Who bears the cost?",
+                    rationale: "Locate the expense.",
+                },
+            ]}
+        />,
+    );
+    const first = screen.getByRole("button", {
+        name: "Q1 Who controls routing?",
+    });
+    const second = screen.getByRole("button", {
+        name: "Q2 Who bears the cost?",
+    });
+    fireEvent.click(second);
+    expect(first.getAttribute("aria-expanded")).toBe("true");
+    expect(second.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(first);
+    expect(screen.queryByText("Locate the decision.")).toBeNull();
+    expect(screen.getByText("Locate the expense.")).toBeTruthy();
+});
+
+it("keeps a source without a reader inspectable and hides comparison when no candidate remains", () => {
+    const source = "https://example.org/announcement";
+    const view = render(
+        <FramingProposal
+            questions={[]}
+            uncertainty={{
+                eventPhrase: "recent change",
+                sentence: "Which release do you mean?",
+                candidates: [
+                    {
+                        id: "release",
+                        questions: [],
+                        label: "Release",
+                        passages: [
+                            {
+                                excerpt: "The issuer announced a release.",
+                                publishedAt: null,
+                                publisher: "example.org",
+                                originalUrl: source,
+                            },
+                        ],
+                    },
+                    {
+                        id: "withdrawal",
+                        questions: [],
+                        label: "Withdrawal",
+                        passages: [],
+                    },
+                ],
+            }}
+        />,
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: /can mean two events/ }),
+    );
+    const sheet = within(screen.getByRole("radiogroup"));
+    expect(
+        sheet.getByRole("link", { name: /Open original/ }).getAttribute("href"),
+    ).toBe(source);
+
+    expect(sheet.getByText("No passage found")).toBeTruthy();
+    expect(sheet.queryByRole("button", { name: "Read source" })).toBeNull();
+    view.rerender(
+        <FramingProposal
+            questions={[]}
+            uncertainty={{
+                eventPhrase: "recent change",
+                sentence: "The event is still open.",
+                candidates: [],
+            }}
+        />,
+    );
+    expect(screen.getByText(/Event unidentified/)).toBeTruthy();
+    expect(
+        screen.queryByRole("button", { name: /possible events?/ }),
+    ).toBeNull();
+});
+
+it("keeps candidate versions behind one disclosure and separates inspecting from choosing", () => {
+    const choose = vi.fn();
+    const qs = ["common", "sale", "launch"].map((id) => ({
+        id,
+        label: id,
+        text: `Who controls ${id}?`,
+        rationale: "Check decision rights.",
+    }));
+    render(
+        <FramingProposal
+            questions={qs}
+            onChooseEvent={choose}
+            uncertainty={{
+                eventPhrase: "latest change",
+                sentence: "",
+                candidates: qs.slice(1).map((q) => ({
+                    id: q.id,
+                    label: q.id,
+                    questions: [q],
+                    passages: [],
+                })),
+            }}
+        />,
+    );
+    expect(screen.queryByText("Who controls sale?")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /\+1 question on/ }));
+    const radios = screen.getAllByRole("radio");
+    assert(radios[0] && radios[1]);
+    fireEvent.keyDown(radios[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(radios[1]);
+    expect(choose).not.toHaveBeenCalled();
+    fireEvent.keyDown(radios[1], { key: " " });
+    expect(choose).toHaveBeenCalledWith("launch");
+});
+
+it("Suggest questions submits from a program with spare capacity and disappears at capacity", () => {
+    const suggest = vi.fn();
+    const props = {
+        questions: [
+            {
+                id: "a",
+                label: "Q1",
+                shortLabel: "Control",
+                text: "Who sets prices?",
+                rationale: "Assess pricing power.",
+            },
+        ],
+        onAddRequest: vi.fn(),
+        onSuggestQuestions: suggest,
+    };
+    const view = render(<FramingProposal {...props} questionLimit={2} />);
+    fireEvent.click(
+        screen.getByRole("button", { name: "Suggest research questions" }),
+    );
+    expect(suggest).toHaveBeenCalledTimes(1);
+    view.rerender(<FramingProposal {...props} questionLimit={1} />);
+    expect(
+        screen.queryByRole("button", { name: "Suggest research questions" }),
+    ).toBeNull();
+});
+
+it("a question shared by candidate events occupies one position and has one summary label", async () => {
+    const { programSlots, programLabels } = await import(
+        "@/components/workspace/start/program-slots"
+    );
+    const questions = [{ id: "shared", text: "Who decides?" }];
+    const open = {
+        eventPhrase: "the announcement",
+        sentence: "",
+        candidates: ["Launch", "Renewal"].map((label) => ({
+            id: label,
+            label,
+            passages: [],
+            questions,
+        })),
+    };
+    expect(programSlots(questions, open).slots).toMatchObject([
+        { versions: [{ event: "Launch or Renewal", question: questions[0] }] },
+    ]);
+    expect(programLabels(questions, open, (q) => q.text)).toEqual([
+        "Who decides?",
+    ]);
+});
+
+function ComposerFixture({
+    value,
+    onValueChange,
+}: {
+    value: string;
+    onValueChange: (value: string) => void;
+}) {
+    const search = useCompanySearch({ search: async () => [], ready: true });
+    return (
+        <ResearchComposerView
+            value={value}
+            onValueChange={onValueChange}
+            placeholder="Describe the resilience question (optional). Type @ to add the company."
+            company={null}
+            selectingCik={null}
+            selectionError={null}
+            search={search}
+            onSelectCompany={async () => false}
+            onRemoveCompany={() => undefined}
+            slotOpen={false}
+            onSlotOpenChange={() => undefined}
+            toolbar={<span>Supplied toolbar</span>}
+        />
+    );
+}

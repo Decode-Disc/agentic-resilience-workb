@@ -6,11 +6,15 @@ import type {
     SystemDataModel,
 } from "convex/server";
 import { getDocumentSize, type Value } from "convex/values";
+import { sourceCaptureState } from "./sourceCaptureState";
 import {
     readPreparationSourceDecision,
     sourcePreparationError,
 } from "./sourcePreparationAuthority";
-import { SOURCE_RETRIEVAL_VERSION } from "./sourceRetrievalPolicy";
+import {
+    findCaptureIndex,
+    sourceCaptureScopeKey,
+} from "./sourceRetrievalPolicy";
 import {
     readComparisonHistory,
     readPinnedComparisonReview,
@@ -41,6 +45,14 @@ export class SourceReviewReads {
     private readonly captureRows = new Map<
         Id<"sources">,
         Promise<Doc<"sourceCaptures">[]>
+    >();
+    private readonly captureLookups = new Map<
+        string,
+        Promise<Doc<"sourceCaptures"> | null>
+    >();
+    private readonly captureStates = new Map<
+        string,
+        ReturnType<typeof sourceCaptureState>
     >();
     private readonly artifacts = new Map<
         Id<"_storage">,
@@ -78,12 +90,16 @@ export class SourceReviewReads {
 
     /** Leaves capacity for not-yet-written dependencies before authorizing more work. */
     requireCapacity(bytes = 0, ranges = 0) {
-        if (
-            this.capacity &&
-            (this.bytes + bytes > this.capacity.bytes ||
-                this.ranges + ranges > this.capacity.ranges)
-        )
+        if (!this.hasCapacity(bytes, ranges))
             throw sourcePreparationError("source_review_capacity");
+    }
+    /** Preflight for optional work that must degrade rather than fail the current reader. */
+    hasCapacity(bytes = 0, ranges = 0) {
+        return (
+            !this.capacity ||
+            (this.bytes + bytes <= this.capacity.bytes &&
+                this.ranges + ranges <= this.capacity.ranges)
+        );
     }
     private range() {
         this.ranges++;
@@ -104,26 +120,53 @@ export class SourceReviewReads {
         }
         return value;
     }
+    private readonly indexScopes = new Map<string, Promise<string>>();
+    private indexScope(
+        corpusRevisionId: Id<"corpusRevisions">,
+        captureId: Id<"sourceCaptures">,
+    ) {
+        const key = `${corpusRevisionId}:${captureId}`;
+        let scope = this.indexScopes.get(key);
+        if (!scope) {
+            scope = findCaptureIndex(
+                this.db,
+                { runId: this.runId, corpusRevisionId },
+                captureId,
+                async (read) => {
+                    this.range();
+                    return this.observe(await read());
+                },
+            ).then(
+                (index) => index?.scopeKey ?? sourceCaptureScopeKey(this.runId),
+            );
+            this.indexScopes.set(key, scope);
+        }
+        return scope;
+    }
+
     passage(
         corpusRevisionId: Id<"corpusRevisions">,
         captureId: Id<"sourceCaptures">,
         order: number,
     ) {
-        const scopeKey = `${this.runId}:${corpusRevisionId}:${SOURCE_RETRIEVAL_VERSION}`;
-        const key = `${scopeKey}:${captureId}:${order}`;
+        const key = `${corpusRevisionId}:${captureId}:${order}`;
         let value = this.passages.get(key);
         if (!value) {
-            this.range();
-            value = this.db
-                .query("sourceSearchPassages")
-                .withIndex("by_scope_capture_order", (q) =>
-                    q
-                        .eq("scopeKey", scopeKey)
-                        .eq("captureId", captureId)
-                        .eq("order", order),
-                )
-                .unique()
-                .then((row) => this.observe(row));
+            value = this.indexScope(corpusRevisionId, captureId).then(
+                async (scopeKey) => {
+                    this.range();
+                    const row = await this.db
+                        .query("sourceSearchPassages")
+                        .withIndex("by_scope_capture_order", (q) =>
+                            q
+                                .eq("scopeKey", scopeKey)
+                                .eq("captureId", captureId)
+                                .eq("order", order),
+                        )
+                        .unique();
+                    return this.observe(row);
+                },
+            );
             this.passages.set(key, value);
         }
         return value;
@@ -136,12 +179,11 @@ export class SourceReviewReads {
             passageOrder: number;
         }[],
     ) {
-        const scopeKey = `${this.runId}:${corpusRevisionId}:${SOURCE_RETRIEVAL_VERSION}`;
         const grouped = new Map<Id<"sourceCaptures">, Set<number>>();
         for (const reference of references) {
             if (
                 this.passages.has(
-                    `${scopeKey}:${reference.captureId}:${reference.passageOrder}`,
+                    `${corpusRevisionId}:${reference.captureId}:${reference.passageOrder}`,
                 )
             )
                 continue;
@@ -151,6 +193,7 @@ export class SourceReviewReads {
             grouped.set(reference.captureId, orders);
         }
         for (const [captureId, values] of grouped) {
+            const scopeKey = await this.indexScope(corpusRevisionId, captureId);
             const orders = [...values].sort((a, b) => a - b);
             for (let i = 0; i < orders.length; ) {
                 const first = orders[i];
@@ -184,7 +227,7 @@ export class SourceReviewReads {
                 }
                 for (let order = first; order <= last; order++)
                     this.passages.set(
-                        `${scopeKey}:${captureId}:${order}`,
+                        `${corpusRevisionId}:${captureId}:${order}`,
                         Promise.resolve(byOrder.get(order) ?? null),
                     );
                 i = end + 1;
@@ -218,6 +261,24 @@ export class SourceReviewReads {
                 )
                 .first()
                 .then((row) => {
+                    if (row) return row;
+                    this.range();
+                    return this.db
+                        .query("agentOperationRequests")
+                        .withIndex(
+                            "by_documentary_preparation_and_status",
+                            (q) =>
+                                q
+                                    .eq(
+                                        "pin.scope.preparationId",
+                                        preparationId,
+                                    )
+                                    .eq("pin.scope.kind", "sources")
+                                    .eq("status", status),
+                        )
+                        .first();
+                })
+                .then((row) => {
                     this.observe(row);
                     if (row) this.requests.set(row._id, Promise.resolve(row));
                     return row;
@@ -226,6 +287,27 @@ export class SourceReviewReads {
         }
         return value;
     }
+    /** Looks up the latest revision for one capture and shares the row with the projection. */
+    async latestDocumentaryQualification(
+        preparationId: Id<"sourceSelectionProposalRebuilds">,
+        captureId: Id<"sourceCaptures">,
+    ) {
+        this.range();
+        const row = await this.db
+            .query("aiTaskResults")
+            .withIndex("by_preparation_and_capture_and_task_type", (q) =>
+                q
+                    .eq("output.preparationId", preparationId)
+                    .eq("output.captureId", captureId)
+                    .eq("taskType", "documentary_qualification"),
+            )
+            .order("desc")
+            .first();
+        if (row && !this.tasks.has(row._id))
+            this.tasks.set(row._id, Promise.resolve(this.observe(row)));
+        return row;
+    }
+
     task(id: Id<"aiTaskResults">) {
         let value = this.tasks.get(id);
         if (!value) {
@@ -254,14 +336,25 @@ export class SourceReviewReads {
         }
         return value;
     }
-    decision(corpusRevisionId: Id<"corpusRevisions">, sourceId: Id<"sources">) {
-        const key = `${corpusRevisionId}:${sourceId}`;
+    decision(
+        corpusRevisionId: Id<"corpusRevisions">,
+        sourceId: Id<"sources">,
+        allowMissingSourceMetadata = false,
+    ) {
+        if (allowMissingSourceMetadata) {
+            const strict = this.decisions.get(
+                `${corpusRevisionId}:${sourceId}:strict`,
+            );
+            if (strict) return strict;
+        }
+        const key = `${corpusRevisionId}:${sourceId}:${allowMissingSourceMetadata ? "allow_missing" : "strict"}`;
         let value = this.decisions.get(key);
         if (!value) {
             value = readPreparationSourceDecision(this.db, {
                 runId: this.runId,
                 corpusRevisionId,
                 sourceId,
+                allowMissingSourceMetadata,
             });
             this.decisions.set(key, value);
         }
@@ -358,6 +451,75 @@ export class SourceReviewReads {
                     return rows;
                 });
             this.captureRows.set(sourceId, value);
+        }
+        return value;
+    }
+    rememberCapture(capture: Doc<"sourceCaptures">) {
+        if (!this.captures.has(capture._id)) {
+            this.observe(capture);
+            this.captures.set(capture._id, Promise.resolve(capture));
+        }
+    }
+    private readonly readingWindows = new Map<
+        string,
+        Promise<Doc<"agentOperationRequests">[][]>
+    >();
+    readingRequests(missionId: Id<"agentMissions">, limit: number) {
+        const key = `${missionId}:${limit}`;
+        let value = this.readingWindows.get(key);
+        if (!value) {
+            value = Promise.all(
+                (["search_available_material", "read_in_context"] as const).map(
+                    async (kind) => {
+                        this.range();
+                        const rows = await this.db
+                            .query("agentOperationRequests")
+                            .withIndex("by_mission_and_input_kind", (q) =>
+                                q
+                                    .eq("missionId", missionId)
+                                    .eq("input.kind", kind),
+                            )
+                            .order("desc")
+                            .take(limit + 1);
+                        for (const row of rows) this.observe(row);
+                        return rows;
+                    },
+                ),
+            );
+            this.readingWindows.set(key, value);
+        }
+        return value;
+    }
+    captureState(
+        sourceId: Id<"sources">,
+        admittedCaptureIds?: ReadonlySet<Id<"sourceCaptures">>,
+    ) {
+        const key = `${sourceId}:${admittedCaptureIds ? [...admittedCaptureIds].sort().join(",") : "any"}`;
+        let value = this.captureStates.get(key);
+        if (!value) {
+            value = sourceCaptureState({ db: this.db }, sourceId, {
+                admittedCaptureIds,
+                read: (status, load) => {
+                    const key = `${sourceId}:${status}`;
+                    let lookup = this.captureLookups.get(key);
+                    if (!lookup) {
+                        this.range();
+                        lookup = load().then((row) => {
+                            if (row) {
+                                this.observe(row);
+                                this.captures.set(
+                                    row._id,
+                                    Promise.resolve(row),
+                                );
+                            }
+                            return row;
+                        });
+                        this.captureLookups.set(key, lookup);
+                    }
+                    return lookup;
+                },
+            });
+            this.captureStates.set(key, value);
         }
         return value;
     }

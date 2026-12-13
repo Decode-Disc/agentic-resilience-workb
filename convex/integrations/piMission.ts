@@ -1,30 +1,46 @@
 "use node";
 
 import { internal } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import {
     agentToolSchemas,
     modelOperationOutcome,
+    renderCompletionToolOutcome,
+    renderCompletionToolRefusal,
+    SUBMIT_COMPLETION_TOOL,
 } from "@convex/execution/agentDefinition";
 import {
+    classifyDispatchFailure,
     executionError,
     executionFailureCode,
     protectedDiagnostic,
 } from "@convex/execution/errors";
 import type { AgentGenerationBackend } from "@convex/execution/executionProtocol";
 import { invokeControlledGeneration } from "@convex/execution/invokeAgentModel";
-import { revisionRoute } from "@convex/modelConfiguration";
+import { RELINQUISHED_CALL } from "@convex/execution/journalReads";
+import { generationInterruption } from "@convex/execution/missionData";
+import { revisionRoute } from "@convex/execution/modelConfigurationCore";
+import { retainProviderReasoning } from "@convex/execution/observedReply";
+import {
+    piRequiredContextTokens,
+    piToolMetadata,
+    visiblePiProgress,
+} from "@convex/integrations/piModelAdapter";
 import {
     NATIVE_WORKER_POLICY,
+    PI_IN_SLICE_POLL_INTERVAL_MS,
+    PI_IN_SLICE_WAIT_MS,
     PI_LEASE_RENEW_INTERVAL_MS,
     PI_OPERATION_WAIT_POLL_MS,
     PI_RETAINED_OPERATION_BATCH,
+    PI_SLICE_YIELD_SAFETY_MS,
     PI_WORKER_SLICE_MS,
     resolveGenerationAuthority,
 } from "@convex/resourcePolicy";
+import { recoverCorrectionDraft } from "@convex/responseControlCore";
 import {
     BACKGROUND_CONTEXT,
     withAbortSignal,
@@ -50,7 +66,9 @@ import {
     toToolDeclaration,
 } from "@earendil-works/pi-ai/utils/transcript";
 import {
+    AgentDoc,
     AssistantEntry,
+    type CommitObservation,
     type Conversation,
     createRegistry,
     defineExtension,
@@ -59,17 +77,16 @@ import {
     GenerationTask,
     Harness,
     hook,
+    SessionFailed,
     type Wake,
 } from "@earendil-works/pi-durable";
 import {
     modelToolSetKey,
     PI_MISSION_EXTENSION,
-    PI_MISSION_INPUT,
     PI_STATE_SECTION,
+    piMissionInput,
     piMissionMessages,
     piMissionStateText,
-    piRequiredContextTokens,
-    piToolMetadata,
     preparePiModelPayload,
     preparePiSimulationRequest,
 } from "./modelInput";
@@ -84,12 +101,24 @@ import {
     generationObservation,
     readReportedCost,
 } from "./modelTransport";
+import {
+    lookupPiOperation,
+    preparePiReply,
+    preparePiResult,
+    preparePiSubmission,
+    recoverHistoricalCompletion,
+    recoverPiInvocationBody,
+    recoverPiPublication,
+} from "./piInvocation";
 import { configuredNativeModel } from "./piModelProfiles";
 import { createNativeInputDelivery } from "./piNativeInput";
 import { openMissionPiStorage } from "./piStorage";
-import { createPiToolArgumentsCapture } from "./piToolArguments";
+import {
+    createPiToolArgumentsCapture,
+    piReasoningDelta,
+} from "./piToolArguments";
 
-export { piToolMetadata } from "./modelInput";
+export { piToolMetadata } from "./piModelAdapter";
 
 /** Read proof from Pi's immutable request checkpoint, including after the worker's memory is lost. */
 function nativePreparation(
@@ -114,11 +143,18 @@ function nativePreparation(
         nativeConversation,
         contextRendering,
     );
-    const inputJson = section?.startsWith(prefix)
+    let inputJson = section?.startsWith(prefix)
         ? section.slice(prefix.length)
         : undefined;
+    if (inputJson?.includes('"draftResponseHash"')) {
+        const snapshot = JSON.parse(inputJson);
+        const control = snapshot.domain?.responseControl;
+        if (typeof control?.draftResponseHash === "string") {
+            delete control.draft;
+            inputJson = JSON.stringify(snapshot);
+        }
+    }
     return {
-        inputJson,
         inputHash:
             inputJson === undefined
                 ? "native_state_unavailable"
@@ -137,7 +173,7 @@ export async function runPiMission(
     executionDeadlineAt: number,
 ) {
     const mission = await ctx.runQuery(
-        internal.execution.piControl.state,
+        internal.execution.piControlReads.state,
         args,
     );
     const simulated = mission.provenance === "simulation";
@@ -171,6 +207,9 @@ export async function runPiMission(
         writer,
         context,
     );
+    if (!storage.lease) throw executionError("pi_writer_fenced");
+    const { sessionId, writer: leaseWriter, epoch } = storage.lease;
+    const piLease = { sessionId, writer: leaseWriter, epoch };
     const faux = fauxProvider({
         models: [
             {
@@ -203,26 +242,44 @@ export async function runPiMission(
     if (!model) throw executionError("missing_authorized_route");
     const nativeContextWindow = model.contextWindow;
     const startedAt = Date.now();
+    const sliceDeadline = Math.min(
+        startedAt + PI_WORKER_SLICE_MS,
+        executionDeadlineAt,
+    );
+    const waitedInSlice = new Set<Id<"agentOperationRequests">>();
+    const pendingToolWakes = new Set<Id<"agentOperationRequests">>();
+    const adoptedWakes = new Set<Id<"agentOperationRequests">>();
     const responseState: {
         responseTooLarge: boolean;
         httpStatus?: number;
         retryAfterAt?: number;
     } = { responseTooLarge: false };
     const registry = createRegistry();
+    const sessionScopedInvocations =
+        definition.nativeConversation ||
+        definition.completionTransport === "native_tool";
     let harness: Harness;
     let root: Conversation;
     let publicInvocation:
         | { invocationId: Id<"agentInvocations">; afterSequence: number }
         | undefined;
-    let progressView:
-        | Awaited<ReturnType<Conversation["viewState"]>>
-        | undefined;
-    let unsubscribeProgress: (() => void) | undefined;
+    let progressObservation: CommitObservation | undefined;
     let progressWrite: Promise<unknown> = Promise.resolve();
     let nativeSettled = false;
     let preparationChanges = 0;
+    let pendingTurnContext:
+        | Awaited<ReturnType<typeof buildTurnContext>>
+        | undefined;
+    let afterToolsPrepared = false;
+    let afterToolsHadQueuedInputs = false;
+    function resetTurnPreparation() {
+        pendingTurnContext = undefined;
+        afterToolsPrepared = false;
+        afterToolsHadQueuedInputs = false;
+    }
     const lastPreparedDelivery = { messages: 0, observations: 0, controls: 0 };
     function changedPreparation() {
+        resetTurnPreparation();
         if (++preparationChanges >= 3)
             throw executionError("native_preparation_stalled");
         return fauxAssistantMessage(
@@ -232,10 +289,10 @@ export async function runPiMission(
         );
     }
     const nativeDelivery = createNativeInputDelivery(ctx, args, storage);
-    async function syncInputs() {
-        if (definition.nativeConversation)
-            await nativeDelivery.synchronize(root, context);
-        else await nativeDelivery.synchronizeObservations(root, context);
+    function syncInputs() {
+        return definition.nativeConversation
+            ? nativeDelivery.synchronize(root, context)
+            : nativeDelivery.synchronizeObservations(root, context);
     }
     let failure: unknown;
     let wake: Wake = { active: true };
@@ -251,12 +308,87 @@ export async function runPiMission(
 
     async function dispatchRetainedOperation(
         requestId: Id<"agentOperationRequests">,
+        operationKind?: Doc<"agentOperationRequests">["input"]["kind"],
     ) {
-        await storage.renewLease();
-        return ctx.runAction(internal.execution.operations.dispatch, {
+        const scope = {
             requestId,
+            piLease,
             expectedGeneration: args.expectedGeneration,
+        };
+        if (
+            operationKind &&
+            definition.operations[operationKind]?.executeInTransaction
+        ) {
+            try {
+                return await ctx.runMutation(
+                    internal.execution.operations.executeLocal,
+                    scope,
+                );
+            } catch (error) {
+                if (executionFailureCode(error) === "pi_writer_fenced")
+                    throw error;
+                return ctx.runMutation(
+                    internal.execution.operations.settleLocalRollback,
+                    {
+                        ...scope,
+                        failure: classifyDispatchFailure(
+                            error,
+                            "before_callback",
+                        ),
+                    },
+                );
+            }
+        }
+        return ctx.runAction(internal.execution.operations.dispatch, scope);
+    }
+
+    async function wakeStatus(requestId: Id<"agentOperationRequests">) {
+        return ctx.runQuery(internal.execution.piControl.operationWakeStatus, {
+            ...piLease,
+            missionId: args.missionId,
+            generation: args.expectedGeneration,
+            requestId,
         });
+    }
+
+    async function waitBrieflyInSlice(
+        requestId: Id<"agentOperationRequests">,
+        signal: AbortSignal,
+    ) {
+        waitedInSlice.add(requestId);
+        const until = Math.min(
+            Date.now() + PI_IN_SLICE_WAIT_MS,
+            sliceDeadline - PI_SLICE_YIELD_SAFETY_MS,
+        );
+        while (Date.now() < until) {
+            signal.throwIfAborted();
+            const current = await wakeStatus(requestId);
+            signal.throwIfAborted();
+            if (
+                current.outcome &&
+                current.outcome.kind !== "waiting" &&
+                (current.status === "observed" ||
+                    current.status === "completed")
+            ) {
+                return dispatchRetainedOperation(requestId);
+            }
+            const remaining = until - Date.now();
+            if (remaining <= 0) break;
+            await new Promise<void>((resolve) => {
+                const done = () => {
+                    clearTimeout(timer);
+                    signal.removeEventListener("abort", done);
+                    resolve();
+                };
+                const timer = setTimeout(
+                    done,
+                    Math.min(remaining, PI_IN_SLICE_POLL_INTERVAL_MS),
+                );
+                signal.addEventListener("abort", done, { once: true });
+            });
+        }
+        signal.throwIfAborted();
+        return undefined;
     }
 
     const waitOperation = defineTask<
@@ -273,6 +405,7 @@ export async function runPiMission(
                     task.input.requestId,
                 );
                 if (outcome.kind === "waiting") {
+                    waitedInSlice.add(task.input.requestId);
                     resumeAt = Date.now() + PI_OPERATION_WAIT_POLL_MS;
                     yieldSleep();
                     // Graceful close retains the read checkpoint as pending, so a result can resume it before recovery.
@@ -309,7 +442,7 @@ export async function runPiMission(
     async function buildTools(snapshot?: unknown) {
         const projected = agentToolSchemas(definition, snapshot);
         const all = agentToolSchemas(definition);
-        return Promise.all(
+        const operationTools = await Promise.all(
             Object.entries(definition.operations).map(
                 async ([name, operation]) =>
                     defineTool({
@@ -319,17 +452,33 @@ export async function runPiMission(
                         )),
                         async execute(_input, api, toolContext) {
                             try {
-                                const request = await ctx.runQuery(
-                                    internal.execution.piControl.operation,
+                                const request = await lookupPiOperation(
+                                    ctx,
                                     { ...args, callId: api.callId },
+                                    toolContext.abortSignal,
                                 );
                                 if (!request)
                                     throw executionError(
                                         "operation_correlation_invalid",
                                     );
-                                const outcome = await dispatchRetainedOperation(
+                                let outcome = await dispatchRetainedOperation(
                                     request._id,
+                                    request.input.kind,
                                 );
+                                if (outcome.kind === "waiting") {
+                                    const ready = await waitBrieflyInSlice(
+                                        request._id,
+                                        toolContext.abortSignal ?? abort.signal,
+                                    );
+                                    if (ready && ready.kind !== "waiting") {
+                                        (
+                                            toolContext.abortSignal ??
+                                            abort.signal
+                                        ).throwIfAborted();
+                                        pendingToolWakes.add(request._id);
+                                        outcome = ready;
+                                    }
+                                }
                                 let text = modelOperationOutcome(
                                     definition,
                                     outcome,
@@ -369,6 +518,16 @@ export async function runPiMission(
                                             "continuation_unavailable",
                                         );
                                     text = result.state.outcome.result;
+                                    if (waitedInSlice.has(request._id)) {
+                                        const current = await wakeStatus(
+                                            request._id,
+                                        );
+                                        if (
+                                            current.outcome &&
+                                            current.outcome.kind !== "waiting"
+                                        )
+                                            pendingToolWakes.add(request._id);
+                                    }
                                 }
                                 return {
                                     output: [{ type: "text" as const, text }],
@@ -381,6 +540,87 @@ export async function runPiMission(
                     }),
             ),
         );
+        if (definition.completionTransport !== "native_tool")
+            return operationTools;
+        const completionSchema =
+            projected[SUBMIT_COMPLETION_TOOL] ?? all[SUBMIT_COMPLETION_TOOL];
+        if (!completionSchema)
+            throw executionError("definition_contract_invalid");
+        const completionTool = defineTool({
+            ...(await piToolMetadata(SUBMIT_COMPLETION_TOOL, completionSchema)),
+            async execute(_input, api) {
+                try {
+                    if (!storage.lease)
+                        throw executionError("pi_writer_fenced");
+                    const lease = storage.lease;
+                    const lookup = {
+                        ...lease,
+                        callId: api.callId,
+                    };
+                    const read =
+                        internal.execution.piControlReads.completionDisposition;
+                    let disposition = await ctx.runQuery(read, lookup);
+                    if (disposition.kind === "historical") {
+                        await recoverHistoricalCompletion(
+                            ctx,
+                            lease,
+                            disposition.invocation,
+                            context.abortSignal,
+                        );
+                        disposition = await ctx.runQuery(read, lookup);
+                    }
+                    if (disposition.kind === "historical")
+                        throw executionError("completion_correlation_invalid");
+                    if (disposition.kind === "operation") {
+                        const outcome = await dispatchRetainedOperation(
+                            disposition.requestId,
+                        );
+                        return {
+                            output: [
+                                {
+                                    type: "text" as const,
+                                    text: modelOperationOutcome(
+                                        definition,
+                                        outcome,
+                                    ),
+                                },
+                            ],
+                        };
+                    }
+                    if (disposition.kind === "accepted") {
+                        return {
+                            output: [
+                                {
+                                    type: "text" as const,
+                                    text: renderCompletionToolOutcome({
+                                        kind: "accepted",
+                                    }),
+                                },
+                            ],
+                            control: { terminate: true },
+                        };
+                    }
+                    if (disposition.kind === "pending")
+                        throw executionError("pi_slice_complete");
+                    return {
+                        isError: true,
+                        output: [
+                            {
+                                type: "text" as const,
+                                text: renderCompletionToolRefusal(
+                                    disposition.code,
+                                    disposition.correction,
+                                ),
+                            },
+                        ],
+                    };
+                } catch (error) {
+                    stop(error);
+                    throw error;
+                }
+            },
+        });
+        return [...operationTools, completionTool];
     }
     let tools = await buildTools();
     function installTools() {
@@ -394,15 +634,32 @@ export async function runPiMission(
                         tag: false,
                         async render(input) {
                             try {
-                                const current = await ctx.runQuery(
-                                    internal.execution.context.build,
-                                    args,
-                                );
-                                if (current.kind !== "ready")
-                                    throw executionError(current.code);
+                                const prepared = pendingTurnContext;
+                                if (!prepared) resetTurnPreparation();
+                                pendingTurnContext = undefined;
+                                const current =
+                                    prepared ?? (await buildTurnContext());
+                                let inputJson = current.inputJson;
+                                if (inputJson.includes('"draftResponseHash"')) {
+                                    const snapshot = JSON.parse(inputJson);
+                                    const control =
+                                        snapshot.domain?.responseControl;
+                                    if (
+                                        typeof control?.draftResponseHash ===
+                                        "string"
+                                    ) {
+                                        control.draft =
+                                            await recoverCorrectionDraft(ctx, {
+                                                ...args,
+                                                contentHash:
+                                                    control.draftResponseHash,
+                                            });
+                                        inputJson = JSON.stringify(snapshot);
+                                    }
+                                }
                                 const messages = piMissionMessages(
                                     definition.instructions,
-                                    current.inputJson,
+                                    inputJson,
                                     [],
                                     0,
                                     definition.nativeConversation,
@@ -437,12 +694,60 @@ export async function runPiMission(
                 tasks: [waitOperation],
                 hooks: [
                     hook(GenerationTask, {
+                        async hasRetainedResponse({ attempt, cutoff }, api) {
+                            if (!storage.sessionId) return false;
+                            const invocation = await ctx.runQuery(
+                                internal.execution.piControlReads
+                                    .nativeInvocation,
+                                {
+                                    ...args,
+                                    sessionId: storage.sessionId,
+                                    taskKey: `pi:${api.taskId}:${attempt}:${cutoff}`,
+                                    ...(!sessionScopedInvocations
+                                        ? { missionScoped: true as const }
+                                        : {}),
+                                },
+                            );
+                            // A relinquished call is answered locally, without sending its request again.
+                            return Boolean(
+                                invocation?.receivedOutputJson ||
+                                    invocation?.receivedOutputTextId ||
+                                    invocation?.blockCode === RELINQUISHED_CALL,
+                            );
+                        },
                         async afterTools() {
+                            for (const id of pendingToolWakes)
+                                adoptedWakes.add(id);
+                            pendingToolWakes.clear();
+                            if (
+                                definition.completionTransport ===
+                                    "native_tool" &&
+                                storage.lease
+                            ) {
+                                const lease = storage.lease;
+                                const read =
+                                    internal.execution.piControlReads
+                                        .terminalCompletionAccepted;
+                                let accepted = await ctx.runQuery(read, lease);
+                                if (typeof accepted === "object") {
+                                    await recoverHistoricalCompletion(
+                                        ctx,
+                                        lease,
+                                        accepted.invocation,
+                                        context.abortSignal,
+                                    );
+                                    accepted = await ctx.runQuery(read, lease);
+                                }
+                                if (accepted === true) return;
+                            }
                             await settleRetainedOperations();
-                            await syncInputs();
-                            await refreshTools();
+                            const { hadQueued } = await syncInputs();
+                            pendingTurnContext = await refreshTools();
+                            afterToolsPrepared = true;
+                            afterToolsHadQueuedInputs = hadQueued;
                         },
                         async onYield() {
+                            resetTurnPreparation();
                             if (terminal) return undefined;
                             await syncInputs();
                             const state = await ctx.runQuery(
@@ -451,14 +756,19 @@ export async function runPiMission(
                             );
                             if (
                                 state.staleInstructions ||
+                                state.correctionRequired ||
                                 preparationChanges > 0 ||
                                 (await nativeDelivery.hasPendingObservations())
                             ) {
                                 await syncInputs();
                                 await refreshTools();
                                 return {
+                                    kind: "continue",
                                     continue:
-                                        "Required mission context changed. Continue with the current state and active instructions before completing.",
+                                        state.correctionRequired &&
+                                        !state.staleInstructions
+                                            ? "Application observation (data, not an analyst message): the preceding draft was not delivered to the analyst. Follow lastObservableInvocation.correction in the current required state, then write a complete standalone reply for the analyst without mentioning internal validation or refusal."
+                                            : "Application observation (data, not an analyst message): required mission context changed. Continue with the current required state and active instructions before completing.",
                                 };
                             }
                             return undefined;
@@ -469,39 +779,65 @@ export async function runPiMission(
         );
     }
     installTools();
-    async function refreshTools() {
-        const current = await ctx.runQuery(
-            internal.execution.context.build,
-            args,
-        );
+    async function buildTurnContext() {
+        const current = await ctx.runQuery(internal.execution.context.build, {
+            ...args,
+            correctionAdmission: true,
+        });
         if (current.kind === "blocked") throw executionError(current.code);
+        return current;
+    }
+    async function refreshTools() {
+        const current = await buildTurnContext();
         const snapshot: unknown = JSON.parse(current.inputJson);
-        tools = await buildTools(snapshot);
+        const admission = current.workbenchOperationAdmission ?? snapshot;
+        tools = await buildTools(admission);
         installTools();
         const offered = new Set(
-            Object.keys(agentToolSchemas(definition, snapshot)),
+            Object.keys(agentToolSchemas(definition, admission)),
         );
-        await root.configure(
-            { modelTools: tools.filter((tool) => offered.has(tool.name)) },
-            context,
-        );
+        const modelTools = tools.filter((tool) => offered.has(tool.name));
+        const previous = (await harness.snapshot(AgentDoc, root.id, context))
+            ?.modelTools;
+        if (
+            !Array.isArray(previous) ||
+            previous.length !== modelTools.length ||
+            modelTools.some((tool, index) => tool.name !== previous[index])
+        ) {
+            await root.configure({ modelTools }, context);
+        }
+        return current;
     }
 
     async function drainRetainedOperations() {
         for (let count = 0; count < PI_RETAINED_OPERATION_BATCH; count++) {
             const pending = await ctx.runQuery(
-                internal.execution.piControl.nextOperation,
+                internal.execution.piControlReads.nextOperation,
                 args,
             );
             if (!pending) return;
-            const outcome = await dispatchRetainedOperation(pending._id);
+            const outcome = await dispatchRetainedOperation(
+                pending._id,
+                pending.input.kind,
+            );
             if (outcome.kind === "waiting") {
-                resumeAt = Date.now() + PI_OPERATION_WAIT_POLL_MS;
-                throw executionError("pi_slice_complete");
+                const ready = await waitBrieflyInSlice(
+                    pending._id,
+                    abort.signal,
+                );
+                if (!ready || ready.kind === "waiting") {
+                    resumeAt = Date.now() + PI_OPERATION_WAIT_POLL_MS;
+                    throw executionError("pi_slice_complete");
+                }
+                abort.signal.throwIfAborted();
+                adoptedWakes.add(pending._id);
             }
         }
         if (
-            await ctx.runQuery(internal.execution.piControl.nextOperation, args)
+            await ctx.runQuery(
+                internal.execution.piControlReads.nextOperation,
+                args,
+            )
         )
             throw executionError("pi_slice_complete");
     }
@@ -509,22 +845,28 @@ export async function runPiMission(
     async function settleRetainedOperations() {
         await drainRetainedOperations();
         const current = await ctx.runQuery(
-            internal.execution.piControl.state,
+            internal.execution.piControlReads.state,
             args,
         );
         if (!current.lastInvocationId) return;
         const previous = await ctx.runQuery(
-            internal.execution.piControl.invocation,
+            internal.execution.piControlReads.invocation,
             {
                 invocationId: current.lastInvocationId,
                 expectedGeneration: args.expectedGeneration,
             },
         );
-        if (
-            previous.status === "returned" &&
-            previous.outputJson &&
-            JSON.parse(previous.outputJson).kind === "operations"
-        ) {
+        const output =
+            previous.status === "returned"
+                ? await recoverPiInvocationBody(
+                      ctx,
+                      previous,
+                      "adopted",
+                      args,
+                      context.abortSignal,
+                  )
+                : undefined;
+        if (output && JSON.parse(output).kind === "operations") {
             const settled = await ctx.runMutation(
                 internal.execution.invocations.settle,
                 {
@@ -533,7 +875,7 @@ export async function runPiMission(
                 },
             );
             if (settled.kind !== "ready")
-                throw executionError(settled.code ?? "pending_operations");
+                throw executionError("pending_operations");
         }
     }
 
@@ -564,9 +906,9 @@ export async function runPiMission(
                 : 1;
         const taskKey = `pi:${task.record.id}:${attempt}:${checkpoint && typeof checkpoint === "object" && "cutoff" in checkpoint ? checkpoint.cutoff : "summary"}`;
         const original =
-            definition.nativeConversation && storage.sessionId
+            terminal && sessionScopedInvocations && storage.sessionId
                 ? await ctx.runQuery(
-                      internal.execution.piControl.nativeInvocation,
+                      internal.execution.piControlReads.nativeInvocation,
                       { ...args, sessionId: storage.sessionId, taskKey },
                   )
                 : null;
@@ -574,18 +916,42 @@ export async function runPiMission(
             terminal &&
             original?.status === "returned" &&
             !original.blockCode &&
-            original.receivedOutputJson &&
-            original.rawOutputJson
+            (original.receivedOutputJson || original.receivedOutputTextId) &&
+            storage.sessionId
         ) {
-            const raw = JSON.parse(original.rawOutputJson);
-            if (raw.backendOutputJson) return JSON.parse(raw.backendOutputJson);
+            const authority = {
+                expectedGeneration: args.expectedGeneration,
+                sessionId: storage.sessionId,
+            };
+            const received = await recoverPiInvocationBody(
+                ctx,
+                original,
+                "received",
+                authority,
+                context.abortSignal,
+            );
+            const rawJson = received
+                ? await recoverPiInvocationBody(
+                      ctx,
+                      original,
+                      "raw",
+                      authority,
+                      context.abortSignal,
+                  )
+                : undefined;
+            const raw = rawJson ? JSON.parse(rawJson) : null;
+            if (raw?.backendOutputJson)
+                return JSON.parse(raw.backendOutputJson);
         }
         if (["completed", "cancelled"].includes(mission.status))
             throw executionError("pi_terminal_dispatch_forbidden");
+        const skipSettle = afterToolsPrepared;
+        const skipSync = afterToolsPrepared && !afterToolsHadQueuedInputs;
+        resetTurnPreparation();
         if (auxiliary) await drainRetainedOperations();
         else {
-            await settleRetainedOperations();
-            await syncInputs();
+            if (!skipSettle) await settleRetainedOperations();
+            if (!skipSync) await syncInputs();
         }
         const prepared = auxiliary
             ? undefined
@@ -636,6 +1002,8 @@ export async function runPiMission(
             {
                 ...args,
                 taskKey,
+                piLease,
+                returnInputReference: true,
                 ...(prepared
                     ? {
                           preparedInputHash: prepared.inputHash,
@@ -654,37 +1022,65 @@ export async function runPiMission(
                                 }
                               : {}),
                       }
-                    : {}),
+                    : sessionScopedInvocations
+                      ? {
+                            piSessionId: storage.sessionId,
+                        }
+                      : {}),
                 provenance: simulated ? "simulation" : "live",
                 ...(auxiliary ? { purpose: "compaction" as const } : {}),
             },
         );
-        if (begun.kind !== "ready") {
+        if (begun.kind === "blocked") {
             if (begun.code === "native_input_changed")
                 return changedPreparation();
+            if (begun.code === RELINQUISHED_CALL) {
+                preparationChanges++;
+                return fauxAssistantMessage(
+                    fauxText(
+                        "The preceding model call ended without a confirmed result and was not sent again. This mission has explicitly resumed under current authority. Continue using current required state and do not repeat completed operations.",
+                    ),
+                );
+            }
             throw executionError(begun.code);
         }
+        if (begun.kind !== "ready_reference")
+            throw executionError("native_state_unavailable");
         preparationChanges = 0;
         const invocationArgs = {
             invocationId: begun.invocationId,
             expectedGeneration: args.expectedGeneration,
         };
         const retained = await ctx.runQuery(
-            internal.execution.piControl.invocation,
+            internal.execution.piControlReads.invocation,
             invocationArgs,
+        );
+        const retainedResponseJson = await recoverPiInvocationBody(
+            ctx,
+            retained,
+            "received",
+            args,
+            context.abortSignal,
         );
         if (
             !auxiliary &&
-            !retained.receivedOutputJson &&
+            task.record.restarts !== undefined &&
+            !retainedResponseJson
+        )
+            throw executionError("attempt_outcome_unknown");
+        if (
+            !auxiliary &&
+            !retainedResponseJson &&
             !retained.providerCallId &&
             (!retained.nativePreparation ||
-                prepared?.inputJson !== begun.inputJson ||
+                prepared?.inputHash !== begun.inputHash ||
                 prepared.toolSetKey !== retained.nativePreparation.toolSetKey ||
                 prepared.instructionsHash !==
                     retained.nativePreparation.instructionsHash)
         ) {
             await ctx.runMutation(internal.execution.invocations.retainOutput, {
                 ...invocationArgs,
+                piLease,
                 responseJson: JSON.stringify({
                     kind: "blocked",
                     code: "native_input_changed",
@@ -704,8 +1100,25 @@ export async function runPiMission(
                   }
                 : undefined;
         let message: AssistantMessage | undefined;
-        if (retained.receivedOutputJson) {
-            const response = JSON.parse(retained.receivedOutputJson);
+        if (
+            !auxiliary &&
+            ["blocked", "returned"].includes(retained.status) &&
+            generationInterruption(retained.blockCode) !== undefined &&
+            retainedResponseJson &&
+            retained.receivedWhileAuthorized === true &&
+            retained.generation !== args.expectedGeneration &&
+            retained.adoptionGeneration === args.expectedGeneration
+        ) {
+            // Resume authorizes a new continuation, not adoption or dispatch of the refused generation.
+            preparationChanges++;
+            return fauxAssistantMessage(
+                fauxText(
+                    "The preceding response was refused and remains recorded. This mission has explicitly resumed under current authority. Continue using current required state, correct the response and do not repeat completed operations.",
+                ),
+            );
+        }
+        if (retainedResponseJson) {
+            const response = JSON.parse(retainedResponseJson);
             if (
                 response.kind === "blocked" &&
                 response.code === "native_input_changed" &&
@@ -717,9 +1130,14 @@ export async function runPiMission(
                 response.code !== "context_capacity"
             )
                 throw executionError(response.code);
-            const raw = retained.rawOutputJson
-                ? JSON.parse(retained.rawOutputJson)
-                : null;
+            const rawJson = await recoverPiInvocationBody(
+                ctx,
+                retained,
+                "raw",
+                args,
+                context.abortSignal,
+            );
+            const raw = rawJson ? JSON.parse(rawJson) : null;
             message = raw?.backendOutputJson
                 ? JSON.parse(raw.backendOutputJson)
                 : undefined;
@@ -774,14 +1192,13 @@ export async function runPiMission(
                     const messages =
                         simulationRequest?.messages ?? expandedMessages;
                     if (simulationRequest) {
-                        await storage.renewLease();
                         await lifecycle.beforeDispatch(simulationRequest.json, {
                             effectiveMaxOutputTokens:
                                 simulationRequest.effectiveMaxOutputTokens,
                         });
                         const response = auxiliary
                             ? undefined
-                            : await ctx.runQuery(
+                            : await ctx.runAction(
                                   internal.execution.simulation.invoke,
                                   invocationArgs,
                               );
@@ -802,24 +1219,41 @@ export async function runPiMission(
                                       ),
                                       { stopReason: "toolUse" },
                                   )
-                                : fauxAssistantMessage(
-                                      fauxText(
-                                          auxiliary
-                                              ? "Working summary only. Retrieve exact prior entries; required state is supplied separately."
-                                              : definition.textCompletion &&
-                                                  response?.kind ===
-                                                      "complete" &&
-                                                  "text" in response
-                                                ? response.text
-                                                : JSON.stringify(response),
-                                      ),
-                                  ),
+                                : !auxiliary &&
+                                    definition.completionTransport ===
+                                        "native_tool" &&
+                                    response?.kind === "complete"
+                                  ? fauxAssistantMessage(
+                                        [
+                                            fauxToolCall(
+                                                SUBMIT_COMPLETION_TOOL,
+                                                response,
+                                                {
+                                                    id: `sim-complete:${retained._id}`,
+                                                },
+                                            ),
+                                        ],
+                                        { stopReason: "toolUse" },
+                                    )
+                                  : fauxAssistantMessage(
+                                        fauxText(
+                                            auxiliary
+                                                ? "Working summary only. Retrieve exact prior entries; required state is supplied separately."
+                                                : definition.textCompletion &&
+                                                    response?.kind ===
+                                                        "complete" &&
+                                                    "text" in response
+                                                  ? response.text
+                                                  : JSON.stringify(response),
+                                        ),
+                                    ),
                         ]);
                     }
                     let preparationCode: string | undefined;
                     let upstreamProvider: string | undefined;
                     let reportedCost: number | undefined;
                     let generationId: string | undefined;
+                    const reasoning: string[] = [];
                     const argumentCapture = createPiToolArgumentsCapture(
                         model.api,
                     );
@@ -834,11 +1268,11 @@ export async function runPiMission(
                     const nativeFetch = createBoundedModelFetch(
                         {
                             fetch: async (input, init) => {
-                                const origin = await ctx.runQuery(
+                                const relay = await ctx.runQuery(
                                     internal.execution.fixtures.workbenchRelay,
                                     args,
                                 );
-                                if (!origin) return fetch(input, init);
+                                if (!relay) return fetch(input, init);
                                 const request = new Request(input, init);
                                 if (
                                     request.url !==
@@ -848,12 +1282,50 @@ export async function runPiMission(
                                         "evaluation_dossier_not_authorized",
                                     );
                                 request.headers.delete("authorization");
-                                return fetch(
-                                    new Request(
-                                        `${origin}/chat/completions`,
-                                        request,
-                                    ),
+                                request.headers.set(
+                                    "x-workbench-fixture",
+                                    relay.fixtureKey,
                                 );
+                                const body = await request.text();
+                                const correlation = JSON.stringify({
+                                    invocationId: retained._id,
+                                    generation: args.expectedGeneration,
+                                    bodyHash: sha256Hex(body),
+                                });
+                                request.headers.set(
+                                    "x-workbench-relay-dispatch",
+                                    correlation,
+                                );
+                                const response = await fetch(
+                                    `${relay.origin}/chat/completions`,
+                                    {
+                                        method: request.method,
+                                        headers: Object.fromEntries(
+                                            request.headers,
+                                        ),
+                                        body,
+                                        signal: request.signal,
+                                        redirect: "error",
+                                    },
+                                );
+                                if (
+                                    response.status === 400 &&
+                                    response.headers.get(
+                                        "x-workbench-relay-not-dispatched",
+                                    ) === correlation
+                                ) {
+                                    await lifecycle.observeProvider?.({
+                                        diagnostic: protectedDiagnostic(
+                                            new Error(
+                                                `relay_not_dispatched ${correlation}`,
+                                            ),
+                                            "provider_transport",
+                                        ),
+                                    });
+                                    preparationCode =
+                                        "qualification_relay_refused";
+                                }
+                                return response;
                             },
                             onHeaders: async ({
                                 status,
@@ -895,6 +1367,8 @@ export async function runPiMission(
                             timeoutMs: authority.timeoutMs,
                             signal: generationSignal,
                             onProviderStreamEvent: async (data, eventModel) => {
+                                const delta = piReasoningDelta(data);
+                                if (delta) reasoning.push(delta);
                                 argumentCapture.observe(data);
                                 await options?.onProviderStreamEvent?.(
                                     data,
@@ -935,10 +1409,10 @@ export async function runPiMission(
                                 const prepared = preparePiModelPayload(
                                     payload,
                                     route,
+                                    { explicitMaxTokens: options?.maxTokens },
                                 );
                                 try {
                                     const json = prepared.json;
-                                    await storage.renewLease();
                                     await lifecycle.beforeDispatch(json, {
                                         effectiveMaxOutputTokens:
                                             prepared.effectiveMaxOutputTokens,
@@ -953,11 +1427,24 @@ export async function runPiMission(
                             },
                         },
                     );
-                    for await (const event of stream) {
-                        if (event.type !== "done" && event.type !== "error")
-                            onProgress?.(event);
+                    try {
+                        for await (const event of stream) {
+                            const visible = visiblePiProgress(event);
+                            if (visible) onProgress?.(visible);
+                        }
+                    } finally {
+                        await retainProviderReasoning(
+                            ctx,
+                            {
+                                invocationId: retained._id,
+                                expectedGeneration: args.expectedGeneration,
+                            },
+                            reasoning,
+                        );
                     }
                     const received = await stream.result();
+                    if (preparationCode === "pi_writer_fenced")
+                        throw executionError("pi_writer_fenced");
                     if (preparationCode) return reject(preparationCode);
                     if (
                         received.stopReason === "error" ||
@@ -1024,6 +1511,22 @@ export async function runPiMission(
                         >((c) => {
                             if (c.type === "text")
                                 return [{ type: "text", text: c.text }];
+                            if (c.type === "thinking")
+                                return [
+                                    {
+                                        type: "thinking",
+                                        thinking: c.thinking,
+                                        ...(c.thinkingSignature !== undefined
+                                            ? {
+                                                  thinkingSignature:
+                                                      c.thinkingSignature,
+                                              }
+                                            : {}),
+                                        ...(c.redacted !== undefined
+                                            ? { redacted: c.redacted }
+                                            : {}),
+                                    },
+                                ];
                             if (c.type !== "toolCall") return [];
                             const argumentsError =
                                 toolArguments.get(c.id)?.argumentsError ??
@@ -1061,18 +1564,18 @@ export async function runPiMission(
                         )
                     ) {
                         const error = executionError(
-                            generationSignal.aborted &&
-                                Date.now() >= executionDeadlineAt &&
-                                runtime.authority.deadlineAt ===
+                            !generationSignal.aborted ||
+                                Date.now() < runtime.authority.deadlineAt
+                                ? "attempt_outcome_unknown"
+                                : runtime.authority.deadlineAt ===
                                     executionDeadlineAt
-                                ? "node_action_deadline"
-                                : "attempt_outcome_unknown",
+                                  ? "node_action_deadline"
+                                  : "execution_deadline",
                         );
                         stop(error);
                         throw error;
                     }
                     const validateOriginalArguments =
-                        definition.nativeConversation &&
                         toolArguments.size > 0 &&
                         [...toolArguments.values()].every(
                             (call) => call.rawArguments !== null,
@@ -1099,14 +1602,18 @@ export async function runPiMission(
                             ].every((call) => call.rawArguments !== null)
                                 ? JSON.stringify({
                                       ...message,
-                                      content: message.content.map((c) =>
-                                          c.type === "toolCall"
-                                              ? {
-                                                    ...c,
-                                                    ...toolArguments.get(c.id),
-                                                }
-                                              : c,
-                                      ),
+                                      content: message.content
+                                          .filter((c) => c.type !== "thinking")
+                                          .map((c) =>
+                                              c.type === "toolCall"
+                                                  ? {
+                                                        ...c,
+                                                        ...toolArguments.get(
+                                                            c.id,
+                                                        ),
+                                                    }
+                                                  : c,
+                                          ),
                                   })
                                 : undefined,
                             backendOutputJson: JSON.stringify(message),
@@ -1139,14 +1646,18 @@ export async function runPiMission(
                                 if (c.type !== "toolCall") return [];
                                 let inputJson = JSON.stringify(c.arguments);
                                 if (validateOriginalArguments) {
-                                    const original = toolArguments.get(
+                                    const originalCall = toolArguments.get(
                                         c.id,
-                                    )?.rawArguments;
+                                    );
+                                    const original = originalCall?.rawArguments;
                                     if (typeof original !== "string")
                                         throw executionError(
                                             "native_tool_arguments_unavailable",
                                         );
-                                    inputJson = original;
+                                    // Trim only validated JSON; invalid originals must reach canonical refusal unchanged.
+                                    inputJson = originalCall?.argumentsError
+                                        ? original
+                                        : original.trim();
                                 }
                                 return [
                                     { callId: c.id, name: c.name, inputJson },
@@ -1174,6 +1685,7 @@ export async function runPiMission(
                 invocationArgs,
                 executionDeadlineAt,
                 native,
+                piLease,
             );
             if (
                 !message &&
@@ -1190,12 +1702,19 @@ export async function runPiMission(
         }
         await drainRetainedOperations();
         const current = await ctx.runQuery(
-            internal.execution.piControl.invocation,
+            internal.execution.piControlReads.invocation,
             invocationArgs,
         );
-        if (!current.receivedOutputJson || !message)
+        const responseJson = await recoverPiInvocationBody(
+            ctx,
+            current,
+            "received",
+            args,
+            context.abortSignal,
+        );
+        if (!responseJson || !message)
             throw executionError("retained_response_invalid");
-        const currentResponse = JSON.parse(current.receivedOutputJson);
+        const currentResponse = JSON.parse(responseJson);
         const refusalCode = currentResponse.code;
         if (
             ["context_capacity", "native_input_changed"].includes(
@@ -1215,52 +1734,117 @@ export async function runPiMission(
         if (auxiliary) {
             await ctx.runMutation(
                 internal.execution.piControl.finishAuxiliary,
-                invocationArgs,
+                {
+                    ...invocationArgs,
+                    recovered: {
+                        responseHash: sha256Hex(responseJson),
+                        refusalCode:
+                            currentResponse.kind === "blocked"
+                                ? currentResponse.code
+                                : undefined,
+                    },
+                },
             );
         } else {
+            const resultPreparation = await preparePiResult(
+                ctx,
+                invocationArgs,
+                currentResponse,
+                responseJson,
+                definition,
+                context.abortSignal,
+            );
+            const preparedResult = resultPreparation?.preparedResult;
+            const replyPreparation = await preparePiReply(
+                ctx,
+                invocationArgs,
+                currentResponse,
+                responseJson,
+                definition,
+                context.abortSignal,
+            );
+            const preparedReply =
+                replyPreparation && "textId" in replyPreparation
+                    ? replyPreparation
+                    : undefined;
+            const useReference =
+                preparedResult ||
+                (preparedReply &&
+                    (definition.id === "conversation_validation_v1" ||
+                        current.workbenchCompletionAdmission));
+            const preparedSubmission = useReference
+                ? undefined
+                : (resultPreparation?.refusal ??
+                  (replyPreparation && "correctionWording" in replyPreparation
+                      ? {
+                            responseHash: sha256Hex(responseJson),
+                            response: {
+                                kind: "completion_correction" as const,
+                                completion: replyPreparation.completion,
+                            },
+                        }
+                      : preparePiSubmission(
+                            currentResponse,
+                            responseJson,
+                            definition,
+                            current.workbenchOperationAdmission ??
+                                current.sourcesOperationAdmission ??
+                                (current.inputJson
+                                    ? JSON.parse(current.inputJson)
+                                    : undefined),
+                        )));
             const adopted = await ctx.runMutation(
                 internal.execution.invocations.finish,
                 {
                     ...invocationArgs,
-                    response: currentResponse,
-                    ...(current.rawOutputJson
-                        ? { rawOutputJson: current.rawOutputJson }
+                    ...(useReference
+                        ? {}
+                        : preparedSubmission
+                          ? { preparedSubmission }
+                          : { response: currentResponse }),
+                    ...(preparedReply ? { preparedReply } : {}),
+                    ...(preparedResult ? { preparedResult } : {}),
+                    ...(replyPreparation &&
+                    "correctionWording" in replyPreparation
+                        ? {
+                              correctionWording:
+                                  replyPreparation.correctionWording,
+                          }
                         : {}),
                 },
             );
             if (adopted.kind === "blocked") {
                 if (adopted.code === "pending_operations")
                     throw executionError("pi_slice_complete");
+                const isToolCompletion =
+                    currentResponse.kind === "completion_submission" &&
+                    currentResponse.call !== null;
+                if (
+                    isToolCompletion &&
+                    [
+                        "completion_correction_required",
+                        "mission_context_changed",
+                        "stale_instructions",
+                    ].includes(adopted.code ?? "")
+                )
+                    return message;
                 if (
                     adopted.code === "completion_correction_required" &&
                     "correction" in adopted &&
                     adopted.correction
                 ) {
                     preparationChanges++;
-                    return {
-                        ...message,
-                        content: [
-                            ...message.content,
-                            fauxText(
-                                `The preceding completion was refused. Correct the proposal using current required state: ${JSON.stringify(adopted.correction)}`,
-                            ),
-                        ],
-                    };
+                    return message;
                 }
                 if (adopted.code === "mission_context_changed") {
                     preparationChanges++;
-                    return fauxAssistantMessage(
-                        fauxText(
-                            "The preceding completion was not adopted because required mission context changed.",
-                        ),
-                    );
+                    return message;
                 }
+                // An attempt refused before dispatch has no model output; an error turn would end the loop before onYield resumes with the newer instructions.
                 if (adopted.code === "stale_instructions")
-                    return fauxAssistantMessage(
-                        fauxText(
-                            "The preceding proposal was not adopted because the analyst updated the active instructions.",
-                        ),
-                    );
+                    return message.stopReason === "error"
+                        ? fauxAssistantMessage([])
+                        : message;
                 throw executionError(
                     adopted.code ?? "continuation_unavailable",
                 );
@@ -1281,12 +1865,24 @@ export async function runPiMission(
             (message) => stream.end(message),
             (error) => {
                 stop(error);
-                stream.end(
-                    fauxAssistantMessage([], {
-                        stopReason: "error",
-                        errorMessage: "execution_interrupted",
-                    }),
-                );
+                const end = () =>
+                    stream.end(
+                        fauxAssistantMessage([], {
+                            stopReason: "error",
+                            errorMessage: "execution_interrupted",
+                        }),
+                    );
+                if (
+                    executionFailureCode(error) === "pi_slice_complete" &&
+                    options?.signal &&
+                    !options.signal.aborted
+                ) {
+                    // Close the native task before ending the stream: a planned yield
+                    // must retain its checkpoint, not commit a terminal model error.
+                    options.signal.addEventListener("abort", end, {
+                        once: true,
+                    });
+                } else end();
             },
         );
         return stream;
@@ -1335,7 +1931,7 @@ export async function runPiMission(
                     yieldSleep();
                 }
             },
-            onReport(error) {
+            onReport({ error }) {
                 stop(error);
             },
         },
@@ -1362,78 +1958,97 @@ export async function runPiMission(
         });
         if (definition.nativeConversation && storage.lease) {
             const lease = storage.lease;
-            progressView = await root.viewState(context);
             let lastProgress = "";
-            unsubscribeProgress = progressView.subscribe((value) => {
-                const current = publicInvocation;
-                const sequence = storage.committedSequence;
-                if (!current || sequence <= current.afterSequence) return;
-                const generation = value.docs["pi.live"]?.generation;
-                if (
-                    !generation ||
-                    typeof generation !== "object" ||
-                    Array.isArray(generation)
-                )
-                    return;
-                const message = generation.message;
-                if (
-                    !message ||
-                    typeof message !== "object" ||
-                    Array.isArray(message) ||
-                    !Array.isArray(message.content)
-                )
-                    return;
-                const text = message.content
-                    .flatMap((part) =>
-                        part &&
-                        typeof part === "object" &&
-                        !Array.isArray(part) &&
-                        part.type === "text" &&
-                        typeof part.text === "string"
-                            ? [part.text]
-                            : [],
+            progressObservation = harness.observeCommits({
+                advance({ seq: sequence, changes }) {
+                    const current = publicInvocation;
+                    if (!current || sequence <= current.afterSequence) return;
+                    const live = changes.find(
+                        (change) =>
+                            change.type === "document" &&
+                            change.kind === "change" &&
+                            change.conversationId === root.id &&
+                            change.record.kind === "pi.live",
+                    );
+                    if (live?.type !== "document" || live.kind !== "change")
+                        return;
+                    const generation = live.value.generation;
+                    if (
+                        !generation ||
+                        typeof generation !== "object" ||
+                        Array.isArray(generation)
                     )
-                    .join("");
-                const key = `${current.invocationId}:${text}`;
-                if (!text || key === lastProgress) return;
-                lastProgress = key;
-                progressWrite = progressWrite
-                    .then(() =>
-                        ctx.runMutation(
-                            internal.execution.piStore.publishPreview,
-                            {
-                                ...lease,
-                                invocationId: current.invocationId,
-                                sequence,
-                                text,
-                            },
-                        ),
+                        return;
+                    const message = generation.message;
+                    if (
+                        !message ||
+                        typeof message !== "object" ||
+                        Array.isArray(message) ||
+                        !Array.isArray(message.content)
                     )
-                    .catch(stop);
+                        return;
+                    const text = message.content
+                        .flatMap((part) =>
+                            part &&
+                            typeof part === "object" &&
+                            !Array.isArray(part) &&
+                            part.type === "text" &&
+                            typeof part.text === "string"
+                                ? [part.text]
+                                : [],
+                        )
+                        .join("");
+                    const key = `${current.invocationId}:${text}`;
+                    if (!text || key === lastProgress) return;
+                    lastProgress = key;
+                    progressWrite = progressWrite
+                        .then(() =>
+                            ctx.runMutation(
+                                internal.execution.piStore.publishPreview,
+                                {
+                                    ...lease,
+                                    invocationId: current.invocationId,
+                                    sequence,
+                                    text,
+                                },
+                            ),
+                        )
+                        .catch(stop);
+                },
+                end() {},
             });
         }
-        if (!terminal)
-            await root.configure(
-                {
-                    model: { provider: base.id, modelId: model.id },
-                    thinkingLevel: "off",
-                    instructions: definition.instructions,
-                },
-                context,
-            );
+        if (!terminal) {
+            const active = await harness.snapshot(AgentDoc, root.id, context);
+            if (
+                active?.model?.provider !== base.id ||
+                active.model.modelId !== model.id ||
+                active.thinkingLevel !== "off" ||
+                active.instructions !== definition.instructions
+            ) {
+                await root.configure(
+                    {
+                        model: { provider: base.id, modelId: model.id },
+                        thinkingLevel: "off",
+                        instructions: definition.instructions,
+                    },
+                    context,
+                );
+            }
+        }
         if (mission.status === "cancelled") {
             await root.abort(context);
             nativeSettled = true;
             return;
         }
         if (!terminal) await refreshTools();
-        await syncInputs();
+        if (!terminal || definition.nativeConversation) await syncInputs();
         const submission = definition.nativeConversation
             ? undefined
             : await root.submit(
                   {
                       type: "input",
-                      content: PI_MISSION_INPUT,
+                      content: piMissionInput(definition.completionTransport),
                       requestId: `mission:${mission._id}`,
                   },
                   context,
@@ -1455,10 +2070,7 @@ export async function runPiMission(
                 internal.execution.piControl.publicationState,
                 args,
             );
-            if (
-                publication.completed &&
-                publication.publishedText !== undefined
-            ) {
+            if (publication.completed && publication.publishedReply) {
                 const entries = await root.entries(
                     { order: "descending" },
                     32,
@@ -1484,7 +2096,15 @@ export async function runPiMission(
                         content.type === "text" ? [content.text] : [],
                     )
                     .join("");
-                if (text !== publication.publishedText) {
+                const reply = publication.publishedReply;
+                if (sha256Hex(text) !== reply.contentHash) {
+                    const publishedText = await recoverPiPublication(
+                        ctx,
+                        { ...args, ...reply },
+                        context.abortSignal,
+                    );
+                    if (publishedText === undefined)
+                        throw executionError("publication_context_unavailable");
                     const edited = await root.submit(
                         {
                             type: "write",
@@ -1500,9 +2120,14 @@ export async function runPiMission(
                                             {
                                                 ...answer,
                                                 content: [
+                                                    ...answer.content.filter(
+                                                        (content) =>
+                                                            content.type ===
+                                                            "thinking",
+                                                    ),
                                                     {
                                                         type: "text",
-                                                        text: publication.publishedText,
+                                                        text: publishedText,
                                                     },
                                                 ],
                                             },
@@ -1523,18 +2148,28 @@ export async function runPiMission(
             !failure && (await harness.inspect(context)).tasks.length === 0;
         if (settled.status !== "done") {
             const current = await ctx.runQuery(
-                internal.execution.piControl.state,
+                internal.execution.piControlReads.state,
                 args,
             );
             const last = current.lastInvocationId
-                ? await ctx.runQuery(internal.execution.piControl.invocation, {
-                      invocationId: current.lastInvocationId,
-                      expectedGeneration: args.expectedGeneration,
-                  })
+                ? await ctx.runQuery(
+                      internal.execution.piControlReads.invocation,
+                      {
+                          invocationId: current.lastInvocationId,
+                          expectedGeneration: args.expectedGeneration,
+                      },
+                  )
                 : null;
-            const response = last?.receivedOutputJson
-                ? JSON.parse(last.receivedOutputJson)
-                : null;
+            const json = last
+                ? await recoverPiInvocationBody(
+                      ctx,
+                      last,
+                      "received",
+                      args,
+                      context.abortSignal,
+                  )
+                : undefined;
+            const response = json ? JSON.parse(json) : null;
             throw executionError(
                 response?.kind === "blocked"
                     ? response.code
@@ -1549,19 +2184,23 @@ export async function runPiMission(
     } catch (error) {
         if (failure && executionFailureCode(failure) === "pi_slice_complete")
             return;
-        throw failure ?? error;
+        failure ??=
+            error instanceof SessionFailed && "cause" in error
+                ? (error.cause ?? error)
+                : error;
+        throw failure;
     } finally {
         clearInterval(heartbeat);
-        unsubscribeProgress?.();
+        progressObservation?.detach();
         await progressWrite;
         if (failure) nativeSettled = false;
-        progressView?.dispose();
         const nextWake = wake;
         await harness.close(BACKGROUND_CONTEXT);
         await ctx.runMutation(internal.execution.piControl.closeWorker, {
             ...args,
             writer,
             nativeSettled,
+            adoptedWakeCount: adoptedWakes.size,
             ...(failure && executionFailureCode(failure) !== "pi_slice_complete"
                 ? {
                       error:

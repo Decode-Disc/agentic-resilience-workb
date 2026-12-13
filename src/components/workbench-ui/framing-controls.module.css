@@ -17,7 +17,8 @@
 }
 .user {
     @apply self-end max-w-[80%] py-[12px] px-[16px];
-    border-radius: var(--radius-2xl) var(--radius-2xl) 6px var(--radius-2xl);
+    border-radius: var(--radius-2xl) var(--radius-2xl)
+        calc(6px * var(--radius-scale)) var(--radius-2xl);
     @apply bg-tint-ink bg-none text-[14.5px] leading-[21px];
 }
 .option {

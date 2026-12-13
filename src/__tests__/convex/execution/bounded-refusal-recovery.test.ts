@@ -1,6 +1,13 @@
 import { internal } from "@convex/_generated/api";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
+import {
+    beginFixtureInvocation,
+    dispatchFixtureOperation,
+} from "@/__tests__/setup/pi-mission";
+import {
+    seedInspectedEvidence,
+    startRetainedInspection,
+} from "@/__tests__/setup/source-preparation";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -10,20 +17,16 @@ test.each([
     ["inspection", "refuse"],
     ["sources", "complete"],
     ["inspection", "complete"],
-] as const)("%s permits one material restoration, then %s preserves the original failure limit", async (binding, next) => {
+] as const)("%s retains restoration diagnostics and permits %s beyond the former stop", async (binding, next) => {
     const f = await (async () => {
         if (binding === "sources") return seedCapturedSources();
         const inspected = await seedInspectedEvidence();
-        const missionId = await inspected.t.mutation(
-            internal.execution.missions.start,
-            {
-                runId: inspected.runId,
-                corpusRevisionId: inspected.corpusRevisionId,
-                expectedGeneration: 4,
-                definitionId: "saved_material_inspection_v1",
-                requestKey: "bounded-recovery",
-            },
-        );
+        const missionId = await startRetainedInspection(inspected.t, {
+            runId: inspected.runId,
+            corpusRevisionId: inspected.corpusRevisionId,
+            expectedGeneration: 4,
+            requestKey: "bounded-recovery",
+        });
         return { ...inspected, missionId };
     })();
     const missionId = f.missionId;
@@ -32,7 +35,7 @@ test.each([
         name: string,
         args: Record<string, unknown>,
     ) {
-        const begun = await f.t.mutation(internal.execution.invocations.begin, {
+        const begun = await beginFixtureInvocation(f.t, {
             missionId,
             expectedGeneration: 4,
             taskKey,
@@ -57,10 +60,10 @@ test.each([
             },
         );
         assert(result.requestIds[0]);
-        const outcome = await f.t.action(
-            internal.execution.operations.dispatch,
-            { requestId: result.requestIds[0], expectedGeneration: 4 },
-        );
+        const outcome = await dispatchFixtureOperation(f.t, {
+            requestId: result.requestIds[0],
+            expectedGeneration: 4,
+        });
         const settlement = await f.t.mutation(
             internal.execution.invocations.settle,
             { invocationId: begun.invocationId, expectedGeneration: 4 },
@@ -84,12 +87,19 @@ test.each([
     });
     expect(await f.t.run((ctx) => ctx.db.get(missionId))).toEqual(restored);
     if (next === "refuse") {
-        expect(
-            (await turn("third-refusal", "unregistered_operation", {}))
-                .settlement,
-        ).toMatchObject({ kind: "blocked", code: "repetition_stop" });
-    } else {
-        const begun = await f.t.mutation(internal.execution.invocations.begin, {
+        for (let index = 3; index <= 5; index++) {
+            expect(
+                (await turn(`refusal-${index}`, "unregistered_operation", {}))
+                    .settlement,
+            ).toMatchObject({ kind: "ready" });
+        }
+        expect(await f.t.run((ctx) => ctx.db.get(missionId))).toMatchObject({
+            noProgressTurns: 5,
+            status: "ready",
+        });
+    }
+    {
+        const begun = await beginFixtureInvocation(f.t, {
             missionId,
             expectedGeneration: 4,
             taskKey: "honest-completion",

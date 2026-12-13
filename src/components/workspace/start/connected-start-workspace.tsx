@@ -2,17 +2,27 @@ import type { ExternalThreadQueueAdapter } from "@assistant-ui/react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { approvalActionCopy } from "@convex/domain/approvalCopy";
+import { displayedQuestionCondition } from "@convex/domain/framingCondition";
 import { isResumableResearchPause } from "@convex/domain/transitions";
 import { HISTORY_PAGE_SIZE } from "@convex/resourcePolicy";
-import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
-import { useNavigate } from "@tanstack/react-router";
+import {
+    ArrowRight01Icon,
+    Loading03Icon,
+    PauseIcon,
+    PlayIcon,
+} from "@hugeicons/core-free-icons";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { MotionConfig, motion } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { AgentByline } from "@/components/chat/agent-identity";
 import { ConversationActivityList } from "@/components/chat/conversation-activity-list";
-import { DEFAULT_CONVERSATION_AGENTS as agents } from "@/components/chat/conversation-agent";
+import {
+    DEFAULT_CONVERSATION_AGENTS as agents,
+    SOURCES_AGENT,
+} from "@/components/chat/conversation-agent";
 import { ConversationHistory } from "@/components/chat/conversation-history";
 import {
     type ConversationMissionSnapshot,
@@ -21,16 +31,18 @@ import {
 import {
     ConversationActivity,
     ConversationApprovalProvider,
+    ConversationBodyRetryProvider,
     ConversationComposer,
     ConversationContext,
     ConversationReference,
     useWorkbenchConversation,
 } from "@/components/chat/workbench-conversation";
+import { CompanyFaviconAvatar } from "@/components/company-favicon-avatar";
 import { WorkbenchModelSelector } from "@/components/composer/model-picker";
 import type { ResearchControlCommand } from "@/components/composer/slash-commands";
 import Icon from "@/components/icon";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
     Empty,
     EmptyDescription,
@@ -42,10 +54,18 @@ import { LoadErrorAlert } from "@/components/ui/load-error-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkbenchUiRoot } from "@/components/workbench-ui/root";
 import { SourcingLane } from "@/components/workbench-ui/sourcing-lane";
-import { ConnectedApprovalCard } from "@/components/workspace/approvals/connected-approval-card";
+import {
+    approvalCardElementId,
+    ConnectedApprovalCard,
+} from "@/components/workspace/approvals/connected-approval-card";
+import { RunHistoryDisclosure } from "@/components/workspace/run-history";
+import { UsePreparedSourcesButton } from "@/components/workspace/use-prepared-sources-button";
 import { WorkspaceNavigation } from "@/components/workspace/workspace-navigation";
-import { useResponsive } from "@/hooks/use-responsive";
-import { sourcesPhasePresentation } from "@/lib/presentation/sources";
+import {
+    dossierStages,
+    sourcesHandedOff,
+    sourcesPhasePresentation,
+} from "@/lib/presentation/sources";
 import {
     conversationOperation,
     questionCapacityCopy,
@@ -55,18 +75,26 @@ import {
     workbenchTurn,
 } from "@/lib/presentation/workbench";
 import { conversationMessageContent } from "@/lib/workspace/conversation-approvals";
-import { insertOptimisticConversationMessage } from "@/lib/workspace/conversation-delivery";
+import {
+    insertOptimisticConversationMessage,
+    WORKBENCH_HISTORY_BODY_ACCESS,
+} from "@/lib/workspace/conversation-delivery";
 import {
     clearWorkbenchDraft,
     peekWorkbenchDraft,
 } from "@/lib/workspace/workbench-draft";
+import { CitedSource, FramingCitationReader } from "./framing-citations";
+import { programLabels } from "./program-slots";
 import {
     FramingProposal,
+    StageOverview,
     StartFramingScreen,
     StartResearchScreen,
     StartSourceCounts,
     StartSourcesHeader,
+    useRevealInConversation,
 } from "./start-screens";
+import { useRetainedReplyBodies } from "./use-retained-reply-bodies";
 
 import { WorkbenchTurnDetails } from "./workbench-turn-details";
 
@@ -82,6 +110,22 @@ type Edit = {
 };
 
 /** The typed code a Convex operation refused with, if any. */
+/** Points from the progress header to the decision card in the conversation instead of repeating its choices. */
+function OpenDecisionButton({
+    requestId,
+}: {
+    requestId: Id<"approvalRequests">;
+}) {
+    const reveal = useRevealInConversation();
+    return (
+        <Button
+            variant="outline"
+            onClick={() => reveal?.(approvalCardElementId(requestId))}>
+            Open decision
+        </Button>
+    );
+}
+
 function convexErrorCode(error: unknown) {
     return error instanceof ConvexError &&
         typeof error.data === "object" &&
@@ -93,8 +137,12 @@ function convexErrorCode(error: unknown) {
 
 type StartWorkspaceProps = {
     runId: Id<"researchRuns">;
+    /** `timeline` opens History in the stage panel; `framing` shows the accepted framing. */
     detail?: "timeline" | "framing";
-    progress?: ReactNode;
+    /** Workspace-wide controls at the end of the section bar, such as the evidence inventory. */
+    navigationActions?: ReactNode;
+    /** The Sources result shown in the stage panel once Sources has handed off. */
+    sourcesResult?: ReactNode;
 };
 function useStartDraft(runId: Id<"researchRuns">) {
     // A follow-up prepared on another screen starts the draft; the analyst still sends it.
@@ -111,9 +159,7 @@ function useStartDraft(runId: Id<"researchRuns">) {
 export function ConnectedStartWorkspace(props: StartWorkspaceProps) {
     return (
         <div
-            data-workbench-layout={
-                props.detail === "timeline" ? "document" : "viewport"
-            }
+            data-workbench-layout="viewport"
             className="flex min-h-0 flex-1 flex-col">
             <StartWorkspaceSession key={props.runId} {...props} />
         </div>
@@ -130,33 +176,12 @@ function StartWorkspaceSession(props: StartWorkspaceProps) {
         </LoadErrorBoundary>
     );
 }
-/** Layout-accurate skeleton for the Research split viewport and the Progress timeline detail view. */
+/** Layout-accurate skeleton for the Progress split viewport. */
 export function StartWorkspaceSkeleton({
-    detail,
     ariaLabel = "Loading research conversation",
 }: {
-    detail?: "timeline" | "framing";
     ariaLabel?: string;
 }) {
-    if (detail === "timeline")
-        return (
-            <div
-                role="status"
-                aria-label={ariaLabel}
-                aria-busy="true"
-                className="min-w-0 space-y-6 pb-28 pt-2 sm:pb-36">
-                <Skeleton className="h-9 w-72 max-w-full rounded-xl" />
-                <div className="space-y-3">
-                    <Skeleton className="h-8 w-36 rounded-lg" />
-                    <Skeleton className="h-8 w-32 rounded-lg" />
-                </div>
-                <div className="space-y-4">
-                    <Skeleton className="h-28 w-full rounded-2xl" />
-                    <Skeleton className="h-44 w-full rounded-2xl" />
-                    <Skeleton className="h-36 w-full rounded-2xl" />
-                </div>
-            </div>
-        );
     return (
         <div
             role="status"
@@ -170,7 +195,11 @@ export function StartWorkspaceSkeleton({
                 </div>
                 <div className="flex flex-1 flex-col gap-4 pt-2">
                     <Skeleton className="h-16 w-4/5 rounded-2xl" />
-                    <Skeleton className="h-24 w-11/12 rounded-2xl" />
+                    <div className="grid w-11/12 gap-2 rounded-2xl bg-muted/50 p-3">
+                        <Skeleton className="h-4 w-full" />
+                        <Skeleton className="h-4 w-4/5" />
+                        <Skeleton className="h-4 w-24" />
+                    </div>
                     <Skeleton className="h-14 w-2/3 self-end rounded-2xl" />
                 </div>
                 <Skeleton className="mt-auto h-24 w-full rounded-2xl" />
@@ -178,9 +207,9 @@ export function StartWorkspaceSkeleton({
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 py-6 md:pl-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-                        <Skeleton className="h-3.5 w-28 rounded" />
+                        <Skeleton className="h-3.5 w-28 radius-4" />
                         <Skeleton className="h-9 w-80 max-w-full rounded-lg" />
-                        <Skeleton className="h-4 w-96 max-w-full rounded" />
+                        <Skeleton className="h-4 w-96 max-w-full radius-4" />
                     </div>
                     <Skeleton className="h-10 w-36 shrink-0 rounded-full" />
                 </div>
@@ -188,23 +217,23 @@ export function StartWorkspaceSkeleton({
                     <div className="flex gap-8">
                         <div className="space-y-1.5">
                             <Skeleton className="h-10 w-12 rounded-md" />
-                            <Skeleton className="h-3 w-12 rounded" />
+                            <Skeleton className="h-3 w-12 radius-4" />
                         </div>
                         <div className="space-y-1.5">
                             <Skeleton className="h-10 w-12 rounded-md" />
-                            <Skeleton className="h-3 w-16 rounded" />
+                            <Skeleton className="h-3 w-16 radius-4" />
                         </div>
                         <div className="space-y-1.5">
                             <Skeleton className="h-10 w-12 rounded-md" />
-                            <Skeleton className="h-3 w-16 rounded" />
+                            <Skeleton className="h-3 w-16 radius-4" />
                         </div>
                     </div>
                     <div className="min-w-[12rem] flex-1 space-y-2.5">
                         <Skeleton className="h-2 w-full rounded-full" />
                         <div className="flex justify-between gap-2">
-                            <Skeleton className="h-3 w-14 rounded" />
-                            <Skeleton className="h-3 w-24 rounded" />
-                            <Skeleton className="h-3 w-16 rounded" />
+                            <Skeleton className="h-3 w-14 radius-4" />
+                            <Skeleton className="h-3 w-24 radius-4" />
+                            <Skeleton className="h-3 w-16 radius-4" />
                         </div>
                     </div>
                 </div>
@@ -220,43 +249,72 @@ export function StartWorkspaceSkeleton({
 function StartWorkspaceQuery({
     runId,
     detail,
-    progress,
+    navigationActions,
+    sourcesResult,
     drafts,
 }: StartWorkspaceProps & { drafts: ReturnType<typeof useStartDraft> }) {
     const snapshot = useQuery(api.workbench.snapshot, { runId });
-    if (snapshot === undefined)
-        return <StartWorkspaceSkeleton detail={detail} />;
+    if (snapshot === undefined) return <StartWorkspaceSkeleton />;
+    const revisionId = snapshot.framing?._id;
     return (
-        <StartWorkspaceContent
-            key={runId}
-            snapshot={snapshot}
-            detail={detail}
-            progress={progress}
-            drafts={drafts}
-        />
+        <FramingCitationReader
+            value={
+                revisionId
+                    ? (reference, passage, candidate) => (
+                          <CitedSource
+                              scope={{ runId, revisionId }}
+                              reference={reference}
+                              passage={passage}
+                              candidate={candidate}
+                          />
+                      )
+                    : null
+            }>
+            <StartWorkspaceContent
+                key={runId}
+                snapshot={snapshot}
+                detail={detail}
+                navigationActions={navigationActions}
+                sourcesResult={sourcesResult}
+                drafts={drafts}
+            />
+        </FramingCitationReader>
     );
 }
 function StartWorkspaceContent({
     snapshot,
     detail,
-    progress,
+    navigationActions,
+    sourcesResult,
     drafts,
 }: {
     snapshot: Snapshot;
     detail?: "timeline" | "framing";
-    progress?: ReactNode;
+    navigationActions?: ReactNode;
+    sourcesResult?: ReactNode;
     drafts: ReturnType<typeof useStartDraft>;
 }) {
     const { run, company, framing } = snapshot;
     const runId = run._id;
     const navigate = useNavigate();
-    const { isMobile } = useResponsive();
     const state = useQuery(api.execution.conversations.get, { runId });
     const modelChoices = useQuery(api.workbench.models, { runId });
     const selectModel = useMutation(api.workbench.setModel);
     const executeResearchCommand = useMutation(api.workbench.command);
     const [modelPickerOpen, setModelPickerOpen] = useState(false);
     const [modelPending, setModelPending] = useState(false);
+    const suggestion = useRef<{
+        text: string;
+        key: string;
+        sending: boolean;
+    } | null>(null);
+    const eventDelivery = useRef<{
+        revision: number;
+        candidateId: string;
+        key: string;
+        delivery: "queue" | "steer";
+        turnId?: Id<"agentConversationTurns">;
+    } | null>(null);
     const commandDelivery = useRef<{
         command: ResearchControlCommand;
         generation: number;
@@ -270,7 +328,7 @@ function StartWorkspaceContent({
     } | null>(null);
     const history = usePaginatedQuery(
         api.workbench.history,
-        { runId },
+        { runId, bodyAccess: WORKBENCH_HISTORY_BODY_ACCESS },
         { initialNumItems: HISTORY_PAGE_SIZE },
     );
     const submit = useMutation(
@@ -280,6 +338,7 @@ function StartWorkspaceContent({
         promote = useMutation(api.execution.conversations.promoteQueued),
         stop = useMutation(api.execution.conversations.stopResponse),
         resume = useMutation(api.execution.conversations.resumeQueue);
+    const chooseEvent = useMutation(api.framing.chooseEvent);
     const save = useMutation(api.framing.save),
         start = useMutation(api.framing.startResearch);
     const pauseResearch = useMutation(api.execution.researchControl.pause),
@@ -294,7 +353,12 @@ function StartWorkspaceContent({
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const trigger = useRef<HTMLElement | null>(null);
     const activeTurnId = state?.activeTurn?._id;
-    const editKey = edit ? `${edit.kind}:${edit.id ?? ""}` : null;
+    // Questions are edited and added in the program list; only scope edits use the composer.
+    const inlineEdit = edit?.kind === "question" ? edit : null;
+    const composerEdit = inlineEdit ? null : edit;
+    const editKey = composerEdit
+        ? `${composerEdit.kind}:${composerEdit.id ?? ""}`
+        : null;
     const insufficient =
         run.completionOutcome === "insufficient_public_evidence";
     const launched = !!run.fixedFramingRevisionId;
@@ -370,52 +434,55 @@ function StartWorkspaceContent({
             setModelPending(false);
         }
     };
+    /** Saves an edit against the framing revision it was opened on, so a newer program is never overwritten. */
+    const saveEdit = async (edit: Edit, text: string) => {
+        const content =
+            edit.kind === "scope"
+                ? { ...edit.content, scope: text }
+                : {
+                      ...edit.content,
+                      questions: edit.id
+                          ? edit.content.questions.map((q) =>
+                                q.id === edit.id ? { ...q, text } : q,
+                            )
+                          : [
+                                ...edit.content.questions,
+                                {
+                                    id:
+                                        edit.newQuestionId ??
+                                        crypto.randomUUID(),
+                                    text,
+                                    shortLabel: `Question ${edit.content.questions.length + 1}`,
+                                    rationale: "Added by the analyst.",
+                                },
+                            ],
+                  };
+        try {
+            setSaving(true);
+            await save({
+                runId,
+                expectedRevision: edit.revision,
+                requestKey: edit.requestKey,
+                content,
+            });
+            setEdit(null);
+            queueMicrotask(() => trigger.current?.focus());
+        } catch (cause) {
+            const code = convexErrorCode(cause);
+            setError(
+                code === "framing_question_capacity" && readiness.questionLimit
+                    ? questionCapacityCopy(readiness.questionLimit)
+                    : "The research program could not be saved. If it changed, cancel this edit and review the latest version before trying again.",
+            );
+            throw cause;
+        } finally {
+            setSaving(false);
+        }
+    };
     const send = async (text: string, mode: "queue" | "steer" = "queue") => {
         setError(null);
-        if (edit) {
-            const content =
-                edit.kind === "scope"
-                    ? { ...edit.content, scope: text }
-                    : {
-                          ...edit.content,
-                          questions: edit.id
-                              ? edit.content.questions.map((q) =>
-                                    q.id === edit.id ? { ...q, text } : q,
-                                )
-                              : [
-                                    ...edit.content.questions,
-                                    {
-                                        id:
-                                            edit.newQuestionId ??
-                                            crypto.randomUUID(),
-                                        text,
-                                        shortLabel: `Question ${edit.content.questions.length + 1}`,
-                                        rationale: "Added by the analyst.",
-                                    },
-                                ],
-                      };
-            try {
-                setSaving(true);
-                await save({
-                    runId,
-                    expectedRevision: edit.revision,
-                    requestKey: edit.requestKey,
-                    content,
-                });
-                setEdit(null);
-                queueMicrotask(() => trigger.current?.focus());
-            } catch (cause) {
-                const code = convexErrorCode(cause);
-                setError(
-                    code === "framing_question_capacity" &&
-                        readiness.questionLimit
-                        ? questionCapacityCopy(readiness.questionLimit)
-                        : "The research program could not be saved. If it changed, cancel this edit and review the latest version before trying again.",
-                );
-                throw cause;
-            } finally {
-                setSaving(false);
-            }
+        if (composerEdit) {
+            await saveEdit(composerEdit, text);
             return;
         }
         if (delivery.current?.text !== text || delivery.current?.mode !== mode)
@@ -495,16 +562,18 @@ function StartWorkspaceContent({
             preview: responsePreview,
         });
     for (const id of publishedTurns) previewTurns.delete(id);
-    const messages = history.results
-        .filter(
-            (m) =>
-                (m.status !== "queued" || m._id === awaitingAdmission) &&
-                m.status !== "removed",
-        )
+    const deliveries = history.results.filter(
+        (m) =>
+            (m.status !== "queued" || m._id === awaitingAdmission) &&
+            m.status !== "removed",
+    );
+    const retainedReplies = useRetainedReplyBodies(runId, deliveries);
+    const messages = deliveries
         .slice()
         .reverse()
         .map((m) => ({
             ...m,
+            deliveryId: m._id,
             _id:
                 m.role === "assistant" && m.turnId
                     ? `reply:${m.turnId}`
@@ -523,12 +592,15 @@ function StartWorkspaceContent({
                         : m.approvalRequestId
                           ? [m.approvalRequestId]
                           : [];
+                const body = m.body
+                    ? retainedReplies.get({ ...m, _id: m.deliveryId })
+                    : undefined;
                 return {
                     id: m._id,
                     role: m.role,
                     content: conversationMessageContent(
                         m._id,
-                        m.text,
+                        body?.kind === "ready" ? body.text : m.text,
                         approvalIds,
                     ),
                     createdAt: new Date(m.createdAt),
@@ -539,6 +611,10 @@ function StartWorkspaceContent({
                                     ? "workbench"
                                     : undefined,
                             responseControl: m.responseControl,
+                            bodyLoad:
+                                m.body && body?.kind !== "ready"
+                                    ? (body?.kind ?? "loading")
+                                    : undefined,
                         },
                     },
                 };
@@ -560,14 +636,18 @@ function StartWorkspaceContent({
                 metadata: { custom: { agentId: "workbench" } },
             })),
         ],
-        draft: edit?.text ?? draft,
+        draft: composerEdit?.text ?? draft,
         onDraftChange: (text) =>
-            edit
-                ? setEdit({ ...edit, text, requestKey: crypto.randomUUID() })
+            composerEdit
+                ? setEdit({
+                      ...composerEdit,
+                      text,
+                      requestKey: crypto.randomUUID(),
+                  })
                 : setDraft(text),
         onSend: send,
         isRunning: running || awaitingAdmission !== undefined,
-        queue: edit ? undefined : queue,
+        queue: composerEdit ? undefined : queue,
         onStop: activeTurnId
             ? () => stop({ runId, turnId: activeTurnId }).then(() => {})
             : undefined,
@@ -619,6 +699,30 @@ function StartWorkspaceContent({
         (s) => s.state === "captured",
     ).length;
     const sourcePresentation = sourcesPhasePresentation(snapshot.sourcesPhase);
+    // Once Sources hands off, its result replaces the collection lanes.
+    const programQuestions =
+        framing?.content.questions.map((q, index) => {
+            const condition = displayedQuestionCondition(
+                framing?.eventBasis,
+                q.id,
+                q.text,
+            )?.hypothesis;
+            return {
+                ...q,
+                label: `Q${index + 1}`,
+                ...(condition ? { condition } : {}),
+            };
+        }) ?? [];
+    // Summaries count an unresolved event's versions as one question, as the program card does.
+    const openEvent =
+        framing?.eventChoice || snapshot.framingClarification
+            ? undefined
+            : snapshot.framingUncertainty;
+    const stageResult = sourcesHandedOff(snapshot.sourcesPhase)
+        ? sourcesResult
+        : undefined;
+    const sourceDetail =
+        snapshot.sourcesWork?.interruptionDetail ?? sourcePresentation.detail;
     const sourceState = sourcePresentation.workState;
     const sourceOperations =
         snapshot.sourcesWork?.operations.map((operation) =>
@@ -631,6 +735,7 @@ function StartWorkspaceContent({
                   agentId: "sources",
                   title: "Documentary preparation",
                   state: sourceState,
+                  stateLabel: sourcePresentation.label,
                   startedAt:
                       (snapshot.sourcesWork?.startedAt ?? run.researchStartedAt)
                           ? new Date(
@@ -646,7 +751,7 @@ function StartWorkspaceContent({
                   summary: `${snapshot.sources.length} references · ${captured} captures`,
                   details: (
                       <>
-                          <p>{sourcePresentation.detail}</p>
+                          <p>{sourceDetail}</p>
                           <ConversationActivityList>
                               {sourceOperations.map((operation) => (
                                   <ConversationActivity
@@ -657,26 +762,10 @@ function StartWorkspaceContent({
                           </ConversationActivityList>
                           {snapshot.sourcesWork?.operationsLimited && (
                               <p>
-                                  Recent operations shown. Open the activity
-                                  timeline for earlier work.
+                                  Recent operations shown. History in the stage
+                                  panel lists earlier steps.
                               </p>
                           )}
-                          <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() =>
-                                  void navigate({
-                                      to: "/workspace/$runId",
-                                      params: { runId },
-                                      search: {
-                                          section: "progress",
-                                          detail: "timeline",
-                                      },
-                                  })
-                              }>
-                              View progress
-                              <Icon iconNode={ArrowRight01Icon} size={16} />
-                          </Button>
                       </>
                   ),
               },
@@ -689,13 +778,16 @@ function StartWorkspaceContent({
                     <>
                         <p
                             role="status"
-                            className="text-sm text-muted-foreground">
-                            Pause requested. The current operation will finish
-                            first.
+                            className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                            <Icon
+                                iconNode={Loading03Icon}
+                                size={14}
+                                className="animate-spin motion-reduce:animate-none"
+                            />
+                            Pausing after the current step
                         </p>
                         <Button
-                            variant="ghost"
-                            size="sm"
+                            variant="outline"
                             onClick={() =>
                                 control(
                                     resumeResearch({
@@ -705,20 +797,20 @@ function StartWorkspaceContent({
                                     }),
                                 )
                             }>
+                            <Icon iconNode={PlayIcon} size={15} />
                             Keep researching
                         </Button>
                     </>
                 ) : snapshot.sourcesPhase === "time_limit" ? (
-                    // The time-limit decision is only made on its approval card; a generic Resume would renew the window unasked.
+                    // The time-limit decision is only made on its approval card in the conversation; a generic Resume would renew the window unasked.
                     snapshot.sourcesDecisionRequestId ? (
-                        <ConnectedApprovalCard
+                        <OpenDecisionButton
                             requestId={snapshot.sourcesDecisionRequestId}
                         />
                     ) : null
-                ) : isResumableResearchPause(run) ? (
+                ) : isResumableResearchPause(run) &&
+                  snapshot.researchResumeAvailable ? (
                     <Button
-                        variant="outline"
-                        size="sm"
                         onClick={() =>
                             control(
                                 resumeResearch({
@@ -727,12 +819,12 @@ function StartWorkspaceContent({
                                 }),
                             )
                         }>
+                        <Icon iconNode={PlayIcon} size={15} />
                         Resume research
                     </Button>
                 ) : run.executionStatus === "running" ? (
                     <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="outline"
                         onClick={() =>
                             control(
                                 pauseResearch({
@@ -741,8 +833,16 @@ function StartWorkspaceContent({
                                 }),
                             )
                         }>
+                        <Icon iconNode={PauseIcon} size={15} />
                         Pause research
                     </Button>
+                ) : null}
+                {snapshot.sourcesSettlementAvailable &&
+                snapshot.sourcesPhase !== "time_limit" ? (
+                    <UsePreparedSourcesButton
+                        runId={runId}
+                        expectedGeneration={run.executionGeneration}
+                    />
                 ) : null}
             </div>
         ) : null;
@@ -776,51 +876,67 @@ function StartWorkspaceContent({
                             requestId={requestId as Id<"approvalRequests">}
                         />
                     )}>
-                    <ConversationHistory
-                        entries={[
-                            ...messages.map((m) => ({
-                                kind: "message" as const,
-                                id: m._id,
-                                time: m.createdAt,
-                            })),
-                            ...[...previewTurns.values()].map((turn) => ({
-                                kind: "message" as const,
-                                id: `reply:${turn._id}`,
-                                time: turn.createdAt,
-                            })),
-                            ...[...work.values()]
-                                .filter(
-                                    (turn) =>
-                                        !turn.entries.some(
-                                            (entry) =>
-                                                entry.kind === "message" &&
-                                                (messages.some(
-                                                    (m) => m._id === entry.id,
-                                                ) ||
-                                                    [
-                                                        ...previewTurns.values(),
-                                                    ].some(
-                                                        (t) =>
-                                                            `reply:${t._id}` ===
-                                                            entry.id,
-                                                    )),
-                                        ),
-                                )
-                                .map((turn) => ({
-                                    kind: "turn" as const,
-                                    id: turn.id,
-                                    time: Date.parse(turn.startedAt ?? "") || 0,
+                    <ConversationBodyRetryProvider
+                        retry={(messageId) => {
+                            const delivery = messages.find(
+                                (message) => message._id === messageId,
+                            );
+                            if (delivery)
+                                retainedReplies.retry({
+                                    ...delivery,
+                                    _id: delivery.deliveryId,
+                                });
+                        }}>
+                        <ConversationHistory
+                            entries={[
+                                ...messages.map((m) => ({
+                                    kind: "message" as const,
+                                    id: m._id,
+                                    time: m.createdAt,
                                 })),
-                            ...missions.map((m) => ({
-                                kind: "mission" as const,
-                                id: m.id,
-                                time: run.researchStartedAt ?? run.updatedAt,
-                            })),
-                        ].sort((a, b) => a.time - b.time)}
-                        turns={[...work.values()]}
-                        missions={missions}
-                        agents={agents}
-                    />
+                                ...[...previewTurns.values()].map((turn) => ({
+                                    kind: "message" as const,
+                                    id: `reply:${turn._id}`,
+                                    time: turn.createdAt,
+                                })),
+                                ...[...work.values()]
+                                    .filter(
+                                        (turn) =>
+                                            !turn.entries.some(
+                                                (entry) =>
+                                                    entry.kind === "message" &&
+                                                    (messages.some(
+                                                        (m) =>
+                                                            m._id === entry.id,
+                                                    ) ||
+                                                        [
+                                                            ...previewTurns.values(),
+                                                        ].some(
+                                                            (t) =>
+                                                                `reply:${t._id}` ===
+                                                                entry.id,
+                                                        )),
+                                            ),
+                                    )
+                                    .map((turn) => ({
+                                        kind: "turn" as const,
+                                        id: turn.id,
+                                        time:
+                                            Date.parse(turn.startedAt ?? "") ||
+                                            0,
+                                    })),
+                                ...missions.map((m) => ({
+                                    kind: "mission" as const,
+                                    id: m.id,
+                                    time:
+                                        run.researchStartedAt ?? run.updatedAt,
+                                })),
+                            ].sort((a, b) => a.time - b.time)}
+                            turns={[...work.values()]}
+                            missions={missions}
+                            agents={agents}
+                        />
+                    </ConversationBodyRetryProvider>
                 </ConversationApprovalProvider>
             )}
             {state?.execution?.status === "blocked" && (
@@ -898,18 +1014,19 @@ function StartWorkspaceContent({
     };
     const composer = (
         <>
-            {launched && !edit && (
+            {launched && !composerEdit && (
                 <ConversationWorkReturn missions={missions} agents={agents} />
             )}
             <ConversationComposer
+                placement={inspecting ? "docked-program" : undefined}
                 inputRef={inputRef}
-                onCommand={!edit ? onCommand : undefined}
+                onCommand={!composerEdit ? onCommand : undefined}
                 availableCommands={[...snapshot.availableCommands, "/model"]}
-                grants={!edit ? grants : undefined}
+                grants={!composerEdit ? grants : undefined}
                 onOpenModels={() => setModelPickerOpen(true)}
                 controlsOpen={modelPickerOpen}
                 modelSelector={
-                    !edit ? (
+                    !composerEdit ? (
                         <WorkbenchModelSelector
                             snapshot={modelChoices}
                             open={modelPickerOpen}
@@ -922,30 +1039,15 @@ function StartWorkspaceContent({
                     ) : undefined
                 }
                 label={
-                    edit
-                        ? edit.kind === "scope"
-                            ? "Edit research scope"
-                            : edit.id
-                              ? "Edit research question"
-                              : "Add research question"
+                    composerEdit
+                        ? "Edit research scope"
                         : launched
                           ? "Ask about the sources"
                           : "Refine the framing in your own words"
                 }
-                placeholder={
-                    edit?.kind === "question" && !edit.id
-                        ? "What would you like to investigate?"
-                        : undefined
-                }
-                actionLabel={
-                    edit
-                        ? edit.kind === "scope" || edit.id
-                            ? "Save changes"
-                            : "Add question"
-                        : undefined
-                }
+                actionLabel={composerEdit ? "Save changes" : undefined}
                 onCancel={
-                    edit
+                    composerEdit
                         ? () => {
                               setEdit(null);
                               setError(null);
@@ -973,18 +1075,30 @@ function StartWorkspaceContent({
     const context = (
         <ConversationContext
             title={`${company?.ticker ?? "Company"} · Research`}
-            defaultOpen={!launched && !isMobile}
+            icon={
+                company ? (
+                    <CompanyFaviconAvatar company={company} size="xs" />
+                ) : undefined
+            }
             missions={missions}
-            agents={agents}
             activities={[...work.values()].flatMap((t) =>
                 t.entries.flatMap((e) =>
                     e.kind === "operation" ? [e.operation] : [],
                 ),
             )}
             onChangeScope={!launched ? () => beginEdit("scope") : undefined}
-            planSummary={framing?.content.scope || "Scope being prepared"}
-            questionCount={framing?.content.questions.length ?? 0}
-            planAction={
+            scope={framing?.content.scope || "Scope being prepared"}
+            questions={programLabels(
+                framing?.content.questions ?? [],
+                openEvent,
+                (q) => q.shortLabel,
+            )}
+            programTitle={
+                launched
+                    ? "Accepted research program"
+                    : "Proposed research program"
+            }
+            scopeAction={
                 launched ? (
                     <Button
                         variant="ghost"
@@ -994,7 +1108,7 @@ function StartWorkspaceContent({
                                 to: "/workspace/$runId",
                                 params: { runId },
                                 search: {
-                                    section: "progress",
+                                    section: "overview",
                                     detail: "framing",
                                 },
                                 resetScroll: false,
@@ -1003,31 +1117,6 @@ function StartWorkspaceContent({
                         View framing
                     </Button>
                 ) : undefined
-            }
-            plan={
-                <>
-                    {launched && (
-                        <p className="chat-context-scope-detail">
-                            {framing?.content.scope}
-                        </p>
-                    )}
-                    <FramingProposal
-                        title={
-                            launched
-                                ? "Accepted research program"
-                                : "Proposed research program"
-                        }
-                        scope={launched ? undefined : framing?.content.scope}
-                        questions={
-                            framing?.content.questions.map(
-                                (question, index) => ({
-                                    ...question,
-                                    label: `Q${index + 1}`,
-                                }),
-                            ) ?? []
-                        }
-                    />
-                </>
             }
             sourcesSummary={`${snapshot.sources.length} references · ${captured} saved ${captured === 1 ? "capture" : "captures"}`}
             sources={
@@ -1060,16 +1149,76 @@ function StartWorkspaceContent({
     };
     const program = (
         <FramingProposal
+            clarifiedQuestionId={snapshot.clarifiedQuestionId}
+            chosenEvent={framing?.eventChoice?.candidateId}
+            onTellWorkbench={() => inputRef.current?.focus()}
+            onChooseEvent={
+                !launched && framing
+                    ? async (candidateId) => {
+                          setSaving(true);
+                          setError(null);
+                          try {
+                              if (
+                                  eventDelivery.current?.candidateId !==
+                                      candidateId ||
+                                  eventDelivery.current.revision !==
+                                      framing.revision
+                              )
+                                  eventDelivery.current = {
+                                      revision: framing.revision,
+                                      candidateId,
+                                      key: crypto.randomUUID(),
+                                      delivery:
+                                          running && activeTurnId
+                                              ? "steer"
+                                              : "queue",
+                                      turnId: running
+                                          ? activeTurnId
+                                          : undefined,
+                                  };
+                              const choice = eventDelivery.current;
+                              await chooseEvent({
+                                  runId,
+                                  candidateId,
+                                  expectedRevision: framing.revision,
+                                  requestKey: choice.key,
+                                  delivery: choice.delivery,
+                                  turnId: choice.turnId,
+                              });
+                              eventDelivery.current = null;
+                          } catch (caught) {
+                              if (
+                                  convexErrorCode(caught) ===
+                                  "active_turn_required"
+                              )
+                                  eventDelivery.current = null;
+                              setError(
+                                  convexErrorCode(caught) ===
+                                      "framing_version_conflict"
+                                      ? "The program changed. Review the current questions and choose again."
+                                      : "Could not save your choice. Try again.",
+                              );
+                          } finally {
+                              setSaving(false);
+                          }
+                      }
+                    : undefined
+            }
+            questionTitles={snapshot.questionTitles}
             collapsible
             title={launched ? "Accepted research program" : undefined}
-            questions={
-                framing?.content.questions.map((q, index) => ({
-                    ...q,
-                    label: `Q${index + 1}`,
-                })) ?? []
+            questions={programQuestions}
+            suppliedContext={
+                snapshot.framingClarification
+                    ? { answer: snapshot.framingClarification }
+                    : undefined
+            }
+            uncertainty={snapshot.framingUncertainty}
+            scope={
+                snapshot.framingUncertainty ? framing?.content.scope : undefined
             }
             composer={composer}
-            actionActive={!!edit}
+            actionActive={!!composerEdit}
             pending={saving}
             startDisabled={
                 !framing?.content.scope.trim() ||
@@ -1084,44 +1233,94 @@ function StartWorkspaceContent({
                 !launched ? readiness.startUnavailable : undefined
             }
             onEditRequest={
-                !launched ? (q) => beginEdit("question", q.id) : undefined
+                !launched && !composerEdit
+                    ? (q) => beginEdit("question", q.id)
+                    : undefined
+            }
+            editing={
+                inlineEdit
+                    ? {
+                          questionId:
+                              inlineEdit.id ?? inlineEdit.newQuestionId ?? "",
+                          text: inlineEdit.text,
+                          pending: saving,
+                          error: error ?? undefined,
+                      }
+                    : undefined
+            }
+            onEditChange={(text) =>
+                inlineEdit &&
+                setEdit({
+                    ...inlineEdit,
+                    text,
+                    requestKey: crypto.randomUUID(),
+                })
+            }
+            onEditCancel={() => {
+                setEdit(null);
+                setError(null);
+            }}
+            onEditSave={() => {
+                if (!inlineEdit) return;
+                setError(null);
+                // A refusal is shown beside the field; the unsaved wording stays.
+                void saveEdit(inlineEdit, inlineEdit.text.trim()).catch(
+                    () => undefined,
+                );
+            }}
+            onSuggestQuestions={
+                !launched &&
+                !running &&
+                !awaitingAdmission &&
+                !conversation.sending &&
+                !state?.admissionFailure &&
+                (!state?.activeTurn || state.execution?.status === "blocked")
+                    ? async () => {
+                          if (suggestion.current?.sending) return;
+                          const text = openEvent
+                              ? "Suggest additional research questions that apply across the possible events."
+                              : "Suggest additional research questions for this program.";
+                          if (suggestion.current?.text !== text)
+                              suggestion.current = {
+                                  text,
+                                  key: crypto.randomUUID(),
+                                  sending: false,
+                              };
+                          const action = suggestion.current;
+                          action.sending = true;
+                          setSaving(true);
+                          setError(null);
+                          try {
+                              await submit({
+                                  runId,
+                                  requestKey: action.key,
+                                  delivery: "queue",
+                                  text,
+                              });
+                              suggestion.current = null;
+                          } catch {
+                              action.sending = false;
+                              setError(
+                                  "Could not request suggestions. Try again.",
+                              );
+                          } finally {
+                              setSaving(false);
+                          }
+                      }
+                    : undefined
             }
             onAddRequest={!launched ? () => beginEdit("question") : undefined}
             onStart={!launched ? () => void launch() : undefined}
             error={undefined}
         />
     );
-    const sections = <WorkspaceNavigation runId={runId} section="progress" />;
-    if (detail === "timeline")
-        return (
-            <MotionConfig reducedMotion="user">
-                <motion.div
-                    key="timeline"
-                    initial={{ opacity: 0, x: 18 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                    className="min-w-0 pb-28 pt-2 sm:pb-36">
-                    {sections}
-                    <header className="mb-5 flex flex-col items-start gap-3">
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                                void navigate({
-                                    to: "/workspace/$runId",
-                                    params: { runId },
-                                    search: { section: "progress" },
-                                })
-                            }>
-                            <Icon iconNode={ArrowLeft01Icon} size={16} />
-                            Back to research
-                        </Button>
-                        <h1 className="text-section text-2xl">Progress</h1>
-                    </header>
-                    {progress}
-                </motion.div>
-            </MotionConfig>
-        );
+    const sections = (
+        <WorkspaceNavigation
+            runId={runId}
+            section="overview"
+            actions={navigationActions}
+        />
+    );
     return (
         <MotionConfig reducedMotion="user">
             <motion.div
@@ -1131,6 +1330,11 @@ function StartWorkspaceContent({
                 transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                 className="flex h-full min-h-0 flex-1 flex-col">
                 <WorkbenchUiRoot className="flex h-full min-h-0 flex-1 flex-col">
+                    {!inspecting && (
+                        <div className="shrink-0 pt-3 [&_[data-workspace-bar]]:pb-3">
+                            {sections}
+                        </div>
+                    )}
                     {inspecting ? (
                         <StartFramingScreen
                             runtime={conversation.runtime}
@@ -1143,26 +1347,63 @@ function StartWorkspaceContent({
                         />
                     ) : (
                         <StartResearchScreen
+                            overview={
+                                <StageOverview
+                                    uncertainty={openEvent}
+                                    questions={programQuestions}
+                                    question={
+                                        run.researchAngle?.trim() ||
+                                        framing?.content.scope ||
+                                        "Research question being prepared"
+                                    }
+                                    stages={dossierStages(
+                                        snapshot.sourcesPhase,
+                                    )}
+                                />
+                            }
                             runtime={conversation.runtime}
                             context={context}
                             conversation={log}
                             conversationComposer={composer}
                             heading={
                                 <StartSourcesHeader
-                                    running={sourceState === "running"}
+                                    mark={sourcePresentation.mark}
+                                    tone={sourcePresentation.tone}
                                     label={sourcePresentation.label}
-                                    title={sourcePresentation.title}
-                                    description={sourcePresentation.detail}
-                                    actions={researchControls}
-                                    onOpenProgress={() =>
-                                        void navigate({
-                                            to: "/workspace/$runId",
-                                            params: { runId },
-                                            search: {
-                                                section: "progress",
-                                                detail: "timeline",
-                                            },
-                                        })
+                                    title="Sources"
+                                    description={
+                                        stageResult ? undefined : sourceDetail
+                                    }
+                                    attribution={
+                                        stageResult ? undefined : (
+                                            <AgentByline
+                                                agent={SOURCES_AGENT}
+                                            />
+                                        )
+                                    }
+                                    actions={
+                                        stageResult ? (
+                                            <>
+                                                {researchControls}
+                                                <Link
+                                                    to="/workspace/$runId"
+                                                    params={{ runId }}
+                                                    search={{
+                                                        section: "sources",
+                                                    }}
+                                                    className={buttonVariants()}>
+                                                    Open sources
+                                                    <Icon
+                                                        iconNode={
+                                                            ArrowRight01Icon
+                                                        }
+                                                        size={16}
+                                                    />
+                                                </Link>
+                                            </>
+                                        ) : (
+                                            researchControls
+                                        )
                                     }
                                 />
                             }
@@ -1190,6 +1431,14 @@ function StartWorkspaceContent({
                                         },
                                         { value: captured, label: "captured" },
                                     ]}
+                                />
+                            }
+                            resting={launched && sourceState !== "running"}
+                            result={stageResult}
+                            history={
+                                <RunHistoryDisclosure
+                                    runId={runId}
+                                    defaultOpen={detail === "timeline"}
                                 />
                             }
                             lanes={
@@ -1249,12 +1498,16 @@ function StartWorkspaceContent({
                                             <EmptyTitle>
                                                 {insufficient
                                                     ? "No documentary preparation completed"
-                                                    : "Preparing source discovery"}
+                                                    : sourceState === "running"
+                                                      ? "Preparing source discovery"
+                                                      : "No documents recorded"}
                                             </EmptyTitle>
                                             <EmptyDescription>
                                                 {insufficient
                                                     ? "Research ended before documentary preparation could proceed."
-                                                    : "Documents will appear as they are found."}
+                                                    : sourceState === "running"
+                                                      ? "Documents will appear as they are found."
+                                                      : "Open Sources to review preparation."}
                                             </EmptyDescription>
                                         </EmptyHeader>
                                     </Empty>
@@ -1288,7 +1541,7 @@ function StartWorkspaceContent({
                                 void navigate({
                                     to: "/workspace/$runId",
                                     params: { runId },
-                                    search: { section: "progress" },
+                                    search: { section: "overview" },
                                 })
                             }>
                             Back to preparation

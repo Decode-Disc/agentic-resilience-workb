@@ -11,6 +11,7 @@ import { SIMULATION_MODEL_ROUTE } from "@convex/integrations/modelRouting";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
 import { getDocumentSize } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 afterEach(() => {
@@ -122,15 +123,28 @@ test.each([
                     preparationId: f.preparationId,
                     evidence: contributions.flatMap((c) => c.evidence),
                     inputHash: `control-${index}`,
-                    control: {
-                        coherence: true,
-                        limitations: [],
-                        findings: contributions.map((c) => ({
-                            contributionId: c.id,
-                            conclusion: "supported" as const,
-                            permittedUse: "context_only" as const,
-                            diagnostic: "Controlled context.",
-                        })),
+                    examination: {
+                        state: "examined",
+                        contractVersion: 2,
+                        control: {
+                            findings: Object.fromEntries(
+                                contributions.map((c) => [
+                                    c.id,
+                                    {
+                                        conclusion: "supported" as const,
+                                        permittedUse: "context_only" as const,
+                                        diagnostic: "Controlled context.",
+                                        needs: Object.fromEntries(
+                                            c.needIds.map((needId) => [
+                                                needId,
+                                                "context_only" as const,
+                                            ]),
+                                        ),
+                                    },
+                                ]),
+                            ),
+                            objections: [],
+                        },
                     },
                 },
             });
@@ -198,6 +212,7 @@ test.each([
         definitionVersion: definition.version,
         nativeRoute: SIMULATION_MODEL_ROUTE,
         contextRendering: definition.contextRendering,
+        completionTransport: definition.completionTransport,
     });
     expect(requestBytes).toBeGreaterThan(128 * 1024);
     expect(seeded.distinctPassages).toBe(count * 90);
@@ -210,7 +225,7 @@ test.each([
             input: { kind: "consult_mission_state" },
         },
     );
-    const outcome = await f.t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(f.t, {
         requestId,
         expectedGeneration: 4,
     });

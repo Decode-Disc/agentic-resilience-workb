@@ -1,3 +1,4 @@
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
 import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
 
@@ -6,8 +7,7 @@ for (const width of [1440, 390])
         test(`question entry has clear actions ${theme} ${width}`, async ({
             page,
         }) => {
-            const errors: string[] = [];
-            page.on("pageerror", (e) => errors.push(e.message));
+            const errors = collectPageErrors(page);
             await page.setViewportSize({
                 width,
                 height: width === 390 ? 844 : 1000,
@@ -31,7 +31,7 @@ for (const width of [1440, 390])
                 })
                 .click();
             const input = page.getByRole("textbox", {
-                name: "Add research question",
+                name: "New research question",
                 exact: true,
             });
             await expect(input).toBeFocused();
@@ -44,7 +44,7 @@ for (const width of [1440, 390])
                     name: "Start research",
                     exact: true,
                 }),
-            ).toHaveCount(0);
+            ).toBeDisabled();
             await input.fill("Who can change the claims routing rules?");
             const add = page.getByRole("button", {
                 name: "Add question",

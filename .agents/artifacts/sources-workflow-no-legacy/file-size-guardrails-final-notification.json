@@ -1,0 +1,9 @@
+{
+  "project": "agentic-resilience-workbench",
+  "sender": "OpenCode",
+  "event": "validation-complete",
+  "key": "sources-workflow-no-legacy-file-size-guardrails-final",
+  "revision": "c575ea8c8fc7f4e75b1ced862a43de90a7c9b4b6 (uncommitted working tree)",
+  "messageId": 1191,
+  "receipt": "/home/abdwhb/.local/state/agent-stack/notify/3c2332cb1677ae7eb24722d7987c2e7c11011ca4a61d93bd641d8e6bc6232013.json"
+}

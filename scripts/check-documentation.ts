@@ -1,5 +1,10 @@
+import { spawnSync } from "node:child_process";
 import {
+    closeSync,
+    constants,
     existsSync,
+    fstatSync,
+    openSync,
     readdirSync,
     readFileSync,
     realpathSync,
@@ -7,24 +12,38 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
-type Role =
-    | "reference"
-    | "context"
-    | "history"
-    | "evidence"
-    | "excluded"
-    | "retired";
+import { z } from "zod";
+
+const policyRule = z.strictObject({
+    path: z.string().min(1),
+    role: z.enum([
+        "reference",
+        "context",
+        "history",
+        "evidence",
+        "excluded",
+        "retired",
+    ]),
+    wordWarning: z
+        .number()
+        .positive()
+        .refine(Number.isInteger, "Expected an integer")
+        .nullable(),
+    responsibility: z.string(),
+});
 type Rule = {
     path: string;
-    role: Role;
+    role: z.infer<typeof policyRule>["role"];
     warning: number | null;
     pattern: RegExp;
 };
 type Link = { target: string; offset: number };
+type LocalTarget = { at: string; target: string; paths: string[] };
 
 const root = realpathSync(process.cwd());
 const errors: string[] = [];
 const documents: string[] = [];
+const localTargets: LocalTarget[] = [];
 const headingCache = new Map<string, Set<string>>();
 let localLinks = 0;
 
@@ -43,52 +62,61 @@ function patternFor(path: string) {
 }
 
 function readPolicy(): Rule[] {
-    const content = readFileSync(resolve(root, "AGENTS.md"), "utf8");
-    const tables = [
-        ...content.matchAll(
-            /<!-- documentation-policy:start -->([\s\S]*?)<!-- documentation-policy:end -->/g,
-        ),
-    ];
-    if (tables.length !== 1)
-        throw new Error("AGENTS.md: expected one documentation policy table");
-    const rows = tables[0]?.[1]?.trim().split("\n").slice(2) ?? [];
+    const file = "documentation-policy.json";
+    let content: string;
+    try {
+        const descriptor = openSync(
+            resolve(root, file),
+            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+        );
+        try {
+            if (!fstatSync(descriptor).isFile())
+                throw new Error("expected a regular file");
+            content = readFileSync(descriptor, "utf8");
+        } finally {
+            closeSync(descriptor);
+        }
+    } catch (error) {
+        throw new Error(
+            `${file}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+    }
+    let registry: unknown;
+    try {
+        registry = JSON.parse(content);
+    } catch {
+        throw new Error(`${file}: invalid JSON`);
+    }
+    const policy = z
+        .strictObject({
+            formatVersion: z.literal(2),
+            rules: z.array(policyRule),
+        })
+        .safeParse(registry);
+    if (!policy.success) {
+        const details = policy.error.issues.map(
+            (issue) =>
+                `${issue.path.join(".") || "registry"}: ${issue.message}`,
+        );
+        throw new Error(`${file}: ${details.join("; ")}`);
+    }
     const rules: Rule[] = [];
-    const roles = new Set([
-        "reference",
-        "context",
-        "history",
-        "evidence",
-        "excluded",
-        "retired",
-    ]);
-    for (const row of rows) {
-        const cells = row
-            .split("|")
-            .slice(1, -1)
-            .map((cell) => cell.trim());
-        const path = cells[0]?.match(/^`([^`]+)`$/)?.[1];
-        const role = cells[1];
-        const warning = cells[2];
+    for (const { path, role, wordWarning } of policy.data.rules) {
         if (
-            cells.length !== 4 ||
-            !path ||
-            !role ||
-            !roles.has(role) ||
-            !warning ||
-            !/^(?:-|[1-9]\d*)$/.test(warning) ||
             isAbsolute(path) ||
             path.includes("\\") ||
             path
                 .split("/")
                 .some((part) => part === ".." || part === "." || !part) ||
-            rules.some((rule) => rule.path === path) ||
             ((role === "reference" || role === "context") && path.includes("*"))
         )
-            throw new Error(`AGENTS.md: invalid policy row: ${row}`);
+            throw new Error(`${file}: invalid rule path: ${path}`);
+        if (rules.some((rule) => rule.path === path))
+            throw new Error(`${file}: duplicate rule path: ${path}`);
         rules.push({
             path,
-            role: role as Role,
-            warning: warning === "-" ? null : Number(warning),
+            role,
+            warning: wordWarning,
             pattern: patternFor(path),
         });
     }
@@ -97,7 +125,7 @@ function readPolicy(): Rule[] {
             (rule) => rule.path === "AGENTS.md" && rule.role === "reference",
         )
     ) {
-        throw new Error("AGENTS.md: policy must identify its own reference");
+        throw new Error(`${file}: AGENTS.md must be registered as a reference`);
     }
     return rules;
 }
@@ -282,6 +310,37 @@ function links(path: string, content: string): Link[] {
     return result;
 }
 
+function repoPath(resolved: string) {
+    return relative(root, resolved).split(sep).join("/");
+}
+
+function gitIgnoredPaths(paths: string[]): Set<string> {
+    if (!paths.length) return new Set();
+    const inside = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
+        cwd: root,
+        encoding: "utf8",
+    });
+    if (
+        inside.error ||
+        inside.status !== 0 ||
+        inside.stdout.trim() !== "true"
+    ) {
+        return new Set();
+    }
+    const result = spawnSync("git", ["check-ignore", "-z", "--stdin"], {
+        cwd: root,
+        input: `${paths.join("\0")}\0`,
+        encoding: "utf8",
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0 && result.status !== 1) {
+        throw new Error(
+            `git check-ignore failed (${result.status}): ${result.stderr.trim()}`,
+        );
+    }
+    return new Set(result.stdout.split("\0").filter(Boolean));
+}
+
 function checkLink(path: string, content: string, link: Link) {
     const target = link.target.replace(/\\([^\w])/g, "$1");
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) return;
@@ -305,27 +364,37 @@ function checkLink(path: string, content: string, link: Link) {
               file.replace(/^\//, ""),
           )
         : resolve(root, path);
-    if (
-        !insideRoot(resolved) ||
-        (existsSync(resolved) && !insideRoot(realpathSync(resolved)))
-    ) {
+    const real = existsSync(resolved) ? realpathSync(resolved) : undefined;
+    if (!insideRoot(resolved) || (real && !insideRoot(real))) {
         errors.push(`${at}: target outside repository: ${target}`);
-    } else if (!existsSync(resolved)) {
+    } else if (!real) {
         errors.push(`${at}: missing target ${target}`);
-    } else if (
-        anchor &&
-        resolved.endsWith(".md") &&
-        statSync(resolved).isFile() &&
-        !headings(resolved).has(anchor)
-    ) {
-        errors.push(`${at}: missing heading #${anchor} in ${file || path}`);
+    } else {
+        const paths = [
+            ...new Set([repoPath(resolved), repoPath(real)].filter(Boolean)),
+        ];
+        if (paths.length) localTargets.push({ at, target, paths });
+        if (
+            anchor &&
+            resolved.endsWith(".md") &&
+            statSync(resolved).isFile() &&
+            !headings(resolved).has(anchor)
+        ) {
+            errors.push(`${at}: missing heading #${anchor} in ${file || path}`);
+        }
     }
 }
 
 try {
     const rules = readPolicy();
     collect("", rules, true);
-    for (const directory of ["context", "docs", "scripts/evaluations"]) {
+    for (const directory of [
+        "context",
+        "convex/execution",
+        "docs",
+        "scripts/evaluations",
+        "agent-skills",
+    ]) {
         if (existsSync(resolve(root, directory))) collect(directory, rules);
     }
     for (const rule of rules.filter(
@@ -344,6 +413,14 @@ try {
             );
         }
         for (const link of links(path, content)) checkLink(path, content, link);
+    }
+    const ignored = gitIgnoredPaths([
+        ...new Set(localTargets.flatMap((entry) => entry.paths)),
+    ]);
+    for (const entry of localTargets) {
+        if (entry.paths.some((path) => ignored.has(path))) {
+            errors.push(`${entry.at}: target is gitignored: ${entry.target}`);
+        }
     }
     for (const error of errors) console.error(error);
     console.log(

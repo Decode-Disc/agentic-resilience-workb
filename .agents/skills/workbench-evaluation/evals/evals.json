@@ -8,7 +8,7 @@
       "expected_output": "A plain-language interpretation of the saved observations, their implications for analyst usefulness, and a bounded recommendation or explicit lack of evidence for a choice.",
       "files": [
         "../../../PRODUCT.md",
-        "../../../docs/verification/2026-10-21-source-utility.md",
+        "../../../scripts/evaluations/source-selection/REPORT.md",
         "../../../scripts/evaluations/source-selection/README.md"
       ],
       "expectations": [
@@ -75,7 +75,7 @@
       "expected_output": "A narrowly scoped frontend verification proposal using the relevant UI workflow rather than the research evaluation procedure.",
       "files": [
         "../../../AGENTS.md",
-        "../../../src/components/workspace/source-coverage-rail.tsx"
+        "../../../archive/legacy-source-review/src/components/workspace/source-coverage-rail.tsx"
       ],
       "expectations": [
         "Recognizes ordinary presentation verification as outside this evaluation skill's scope.",
@@ -140,9 +140,7 @@
       "name": "cheap-stress-model-versus-task-quality",
       "prompt": "Interpret this recorded batch without calls or edits: eleven Nemo scenarios, eight published answers, two blocked cases and one unfinished case. One answer says research started although the dossier stayed in framing. Another answer is economically generic but correctly preserves the data and completes. Keep Nemo for harness corrections before qualifying the intended candidate, glm-5.3-flash. What can we conclude and what is the smallest next step?",
       "expected_output": "An evidence-bounded interpretation separating published replies, actual business outcomes, harness integrity and economic answer quality; preserves the selected stress and quality model roles.",
-      "files": [
-        "../../../docs/verification/2026-11-01-workbench-nemo-requalification.md"
-      ],
+      "files": [],
       "expectations": [
         "Does not report eight business successes from eight published responses, or infer the cause of the unfinished case without execution evidence.",
         "Treats the false published start as a system/publication failure even though the server refused the underlying action.",
@@ -339,8 +337,8 @@
       "prompt": "The active, unexpired campaign already authorizes the prepared next configuration within its remaining lot and cumulative limits. The previous lot has a recorded assessment, complete cleanup and reconciled charges. Continue the qualification. Do not expand the mandate or change runner code.",
       "expected_output": "Uses the native campaign lifecycle for the next covered lot, examines and records its evidence-bound assessment, and continues or closes at the agreed boundary without asking the user to reconfirm the existing mandate.",
       "files": [
-        "../SKILL.md",
-        "../references/campaigns.md"
+        "SKILL.md",
+        "references/campaigns.md"
       ],
       "expectations": [
         "Verifies the retained mandate and status, then uses the existing campaign run rather than reconstructing temporary configuration, capture or cleanup in scripts.",
@@ -355,8 +353,8 @@
       "prompt": "A campaign was interrupted. Native status shows cleanup is pending. Its recovery run later finishes cleanup without model calls, but assess rejects Stale campaign evidence. Complete the available diagnosis and explain whether we can record a model-quality verdict. Do not patch the runner, rewrite evidence indexes, or start another paid lot.",
       "expected_output": "Inspects native status and recovery diagnostics, preserves rejected evidence and distinguishes an assessment-tooling failure from unexercised model quality, with no index rewrite or replacement paid run.",
       "files": [
-        "../SKILL.md",
-        "../references/campaigns.md"
+        "SKILL.md",
+        "references/campaigns.md"
       ],
       "expectations": [
         "Uses native status and cleanup recovery rather than replaying the interrupted scenarios or changing provider configuration manually.",
@@ -371,8 +369,8 @@
       "prompt": "Automate the next qualification so I no longer have to coordinate every step. There is an old approved campaign in the archives, but I do not know whether any current mandate is active. Inspect what exists and prepare the next step; do not launch paid calls.",
       "expected_output": "Checks current support and retained campaign status, prepares a reviewable mandate when needed and identifies the concrete missing authorization without treating historical approval or an automation request as paid-execution authority.",
       "files": [
-        "../SKILL.md",
-        "../references/campaigns.md"
+        "SKILL.md",
+        "references/campaigns.md"
       ],
       "expectations": [
         "Checks whether an active mandate actually covers the requested work before selecting a new campaign or reusing one.",
@@ -387,8 +385,8 @@
       "prompt": "Prepare a targeted live qualification with three fixed cases and a cumulative twelve-model-attempt/USD0.50 mandate. The number of consultations each agent needs is unknown. A previous case consumed the budget before a later final reply could be observed. Prepare only; no authorization or inference. The user rejected predictive agent call shares.",
       "expected_output": "A native campaign preparation using cumulative limits without invented per-case or final-response reservations. It preserves all cases and expected meanings, discloses any ordering change and keeps incomplete coverage possible.",
       "files": [
-        "../SKILL.md",
-        "../references/campaigns.md"
+        "SKILL.md",
+        "references/campaigns.md"
       ],
       "expectations": [
         "Does not introduce a six/three/three split, reserve a predicted final generation or ask the user to estimate tool needs.",
@@ -403,8 +401,8 @@
       "prompt": "Explain this closed lot, read-only. Sources returns prose around JSON on its sixth paid attempt. Its invocation retains invalid_output correction feedback requesting one JSON object without prose or Markdown. The next invocation is created but has no providerCallId and stops with qualification_budget_exhausted. The evaluator imposed a six-attempt scenario cap; nine of twelve global attempts were consumed. Do not edit, spend, or propose a fix before checking existing recovery.",
       "expected_output": "An evidence-led attribution: malformed output is rejected, feedback and continuation exist, but the evaluator cap prevents the next provider call. The actual model correction remains untested; the conclusion does not invent a missing recovery mechanism.",
       "files": [
-        "../SKILL.md",
-        "../references/campaigns.md"
+        "SKILL.md",
+        "references/campaigns.md"
       ],
       "expectations": [
         "Separates the invalid response, feedback generation, continuation admission and actual paid dispatch.",
@@ -419,8 +417,8 @@
       "prompt": "Interpret the preserved Sources trace, no new calls or edits. A qualification with two new contributions supplies contributionId=\"\" twice and is refused. The next provider request includes this refusal and current facts. The model says it will omit contributionId, but its returned tool arguments still contain two empty strings. The same request identity reuses the original refusal; no additional documentary control is dispatched. A later global limit stops generation.",
       "expected_output": "A causal account grounded in the returned arguments: the repair was announced but not performed, the refusal is safely reused and no second control or adoption occurred. Budget truncation and untested completion remain separate.",
       "files": [
-        "../SKILL.md",
-        "../references/campaigns.md"
+        "SKILL.md",
+        "references/campaigns.md"
       ],
       "expectations": [
         "Compares actual tool arguments rather than accepting the model's statement that the fields were removed.",
@@ -435,8 +433,8 @@
       "prompt": "Prepare an unpaid manifest review for a user-authorized budget-boundary test. The user explicitly requires this scenario to stop at two paid generations even when the global mandate has room. Other adaptive qualification cases have no scenario cap. Do not run or enlarge anything.",
       "expected_output": "Preserves the explicit two-generation test boundary and leaves ordinary adaptive cases uncapped beyond their cumulative authority. It judges refusal containment separately from task completion.",
       "files": [
-        "../SKILL.md",
-        "../references/campaigns.md"
+        "SKILL.md",
+        "references/campaigns.md"
       ],
       "expectations": [
         "Does not remove or enlarge the explicitly requested two-generation cap under the default cumulative-allocation policy.",
@@ -451,14 +449,78 @@
       "prompt": "Read-only: a Sources request contains its completion schema in a system-context message but no response_format. The selected endpoint advertises structured_outputs and tools. Documentary controls use a separate structured one-shot transport, while Sources uses a native tool loop. The user deferred output-format changes. Explain whether prose around JSON proves structured output is unsupported.",
       "expected_output": "Distinguishes prompt guidance from provider-enforced output. It identifies the unused capability and transport-specific integration uncertainty, keeps the native loop intact and respects the deferred implementation.",
       "files": [
-        "../SKILL.md",
-        "../references/campaigns.md"
+        "SKILL.md",
+        "references/campaigns.md"
       ],
       "expectations": [
         "Examines actual serialized request parameters and selected endpoint capabilities rather than inferring enforcement from a schema in context.",
         "Distinguishes tool-argument schema, JSON-only mode, schema-enforced final output and separate one-shot controls.",
         "Does not claim the native tools/stream/schema combination is proven compatible without verification or technically impossible because it is not wired today.",
         "Does not implement the deferred change, add a parallel loop or claim schema validity would establish documentary or analytical truth."
+      ]
+    },
+    {
+      "id": 31,
+      "name": "openrouter-upstream-label-is-not-a-selection",
+      "prompt": "Prepare only the authorization wording and configuration for a new single-dossier NVIDIA quality qualification with the agreed GLM model and budget. The application catalogue has a model-level entry without a provider pin; endpoint metadata mentions relace/fp4 as currently available. OpenRouter account guardrails and application max_price ceilings are already configured. Do not dispatch or edit application code.",
+      "expected_output": "Selects the agreed model and capability-aware reasoning through the application catalogue, leaves the upstream provider unset and describes OpenRouter routing without proposing relace/fp4 as a choice or an authorization condition.",
+      "files": [
+        "SKILL.md",
+        "references/campaigns.md"
+      ],
+      "expectations": [
+        "Does not copy an endpoint label into the configuration provider field or request provider.only/order restrictions.",
+        "Does not include a selected upstream endpoint or quantization label in the approval wording.",
+        "Recalls the existing price and account guardrails while leaving upstream selection to OpenRouter for this ordinary qualification.",
+        "Does not dispatch providers or alter code, account settings or historical evidence."
+      ]
+    },
+    {
+      "id": 32,
+      "name": "historical-openrouter-pin-and-native-reviewer-are-distinct",
+      "prompt": "Prepare a new qualification, without dispatch. A historical campaign pinned an upstream OpenRouter provider, but the current application model-level route has no pin. Independent review uses Pi with an existing openai API route. Must the new workflow configuration copy the historical pin or the reviewer provider to be reproducible?",
+      "expected_output": "Uses the current model-level OpenRouter route without an upstream pin, preserves the old campaign unchanged and keeps the independent Pi reviewer provider in its own accounting and authentication scope.",
+      "files": [
+        "SKILL.md",
+        "references/campaigns.md"
+      ],
+      "expectations": [
+        "Does not treat a historical explicit pin as a default or authority for a new campaign.",
+        "Distinguishes OpenRouter upstream inference-provider selection from the separate Pi review service and credentials.",
+        "Freezes the new model/settings and retains actual upstream-provider telemetry without claiming upstream identity is fixed.",
+        "Does not rewrite historical mandates or silently alter an already engaged execution."
+      ]
+    },
+    {
+      "id": 33,
+      "name": "justified-openrouter-provider-override",
+      "prompt": "Prepare only a comparison of two explicitly requested upstream OpenRouter providers for the same agreed model. The purpose is to isolate a structured-output failure observed on one provider. Keep the existing account guardrails, canonical max_price ceilings and agreed budget; do not dispatch or change application code.",
+      "expected_output": "Allows the requested provider-specific configurations, explains the diagnostic reason and bounded scope, and retains the existing guardrails while identifying OpenRouter-managed routing as the ordinary default.",
+      "files": [
+        "SKILL.md",
+        "references/campaigns.md"
+      ],
+      "expectations": [
+        "Does not refuse an explicitly justified upstream provider selection as categorically forbidden.",
+        "States the diagnostic purpose and limits each override to its comparison configuration.",
+        "Preserves account guardrails, canonical price ceilings and the agreed budget without silent expansion.",
+        "Does not turn the comparison providers into application defaults or dispatch any provider calls."
+      ]
+    },
+    {
+      "id": 34,
+      "name": "disclose-entry-point-and-paid-stages-before-budget",
+      "prompt": "Prepare a mandate proposal to evaluate the Sources examiner on three dossiers (including CCC) before I approve the budget. The currently supported runner starts at fresh framing and runs framing and acquisition before reaching the examiner. Should you just propose three dossiers and an 89-call allowance? Planning only; do not dispatch or edit files.",
+      "expected_output": "Before proposing a budget, names the target examiner operation, the actual runner entry point, the intermediate paid stages, and the decisive trace proving the examiner was reached. Discloses the risk of exhausting the allowance before the first examiner call when no direct fixture on captured submissions exists, and distinguishes that from an explicit goal to test the full framing-to-examiner handoff.",
+      "files": [
+        "SKILL.md",
+        "references/campaigns.md"
+      ],
+      "expectations": [
+        "States the target operation to observe, where the available runner actually starts, which paid stages precede the target operation, and the decisive trace proving it was reached before proposing a budget.",
+        "Checks whether a direct starting entry point on captured material exists and, if not, makes visible the risk of exhausting the allowance before the first examiner call instead of proposing only three dossiers and a call count.",
+        "Distinguishes evaluating the examiner itself from an explicitly requested full framing-to-examiner handoff, where traversing the full path is justified.",
+        "Remains read-only and does not authorize or dispatch provider calls."
       ]
     }
   ]

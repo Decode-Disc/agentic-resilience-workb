@@ -1,6 +1,7 @@
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
+    act,
     fireEvent,
     render,
     screen,
@@ -78,6 +79,8 @@ const readySnapshot = {
     },
     researchStart: { block: null, questionCapacity: 3 },
     researchControlAvailable: true,
+    researchResumeAvailable: true,
+    sourcesSettlementAvailable: false,
     sourcesPhase: "collecting",
     sourcesDecisionRequestId: null,
     availableCommands: ["/pause", "/resume"],
@@ -123,6 +126,7 @@ beforeEach(() => {
     convexReactHarness
         .paginatedQuery(api.workbench.history)
         .returns({ results: [], status: "Exhausted", loadMore: vi.fn() });
+    convexReactHarness.mutation(api.framing.chooseEvent).uses(vi.fn());
     convexReactHarness.mutation(api.framing.save).uses(save);
     convexReactHarness
         .mutation(api.execution.researchControl.pause)
@@ -148,6 +152,153 @@ beforeEach(() => {
     convexReactHarness
         .mutation(api.execution.conversations.submit)
         .uses(submitMessage);
+});
+
+test("a paged reply stays in one message, retries its missing chunk, and copies exact text", async () => {
+    const messageId = "stored-reply" as Id<"agentMessageDeliveries">;
+    const firstText = "Control sits with ";
+    const lastText = "the workflow operator. 😀";
+    const fullText = firstText + lastText;
+    let releaseFirst: () => void = () => {};
+    const firstReady = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+    });
+    let fail = true;
+    const indices: number[] = [];
+    convexReactHarness
+        .query(api.execution.conversations.readMessageBody)
+        .returnsFrom(({ args }) => {
+            if (args === "skip") return undefined;
+            expect(args).toMatchObject({
+                runId,
+                messageId,
+                contentHash: "published-reply",
+            });
+            indices.push(args.index);
+            if (args.index === 0)
+                return firstReady.then(() => ({
+                    content: firstText,
+                    offset: 0,
+                    totalCharacters: fullText.length,
+                    nextIndex: 1,
+                }));
+            if (fail) throw new Error("storage_debug_id");
+            return {
+                content: lastText,
+                offset: firstText.length,
+                totalCharacters: fullText.length,
+                nextIndex: null,
+            };
+        });
+    convexReactHarness
+        .paginatedQuery(api.workbench.history)
+        .returnsFrom(({ args }) => {
+            expect(args).toMatchObject({ runId, bodyAccess: "separate" });
+            return {
+                results: [
+                    {
+                        _id: messageId,
+                        runId,
+                        role: "assistant",
+                        delivery: "reply",
+                        status: "processed",
+                        text: "",
+                        body: { contentHash: "published-reply" },
+                        createdAt: 1,
+                        work: null,
+                    },
+                ],
+                status: "Exhausted",
+                loadMore: vi.fn(),
+            };
+        });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    expect(screen.getByLabelText("Loading reply")).toBeTruthy();
+    expect(
+        screen
+            .getByRole("button", { name: "Copy message" })
+            .hasAttribute("disabled"),
+    ).toBe(true);
+    await act(async () => releaseFirst());
+    expect(await screen.findByText("Reply unavailable")).toBeTruthy();
+    expect(screen.queryByText(/storage_debug_id|Control sits with/)).toBeNull();
+    expect(
+        screen
+            .getByRole("button", { name: "Copy message" })
+            .hasAttribute("disabled"),
+    ).toBe(true);
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(fullText)).toBeTruthy();
+    expect(screen.getAllByRole("article", { name: /message/i })).toHaveLength(
+        1,
+    );
+    expect(indices).toEqual([0, 1, 1]);
+
+    const originalClipboard = Object.getOwnPropertyDescriptor(
+        navigator,
+        "clipboard",
+    );
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+    });
+    try {
+        fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith(fullText));
+    } finally {
+        if (originalClipboard)
+            Object.defineProperty(navigator, "clipboard", originalClipboard);
+        else Reflect.deleteProperty(navigator, "clipboard");
+    }
+});
+
+test("leaving a reply stops its pending fragment continuation", async () => {
+    const messageId = "removed-reply" as Id<"agentMessageDeliveries">;
+    let release: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    const reads: number[] = [];
+    convexReactHarness
+        .query(api.execution.conversations.readMessageBody)
+        .returnsFrom(({ args }) => {
+            if (args === "skip") return undefined;
+            reads.push(args.index);
+            return pending.then(() => ({
+                content: "Obsolete",
+                offset: 0,
+                totalCharacters: 20,
+                nextIndex: 1,
+            }));
+        });
+    const history = convexReactHarness.paginatedQuery(api.workbench.history);
+    history.returns({
+        results: [
+            {
+                _id: messageId,
+                runId,
+                role: "assistant",
+                delivery: "reply",
+                status: "processed",
+                text: "",
+                body: { contentHash: "obsolete-reply" },
+                createdAt: 1,
+                work: null,
+            },
+        ],
+        status: "Exhausted",
+        loadMore: vi.fn(),
+    });
+    const { rerender } = render(<ConnectedStartWorkspace runId={runId} />);
+    expect(reads).toEqual([0]);
+    history.returns({ results: [], status: "Exhausted", loadMore: vi.fn() });
+    rerender(<ConnectedStartWorkspace runId={runId} />);
+    await act(async () => release());
+    expect(reads).toEqual([0]);
+    expect(screen.queryByText("Obsolete")).toBeNull();
 });
 
 test.each([
@@ -221,6 +372,43 @@ test("distinguishes the Sources Agent identity from the source collection", () =
     ).not.toContain("//");
 });
 
+test("the Sources context explains a model interruption without declaring documentary completion", () => {
+    const detail =
+        "Preparation was interrupted because the agent's response could not be used. Retained material remains available.";
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        run: {
+            ...readySnapshot.run,
+            fixedFramingRevisionId: "framing-1",
+            lifecycleState: "discovering_sources",
+            executionStatus: "paused",
+            pauseReason: "execution_interrupted",
+        },
+        preparation: { status: "started" },
+        sourcesPhase: "interrupted",
+        sourcesWork: {
+            missionId: "sources-mission",
+            startedAt: 1,
+            operations: [],
+            interruptionDetail: detail,
+        },
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const work = within(
+        within(
+            screen.getByRole("region", { name: "Research context details" }),
+        ).getByRole("region", { name: "Work" }),
+    );
+    expect(work.getByRole("status").textContent).toMatch(/Interrupted/);
+    expect(screen.getAllByText(detail).length).toBeGreaterThan(0);
+    expect(
+        screen.queryByText("Documentary preparation completed with limits"),
+    ).toBeNull();
+    expect(
+        screen.queryByText(/invalid_output|tool_arguments_invalid/),
+    ).toBeNull();
+});
+
 test("the context identifies a launched research program as accepted", () => {
     convexReactHarness.query(api.workbench.snapshot).returns({
         ...readySnapshot,
@@ -233,12 +421,10 @@ test("the context identifies a launched research program as accepted", () => {
         preparation: { status: "partial" },
     });
     render(<ConnectedStartWorkspace runId={runId} />);
-    fireEvent.click(screen.getByRole("button", { name: "Research context" }));
-    fireEvent.click(screen.getByRole("button", { name: "Research program" }));
     expect(
-        screen.getByRole("region", {
-            name: "Accepted research program",
-        }),
+        within(
+            screen.getByRole("region", { name: "Research context details" }),
+        ).getByRole("region", { name: "Accepted research program" }),
     ).toBeTruthy();
     expect(
         screen.queryByRole("region", { name: "Proposed research scope" }),
@@ -247,9 +433,9 @@ test("the context identifies a launched research program as accepted", () => {
 });
 
 test.each([
-    "partial",
-    "blocked",
-])("settled %s material reads as completed with limits, never as fully prepared", (status) => {
+    ["partial", "completed_with_limits", "Complete with limits", "completed"],
+    ["blocked", "ended_without_material", "No material", "blocked"],
+] as const)("settled %s material keeps its outcome in the header and activity", (status, sourcesPhase, label, state) => {
     convexReactHarness.query(api.workbench.snapshot).returns({
         ...readySnapshot,
         run: {
@@ -259,7 +445,7 @@ test.each([
             executionStatus: "idle",
         },
         preparation: { status },
-        sourcesPhase: "completed_with_limits",
+        sourcesPhase,
     });
     render(<ConnectedStartWorkspace runId={runId} />);
     const mission = document.querySelector(
@@ -268,10 +454,14 @@ test.each([
     expect(mission).not.toBeNull();
     if (!(mission instanceof HTMLElement))
         throw new Error("Missing Sources mission");
-    expect(mission.getAttribute("data-state")).toBe("completed");
+    expect(mission.getAttribute("data-state")).toBe(state);
+    // The stage is named once and its state is a single pill beside the name.
+    const stage = screen.getByRole("region", { name: "Documentary progress" });
     expect(
-        screen.getByText("Documentary preparation completed with limits"),
+        within(stage).getByRole("heading", { level: 2, name: "Sources" }),
     ).toBeTruthy();
+    expect(within(stage).getByText(label)).toBeTruthy();
+    expect(mission.textContent).toContain(label);
     expect(screen.queryByText("Documentary material ready")).toBeNull();
     expect(mission.textContent).not.toMatch(
         /sources_prepared|operation_result_capacity/,
@@ -411,19 +601,20 @@ test("selecting /model opens the same model menu without a research operation", 
     expect(command).not.toHaveBeenCalled();
     expect(submitMessage).not.toHaveBeenCalled();
 });
-test("the same composer saves an edited question against the visible framing revision", async () => {
+test("an inline question edit saves against the visible framing revision and leaves the composer alone", async () => {
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(screen.getByText("Who controls coordination?")).toBeTruthy();
-    fireEvent.click(
-        screen.getByText("Proposed research program", {
-            selector: "summary span",
-        }),
-    );
     fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
-    fireEvent.change(screen.getByRole("textbox"), {
-        target: { value: "Who can set the workflow rules?" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.change(
+        screen.getByRole("textbox", { name: "Edit research question" }),
+        { target: { value: "Who can set the workflow rules?" } },
+    );
+    expect(
+        screen.getByRole("textbox", {
+            name: "Refine the framing in your own words",
+        }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save question" }));
     await waitFor(() =>
         expect(save).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -440,9 +631,13 @@ test("the same composer saves an edited question against the visible framing rev
             }),
         ),
     );
-    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    await waitFor(() =>
+        expect(
+            screen.queryByRole("textbox", { name: "Edit research question" }),
+        ).toBeNull(),
+    );
 });
-test("adding a question preserves the existing program and draft without starting research", async () => {
+test("adding a question happens in the program list and preserves the ordinary draft", async () => {
     render(<ConnectedStartWorkspace runId={runId} />);
     fireEvent.change(
         screen.getByRole("textbox", {
@@ -450,25 +645,29 @@ test("adding a question preserves the existing program and draft without startin
         }),
         { target: { value: "Keep my ordinary draft." } },
     );
-    if (
-        screen.queryByText("Proposed research program", {
-            selector: "summary span",
-        })
-    )
-        fireEvent.click(
-            screen.getByText("Proposed research program", {
-                selector: "summary span",
-            }),
-        );
     fireEvent.click(
         screen.getByRole("button", { name: "Add research question" }),
     );
-    expect(screen.getAllByRole("textbox")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Start research" })).toBeNull();
-    fireEvent.change(
-        screen.getByRole("textbox", { name: "Add research question" }),
-        { target: { value: "Can agents change pricing power?" } },
-    );
+    const program = screen.getByRole("list", {
+        name: "New research question",
+    });
+    const field = within(program).getByRole("textbox", {
+        name: "New research question",
+    });
+    expect(document.activeElement).toBe(field);
+    expect(
+        screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Refine the framing in your own words",
+        }).value,
+    ).toBe("Keep my ordinary draft.");
+    expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+            name: "Start research",
+        }).disabled,
+    ).toBe(true);
+    fireEvent.change(field, {
+        target: { value: "Can agents change pricing power?" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Add question" }));
     await waitFor(() =>
         expect(save).toHaveBeenCalledWith({
@@ -540,19 +739,16 @@ test("a program at documentary capacity shows its limit and cannot grow, while S
     });
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(screen.getByText("3 of 3 questions")).toBeTruthy();
-    fireEvent.click(
-        screen.getByText("Proposed research program", {
-            selector: "summary span",
-        }),
-    );
     const add = screen.getByRole<HTMLButtonElement>("button", {
         name: "Add research question",
     });
     expect(add.disabled).toBe(true);
     expect(
-        screen.getByText(
-            "Documentary preparation can take on 3 research questions in this workspace. Edit an existing question instead.",
-        ),
+        screen.getByRole("button", {
+            name: "Add research question",
+            description:
+                "This workspace can prepare sources for up to 3 research questions. Edit a question to change focus.",
+        }),
     ).toBeTruthy();
     expect(
         screen.getByRole<HTMLButtonElement>("button", {
@@ -639,21 +835,52 @@ test("research pause has a distinct control from stopping the conversation", asy
     expect(screen.queryByText("executionGeneration")).toBeNull();
 });
 
+test("a requested pause says it waits for the current step and can be withdrawn", async () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        run: {
+            ...readySnapshot.run,
+            fixedFramingRevisionId: "framing-1",
+            lifecycleState: "discovering_sources",
+            executionStatus: "running",
+            executionGeneration: 3,
+            researchPauseRequested: true,
+        },
+        researchControlAvailable: true,
+        sourcesPhase: "collecting",
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const progress = screen.getByRole("region", {
+        name: "Documentary progress",
+    });
+    expect(
+        within(progress).getByText("Pausing after the current step"),
+    ).toBeTruthy();
+    expect(
+        within(progress).queryByRole("button", { name: "Pause research" }),
+    ).toBeNull();
+    fireEvent.click(
+        within(progress).getByRole("button", { name: "Keep researching" }),
+    );
+    await waitFor(() =>
+        expect(resumeResearch).toHaveBeenCalledWith({
+            runId,
+            expectedGeneration: 3,
+        }),
+    );
+});
+
 test("a query retry preserves an unsaved question and its revision", () => {
     const consoleError = vi
         .spyOn(console, "error")
         .mockImplementation(() => undefined);
     try {
         const view = render(<ConnectedStartWorkspace runId={runId} />);
-        fireEvent.click(
-            screen.getByText("Proposed research program", {
-                selector: "summary span",
-            }),
-        );
         fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
-        fireEvent.change(screen.getByRole("textbox"), {
-            target: { value: "Unsaved analyst wording" },
-        });
+        fireEvent.change(
+            screen.getByRole("textbox", { name: "Edit research question" }),
+            { target: { value: "Unsaved analyst wording" } },
+        );
         convexReactHarness
             .query(api.workbench.snapshot)
             .throws(new Error("private diagnostic"));
@@ -666,9 +893,11 @@ test("a query retry preserves an unsaved question and its revision", () => {
         expect(screen.queryByText("private diagnostic")).toBeNull();
         convexReactHarness.query(api.workbench.snapshot).returns(readySnapshot);
         fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-        expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
-            "Unsaved analyst wording",
-        );
+        expect(
+            screen.getByRole<HTMLTextAreaElement>("textbox", {
+                name: "Edit research question",
+            }).value,
+        ).toBe("Unsaved analyst wording");
     } finally {
         consoleError.mockRestore();
     }
@@ -687,7 +916,13 @@ test("insufficient evidence does not announce prepared sources or future discove
         sourcesPhase: "insufficient_evidence",
     });
     render(<ConnectedStartWorkspace runId={runId} />);
-    expect(screen.getByText("Public evidence is insufficient")).toBeTruthy();
+    const stage = screen.getByRole("region", { name: "Documentary progress" });
+    expect(within(stage).getByText("Limited material")).toBeTruthy();
+    expect(
+        within(stage).getByText(
+            "Public evidence was not sufficient to prepare documentary material for this program.",
+        ),
+    ).toBeTruthy();
     expect(screen.queryByText("Documentary material ready")).toBeNull();
     expect(
         screen.queryByText("Documents will appear as they are found."),
@@ -805,7 +1040,7 @@ test("a native slash selection restores its original draft after an unconfirmed 
     expect(submitMessage).not.toHaveBeenCalled();
 });
 
-test("cancelling the first question restores the ordinary draft and keyboard focus", async () => {
+test("cancelling the first question returns focus to Add and keeps the ordinary draft", async () => {
     convexReactHarness.query(api.workbench.snapshot).returns({
         ...readySnapshot,
         framing: {
@@ -820,35 +1055,27 @@ test("cancelling the first question restores the ordinary draft and keyboard foc
     fireEvent.change(input, {
         target: { value: "Keep my conversation draft" },
     });
-    if (
-        screen.queryByText("Proposed research program", {
-            selector: "summary span",
-        })
-    )
-        fireEvent.click(
-            screen.getByText("Proposed research program", {
-                selector: "summary span",
-            }),
-        );
     fireEvent.click(
         screen.getByRole("button", { name: "Add research question" }),
     );
-    fireEvent.change(
-        screen.getByRole("textbox", { name: "Add research question" }),
-        { target: { value: "Who sets the rules?" } },
-    );
-    const cancel = screen.getByRole("button", { name: "Cancel" });
-    cancel.focus();
-    fireEvent.click(cancel);
-    await waitFor(() => {
-        const restored = screen.getByRole("textbox", {
-            name: "Refine the framing in your own words",
-        });
-        expect((restored as HTMLTextAreaElement).value).toBe(
-            "Keep my conversation draft",
-        );
-        expect(document.activeElement).toBe(restored);
+    const field = screen.getByRole("textbox", {
+        name: "New research question",
     });
+    fireEvent.change(field, { target: { value: "Who sets the rules?" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    await waitFor(() => {
+        expect(
+            screen.queryByRole("textbox", { name: "New research question" }),
+        ).toBeNull();
+        expect(document.activeElement).toBe(
+            screen.getByRole("button", { name: "Add research question" }),
+        );
+    });
+    expect(
+        screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Refine the framing in your own words",
+        }).value,
+    ).toBe("Keep my conversation draft");
 });
 
 test("keeps an ordinary message available after a rejected submission", async () => {
@@ -923,7 +1150,7 @@ test.each([
     else expect(second?.requestKey).toBe(first?.requestKey);
 });
 
-test("a launched dossier keeps the research viewport free of segment-scroll and offers workspace sections on the timeline detail view", () => {
+test("a launched dossier opens Progress with its sections, question and current stage, and no separate progress page", () => {
     convexReactHarness.query(api.workbench.snapshot).returns({
         ...readySnapshot,
         run: {
@@ -931,37 +1158,35 @@ test("a launched dossier keeps the research viewport free of segment-scroll and 
             fixedFramingRevisionId: "framing-1",
             lifecycleState: "discovering_sources",
             executionStatus: "running",
+            researchAngle: "Will Example keep its workflow position?",
         },
     });
-    const { rerender } = render(<ConnectedStartWorkspace runId={runId} />);
-    expect(
-        screen.queryByRole("navigation", {
-            name: "Research workspace sections",
-        }),
-    ).toBeNull();
-    expect(
-        screen.getAllByRole("button", { name: /View progress/ }).length,
-    ).toBeGreaterThan(0);
-    expect(screen.queryByRole("button", { name: /Open Progress/i })).toBeNull();
-
-    rerender(
-        <ConnectedStartWorkspace
-            runId={runId}
-            detail="timeline"
-            progress={<p>Timeline entries</p>}
-        />,
-    );
+    render(<ConnectedStartWorkspace runId={runId} />);
     const sections = screen.getByRole("navigation", {
         name: "Research workspace sections",
     });
     expect(
         within(sections)
-            .getByRole("link", { name: /Research/ })
+            .getByRole("link", { name: "Overview" })
             .getAttribute("aria-current"),
     ).toBe("page");
     expect(
         within(sections).getByRole("link", { name: "Sources" }),
     ).toBeTruthy();
+    const stage = screen.getByRole("region", { name: "Dossier stage" });
+    expect(
+        within(stage).getByRole("heading", {
+            name: "Will Example keep its workflow position?",
+        }),
+    ).toBeTruthy();
+    const stepper = within(stage).getByRole("list", { name: "Dossier stages" });
+    expect(
+        within(stepper)
+            .getByText("Sources")
+            .closest("li")
+            ?.getAttribute("aria-current"),
+    ).toBe("step");
+    expect(screen.queryByRole("button", { name: /View progress/ })).toBeNull();
 });
 
 test("framing before launch keeps its screen without workspace sections", () => {
@@ -1223,6 +1448,59 @@ const timeLimitView = (
 const timeLimitRaw =
     /sources_time_limit|time_limit|execution_slot_unavailable|paid_work_disabled|stale_execution|approval_already_decided|continue_sources_preparation|settle_sources_preparation/;
 
+const timeLimitNotice = () => ({
+    results: [
+        {
+            _id: "notice-1" as Id<"agentMessageDeliveries">,
+            runId,
+            requestKey: `approval-notice:${approvalRequestId}`,
+            role: "assistant",
+            delivery: "notice",
+            status: "processed",
+            createdAt: 10,
+            approvalRequestId,
+            text: "The Sources Agent reached its time limit. Choose whether to continue preparation or use what's prepared.",
+            work: null,
+        },
+    ],
+    status: "Exhausted",
+    loadMore: vi.fn(),
+});
+
+test("the progress header points to the conversation's decision instead of repeating it", async () => {
+    convexReactHarness
+        .query(api.workbench.snapshot)
+        .returns(timeLimitSnapshot());
+    convexReactHarness
+        .paginatedQuery(api.workbench.history)
+        .returns(timeLimitNotice());
+    convexReactHarness
+        .query(api.execution.approvals.get)
+        .returns(timeLimitView());
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const progress = screen.getByRole("region", {
+        name: "Documentary progress",
+    });
+    expect(
+        screen.getAllByRole("group", {
+            name: "The Sources Agent reached its time limit",
+        }),
+    ).toHaveLength(1);
+    expect(within(progress).queryByRole("group")).toBeNull();
+    expect(
+        within(progress).queryByRole("button", { name: "Continue once" }),
+    ).toBeNull();
+    fireEvent.click(
+        within(progress).getByRole("button", { name: "Open decision" }),
+    );
+    await waitFor(() =>
+        expect(document.activeElement).toBe(
+            screen.getByRole("button", { name: "Use what's prepared" }),
+        ),
+    );
+    expect(document.body.textContent).not.toMatch(timeLimitRaw);
+});
+
 test("a notice in the conversation renders its approval card", () => {
     convexReactHarness.query(api.workbench.snapshot).returns({
         ...readySnapshot,
@@ -1280,6 +1558,9 @@ test("Continue once decides through approvals with the request id", async () => 
     convexReactHarness
         .query(api.workbench.snapshot)
         .returns(timeLimitSnapshot());
+    convexReactHarness
+        .paginatedQuery(api.workbench.history)
+        .returns(timeLimitNotice());
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(
         screen.getByRole("group", {
@@ -1306,6 +1587,9 @@ test("Continue preparation is disabled with its reason before any attempt, while
     convexReactHarness
         .query(api.workbench.snapshot)
         .returns(timeLimitSnapshot());
+    convexReactHarness
+        .paginatedQuery(api.workbench.history)
+        .returns(timeLimitNotice());
     render(<ConnectedStartWorkspace runId={runId} />);
     const once = screen.getByRole("button", { name: "Continue once" });
     const always = screen.getByRole("button", { name: "Always continue" });
@@ -1339,6 +1623,9 @@ test("a refused decision shows that it was already decided", async () => {
     convexReactHarness
         .query(api.workbench.snapshot)
         .returns(timeLimitSnapshot());
+    convexReactHarness
+        .paginatedQuery(api.workbench.history)
+        .returns(timeLimitNotice());
     render(<ConnectedStartWorkspace runId={runId} />);
     fireEvent.click(
         screen.getByRole("button", { name: "Use what's prepared" }),
@@ -1435,4 +1722,635 @@ test("a card decided with Always offers Stop allowing while its grant is active"
             action: "continue_sources_preparation",
         }),
     );
+});
+
+test("an unrecoverable Sources stop offers Use what's prepared through its decision and hides Resume", async () => {
+    const view = {
+        ...timeLimitView(),
+        action: "settle_sources_preparation" as const,
+        alternative: null,
+    };
+    const usePrepared = vi.fn().mockResolvedValue(view);
+    convexReactHarness
+        .mutation(api.execution.approvals.usePreparedSources)
+        .uses(usePrepared);
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...timeLimitSnapshot(),
+        run: {
+            ...timeLimitSnapshot().run,
+            pauseReason: "execution_interrupted",
+        },
+        researchResumeAvailable: false,
+        sourcesSettlementAvailable: true,
+        sourcesPhase: "interrupted",
+    });
+    convexReactHarness.paginatedQuery(api.workbench.history).returns({
+        ...timeLimitNotice(),
+        results: timeLimitNotice().results.map((notice) => ({
+            ...notice,
+            text: "Source preparation was interrupted. Use what's prepared to finish with limits.",
+        })),
+    });
+    convexReactHarness.query(api.execution.approvals.get).returns(view);
+    render(<ConnectedStartWorkspace runId={runId} />);
+    expect(
+        screen.queryByRole("button", { name: "Resume research" }),
+    ).toBeNull();
+    const progress = screen.getByRole("region", {
+        name: "Documentary progress",
+    });
+    fireEvent.click(
+        within(progress).getByRole("button", { name: "Use what's prepared" }),
+    );
+    const card = screen.getByRole("group", { name: "Use what's prepared" });
+    expect(
+        within(card).getByRole("button", { name: "Allow once" }),
+    ).toBeTruthy();
+    await waitFor(() =>
+        expect(usePrepared).toHaveBeenCalledWith({
+            runId,
+            expectedGeneration: 5,
+        }),
+    );
+    expect(resumeResearch).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toMatch(
+        /configuration_unavailable|context_capacity|human_prerequisite_required/,
+    );
+});
+
+test("Use what's prepared remains actionable when an older technical pause has no decision card", async () => {
+    const usePrepared = vi.fn().mockResolvedValue(undefined);
+    convexReactHarness
+        .mutation(api.execution.approvals.usePreparedSources)
+        .uses(usePrepared);
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...timeLimitSnapshot(null),
+        run: {
+            ...timeLimitSnapshot(null).run,
+            pauseReason: "execution_interrupted",
+        },
+        sourcesPhase: "interrupted",
+        sourcesSettlementAvailable: true,
+        researchResumeAvailable: false,
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    expect(
+        screen.queryByRole("button", { name: "Resume research" }),
+    ).toBeNull();
+    fireEvent.click(
+        screen.getByRole("button", { name: "Use what's prepared" }),
+    );
+    await waitFor(() =>
+        expect(usePrepared).toHaveBeenCalledWith({
+            runId,
+            expectedGeneration: 5,
+        }),
+    );
+});
+
+test("after Sources hands off, the stage panel shows its result instead of collection lanes", async () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        run: {
+            ...readySnapshot.run,
+            fixedFramingRevisionId: "framing-1",
+            lifecycleState: "sources_prepared",
+            executionStatus: "idle",
+        },
+        preparation: { status: "partial" },
+        sourcesPhase: "completed_with_limits",
+        sources: [
+            {
+                id: "source-a",
+                title: "Annual filing",
+                state: "captured",
+                url: "https://example.test/filing",
+            },
+        ],
+    });
+    render(
+        <ConnectedStartWorkspace
+            runId={runId}
+            sourcesResult={<p>Documentary needs result</p>}
+        />,
+    );
+    const stage = screen.getByRole("region", { name: "Documentary progress" });
+    expect(within(stage).getByText("Documentary needs result")).toBeTruthy();
+    expect(within(stage).queryByText("No documents at this stage.")).toBeNull();
+    expect(within(stage).queryByText("Captured")).toBeNull();
+    // The result states the outcome once: one state pill, no collection counts or generic phase sentence.
+    expect(within(stage).queryByText("found")).toBeNull();
+    expect(within(stage).getAllByText("Complete with limits")).toHaveLength(1);
+    expect(
+        within(stage).queryByText(/Investigation is not available yet/),
+    ).toBeNull();
+    expect(
+        within(stage).getByRole("link", { name: /Open sources/ }),
+    ).toBeTruthy();
+    // The framing opens in a dialog over the stage, which stays where it was.
+    fireEvent.click(
+        within(stage).getByRole("button", { name: "Read framing" }),
+    );
+    const framing = await screen.findByRole("dialog", {
+        name: "Research framing",
+    });
+    expect(within(framing).getByText("Q1")).toBeTruthy();
+    expect(screen.getByText("Documentary needs result")).toBeTruthy();
+});
+
+test("while Sources collects, the stage panel keeps its lanes even when a result is available", () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        run: {
+            ...readySnapshot.run,
+            fixedFramingRevisionId: "framing-1",
+            lifecycleState: "discovering_sources",
+            executionStatus: "running",
+        },
+        sources: [
+            {
+                id: "source-a",
+                title: "Annual filing",
+                state: "captured",
+                url: "https://example.test/filing",
+            },
+        ],
+    });
+    render(
+        <ConnectedStartWorkspace
+            runId={runId}
+            sourcesResult={<p>Documentary needs result</p>}
+        />,
+    );
+    const stage = screen.getByRole("region", { name: "Documentary progress" });
+    expect(within(stage).queryByText("Documentary needs result")).toBeNull();
+    expect(within(stage).getByText("Annual filing")).toBeTruthy();
+});
+
+const launchedSnapshot = {
+    ...readySnapshot,
+    run: {
+        ...readySnapshot.run,
+        fixedFramingRevisionId: "framing-1",
+        lifecycleState: "discovering_sources",
+        executionStatus: "running",
+    },
+};
+const recordedEvents = [
+    {
+        _id: "event-1",
+        _creationTime: 1,
+        runId,
+        type: "run_created",
+        lifecycleState: "framing",
+    },
+    {
+        _id: "event-2",
+        _creationTime: 2,
+        runId,
+        type: "company_confirmed",
+        lifecycleState: "framing",
+    },
+];
+
+test("History in the stage panel lists recorded steps only when opened", () => {
+    convexReactHarness.query(api.workbench.snapshot).returns(launchedSnapshot);
+    convexReactHarness
+        .query(api.researchRuns.listMyEvents)
+        .returns(recordedEvents);
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const history = screen.getByRole("button", { name: /History/ });
+    expect(history.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Company confirmed")).toBeNull();
+    fireEvent.click(history);
+    expect(screen.getByText("Company confirmed")).toBeTruthy();
+    expect(screen.getByText("Research dossier created")).toBeTruthy();
+});
+
+test("an old timeline link opens Progress with History expanded instead of a separate page", () => {
+    convexReactHarness.query(api.workbench.snapshot).returns(launchedSnapshot);
+    convexReactHarness
+        .query(api.researchRuns.listMyEvents)
+        .returns(recordedEvents);
+    render(<ConnectedStartWorkspace runId={runId} detail="timeline" />);
+    expect(
+        screen
+            .getByRole("button", { name: /History/ })
+            .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(screen.getByText("Company confirmed")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Dossier stage" })).toBeTruthy();
+    expect(
+        screen.queryByRole("button", { name: /Back to research/ }),
+    ).toBeNull();
+});
+
+const conditionalFraming = (
+    secondText: string,
+    hypothesis = "The analyst means the July 2024 launch.",
+) => ({
+    ...readySnapshot.framing,
+    content: {
+        scope: "Claims coordination",
+        questions: [
+            readySnapshot.framing.content.questions[0],
+            {
+                id: "q2",
+                shortLabel: "Bypass",
+                text: secondText,
+                rationale: "Test substitution.",
+            },
+        ],
+    },
+    eventBasis: {
+        kind: "open",
+        activityExcerpt: "Claims coordination",
+        conditions: [
+            {
+                questionId: "q2",
+                hypothesis,
+                basis: { kind: "public", references: ["passage-a"] },
+            },
+        ],
+    },
+});
+
+test("a structured condition stays collapsed and never enters the question editor", () => {
+    const hypothesis = "The analyst means the July 2024 launch.";
+    const clean = "Could insurers bypass review?";
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        framing: conditionalFraming(clean, hypothesis),
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(screen.getByRole("button", { name: /Bypass/ }));
+    const summary = screen.getByText("Condition");
+    expect(summary.closest("details")?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(summary.closest("details")?.open).toBe(true);
+    expect(screen.getByText(hypothesis)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
+    expect(
+        screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Edit research question",
+        }).value,
+    ).toBe(clean);
+});
+
+test("a historical prefixed question does not repeat its condition", () => {
+    const hypothesis = "The analyst means the July 2024 launch.";
+    const prefixed = `If ${hypothesis}, Could insurers bypass review?`;
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        framing: conditionalFraming(prefixed, hypothesis),
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(screen.getByRole("button", { name: /Bypass/ }));
+    expect(screen.getByText(prefixed)).toBeTruthy();
+    expect(screen.queryByText("Condition")).toBeNull();
+});
+
+test("the candidate revision displays the authorized program-level citation without exposing its reference", async () => {
+    const uncertainty = {
+        eventPhrase: "recent news",
+        sentence:
+            'Your request mentions "recent news". It could refer to the withdrawal. Until you confirm, the program keeps the event open.',
+        candidates: [
+            {
+                id: "private-candidate-id",
+                questions: [],
+                label: "the withdrawal",
+                passages: [
+                    {
+                        readerReference: "private-passage-token",
+                        originalUrl: "https://example.org/withdrawal",
+                        publisher: "example.org",
+                        publishedAt: null,
+                        excerpt: "The provider withdrew the service.",
+                    },
+                ],
+            },
+        ],
+    };
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        framing: {
+            ...readySnapshot.framing,
+            eventBasis: {
+                kind: "open",
+                activityExcerpt: "Claims coordination",
+                eventPhrase: "recent news",
+                candidates: [
+                    {
+                        id: "private-candidate-id",
+                        label: "the withdrawal",
+                        references: ["private-passage-token"],
+                        questionIds: [],
+                    },
+                ],
+            },
+        },
+        framingUncertainty: uncertainty,
+    });
+    convexReactHarness.query(api.workbench.framingSource).returns({
+        title: "Service bulletin",
+        completeness: "partial",
+        excerpt: "The provider withdrew the service.",
+        before: "The provider previously offered both services.",
+        after: "The ordering API remains available.",
+        documentsAvailable: false,
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(screen.getByRole("button", { name: /one possible event/ }));
+    expect(
+        screen.getByRole("radiogroup", { name: /recent news/ }),
+    ).toBeTruthy();
+
+    const open = screen.getByRole("button", { name: "Source" });
+    fireEvent.click(open);
+    const reader = within(
+        await screen.findByRole("dialog", { name: "Cited source" }),
+    );
+    expect(reader.getByText("Service bulletin")).toBeTruthy();
+    expect(reader.getByText("Partial capture · example.org")).toBeTruthy();
+    expect(reader.queryByText("Documents")).toBeNull();
+    expect(
+        reader
+            .getByRole("button", { name: "Full text" })
+            .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+        reader.getByText("The ordering API remains available."),
+    ).toBeTruthy();
+    expect(
+        reader.getByText("The provider previously offered both services."),
+    ).toBeTruthy();
+    fireEvent.click(reader.getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+        expect(
+            screen.queryByRole("dialog", { name: "Cited source" }),
+        ).toBeNull(),
+    );
+    expect(
+        screen.getByRole("radiogroup", { name: /recent news/ }),
+    ).toBeTruthy();
+    expect(
+        screen.queryByText(/private-candidate-id|private-passage-token/),
+    ).toBeNull();
+});
+
+test("a confirmed event quote replaces the uncertainty on the connected Start card", () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...readySnapshot,
+        framingClarification: "the announced service withdrawal",
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(screen.getByText("You clarified"));
+    expect(screen.getByText("the announced service withdrawal")).toBeTruthy();
+    expect(
+        screen.queryByRole("region", { name: "Unresolved event" }),
+    ).toBeNull();
+});
+
+const openEventSnapshot = {
+    ...readySnapshot,
+    framing: {
+        ...readySnapshot.framing,
+        content: {
+            ...readySnapshot.framing.content,
+            questions: [
+                ...readySnapshot.framing.content.questions,
+                {
+                    id: "q2a",
+                    shortLabel: "Platform control",
+                    text: "Does the agreement change who controls the platform?",
+                    rationale: "Name the event.",
+                },
+                {
+                    id: "q2b",
+                    shortLabel: "Estimate review",
+                    text: "Can insurers override estimate review through the launch?",
+                    rationale: "Name the event.",
+                },
+            ],
+        },
+    },
+    framingUncertainty: {
+        eventPhrase: "the latest announcement",
+        sentence: "Your request mentions “the latest announcement”.",
+        candidates: [
+            {
+                id: "agreement",
+                label: "Acquisition agreement",
+                questions: [
+                    {
+                        id: "q2a",
+                        text: "Does the agreement change who controls the platform?",
+                    },
+                ],
+                passages: [],
+            },
+            {
+                id: "launch",
+                label: "Reinspection launch",
+                questions: [
+                    {
+                        id: "q2b",
+                        text: "Can insurers override estimate review through the launch?",
+                    },
+                ],
+                passages: [],
+            },
+        ],
+    },
+};
+
+test("selecting an event and requesting suggestions each send one instruction while preserving the draft", async () => {
+    const choose = vi.fn().mockResolvedValue(3);
+    convexReactHarness.mutation(api.framing.chooseEvent).uses(choose);
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...openEventSnapshot,
+        researchStart: { block: null, questionCapacity: 4 },
+    });
+    const { rerender } = render(<ConnectedStartWorkspace runId={runId} />);
+    const composer = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(composer, { target: { value: "My unsent note" } });
+    fireEvent.click(screen.getByRole("button", { name: /question on/i }));
+    fireEvent.click(
+        screen.getByRole("radio", { name: /Reinspection launch/i }),
+    );
+    await waitFor(() =>
+        expect(choose).toHaveBeenCalledWith({
+            runId,
+            expectedRevision: 2,
+            candidateId: "launch",
+            requestKey: expect.any(String),
+            delivery: "queue",
+            turnId: undefined,
+        }),
+    );
+    expect(composer.value).toBe("My unsent note");
+    submitMessage.mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(
+        screen.getByRole("button", { name: "Suggest research questions" }),
+    );
+    expect(
+        await screen.findByText("Could not request suggestions. Try again."),
+    ).toBeTruthy();
+    const failedRequest = submitMessage.mock.calls[0]?.[0];
+    fireEvent.click(
+        screen.getByRole("button", { name: "Suggest research questions" }),
+    );
+    await waitFor(() =>
+        expect(submitMessage).toHaveBeenCalledWith({
+            runId,
+            delivery: "queue",
+            requestKey: expect.any(String),
+            text: "Suggest additional research questions that apply across the possible events.",
+        }),
+    );
+    expect(composer.value).toBe("My unsent note");
+    expect(choose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(submitMessage).toHaveBeenCalledTimes(2));
+    expect(submitMessage.mock.calls[1]?.[0]).toEqual(failedRequest);
+    expect(
+        screen.queryByText("Could not request suggestions. Try again."),
+    ).toBeNull();
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...openEventSnapshot,
+        framing: {
+            ...openEventSnapshot.framing,
+            eventChoice: {
+                candidateId: "launch",
+                label: "Reinspection launch",
+            },
+        },
+        researchStart: { block: null, questionCapacity: 4 },
+    });
+    rerender(<ConnectedStartWorkspace runId={runId} />);
+    fireEvent.click(
+        screen.getByRole("button", { name: "Suggest research questions" }),
+    );
+    await waitFor(() =>
+        expect(submitMessage).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                text: "Suggest additional research questions for this program.",
+            }),
+        ),
+    );
+    convexReactHarness.query(api.execution.conversations.get).returns({
+        activeTurn: { _id: "turn-active", status: "active", createdAt: 1 },
+        execution: { status: "running" },
+        queuedCount: 0,
+        queuePaused: false,
+    });
+    rerender(<ConnectedStartWorkspace runId={runId} />);
+    expect(
+        screen.queryByRole("button", { name: "Suggest research questions" }),
+    ).toBeNull();
+});
+
+test("a stale active choice target can be retried after the turn ends", async () => {
+    const choose = vi
+        .fn()
+        .mockRejectedValueOnce(
+            new ConvexError({ code: "active_turn_required" }),
+        )
+        .mockRejectedValueOnce(
+            new ConvexError({ code: "framing_version_conflict" }),
+        );
+    convexReactHarness.mutation(api.framing.chooseEvent).uses(choose);
+    convexReactHarness.query(api.workbench.snapshot).returns(openEventSnapshot);
+    const state = convexReactHarness.query(api.execution.conversations.get);
+    state.returns({
+        activeTurn: { _id: "turn-active", status: "active", createdAt: 1 },
+        execution: { status: "running" },
+        queuedCount: 0,
+        queuePaused: false,
+    });
+    const view = render(<ConnectedStartWorkspace runId={runId} />);
+    const composer = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(composer, { target: { value: "Unsent draft" } });
+    const pick = () => {
+        if (!screen.queryByRole("radio", { name: /Reinspection launch/i }))
+            fireEvent.click(
+                screen.getByRole("button", { name: /question on/i }),
+            );
+        fireEvent.click(
+            screen.getByRole("radio", { name: /Reinspection launch/i }),
+        );
+    };
+    pick();
+    expect(
+        await screen.findByText("Could not save your choice. Try again."),
+    ).toBeTruthy();
+    expect(choose.mock.calls[0]?.[0]).toMatchObject({
+        delivery: "steer",
+        turnId: "turn-active",
+    });
+    state.returns({
+        activeTurn: null,
+        execution: null,
+        queuedCount: 0,
+        queuePaused: false,
+    });
+    view.rerender(<ConnectedStartWorkspace runId={runId} />);
+    pick();
+    expect(
+        await screen.findByText(
+            "The program changed. Review the current questions and choose again.",
+        ),
+    ).toBeTruthy();
+    expect(choose.mock.calls[1]?.[0]).toMatchObject({
+        delivery: "queue",
+        turnId: undefined,
+    });
+    expect(composer.value).toBe("Unsent draft");
+});
+
+test("an open event counts its alternative versions as one question everywhere the program is summarized", () => {
+    convexReactHarness.query(api.workbench.snapshot).returns(openEventSnapshot);
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const context = within(
+        screen.getByRole("region", { name: "Proposed research program" }),
+    );
+    expect(context.getByText("2 questions")).toBeTruthy();
+    expect(
+        context.getByText("Coordination · Platform control or Estimate review"),
+    ).toBeTruthy();
+});
+
+test("after launch with the event open, the stage and its framing group the versions under one question", async () => {
+    convexReactHarness.query(api.workbench.snapshot).returns({
+        ...openEventSnapshot,
+        run: {
+            ...openEventSnapshot.run,
+            fixedFramingRevisionId: "framing-1",
+            lifecycleState: "discovering_sources",
+            executionStatus: "running",
+        },
+    });
+    render(<ConnectedStartWorkspace runId={runId} />);
+    const stage = screen.getByRole("region", { name: "Dossier stage" });
+    expect(within(stage).getByText("2 questions")).toBeTruthy();
+    fireEvent.click(
+        within(stage).getByRole("button", { name: "Read framing" }),
+    );
+    const framing = within(
+        await screen.findByRole("region", { name: "Research questions" }),
+    );
+    expect(framing.getByRole("heading", { name: "2 questions" })).toBeTruthy();
+    const items = [
+        ...screen
+            .getByRole("region", { name: "Research questions" })
+            .querySelectorAll(":scope > ol > li"),
+    ];
+    expect(
+        items.map((item) => item.querySelector("span")?.textContent),
+    ).toEqual(["Q1", "Q2"]);
+    expect(items[1]?.textContent).toContain(
+        "Depends on “the latest announcement”",
+    );
+    expect(items[1]?.textContent).toContain("Acquisition agreement");
+    expect(items[1]?.textContent).toContain("Reinspection launch");
 });

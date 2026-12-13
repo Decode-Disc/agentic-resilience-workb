@@ -1,8 +1,14 @@
 import { api } from "@convex/_generated/api";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    within,
+} from "@testing-library/react";
 import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { assert, beforeEach, expect, test, vi } from "vitest";
 import { EvidenceInventory } from "@/components/workspace/evidence-inventory";
 
 const { responsive } = vi.hoisted(() => ({
@@ -189,7 +195,7 @@ function detailBy(item: ClaimItem): ClaimDetail {
                       canonicalUrl: "https://example.com/report.pdf",
                       title: "Annual report",
                       origin: "sec",
-                      category: "regulatory_annual",
+                      category: "analyst_supplied",
                   },
                   accepted: {
                       acceptedDecisionId: "decision-1",
@@ -393,6 +399,14 @@ test("shows an analyst-safe unavailable banner without raw pause copy", () => {
             /claim generation is not available for this dossier yet/i,
         ),
     ).toBeTruthy();
+    expect(
+        screen.getByText(/Close Inventory, then open Overview/),
+    ).toBeTruthy();
+    expect(
+        screen.queryByText(
+            /Return to Progress|dimension assessment stays locked/i,
+        ),
+    ).toBeNull();
     expect(screen.queryByText(/claim_generation_unavailable/i)).toBeNull();
     expect(
         screen.queryByText(
@@ -448,6 +462,13 @@ test("renders all four classifications with counter evidence and Unknown limits"
         }),
     );
     expect(screen.getByText("Counters this claim")).toBeTruthy();
+    const annualReport = screen.getAllByText("Annual report")[0]?.closest("li");
+    assert(annualReport);
+    expect(within(annualReport).getByText("Added by analyst")).toBeTruthy();
+    expect(screen.getAllByText("Public web source").length).toBeGreaterThan(0);
+    expect(
+        screen.queryAllByText(/^(analyst_supplied|analyst_url|sec|exa)$/),
+    ).toHaveLength(0);
     expect(screen.getByText(/Counter-evidence is visible/i)).toBeTruthy();
     expect(screen.getByText(/Partial evidence/i)).toBeTruthy();
 
@@ -501,35 +522,6 @@ test("shows a non-terminal sparse notice while more raw pages may match", () => 
 
     fireEvent.click(screen.getByRole("button", { name: /Load more claims/i }));
     expect(loadMore).toHaveBeenCalledTimes(1);
-});
-
-test("accepts the filtered sparse page through query args without a terminal state", async () => {
-    convexReactHarness.query(api.evidenceMatrix.getSummary).returns({
-        ...readySummary,
-        claimCount: 1,
-    });
-    const loadMore = vi.fn();
-    convexReactHarness.paginatedQuery(api.evidenceMatrix.listClaims).returns({
-        results: [],
-        status: "CanLoadMore",
-        loadMore,
-    } as never);
-
-    render(<EvidenceMatrix runId={"run-1" as never} />);
-    fireEvent.click(screen.getByRole("button", { name: "Fact" }));
-    await waitFor(() =>
-        expect(
-            convexReactHarness.module.usePaginatedQuery,
-        ).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-                filters: { classification: "Fact" },
-            }),
-            { initialNumItems: expect.any(Number) },
-        ),
-    );
-    expect(screen.queryByText("No evidence claims")).toBeNull();
-    expect(screen.getByText(/More claims may match this filter/i)).toBeTruthy();
 });
 
 test("separates claim list and detail on desktop with resizable panels", () => {

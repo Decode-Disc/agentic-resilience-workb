@@ -1,7 +1,34 @@
 import type { api } from "@convex/_generated/api";
 import { dimensionLabel as domainDimensionLabel } from "@convex/domain/researchPlan";
+import { hasAnalystSourceProvenance } from "@convex/domain/sourceSelectionPolicy";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import type { JobStage } from "@/components/ai/job-progress";
+import { sourcesPhaseState } from "@/lib/presentation/sources-phase-state";
+
+export type CoveragePreset = FunctionArgs<
+    typeof api.framing.confirmCompany
+>["coveragePreset"];
+
+export const coveragePresetOptions: ReadonlyArray<{
+    value: CoveragePreset;
+    label: string;
+    description: string;
+}> = [
+    {
+        value: "balanced",
+        label: "Balanced",
+        description: "A measured mix of first-party and independent sources.",
+    },
+    {
+        value: "first_party_depth",
+        label: "First-party depth",
+        description: "Prioritize filings and issuer material.",
+    },
+    {
+        value: "independent_scrutiny",
+        label: "Independent scrutiny",
+        description: "Prioritize external challenge and counter-evidence.",
+    },
+];
 
 type RunProjection = NonNullable<
     FunctionReturnType<typeof api.researchRuns.getMine>
@@ -19,8 +46,6 @@ type ProposalSource = FunctionReturnType<
 >["page"][number];
 type AuthorityTier = ProposalSource["authorityTier"];
 type DocumentKind = ProposalSource["documentKind"];
-type CompanyLinkageBasis = ProposalSource["companyLinkageBasis"];
-type SelectionReason = ProposalSource["reasonCodes"][number];
 type ProposalSummary = NonNullable<
     FunctionReturnType<typeof api.sourceSelectionProposals.getCurrent>
 >;
@@ -32,14 +57,6 @@ type SourceQualification = NonNullable<ReviewSource["qualification"]>;
 type AdminCheckpointEvent = FunctionReturnType<
     typeof api.adminOperations.get
 >["checkpoints"][number];
-
-export type SourceRecoveryState = {
-    target: FunctionArgs<
-        typeof api.sourceSelectionProposalActions.recoverDiscovery
-    >["target"];
-    feedback: ReturnType<typeof sourceRecoveryFeedback> | null;
-    retryAfterSeconds: number;
-};
 
 function errorText(error: unknown): string {
     return error instanceof Error ? error.message : "";
@@ -183,36 +200,6 @@ type DossierTone =
     | "dashed"
     | "ink";
 
-// The cutout card paints its status pin as a solid surface; this maps each
-// dossier-status tone (owned by `dossierStatus`) to that surface and to the
-// colour of the corners that bleed out of it.
-const dossierStatusSurfaces = {
-    success: {
-        fill: "bg-success text-success-foreground ring-success/25",
-        edge: "text-success",
-    },
-    accent: {
-        fill: "bg-info text-info-foreground ring-info/25",
-        edge: "text-info",
-    },
-    review: {
-        fill: "bg-warning text-warning-foreground ring-warning/25",
-        edge: "text-warning",
-    },
-    destructive: {
-        fill: "bg-danger text-danger-foreground ring-danger/25",
-        edge: "text-danger",
-    },
-    dashed: {
-        fill: "bg-muted text-muted-foreground ring-muted/25",
-        edge: "text-muted",
-    },
-    ink: {
-        fill: "bg-secondary text-secondary-foreground ring-secondary/25",
-        edge: "text-secondary",
-    },
-} satisfies Record<DossierTone, { fill: string; edge: string }>;
-
 const eventLabels = {
     run_created: "Research dossier created",
     run_transitioned: "Research advanced",
@@ -234,10 +221,12 @@ const eventLabels = {
     evidence_ready: "Evidence ready",
 } satisfies Record<RunEvent["type"], string>;
 
+export const addedByAnalystLabel = "Added by analyst";
+
 const sourceOriginLabels = {
     sec: "SEC filing",
     exa: "Public web source",
-    analyst_url: "Added by analyst",
+    analyst_url: addedByAnalystLabel,
 } satisfies Record<Source["origin"], string>;
 
 const authorityTierPresentation = {
@@ -313,40 +302,6 @@ const documentKindLabels = {
     unknown: "Document type unavailable",
 } satisfies Record<DocumentKind, string>;
 
-const selectionReasonLabels = {
-    added_by_analyst: "Included because it was added by the analyst",
-    required_family_coverage: "Included to cover a required evidence family",
-    ranked_fill: "Recommended as supplementary material",
-    unrecognized_source_family: "Source family could not be verified",
-    not_selected: "Kept available as an alternative",
-    required_coverage_role: "Included to cover a required document role",
-    additional_coverage:
-        "Recommended for additional material; documentary coverage is assessed separately",
-    canonical_duplicate:
-        "Excluded because the same canonical source is already represented",
-    metadata_duplicate:
-        "Excluded because the same document or event is already represented",
-    search_or_index:
-        "Excluded because index and search pages do not add direct evidence",
-    low_information_document:
-        "Excluded because this document type has low value for this research angle",
-    company_identity_unverified:
-        "Excluded because the source could not be matched to the selected company",
-    unverified_publisher:
-        "Excluded because its authority could not be verified",
-    unverified_counter_evidence:
-        "Available for manual review as unverified counter-evidence",
-    qualified_partner_manual_review:
-        "Available for manual review as qualified partner material",
-    no_new_coverage: "Excluded because it does not add distinct coverage",
-    recommendation_ceiling_reached:
-        "Kept available after the reliable recommendation ceiling was reached",
-    targeted_search_review:
-        "Found in a targeted search. Review before including",
-    integrity_conflict:
-        "Needs attention because identity or provenance could not be reconciled",
-} satisfies Record<SelectionReason, string>;
-
 const coverageRoleLabels = {
     regulatory_annual: "Annual regulatory report",
     regulatory_interim: "Interim regulatory report",
@@ -381,19 +336,18 @@ export function executionLabel(status: ExecutionStatus): string {
     return executionLabels[status];
 }
 
-/** The solid surface and bleeding-corner colour for a dossier status shown as a card pin. */
-export function dossierStatusSurface(tone: DossierTone) {
-    return dossierStatusSurfaces[tone];
-}
-
 /** Returns a stable milestone label without exposing event keys. */
 export function eventLabel(type: RunEvent["type"]): string {
     return eventLabels[type];
 }
 
 /** Translates source provenance codes at the analyst presentation boundary. */
-export function sourceOriginLabel(origin: Source["origin"]): string {
-    return sourceOriginLabels[origin];
+export function sourceOriginLabel(
+    source: Pick<Source, "origin" | "category">,
+): string {
+    return sourceOriginLabels[
+        hasAnalystSourceProvenance(source) ? "analyst_url" : source.origin
+    ];
 }
 
 export function sourceInclusionLabel(included: boolean): string {
@@ -431,159 +385,6 @@ export function sourceMatchesSearch(
     return `${source.title} ${source.canonicalUrl} ${sourceDocumentKindLabel(source.documentKind)}`
         .toLocaleLowerCase("en")
         .includes(query.trim().toLocaleLowerCase("en"));
-}
-
-export function sourceSelectionReasonLabel(
-    reasonCodes: ReadonlyArray<SelectionReason>,
-): string {
-    const reason = reasonCodes[0];
-    return reason
-        ? selectionReasonLabels[reason]
-        : "No additional selection explanation is available";
-}
-
-/** Explains the saved selection witness separately from the source's assessed contribution. */
-export function sourceSelectionExplanation(
-    source: Pick<
-        ProposalSource,
-        | "selectionRationale"
-        | "reasonCodes"
-        | "documentKind"
-        | "roleAvailability"
-        | "inspectionStatus"
-        | "disposition"
-    >,
-) {
-    const rationale = source.selectionRationale;
-    let reason = sourceSelectionReasonLabel(source.reasonCodes);
-    if (rationale?.trigger === "analyst_reference")
-        reason = "Added by the analyst.";
-    else if (rationale?.trigger === "required_role" && rationale.role)
-        reason = `Selected for ${sourceCoverageRoleLabel(rationale.role).toLowerCase()}.`;
-    else if (rationale?.trigger === "distinct_contribution") {
-        const contentRoles = [
-            ...new Set(
-                rationale.contributions
-                    .filter((item) => item.basis === "inspected_content")
-                    .flatMap((item) =>
-                        item.role
-                            ? [sourceCoverageRoleLabel(item.role).toLowerCase()]
-                            : [],
-                    ),
-            ),
-        ];
-        if (contentRoles.length)
-            reason = `Selected for additional material on ${contentRoles.join(", ")}.`;
-        else if (
-            rationale.contributions.some(
-                (item) =>
-                    item.kind === "report_candidate" && item.reportingPeriodEnd,
-            )
-        )
-            reason =
-                "Selected for a reporting period not represented when this source was selected.";
-        else if (
-            rationale.contributions.some(
-                (item) => item.kind === "filing_candidate",
-            )
-        )
-            reason =
-                "Selected as an additional material-event filing candidate.";
-        else if (
-            rationale.contributions.some((item) => item.kind === "publisher")
-        )
-            reason = "Selected for material from an additional publisher.";
-        else
-            reason = `Selected as an additional ${source.documentKind === "unknown" ? "document" : sourceDocumentKindLabel(source.documentKind).toLowerCase()} candidate.`;
-        if (
-            !rationale.contributions.some(
-                (item) => item.basis === "inspected_content",
-            )
-        )
-            reason += " Selection is based on discovery details.";
-    }
-    const useful =
-        source.roleAvailability?.filter(
-            (item) => item.state !== "not_established",
-        ) ?? [];
-    const available = useful
-        .filter((item) => item.state === "available")
-        .map((item) => sourceCoverageRoleLabel(item.role).toLowerCase());
-    const limited = useful
-        .filter((item) => item.state === "limited")
-        .map((item) => sourceCoverageRoleLabel(item.role).toLowerCase());
-    const assessment =
-        source.inspectionStatus === "unavailable"
-            ? "Its documentary contribution could not be assessed."
-            : !source.inspectionStatus
-              ? "Its documentary contribution has not yet been assessed."
-              : useful.length === 0
-                ? "No documentary contribution has been established from the reviewed material."
-                : [
-                      available.length
-                          ? `Documentary contribution: ${available.join(", ")}.`
-                          : "",
-                      limited.length
-                          ? `Limited contribution: ${limited.join(", ")}.`
-                          : "",
-                  ]
-                      .filter(Boolean)
-                      .join(" ");
-    const limitations = [
-        ...new Set(
-            useful.flatMap((item) =>
-                item.reasonCodes.map((code) => {
-                    if (Object.hasOwn(readingConcernLabels, code))
-                        return readingConcernLabels[
-                            code as keyof typeof readingConcernLabels
-                        ];
-                    return "Review the source details for the restrictions on this contribution.";
-                }),
-            ),
-        ),
-    ];
-    if (
-        useful.some((item) => item.usage !== "documentary") &&
-        limitations.length === 0
-    )
-        limitations.push(
-            "Review the source details for the restrictions on this contribution.",
-        );
-    for (const item of useful) {
-        if (item.usage === "attributed_argument_only")
-            limitations.push(
-                "Use only as an attributed argument, not as an established fact.",
-            );
-        if (item.usage === "verification_required")
-            limitations.push("Verify this contribution before relying on it.");
-        if (item.usage === "blocked")
-            limitations.push("This contribution is not available for use.");
-        if (
-            item.usage === "historical_only" &&
-            !item.reasonCodes.includes("historical")
-        )
-            limitations.push(readingConcernLabels.historical);
-    }
-    if (source.inspectionStatus === "partial")
-        limitations.push(readingConcernLabels.partial_reading);
-    return {
-        reason,
-        assessment,
-        limitations: [...new Set(limitations)],
-        missingRationale: !rationale && source.disposition === "recommended",
-    };
-}
-
-/** Explains discovery-only linkage without implying that source content was verified. */
-export function sourceCompanyLinkageLabel(
-    companyLinkageBasis: CompanyLinkageBasis,
-    inspectionStatus?: ReviewSource["inspectionStatus"],
-): string | null {
-    return companyLinkageBasis === "discovery_metadata"
-        ? inspectionStatus === "complete" || inspectionStatus === "partial"
-            ? "Linked from search details; source content was read separately"
-            : "Linked from discovery metadata; source content has not been read"
-        : null;
 }
 
 export function sourceCoverageRoleLabel(role: CoverageRole): string {
@@ -707,77 +508,6 @@ export function sourceCoverageSummary(
         : "All topics have sources available";
 }
 
-/** Keeps dossier-wide search availability separate from feedback for an individual topic. */
-export function sourceCoverageSearchState({
-    role,
-    recovery,
-    isSearching = false,
-    disabled = false,
-    allowanceFeedback,
-}: {
-    role: CoverageRole;
-    recovery?: SourceRecoveryState;
-    isSearching?: boolean;
-    disabled?: boolean;
-    allowanceFeedback?: ReturnType<typeof sourceRecoveryFeedback> | null;
-}) {
-    const matching =
-        recovery?.target.kind === "coverage" && recovery.target.role === role;
-    const resultFeedback = matching ? recovery?.feedback : undefined;
-    const searching = isSearching && matching;
-    const retryAfterSeconds = Math.max(0, recovery?.retryAfterSeconds ?? 0);
-    const label = searching
-        ? "Searching…"
-        : retryAfterSeconds > 0
-          ? `Retry in ${retryAfterSeconds}s`
-          : "Find more sources";
-    return {
-        feedback:
-            resultFeedback ??
-            allowanceFeedback ??
-            ((disabled || isSearching) && !searching
-                ? {
-                      status: "warning" as const,
-                      title: "Search paused",
-                      description: isSearching
-                          ? "Another source search is running. Review existing candidates while it finishes."
-                          : "Wait for source preparation to finish, or refresh an outdated proposal before searching. Your current sources are preserved.",
-                  }
-                : undefined),
-        availabilityFeedback: resultFeedback ? allowanceFeedback : undefined,
-        searching,
-        retryAfterSeconds,
-        disabled: disabled || isSearching || retryAfterSeconds > 0,
-        label,
-        ariaLabel: `${searching ? "Searching sources" : retryAfterSeconds > 0 ? label : "Search sources"} for ${sourceCoverageRoleLabel(role)}`,
-    };
-}
-
-/** Presents server-owned search limits without exposing configuration or provider diagnostics. */
-export function sourceSearchAllowanceCopy(
-    allowance: ProposalSummary["searchAllowance"],
-) {
-    if (!allowance) return null;
-    if (!allowance.enabled)
-        return {
-            status: "danger" as const,
-            title: "Search unavailable",
-            description:
-                "Review existing candidates or add a public source link.",
-        };
-    if (
-        allowance.remainingSearches === 0 ||
-        allowance.remainingCandidates === 0
-    )
-        return {
-            status: "warning" as const,
-            title: "Search limit reached",
-            description:
-                "No more searches are available for this dossier. Review existing candidates or add a source link when available.",
-        };
-    return null;
-}
-
 /** Reports persisted preparation outcomes without exposing execution or provider details. */
 export function sourcePreparationCopy(
     preparation: NonNullable<ProposalSummary["preparation"]>,
@@ -802,7 +532,6 @@ export function sourcePreparationCopy(
                 ? {
                       reading: "Reading candidate sources",
                       comparison: "Checking source contributions",
-                      supplement: "Checking for additional sources",
                       proposal: "Preparing your proposal",
                   }[preparation.progress.phase]
                 : "Preparing source selection",
@@ -870,97 +599,6 @@ export function sourcePreparationCopy(
         description:
             "Source readings informed this proposal. Review the available passages and remaining limitations, then approve the source set.",
         counts,
-    };
-}
-
-/** Presents the persisted journey while supplemental work stays inside the source-checking stage. */
-export function sourcePreparationStages(
-    preparation: NonNullable<ProposalSummary["preparation"]>,
-) {
-    const active = preparation.status === "started";
-    const phase = preparation.progress?.phase;
-    const published =
-        preparation.proposalPublished ??
-        (!active && preparation.status !== "blocked");
-    const readingsComplete =
-        preparation.initialReadingsCompletedAt !== undefined ||
-        (phase !== undefined && phase !== "reading") ||
-        (published && preparation.remaining === 0);
-    const checksComplete =
-        (phase === "proposal" || published) && !preparation.pendingComparisons;
-    const step = !readingsComplete ? 1 : phase === "proposal" ? 3 : 2;
-    const state = (complete: boolean, current: boolean): JobStage["status"] =>
-        complete
-            ? "complete"
-            : current
-              ? active
-                  ? "running"
-                  : "failed"
-              : "pending";
-    const comparison =
-        phase === "comparison" &&
-        preparation.progress?.total !== undefined &&
-        preparation.progress.total > 0;
-    return {
-        step,
-        published,
-        stages: [
-            {
-                id: "reading",
-                label: "Read candidate sources",
-                status: state(readingsComplete, !readingsComplete),
-                detail: readingsComplete
-                    ? "Initial source checks finished"
-                    : `${preparation.checked} of ${preparation.total} sources checked`,
-                ...(!readingsComplete && preparation.total > 0
-                    ? { current: preparation.checked, total: preparation.total }
-                    : {}),
-                progressLabel: "Source reading progress",
-            },
-            {
-                id: "checks",
-                label: "Check source contributions",
-                status: state(
-                    checksComplete,
-                    readingsComplete && !checksComplete,
-                ),
-                detail: checksComplete
-                    ? "Source checks finished"
-                    : !active && preparation.pendingComparisons
-                      ? `${preparation.pendingComparisons} ${preparation.pendingComparisons === 1 ? "source comparison remains" : "source comparisons remain"} unfinished`
-                      : !active && readingsComplete
-                        ? "Source checks did not finish"
-                        : phase === "supplement"
-                          ? "Checking for additional sources"
-                          : readingsComplete && phase === "reading"
-                            ? "Reading additional sources using saved results"
-                            : comparison
-                              ? `${preparation.progress?.current ?? 0} of ${preparation.progress?.total} source comparisons checked`
-                              : preparation.pendingComparisons
-                                ? `${preparation.pendingComparisons} source comparisons remain unfinished`
-                                : readingsComplete
-                                  ? "Source checks have not finished"
-                                  : "Starts after the initial readings finish",
-                ...(comparison
-                    ? {
-                          current: preparation.progress?.current ?? 0,
-                          total: preparation.progress?.total,
-                      }
-                    : {}),
-                progressLabel: "Source comparison progress",
-            },
-            {
-                id: "proposal",
-                label: "Prepare your proposal",
-                status: state(published, active && phase === "proposal"),
-                detail: published
-                    ? "Proposal saved for your review"
-                    : phase === "proposal"
-                      ? "Organizing the saved results for your review"
-                      : "Starts after source checks finish",
-                progressLabel: "Proposal preparation progress",
-            },
-        ],
     };
 }
 
@@ -1110,74 +748,6 @@ export function sourceFindingKindLabel(
     }[kind];
 }
 
-export function sourceUsageCopy(
-    usage: NonNullable<ReviewSource["roleAvailability"]>[number]["usage"],
-    comparisonOutcome?: SourceQualification["findings"][number]["comparisonOutcome"],
-    kind?: SourceQualification["findings"][number]["kind"],
-    reasonCodes: readonly string[] = [],
-) {
-    if (reasonCodes.includes("qualification_conflict"))
-        return "The reading gives conflicting assessments of this material. This contribution does not count toward coverage.";
-    if (reasonCodes.includes("qualification_scope_unknown"))
-        return "The scope of an earlier reading restriction is unclear. This contribution does not count toward coverage.";
-
-    if (comparisonOutcome === "possible_conflict") {
-        return "A cited primary passage raises a possible conflict. Review the evidence before relying on this contribution. This concern is not a verified error.";
-    }
-    if (comparisonOutcome === "inconclusive") {
-        return "The available captured primary passages did not resolve this contribution. Verify its key premise before relying on it.";
-    }
-    if (comparisonOutcome === "no_conflict_observed") {
-        return usage === "attributed_argument_only" ||
-            ["attributed_argument", "forecast"].includes(kind ?? "")
-            ? "Use only as an attributed hypothesis. No conflict was observed within the cited captured primary passages, but that does not verify the argument as fact."
-            : "No conflict was observed within the cited captured primary passages. This comparison is limited to those passages and does not verify the assertion.";
-    }
-    if (
-        usage === "verification_required" &&
-        ["attributed_argument", "forecast"].includes(kind ?? "")
-    ) {
-        return "No completed comparison with applicable captured primary passages is available. Verify this contribution before using it even as an attributed hypothesis.";
-    }
-    return {
-        documentary:
-            "May contribute documentary material. Individual assertions still require evidence review.",
-        historical_only:
-            "Use as historical context only. This passage does not establish current conditions.",
-        attributed_argument_only:
-            "Use only as an attributed hypothesis. This passage does not establish a verified fact.",
-        verification_required:
-            "Verify the relevant assertions before factual use.",
-        blocked:
-            "This material has not established a suitable contribution to this need.",
-    }[usage];
-}
-
-const unavailableAssessmentCopy =
-    "The assessment refers to the cited passages and is limited to the available context.";
-
-/** Keeps model-authored reading and comparison notes away from internal pins and workflow details. */
-export function sourceAssessmentExplanationCopy(explanation: string): string {
-    const normalized = explanation.replace(/\s+/g, " ").trim();
-    const exposesInternalDetails =
-        /\b(?:possible_conflict|no_conflict_observed|inconclusive|source_comparison|source_qualification|provider_unavailable|invalid_output|not_run|aiTaskResults|sourceCaptures|api[_ -]?key|request[_ -]?id|http\s+\d{3}|ETIMEDOUT|ECONNRESET|ECONNREFUSED|AbortError|TimeoutError)\b/i.test(
-            normalized,
-        ) ||
-        /\b(?:target|primary|passage|finding)[-_]?\d+\b/i.test(normalized) ||
-        /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/.test(normalized) ||
-        /\b[a-z0-9]{24,}\b/i.test(normalized);
-    if (!normalized || normalized.length > 600 || exposesInternalDetails) {
-        return unavailableAssessmentCopy;
-    }
-    return normalized;
-}
-
-/** Omits unusable contribution prose while keeping its quotation and usage restrictions visible. */
-export function sourceFindingContributionCopy(summary: string): string | null {
-    const contribution = sourceAssessmentExplanationCopy(summary);
-    return contribution === unavailableAssessmentCopy ? null : contribution;
-}
-
 /** Model concerns remain points to inspect, never verified source errors. */
 export function sourceReadingConcernCopy(
     code: SourceQualification["limitations"][number]["code"],
@@ -1237,7 +807,6 @@ type ClaimClassification = EvidenceClaimListItem["classification"];
 type ClaimPolicy = NonNullable<EvidenceClaimListItem["policy"]>;
 type ClaimProcessing = EvidenceClaimListItem["processing"];
 type EvidenceRelation = EvidenceClaimDetail["evidence"][number]["relation"];
-type SourceOrigin = EvidenceClaimDetail["evidence"][number]["source"]["origin"];
 
 const claimClassificationLabels = {
     Fact: "Fact",
@@ -1265,12 +834,6 @@ const evidenceRelationLabels = {
     context: "Context for this claim",
 } satisfies Record<EvidenceRelation, string>;
 
-const evidenceSourceOriginLabels = {
-    sec: "SEC filing",
-    exa: "Public web source",
-    analyst_url: "Added by analyst",
-} satisfies Record<SourceOrigin, string>;
-
 /** Returns the analyst-facing classification label for a persisted claim value. */
 export function claimClassificationLabel(
     classification: ClaimClassification,
@@ -1293,11 +856,6 @@ export function claimProcessingLabel(processing: ClaimProcessing): string {
 /** Explains how a cited passage relates to its claim. */
 export function evidenceRelationLabel(relation: EvidenceRelation): string {
     return evidenceRelationLabels[relation];
-}
-
-/** Explains the cited source origin at the analyst presentation boundary. */
-export function evidenceSourceOriginLabel(origin: SourceOrigin): string {
-    return evidenceSourceOriginLabels[origin];
 }
 
 /** Renders a reproducible locator summary without exposing storage internals. */
@@ -1374,6 +932,7 @@ const providerStatusLabels: Record<string, string> = {
 const providerOperationLabels: Record<string, string> = {
     resolve_company: "Company lookup",
     revalidate_company: "Company verification",
+    refresh_filing_index: "SEC filing index update",
     resolve_company_website: "Company website lookup",
     search: "Search",
     inspect_launch_manual_source: "Reference inspection",
@@ -1381,6 +940,7 @@ const providerOperationLabels: Record<string, string> = {
 
 const providerErrorLabels: Record<string, string> = {
     exa_not_configured: "Configuration missing",
+    sec_not_configured: "Configuration missing",
     invalid_provider_response: "Provider response rejected",
     stale_execution: "Result arrived after the run stopped",
     ExaLogicalTimeoutError: "Provider timed out",
@@ -1443,90 +1003,15 @@ export function checkpointDecisionLabel(
     return checkpointDecisionLabels[decision];
 }
 
-/** Describes recovery consequences without exposing transport or workflow diagnostics. */
-export function sourceRecoveryFeedback(
-    result: Pick<
-        FunctionReturnType<
-            typeof api.sourceSelectionProposalActions.recoverDiscovery
-        >,
-        "reason" | "outcome"
-    > & { insertedCount?: number },
-): {
-    status: "default" | "success" | "warning" | "danger";
-    title: string;
-    description: string;
-} {
-    if ((result.insertedCount ?? 0) > 0)
-        return {
-            status: "success",
-            title: `${result.insertedCount} candidate${result.insertedCount === 1 ? "" : "s"} to review`,
-            description:
-                "Review the new candidates before including them. Finding sources does not establish documentary coverage.",
-        };
-    switch (result.reason) {
-        case "capacity_reached":
-            return {
-                status: "warning",
-                title: "Source limit reached",
-                description:
-                    "Review existing candidates or approve with the remaining coverage limitations.",
-            };
-        case "cooldown":
-            return {
-                status: "default",
-                title: "Search will be available shortly",
-                description:
-                    "Your sources and decisions are unchanged. You can retry when the countdown ends.",
-            };
-        case "in_progress":
-            return {
-                status: "default",
-                title: "Searching sources…",
-                description:
-                    "Your existing sources remain available while this search finishes.",
-            };
-        case "no_new_candidates":
-            return {
-                status: "default",
-                title: "No new sources found",
-                description:
-                    "Review existing candidates or add a source link. Coverage needs may remain.",
-            };
-        case "request_rejected":
-            return {
-                status: "danger",
-                title: "Search could not be completed",
-                description:
-                    "The search request was rejected. Add a source link or review existing candidates. Your source decisions are unchanged.",
-            };
-        case "unavailable":
-            return {
-                status: "danger",
-                title: "Search unavailable",
-                description:
-                    "Your sources and decisions are unchanged. Retry when available, review existing candidates, or add a source link.",
-            };
-        default:
-            return result.outcome === "partial"
-                ? {
-                      status: "warning",
-                      title: "Some searches still need attention",
-                      description:
-                          "Review the updated proposal and remaining coverage needs, or add a source link.",
-                  }
-                : {
-                      status: "success",
-                      title: "Search completed",
-                      description:
-                          "Review the updated proposal and any remaining coverage needs before approval.",
-                  };
-    }
-}
-
 /** Dossier execution is distinct from the current research phase and analyst approval. */
 export function dossierStatus(
     run: Pick<RunProjection, "executionStatus" | "lifecycleState"> &
-        Partial<Pick<RunProjection, "pauseReason" | "completionOutcome">>,
+        Partial<
+            Pick<
+                RunProjection,
+                "pauseReason" | "completionOutcome" | "sourcesPhase"
+            >
+        >,
 ): {
     label: string;
     tone: DossierTone;
@@ -1558,6 +1043,24 @@ export function dossierStatus(
         return { label: "Framing", tone: "ink" };
     if (run.completionOutcome === "insufficient_public_evidence")
         return { label: "Limited material", tone: "dashed" };
+    if (
+        run.lifecycleState === "sources_prepared" &&
+        run.executionStatus === "idle"
+    ) {
+        const label =
+            run.sourcesPhase === "completed"
+                ? "Sources prepared"
+                : run.sourcesPhase === "completed_with_limits"
+                  ? "Sources with limits"
+                  : run.sourcesPhase === "ended_without_material"
+                    ? "No usable material"
+                    : undefined;
+        if (!label || !run.sourcesPhase)
+            return { label: "Sources handoff recorded", tone: "ink" };
+        // The Sources stage owns this tone; a muted stage reads as dashed in the badge.
+        const { tone } = sourcesPhaseState[run.sourcesPhase];
+        return { label, tone: tone === "muted" ? "dashed" : tone };
+    }
     return {
         label: run.executionStatus === "completed" ? "Complete" : "Ready",
         tone: "success",

@@ -1,15 +1,23 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
-import { registeredAgentDefinitions } from "@convex/execution/agentCatalog";
+import { projectWorkbenchOperationAdmission } from "@convex/domain/workbenchAgent";
+import {
+    getAgentDefinition,
+    registeredAgentDefinitions,
+} from "@convex/execution/agentCatalog";
 import {
     type AgentDefinition,
     agentToolSchemas,
 } from "@convex/execution/agentDefinition";
 import {
+    operationResultKey,
+    operationResultValidator,
+} from "@convex/execution/operationResults";
+import {
     PI_MISSION_EXTENSION,
-    PI_MISSION_INPUT,
     PI_STATE_SECTION,
     piInputProfileKey,
+    piMissionInput,
     piMissionMessages,
     piMissionStateText,
     preparePiModelPayload,
@@ -18,6 +26,7 @@ import {
 } from "@convex/integrations/modelInput";
 import {
     type ModelRoute,
+    mergeRetainedPiInputProfiles,
     nativeProfileCatalogueRevision,
     SIMULATION_MAX_OUTPUT_TOKENS,
     SIMULATION_MODEL_ROUTE,
@@ -41,6 +50,7 @@ import {
     Harness,
     MemoryStorage,
 } from "@earendil-works/pi-durable";
+import { v } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedConversation } from "@/__tests__/setup/agent-harness";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
@@ -49,6 +59,44 @@ afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+});
+
+test("runtime and prepared tools fingerprint their selected result contract", () => {
+    const retained = getAgentDefinition("saved_material_inspection_v1", 2);
+    const operation = retained.operations.read_in_context;
+    assert(operation);
+    const resultValidator = operationResultValidator(
+        v.object({ reference: v.string(), text: v.string() }),
+    );
+    const selected = {
+        description: operation.description,
+        inputValidator: v.object({
+            kind: v.literal("read_in_context"),
+            reference: v.string(),
+        }),
+        resultValidator,
+    };
+    const definition = {
+        operations: { read_in_context: operation },
+        modelOperation: () => selected,
+    };
+    const expected = {
+        read_in_context: {
+            description: selected.description,
+            inputValidator: selected.inputValidator,
+            resultContractKey: operationResultKey(resultValidator),
+        },
+    };
+    expect(agentToolSchemas(definition)).toEqual(expected);
+    expect(
+        agentToolSchemas(definition, undefined, { read_in_context: selected }),
+    ).toEqual(expected);
+    expect(agentToolSchemas(retained).read_in_context?.resultContractKey).toBe(
+        "b10830e5df63d263bd2e33437e5499fec0c27247b6629329427c7f936e75fd1d",
+    );
+    expect(expected.read_in_context.resultContractKey).not.toBe(
+        operationResultKey(operation.resultValidator),
+    );
 });
 
 test("required mission state keeps the newline-delimited journal boundary", () => {
@@ -69,7 +117,10 @@ test("required mission state keeps the newline-delimited journal boundary", () =
     ]);
 });
 
-async function minimalTranscript(definition: AgentDefinition) {
+async function minimalTranscript(
+    definition: AgentDefinition,
+    projected = agentToolSchemas(definition),
+) {
     const faux = fauxProvider({
         models: [
             {
@@ -87,16 +138,13 @@ async function minimalTranscript(definition: AgentDefinition) {
         },
     ]);
     const tools = await Promise.all(
-        Object.entries(agentToolSchemas(definition)).map(
-            async ([name, operation]) =>
-                defineTool({
-                    ...(await piToolMetadata(name, operation)),
-                    async execute() {
-                        throw new Error(
-                            "Profile calibration cannot execute tools",
-                        );
-                    },
-                }),
+        Object.entries(projected).map(async ([name, operation]) =>
+            defineTool({
+                ...(await piToolMetadata(name, operation)),
+                async execute() {
+                    throw new Error("Profile calibration cannot execute tools");
+                },
+            }),
         ),
     );
     const registry = createRegistry();
@@ -135,7 +183,11 @@ async function minimalTranscript(definition: AgentDefinition) {
         const root = await harness.root(BACKGROUND_CONTEXT, { agent });
         await root.configure(agent, BACKGROUND_CONTEXT);
         const submitted = await root.submit(
-            { type: "input", content: PI_MISSION_INPUT, requestId: "profile" },
+            {
+                type: "input",
+                content: piMissionInput(definition.completionTransport),
+                requestId: "profile",
+            },
             BACKGROUND_CONTEXT,
         );
         await submitted.wait(BACKGROUND_CONTEXT);
@@ -269,8 +321,9 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
         if (canonical.nativeConversation)
             for (const framing of [
                 null,
-                { revision: 1, fixed: false },
-                { revision: 1, fixed: true },
+                { revision: 1, fixed: false, scope: "" },
+                { revision: 2, fixed: false, scope: "Existing workflow" },
+                { revision: 1, fixed: true, scope: "Fixed workflow" },
             ])
                 for (const controlAvailable of [false, true])
                     for (const material of [false, true])
@@ -310,24 +363,76 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
                                                   ],
                                         },
                                     });
+        if (canonical.id === "workbench_v1")
+            for (const controlAvailable of [false, true])
+                for (const material of [false, true])
+                    for (const fixed of [false, true])
+                        for (const prepared of [false, true])
+                            for (const single of [false, true])
+                                snapshots.push({
+                                    framing: fixed
+                                        ? {
+                                              revision: 1,
+                                              fixed: true,
+                                              scope: "Fixed workflow",
+                                          }
+                                        : null,
+                                    modernSources: true,
+                                    research: { controlAvailable },
+                                    availableMaterials: material ? [{}] : [],
+                                    documentaryPreparation: prepared
+                                        ? { settledNeedIds: ["fixture"] }
+                                        : null,
+                                    conversationInstructions: {
+                                        messages: single
+                                            ? [{ messageId: "one", text: "" }]
+                                            : [],
+                                    },
+                                });
+        const runtimeTools = snapshots.map((snapshot) =>
+            agentToolSchemas(
+                canonical,
+                canonical.id === "workbench_v1" && canonical.version >= 21
+                    ? projectWorkbenchOperationAdmission(
+                          snapshot,
+                          canonical.version,
+                      )
+                    : snapshot,
+            ),
+        );
+        const preparedTools =
+            canonical
+                .nativeToolSets?.(canonical.operations)
+                .map((variant) =>
+                    agentToolSchemas(canonical, undefined, variant),
+                ) ?? [];
+        const runtimeToolSignatures = new Set(
+            runtimeTools.flatMap((variant) =>
+                Object.entries(variant).map((entry) => JSON.stringify(entry)),
+            ),
+        );
+        for (const variant of preparedTools)
+            for (const [name, tool] of Object.entries(variant))
+                expect(
+                    runtimeToolSignatures.has(JSON.stringify([name, tool])),
+                    `${canonical.id} v${canonical.version} ${name}`,
+                ).toBe(true);
+        if (canonical.id === "sources_v1") {
+            const preparedSetSignatures = new Set(
+                preparedTools.map((variant) => JSON.stringify(variant)),
+            );
+            for (const variant of runtimeTools)
+                expect(
+                    preparedSetSignatures.has(JSON.stringify(variant)),
+                    `${canonical.id} v${canonical.version}`,
+                ).toBe(true);
+        }
         const seen = new Set<string>();
-        for (const snapshot of snapshots) {
-            const projected = agentToolSchemas(canonical, snapshot);
+        for (const projected of [...runtimeTools, ...preparedTools]) {
             const signature = JSON.stringify(projected);
             if (seen.has(signature)) continue;
             seen.add(signature);
-            const definition = {
-                ...canonical,
-                modelOperation: undefined,
-                operations: Object.fromEntries(
-                    Object.entries(projected).map(([name, schema]) => {
-                        const operation = canonical.operations[name];
-                        assert(operation);
-                        return [name, { ...operation, ...schema }];
-                    }),
-                ),
-            };
-            const history = await minimalTranscript(definition);
+            const history = await minimalTranscript(canonical, projected);
             const routes = [
                 SIMULATION_MODEL_ROUTE,
                 nativePiFixtureRoute,
@@ -338,15 +443,16 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
             for (const route of routes) {
                 if (!route) continue;
                 const input = {
-                    instructions: definition.instructions,
-                    operations: agentToolSchemas(definition),
-                    definitionVersion: definition.version,
+                    instructions: canonical.instructions,
+                    operations: projected,
+                    definitionVersion: canonical.version,
                     nativeRoute: route,
                     nativeConversation: canonical.nativeConversation,
                     contextRendering: canonical.contextRendering,
+                    completionTransport: canonical.completionTransport,
                 };
                 const overhead = await nativeBytes(
-                    definition,
+                    canonical,
                     history,
                     "",
                     route,
@@ -360,7 +466,7 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
                     "x".repeat(64000),
                 ]) {
                     const prompt = JSON.stringify(
-                        definition.nativeConversation
+                        canonical.nativeConversation
                             ? {
                                   conversationInstructions: {
                                       messages: [{ text }],
@@ -371,7 +477,7 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
                     samples.push({
                         input: { ...input, prompt },
                         actual: await nativeBytes(
-                            definition,
+                            canonical,
                             history,
                             prompt,
                             route,
@@ -381,6 +487,11 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
             }
         }
     }
+    const mergedProfiles = mergeRetainedPiInputProfiles({
+        baseline: previousProfiles,
+        installedVersions: versions,
+        measured: profiles,
+    });
     const expected = {
         profileCatalog: nativeProfileCatalogueRevision(
             previousProfiles,
@@ -390,12 +501,33 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
             "UPDATE_PI_INPUT_PROFILES=1 pnpm exec vitest run src/__tests__/convex/execution/pi-input-capacity.test.ts --maxWorkers=1",
         versions,
         profiles,
+        retainedProfiles: Object.fromEntries(
+            Object.entries(mergedProfiles).filter(
+                ([key]) => profiles[key] === undefined,
+            ),
+        ),
     };
     if (process.env.UPDATE_PI_INPUT_PROFILES === "1") {
         writeFileSync(path, `${JSON.stringify(expected, null, 4)}\n`);
+        writeFileSync(
+            "convex/integrations/piInputProfileCatalog.json",
+            `${JSON.stringify({ profileCatalog: expected.profileCatalog, generatedBy: expected.generatedBy, versions: expected.versions }, null, 4)}\n`,
+        );
         Object.assign(inputProfilesArtifact, expected);
     }
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(expected);
+    expect(
+        JSON.parse(
+            readFileSync(
+                "convex/integrations/piInputProfileCatalog.json",
+                "utf8",
+            ),
+        ),
+    ).toEqual({
+        profileCatalog: expected.profileCatalog,
+        generatedBy: expected.generatedBy,
+        versions: expected.versions,
+    });
     const { agentInputByteLength } = await import(
         "@convex/integrations/modelInput"
     );
@@ -416,7 +548,8 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
             instructions: "Changed required instructions",
         }),
     ).rejects.toThrow("model_input_profile_unavailable");
-}, 30000);
+    // Exhaustive SDK serialization across retained versions and four v20 projections.
+}, 120000);
 
 test("native FIFO admission uses model context rather than the former 128 KiB envelope cap", async () => {
     const network = vi.fn(() => {
@@ -494,28 +627,48 @@ test("the installed native serializer receives stable method once for both execu
     }
 });
 
-test("preparing every advertised effort remains within the unchanged native-profile admission limit", async () => {
+test("preparing every advertised effort retains all calibrated versioned profiles without provider dispatch", async () => {
     const { prepareNativeProfiles } = await import(
         "@convex/integrations/piModelProfiles"
     );
     const { reasoningEffortValues } = await import(
         "@convex/modelConfigurationValues"
     );
-    const profiles = await prepareNativeProfiles(
-        { ...nativePiFixtureRoute, reasoningEffort: "medium" },
-        {
-            contextWindow: 131072,
-            maxTokens: 8192,
-            reasoning: true,
-            reasoningEfforts: [...reasoningEffortValues],
-            structuredOutputs: true,
-            inputPrice: 0.01,
-            outputPrice: 0.02,
-            cacheReadPrice: 0,
-        },
+    const { fixtureModelDescriptor, installModel } = await import(
+        "@/__tests__/setup/model-configuration"
     );
-    expect(profiles.length).toBeLessThanOrEqual(512);
-}, 60000);
+    const route = {
+        ...nativePiFixtureRoute,
+        reasoningEffort: "medium" as const,
+    };
+    const descriptor = {
+        ...fixtureModelDescriptor,
+        reasoning: true,
+        reasoningEfforts: [...reasoningEffortValues],
+    };
+    const profiles = await prepareNativeProfiles(route, descriptor);
+    const f = await seedConversation(true);
+    const network = vi.fn(() => {
+        throw new Error("Offline preparation must not dispatch");
+    });
+    vi.stubGlobal("fetch", network);
+    await installModel(f.t, route, "workbench", {
+        reasoningEfforts: [...reasoningEffortValues],
+    });
+    const retained = await f.t.run((ctx) =>
+        ctx.db.query("nativeInputProfiles").collect(),
+    );
+    expect(
+        retained
+            .map(({ key, bytes, effectiveMaxOutputTokens }) => ({
+                key,
+                bytes,
+                effectiveMaxOutputTokens,
+            }))
+            .sort((a, b) => a.key.localeCompare(b.key)),
+    ).toEqual([...profiles].sort((a, b) => a.key.localeCompare(b.key)));
+    expect(network).not.toHaveBeenCalled();
+}, 120000);
 
 test.each([
     "max_tokens",
@@ -543,4 +696,183 @@ test.each([
     expect(preparePiSimulationRequest([])).toMatchObject({
         effectiveMaxOutputTokens: 6144,
     });
+});
+
+test("baseline profile carry-forward retains unchanged historical keys only under the exact SDK tuple and rejects mismatches", async () => {
+    const { agentInputByteLength } = await import(
+        "@convex/integrations/modelInput"
+    );
+    const versions = {
+        "pi-ai": "1.4.0",
+        "pi-durable": "1.4.0",
+        chord: "1.4.0",
+    };
+    const baseline = {
+        versions,
+        profiles: { "historical-unchanged-key": 12345 },
+    };
+    const merged = mergeRetainedPiInputProfiles({
+        baseline,
+        installedVersions: versions,
+        measured: { "new-schema-key": 12400 },
+    });
+    expect(merged).toEqual({
+        "historical-unchanged-key": 12345,
+        "new-schema-key": 12400,
+    });
+    expect(() =>
+        mergeRetainedPiInputProfiles({
+            baseline,
+            installedVersions: { ...versions, "pi-durable": "1.4.1" },
+            measured: { "new-schema-key": 12400 },
+        }),
+    ).toThrow(/model_input_profile_sdk_mismatch/);
+    expect(() =>
+        mergeRetainedPiInputProfiles({
+            baseline,
+            installedVersions: versions,
+            measured: { "historical-unchanged-key": 12346 },
+        }),
+    ).toThrow(/model_input_profile_conflict/);
+
+    // Consuming lookup boundary refuses an unmeasured changed schema instead of reusing an old key
+    const definition = getAgentDefinition("sources_v1", 7);
+    const operations = agentToolSchemas(definition);
+    const consultRunState = operations.consult_run_state;
+    assert(consultRunState);
+    const changedOperations = {
+        ...operations,
+        consult_run_state: {
+            ...consultRunState,
+            resultContractKey: "unmeasured-changed-schema-key",
+        },
+    };
+    await expect(
+        agentInputByteLength({
+            instructions: definition.instructions,
+            prompt: "{}",
+            operations: changedOperations,
+            definitionVersion: definition.version,
+            nativeRoute: SIMULATION_MODEL_ROUTE,
+            contextRendering: definition.contextRendering,
+        }),
+    ).rejects.toThrow("model_input_profile_unavailable");
+});
+
+test("V8 routing's resolved module graph excludes full calibration data", async () => {
+    const { createServer } = await import("vite");
+    const server = await createServer({
+        configFile: false,
+        resolve: { tsconfigPaths: true },
+        server: { middlewareMode: true, watch: null, hmr: false },
+        appType: "custom",
+    });
+    try {
+        await server.ssrLoadModule("/convex/integrations/modelRouting.ts");
+        const ids = [
+            ...server.environments.ssr.moduleGraph.idToModuleMap.keys(),
+        ];
+        expect(ids.some((id) => id.endsWith("/modelRouting.ts"))).toBe(true);
+        expect(
+            ids.some((id) => id.endsWith("/piInputProfileCatalog.json")),
+        ).toBe(true);
+        expect(ids.some((id) => id.endsWith("/piInputProfiles.json"))).toBe(
+            false,
+        );
+    } finally {
+        await server.close();
+    }
+});
+
+test("offline input sizing prefers active profiles and retains historical calibration fallback", async () => {
+    const { agentInputByteLength } = await import(
+        "@convex/integrations/modelInput"
+    );
+    const input = {
+        instructions: "offline-lookup-fixture",
+        operations: {},
+        prompt: "é",
+        nativeRoute: {
+            ...nativePiFixtureRoute,
+            model: "fixture/offline-lookup",
+        },
+    };
+    const key = await piInputProfileKey(input);
+    const active: Record<string, number> = inputProfilesArtifact.profiles;
+    const retained: Record<string, number> =
+        inputProfilesArtifact.retainedProfiles;
+    const oldActive = active[key],
+        oldRetained = retained[key];
+    try {
+        // Only the external calibration artifact is supplied; the consuming module stays real.
+        delete active[key];
+        retained[key] = 653;
+        expect(await agentInputByteLength(input)).toBe(655);
+        active[key] = 321;
+        expect(await agentInputByteLength(input)).toBe(323);
+        delete active[key];
+        delete retained[key];
+        await expect(agentInputByteLength(input)).rejects.toThrow(
+            "model_input_profile_unavailable",
+        );
+    } finally {
+        if (oldActive === undefined) delete active[key];
+        else active[key] = oldActive;
+        if (oldRetained === undefined) delete retained[key];
+        else retained[key] = oldRetained;
+    }
+});
+
+test("native analyst-input sizing subtracts the selected completion transport envelope", async () => {
+    const { agentInputByteLength } = await import(
+        "@convex/integrations/modelInput"
+    );
+    const prompt = JSON.stringify({
+        conversationInstructions: { messages: [{ text: "évidence" }] },
+    });
+    const input = {
+        instructions: "transport-envelope-fixture",
+        operations: {},
+        prompt,
+        nativeConversation: true,
+        completionTransport: "native_tool" as const,
+        nativeRoute: {
+            ...nativePiFixtureRoute,
+            profileKey: "fixture:transport",
+        },
+    };
+    // Independent UTF-8 example: quoted snapshot 74 bytes (minus its 2 outer
+    // quotes), quoted "évidence" 11 bytes, quoted native completion envelope 123.
+    // The 1000-byte measured baseline therefore becomes 1000 + 72 + 11 - 123.
+    expect(await agentInputByteLength(input, async () => 1000)).toBe(960);
+});
+
+test("profile regeneration retains previously active keys beside older retained keys and rejects conflicting history", () => {
+    const versions = { "pi-ai": "1", "pi-durable": "1", chord: "1" };
+    const baseline = {
+        versions,
+        profiles: { "previously-active": 120 },
+        retainedProfiles: { "older-retained": 110 },
+    };
+    expect(
+        mergeRetainedPiInputProfiles({
+            baseline,
+            installedVersions: versions,
+            measured: { "new-active": 130 },
+        }),
+    ).toEqual({
+        "previously-active": 120,
+        "older-retained": 110,
+        "new-active": 130,
+    });
+    expect(() =>
+        mergeRetainedPiInputProfiles({
+            baseline: {
+                ...baseline,
+                retainedProfiles: { "previously-active": 121 },
+            },
+            installedVersions: versions,
+            measured: {},
+        }),
+    ).toThrow(/model_input_profile_conflict/);
 });

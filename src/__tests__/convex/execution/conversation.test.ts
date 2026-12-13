@@ -1,10 +1,29 @@
 import { api, internal } from "@convex/_generated/api";
-import { afterEach, expect, test, vi } from "vitest";
+import type { Id } from "@convex/_generated/dataModel";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedConversation as fixture } from "@/__tests__/setup/agent-harness";
+import {
+    beginFixtureInvocation,
+    retainFixtureOutput,
+} from "@/__tests__/setup/pi-mission";
+import { readMessageBodies } from "@/__tests__/setup/retained-messages";
 
 afterEach(() => {
     vi.unstubAllEnvs();
 });
+
+async function observeSimulation(
+    t: Awaited<ReturnType<typeof fixture>>["t"],
+    invocationId: Id<"agentInvocations">,
+) {
+    const args = { invocationId, expectedGeneration: 1 };
+    const response = await t.action(internal.execution.simulation.invoke, args);
+    await retainFixtureOutput(t, {
+        ...args,
+        responseJson: JSON.stringify(response),
+    });
+    return { response };
+}
 
 test("message reading returns application delivery data without component storage metadata", async () => {
     const f = await fixture();
@@ -17,6 +36,36 @@ test("message reading returns application delivery data without component storag
             delivery: "queue",
         },
     );
+    const delivery = await f.t.run((ctx) => ctx.db.get(messageId));
+    expect(delivery?.bodyTextId).toBeDefined();
+    expect(delivery).not.toHaveProperty("storageMessageRef");
+    const conversation = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentConversations")
+            .withIndex("by_run", (q) => q.eq("runId", f.runId))
+            .unique(),
+    );
+    expect(conversation).not.toBeNull();
+    expect(conversation).not.toHaveProperty("storageRef");
+    const paged = await f.client.query(
+        api.execution.conversations.listMessages,
+        {
+            runId: f.runId,
+            bodyAccess: "separate",
+            paginationOpts: { numItems: 1, cursor: null },
+        },
+    );
+    const reference = paged.page[0]?.body;
+    assert(reference);
+    expect(
+        await f.client.query(api.execution.conversations.readMessageBody, {
+            runId: f.runId,
+            messageId,
+            contentHash: reference.contentHash,
+            index: 0,
+        }),
+    ).toMatchObject({ content: "Inspect retained material", nextIndex: null });
+
     const page = await f.client.query(
         api.execution.conversations.listMessages,
         { runId: f.runId, paginationOpts: { numItems: 20, cursor: null } },
@@ -25,7 +74,8 @@ test("message reading returns application delivery data without component storag
         {
             _id: messageId,
             runId: f.runId,
-            text: "Inspect retained material",
+            text: "",
+            body: reference,
             role: "user",
             delivery: "queue",
             status: "queued",
@@ -49,7 +99,7 @@ test("public history preserves the analyst request identity while admission is p
         runId: f.runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
-    expect(history.page).toEqual([
+    expect(await readMessageBodies(f.client, history.page)).toEqual([
         expect.objectContaining({
             _id: messageId,
             requestKey: "immediate-message",
@@ -83,7 +133,7 @@ test("an admitted dossier keeps one conversation and idempotent queued messages 
         api.execution.conversations.listMessages,
         { runId: f.runId, paginationOpts: { numItems: 20, cursor: null } },
     );
-    expect(page.page).toEqual([
+    expect(await readMessageBodies(f.client, page.page)).toEqual([
         expect.objectContaining({
             text: input.text,
             delivery: "queue",
@@ -173,8 +223,15 @@ test("a conversational mission survives research generation changes and publishe
         { runId: f.runId },
     );
     if (!turnId) throw new Error("Expected active turn");
+    await f.t.run(async (ctx) => {
+        const turn = await ctx.db.get(turnId);
+        if (!turn) throw new Error("Expected active turn");
+        await ctx.db.patch(turn.conversationId, {
+            definitionId: "conversation_validation_v1",
+            definitionVersion: 2,
+        });
+    });
     const missionId = await f.t.mutation(internal.execution.missions.start, {
-        generationBackend: { id: "convex-agent", version: 2 },
         runId: f.runId,
         definitionId: "conversation_validation_v1",
         scope: { kind: "conversation_validation_v1" },
@@ -189,7 +246,7 @@ test("a conversational mission survives research generation changes and publishe
             pauseReason: "source_review",
         }),
     );
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId,
         expectedGeneration: 1,
         taskKey: "reply",
@@ -202,10 +259,7 @@ test("a conversational mission survives research generation changes and publishe
             messages: [{ text: "Explain retained work" }],
         },
     });
-    const reply = await f.t.action(internal.execution.invokeAgentModel.invoke, {
-        invocationId: begun.invocationId,
-        expectedGeneration: 1,
-    });
+    const reply = await observeSimulation(f.t, begun.invocationId);
     for (let i = 0; i < 2; i++)
         expect(
             await f.t.mutation(internal.execution.invocations.finish, {
@@ -239,8 +293,15 @@ test("steering between observation and adoption prevents stale publication and r
         { runId: f.runId },
     );
     if (!turnId) throw new Error("Expected active turn");
+    await f.t.run(async (ctx) => {
+        const turn = await ctx.db.get(turnId);
+        if (!turn) throw new Error("Expected active turn");
+        await ctx.db.patch(turn.conversationId, {
+            definitionId: "conversation_validation_v1",
+            definitionVersion: 2,
+        });
+    });
     const missionId = await f.t.mutation(internal.execution.missions.start, {
-        generationBackend: { id: "convex-agent", version: 2 },
         runId: f.runId,
         definitionId: "conversation_validation_v1",
         scope: { kind: "conversation_validation_v1" },
@@ -248,17 +309,14 @@ test("steering between observation and adoption prevents stale publication and r
         requestKey: "steering",
         expectedGeneration: 1,
     });
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId,
         expectedGeneration: 1,
         taskKey: "old",
         provenance: "simulation",
     });
     if (begun.kind !== "ready") throw new Error("Expected invocation");
-    const reply = await f.t.action(internal.execution.invokeAgentModel.invoke, {
-        invocationId: begun.invocationId,
-        expectedGeneration: 1,
-    });
+    const reply = await observeSimulation(f.t, begun.invocationId);
     await f.client.mutation(api.execution.conversations.submit, {
         runId: f.runId,
         requestKey: "steer-now",
@@ -428,8 +486,15 @@ test("steering beyond one history page preserves every instruction and completes
         { runId: f.runId },
     );
     if (!turnId) throw new Error("Expected active turn");
+    await f.t.run(async (ctx) => {
+        const turn = await ctx.db.get(turnId);
+        if (!turn) throw new Error("Expected active turn");
+        await ctx.db.patch(turn.conversationId, {
+            definitionId: "conversation_validation_v1",
+            definitionVersion: 2,
+        });
+    });
     const missionId = await f.t.mutation(internal.execution.missions.start, {
-        generationBackend: { id: "convex-agent", version: 2 },
         runId: f.runId,
         definitionId: "conversation_validation_v1",
         scope: { kind: "conversation_validation_v1" },
@@ -445,7 +510,7 @@ test("steering beyond one history page preserves every instruction and completes
             delivery: "steer",
             turnId,
         });
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(f.t, {
         missionId,
         expectedGeneration: 1,
         taskKey: "after-steering",
@@ -467,10 +532,7 @@ test("steering beyond one history page preserves every instruction and completes
         text: "Next request",
         delivery: "queue",
     });
-    const reply = await f.t.action(internal.execution.invokeAgentModel.invoke, {
-        invocationId: begun.invocationId,
-        expectedGeneration: 1,
-    });
+    const reply = await observeSimulation(f.t, begun.invocationId);
     expect(
         await f.t.mutation(internal.execution.invocations.finish, {
             invocationId: begun.invocationId,
@@ -516,15 +578,6 @@ test("a steer exceeding the assembled context rolls back without stranding the a
         { runId: f.runId },
     );
     if (!turnId) throw new Error("Expected active turn");
-    const missionId = await f.t.mutation(internal.execution.missions.start, {
-        generationBackend: { id: "convex-agent", version: 2 },
-        runId: f.runId,
-        definitionId: "conversation_validation_v1",
-        scope: { kind: "conversation_validation_v1" },
-        conversationTurnId: turnId,
-        requestKey: "byte-budget",
-        expectedGeneration: 1,
-    });
     const largeText = "x".repeat(64 * 1024 - 1);
     await f.client.mutation(api.execution.conversations.submit, {
         runId: f.runId,
@@ -577,7 +630,15 @@ test("a steer exceeding the assembled context rolls back without stranding the a
         ...tooLarge,
         text: "A smaller refinement",
     });
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const missionId = await f.t.mutation(internal.execution.missions.start, {
+        runId: f.runId,
+        definitionId: "conversation_validation_v1",
+        scope: { kind: "conversation_validation_v1" },
+        conversationTurnId: turnId,
+        requestKey: "byte-budget",
+        expectedGeneration: 1,
+    });
+    const begun = await beginFixtureInvocation(f.t, {
         missionId,
         expectedGeneration: 1,
         taskKey: "after-refusal",

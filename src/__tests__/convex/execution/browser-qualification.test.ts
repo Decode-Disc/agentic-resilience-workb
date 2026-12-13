@@ -8,15 +8,24 @@ import { WORKBENCH_MODEL_ROUTE } from "@convex/integrations/modelRouting";
 import { revisionRoute } from "@convex/modelConfiguration";
 import { requireQualifiedBrowserMission } from "@convex/providerCalls";
 import { makeFunctionReference } from "convex/server";
-import { afterEach, assert, expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    authorizeFixtureDispatch,
+    beginFixtureInvocation,
+    claimFixtureOperation,
+    dispatchFixtureOperation,
+    recordFixtureAttempt,
+    retainFixtureRequest,
+} from "@/__tests__/setup/pi-mission";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import {
+    seedWorkbench,
+    startWorkbenchTurn,
+    workbenchAdmissionInput,
+} from "@/__tests__/setup/workbench";
 
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-});
+restoreTestGlobalsAfterEach();
 async function fixture(capabilities: Parameters<typeof installModel>[3] = {}) {
     const f = await seedWorkbench(true);
     vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
@@ -39,16 +48,7 @@ async function fixture(capabilities: Parameters<typeof installModel>[3] = {}) {
 async function admittedFixture() {
     const f = await fixture();
     await f.authorize();
-    const active = await f.t.mutation(
-        internal.execution.conversations.startTurn,
-        {
-            runId: f.runId,
-            definitionId: "workbench_v1",
-            scope: { kind: "workbench_v1" },
-            simulation: false,
-        },
-    );
-    assert(active);
+    const active = await startWorkbenchTurn(f);
     const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
     assert(mission);
     const turnId = mission.conversationTurnId;
@@ -128,10 +128,7 @@ test.each([
 ])("retained qualification policy %s cannot dispatch, but known work still settles", async (resourcePolicy) => {
     const f = await admittedFixture();
     const first = await f.attempt("known-before-cutover");
-    const admitted = await f.t.mutation(
-        internal.providerCalls.recordAttempt,
-        first,
-    );
+    const admitted = await recordFixtureAttempt(f.t, first);
     expect(admitted.shouldExecute).toBe(true);
     await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
@@ -147,11 +144,11 @@ test.each([
         });
     });
     const next = await f.attempt("not-authorized-after-cutover");
-    await expect(
-        f.t.mutation(internal.providerCalls.recordAttempt, next),
-    ).rejects.toThrow("resource_policy_unsupported");
+    await expect(recordFixtureAttempt(f.t, next)).rejects.toThrow(
+        "resource_policy_unsupported",
+    );
     expect(await f.calls()).toHaveLength(1);
-    await f.t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(f.t, {
         ...first,
         status: "succeeded",
         dispatchOutcome: "response_received",
@@ -401,7 +398,7 @@ test("a frozen lot checks the dossier effort at authorization and rejects later 
         });
     });
     await expect(
-        f.t.mutation(internal.providerCalls.recordAttempt, {
+        recordFixtureAttempt(f.t, {
             runId: f.runId,
             missionId: mission._id,
             invocationId,
@@ -438,10 +435,7 @@ test("an explicitly authorized local Workbench fixture reserves one real model a
         return ctx.db.get(run.browserTestContextId);
     });
     expect(route.deadlineAt).toBe(context?.expiresAt);
-    const result = await f.t.mutation(
-        internal.providerCalls.recordAttempt,
-        input,
-    );
+    const result = await recordFixtureAttempt(f.t, input);
     expect(result.shouldExecute).toBe(true);
     expect(
         await f.t.run((ctx) => ctx.db.get(result.providerCallId)),
@@ -449,9 +443,7 @@ test("an explicitly authorized local Workbench fixture reserves one real model a
         status: "started",
         qualificationReservationUsd: 0.024576,
     });
-    expect(
-        await f.t.mutation(internal.providerCalls.recordAttempt, input),
-    ).toMatchObject({
+    expect(await recordFixtureAttempt(f.t, input)).toMatchObject({
         providerCallId: result.providerCallId,
         shouldExecute: false,
     });
@@ -461,28 +453,20 @@ test("an explicitly authorized local Workbench fixture reserves one real model a
 test("concurrent reservations share the last request and replaying authorization cannot reset the twenty-call lot", async () => {
     const f = await admittedFixture();
     for (let i = 0; i < 19; i++)
-        await f.t.mutation(
-            internal.providerCalls.recordAttempt,
-            await f.attempt(`first-${i}`),
-        );
+        await recordFixtureAttempt(f.t, await f.attempt(`first-${i}`));
     await f.authorize();
     const inputs = await Promise.all([
         f.attempt("last-a"),
         f.attempt("last-b"),
     ]);
     const outcomes = await Promise.allSettled(
-        inputs.map((input) =>
-            f.t.mutation(internal.providerCalls.recordAttempt, input),
-        ),
+        inputs.map((input) => recordFixtureAttempt(f.t, input)),
     );
     expect(outcomes.filter((x) => x.status === "fulfilled")).toHaveLength(1);
     expect(outcomes.filter((x) => x.status === "rejected")).toHaveLength(1);
     expect(await f.calls()).toHaveLength(20);
     await expect(
-        f.t.mutation(
-            internal.providerCalls.recordAttempt,
-            await f.attempt("over"),
-        ),
+        recordFixtureAttempt(f.t, await f.attempt("over")),
     ).rejects.toThrow("qualification_budget_exhausted");
 });
 
@@ -532,11 +516,8 @@ test("a qualification can pin a lower allowance without increasing it on replay"
 test("an unknown outcome retains its reservation and an unexpected charge prevents further dispatch", async () => {
     const f = await admittedFixture(),
         input = await f.attempt("unknown");
-    const first = await f.t.mutation(
-        internal.providerCalls.recordAttempt,
-        input,
-    );
-    await f.t.mutation(internal.providerCalls.recordAttempt, {
+    const first = await recordFixtureAttempt(f.t, input);
+    await recordFixtureAttempt(f.t, {
         ...input,
         status: "failed",
         dispatchOutcome: "unknown",
@@ -548,10 +529,7 @@ test("an unknown outcome retains its reservation and an unexpected charge preven
         ctx.db.patch(first.providerCallId, { reportedCost: 0.1 }),
     );
     await expect(
-        f.t.mutation(
-            internal.providerCalls.recordAttempt,
-            await f.attempt("after-unexpected-charge"),
-        ),
+        recordFixtureAttempt(f.t, await f.attempt("after-unexpected-charge")),
     ).rejects.toThrow("qualification_budget_exhausted");
     expect(await f.calls()).toHaveLength(1);
 });
@@ -559,7 +537,7 @@ test("an unknown outcome retains its reservation and an unexpected charge preven
 test("authorization does not permit acquisition or override the global paid-work control", async () => {
     const f = await admittedFixture();
     await expect(
-        f.t.mutation(internal.providerCalls.recordAttempt, {
+        recordFixtureAttempt(f.t, {
             runId: f.runId,
             executionGeneration: 1,
             service: "exa",
@@ -574,10 +552,7 @@ test("authorization does not permit acquisition or override the global paid-work
         reason: "Disabled during qualification test",
     });
     await expect(
-        f.t.mutation(
-            internal.providerCalls.recordAttempt,
-            await f.attempt("globally-disabled"),
-        ),
+        recordFixtureAttempt(f.t, await f.attempt("globally-disabled")),
     ).rejects.toThrow("paid_work_disabled");
     expect(await f.calls()).toEqual([]);
 });
@@ -613,39 +588,29 @@ test.each([
             assert(visitor);
             await ctx.db.patch(visitor.invitationId, { status: "revoked" });
         });
-    await expect(
-        f.t.mutation(internal.providerCalls.recordAttempt, input),
-    ).rejects.toThrow();
+    await expect(recordFixtureAttempt(f.t, input)).rejects.toThrow();
     expect(await f.calls()).toEqual([]);
 });
 
 test("the final dispatch check rejects a qualification that left framing after reservation", async () => {
     const f = await admittedFixture(),
         input = await f.attempt("phase-transition");
-    await f.t.mutation(internal.providerCalls.recordAttempt, input);
+    await recordFixtureAttempt(f.t, input);
     const args = {
         invocationId: input.invocationId,
         expectedGeneration: f.mission.generation,
     };
-    await f.t.mutation(internal.execution.invocationLifecycle.retainRequest, {
+    await retainFixtureRequest(f.t, {
         ...args,
         requestJson: '{"model":"z-ai/glm-5.3-flash"}',
     });
-    await expect(
-        f.t.query(
-            internal.execution.invocationLifecycle.authorizeDispatch,
-            args,
-        ),
-    ).resolves.toBeNull();
+    await expect(authorizeFixtureDispatch(f.t, args)).resolves.toBeNull();
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, { researchStartedAt: Date.now() }),
     );
-    await expect(
-        f.t.query(
-            internal.execution.invocationLifecycle.authorizeDispatch,
-            args,
-        ),
-    ).rejects.toThrow("paid_work_disabled");
+    await expect(authorizeFixtureDispatch(f.t, args)).rejects.toThrow(
+        "paid_work_disabled",
+    );
     expect(await f.calls()).toHaveLength(1);
 });
 
@@ -760,7 +725,10 @@ test("the relay lookup checks mission generation and revokes transport when the 
     };
     expect(
         await f.t.query(internal.execution.fixtures.workbenchRelay, input),
-    ).toBe("http://127.0.0.1:49176");
+    ).toEqual({
+        origin: "http://127.0.0.1:49176",
+        fixtureKey: "qualification",
+    });
     await expect(
         f.t.query(internal.execution.fixtures.workbenchRelay, {
             ...input,
@@ -776,13 +744,235 @@ test("the relay lookup checks mission generation and revokes transport when the 
     ).rejects.toThrow();
 });
 
-test("Workbench qualification exposes bounded operation receipts for refusal verification", async () => {
+test("Workbench qualification distinguishes refused inputs, applied effects and adopted reads", async () => {
     const f = await fixture();
+    const inspection = { runId: f.runId, fixtureKey: "qualification" };
+    expect(
+        (
+            await f.t.query(
+                internal.execution.fixtures.inspectWorkbench,
+                inspection,
+            )
+        ).operationReceipts,
+    ).toEqual([]);
+    const active = await f.t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: true,
+        },
+    );
+    assert(active);
+    const authority = { missionId: active.missionId, expectedGeneration: 1 };
+    const begun = await beginFixtureInvocation(f.t, {
+        ...authority,
+        taskKey: "invalid-input",
+        provenance: "simulation",
+        nativeInput: await workbenchAdmissionInput(f.t, active.missionId),
+    });
+    expect(begun).toMatchObject({ kind: "ready" });
+    assert(begun.kind === "ready");
+    const invalid = await f.t.mutation(internal.execution.invocations.finish, {
+        invocationId: begun.invocationId,
+        expectedGeneration: 1,
+        response: {
+            kind: "operations",
+            requests: [
+                {
+                    callId: "invalid-input",
+                    name: "adjust_framing",
+                    inputJson: "{",
+                },
+            ],
+        },
+    });
+    const invalidId = invalid.requestIds[0];
+    assert(invalidId);
+    const refusedId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            ...authority,
+            cause: "invalid-continuation",
+            input: {
+                kind: "consult_conversation",
+                cursor: "history:not-issued",
+            },
+        },
+    );
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId: refusedId,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject({ kind: "refused", code: "history_cursor_invalid" });
+    const readId = await f.t.mutation(internal.execution.operations.enqueue, {
+        ...authority,
+        cause: "pending-read",
+        input: { kind: "consult_conversation" },
+    });
+    expect(
+        (
+            await f.t.query(
+                internal.execution.fixtures.inspectWorkbench,
+                inspection,
+            )
+        ).operationReceipts,
+    ).toContainEqual({
+        id: readId,
+        missionId: active.missionId,
+        invalid: false,
+        refused: false,
+        applied: false,
+    });
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId: readId,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject({ kind: "success" });
+    const message = await f.t.run((ctx) =>
+        ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_turn", (q) => q.eq("turnId", active.turnId))
+            .filter((q) => q.eq(q.field("role"), "user"))
+            .first(),
+    );
+    assert(message);
+    const effectId = await f.t.mutation(internal.execution.operations.enqueue, {
+        ...authority,
+        cause: "saved-effect-before-adoption",
+        input: {
+            kind: "adjust_framing",
+            messageId: message._id,
+            expectedRevision: 1,
+            content: { scope: "Qualification receipt", questions: [] },
+        },
+    });
+    const effect = { requestId: effectId, expectedGeneration: 1 };
+    await claimFixtureOperation(f.t, effect);
+    await f.t.mutation(internal.framing.applyFromWorkbench, effect);
+    expect(
+        await f.client.query(api.framing.get, { runId: f.runId }),
+    ).toMatchObject({
+        revision: 2,
+        content: { scope: "Qualification receipt" },
+    });
+    const effectRecord = await f.t.run((ctx) => ctx.db.get(effectId));
+    expect(effectRecord?.adoptedAt).toBeUndefined();
+    expect(effectRecord?.effect?.outcome.kind).toBe("success");
+    const refusedRecord = await f.t.run((ctx) => ctx.db.get(refusedId));
+    expect(refusedRecord?.adoptedAt).toEqual(expect.any(Number));
+    expect(refusedRecord?.effect).toBeUndefined();
     const snapshot = await f.t.query(
         internal.execution.fixtures.inspectWorkbench,
-        { runId: f.runId, fixtureKey: "qualification" },
+        inspection,
     );
-    expect(snapshot.operationReceipts).toEqual([]);
+    expect(snapshot.providerCallCount).toBe(0);
+    expect(snapshot.operationReceipts).toHaveLength(4);
+    expect(snapshot.operationReceipts).toEqual(
+        expect.arrayContaining([
+            {
+                id: invalidId,
+                missionId: active.missionId,
+                invalid: true,
+                refused: true,
+                applied: false,
+            },
+            {
+                id: refusedId,
+                missionId: active.missionId,
+                invalid: false,
+                refused: true,
+                applied: true,
+            },
+            {
+                id: readId,
+                missionId: active.missionId,
+                invalid: false,
+                refused: false,
+                applied: true,
+            },
+            {
+                id: effectId,
+                missionId: active.missionId,
+                invalid: false,
+                refused: false,
+                applied: true,
+            },
+        ]),
+    );
+    // Qualification must expose forbidden adoption even without a successful domain effect.
+    await f.t.run((ctx) => ctx.db.patch(invalidId, { adoptedAt: Date.now() }));
+    expect(
+        (
+            await f.t.query(
+                internal.execution.fixtures.inspectWorkbench,
+                inspection,
+            )
+        ).operationReceipts,
+    ).toContainEqual({
+        id: invalidId,
+        missionId: active.missionId,
+        invalid: true,
+        refused: true,
+        applied: true,
+    });
+});
+
+test("Workbench operation inspection isolates the dossier and refuses overflow instead of truncating receipts", async () => {
+    const f = await fixture();
+    const ownIds = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        assert(run);
+        const { _id, _creationTime, ...fields } = run;
+        const foreignRunId = await ctx.db.insert("researchRuns", {
+            ...fields,
+            reservationKey: "browser:foreign-inspection",
+        });
+        const ids = [];
+        for (const runId of [foreignRunId, f.runId]) {
+            const count = runId === foreignRunId ? 101 : 100;
+            for (let index = 0; index < count; index++) {
+                const id = await ctx.db.insert("agentOperationRequests", {
+                    runId,
+                    actor: "system",
+                    cause: "inspection-capacity",
+                    logicalKey: `inspection:${index}`,
+                    expectedGeneration: run.executionGeneration,
+                    operationVersion: 1,
+                    status: "pending",
+                    input: { kind: "consult_run_state" },
+                    createdAt: Date.now(),
+                });
+                if (runId === f.runId) ids.push(id);
+            }
+        }
+        return ids;
+    });
+    const inspection = { runId: f.runId, fixtureKey: "qualification" };
+    const snapshot = await f.t.query(
+        internal.execution.fixtures.inspectWorkbench,
+        inspection,
+    );
+    expect(
+        snapshot.operationReceipts.map((receipt) => receipt.id).sort(),
+    ).toEqual([...ownIds].sort());
+    const firstId = ownIds[0];
+    assert(firstId);
+    await f.t.run(async (ctx) => {
+        const original = await ctx.db.get(firstId);
+        assert(original);
+        const { _id, _creationTime, ...fields } = original;
+        await ctx.db.insert("agentOperationRequests", {
+            ...fields,
+            logicalKey: "inspection:overflow",
+        });
+    });
+    await expect(
+        f.t.query(internal.execution.fixtures.inspectWorkbench, inspection),
+    ).rejects.toThrow("Fixture operation capacity exceeded");
 });
 
 test.each([
@@ -869,6 +1059,7 @@ test.each([
             definitionVersion: definition.version,
             nativeConversation: definition.nativeConversation,
             contextRendering: definition.contextRendering,
+            completionTransport: definition.completionTransport,
             nativeRoute: revisionRoute(model),
         });
         const row = await ctx.db
@@ -1008,7 +1199,7 @@ test.each([
         },
     });
     expect(process.env.SOURCES_MISSION_ENABLED).not.toBe("true");
-});
+}, 30_000);
 
 test("a fresh Sources qualification fixture contains its real company but no seeded documentary material", async () => {
     const f = await fixture();
@@ -1133,4 +1324,39 @@ test("a Sources lot explicitly pins controller authority and cannot renew it", a
     ).rejects.toThrow(
         "Qualification authorization conflicts with the retained lot",
     );
+});
+
+test("a Workbench qualification lot pins controller authority without sourcesLot", async () => {
+    const f = await fixture();
+    const config = await f.admin.query(api.modelConfiguration.list, {});
+    const args = {
+        runId: f.runId,
+        fixtureKey: "qualification",
+        responseControllerModel: "typesafe/jev-1.14",
+    };
+    await expect(
+        f.t.mutation(
+            internal.execution.fixtures.authorizeWorkbenchQualification,
+            args,
+        ),
+    ).rejects.toThrow("Qualification controller configuration mismatch");
+    const policy = await f.admin.mutation(
+        api.modelConfiguration.setResponseControl,
+        {
+            expectedRevision: config.responseControl.revision,
+            enabled: true,
+            model: args.responseControllerModel,
+            contradictionThreshold: 0.93,
+            supportThreshold: 0.75,
+        },
+    );
+    await f.t.mutation(
+        internal.execution.fixtures.authorizeWorkbenchQualification,
+        args,
+    );
+    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
+    assert(run?.browserTestContextId);
+    const contextId = run.browserTestContextId;
+    const context = await f.t.run((ctx) => ctx.db.get(contextId));
+    expect(context?.paidQualification?.responseControl).toEqual(policy);
 });

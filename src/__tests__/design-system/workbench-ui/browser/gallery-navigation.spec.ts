@@ -102,20 +102,18 @@ test("screen examples retain the chosen model and expose commands in the real co
     await expect(page.getByRole("option", { name: /\/pause/ })).toBeVisible();
     await page.getByRole("option", { name: /\/pause/ }).click();
     await expect(
-        page.getByRole("heading", {
-            name: "Documentary preparation stopped",
-            exact: true,
-        }),
+        page
+            .getByRole("region", { name: "Documentary progress", exact: true })
+            .getByText("Interrupted", { exact: true }),
     ).toBeVisible();
     await chat.fill("/");
     await expect(page.getByRole("option", { name: /\/resume/ })).toBeVisible();
     await expect(page.getByRole("option", { name: /\/pause/ })).toHaveCount(0);
     await page.getByRole("option", { name: /\/resume/ }).click();
     await expect(
-        page.getByRole("heading", {
-            name: "Collecting the documentary material",
-            exact: true,
-        }),
+        page
+            .getByRole("region", { name: "Documentary progress", exact: true })
+            .getByText("Working", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByRole("button", { name: "Workbench model and effort" }),
@@ -130,7 +128,7 @@ test("composer specimen saves and edits the analyst's question instead of insert
         .getByRole("button", { name: "Add research question", exact: true })
         .click();
     const question = page.getByRole("textbox", {
-        name: "Add research question",
+        name: "New research question",
         exact: true,
     });
     await expect(question).toBeFocused();
@@ -155,7 +153,7 @@ test("composer specimen saves and edits the analyst's question instead of insert
     await expect(edit).toHaveValue("Who sets the coordination rules?");
     await edit.fill("Who can change the coordination rules?");
     await page
-        .getByRole("button", { name: "Save changes", exact: true })
+        .getByRole("button", { name: "Save question", exact: true })
         .click();
     await expect(
         page.getByRole("heading", {

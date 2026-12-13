@@ -1,14 +1,40 @@
 import { internal } from "@convex/_generated/api";
+import type { Doc } from "@convex/_generated/dataModel";
+import type { QueryCtx } from "@convex/_generated/server";
+import { publicSearchWireResult } from "@convex/domain/workbenchOperationResults";
 import type { OperationOutcome } from "@convex/execution/agentDefinition";
+import { readOperationCause } from "@convex/execution/authority";
+import { selectedEventRevision } from "@convex/execution/conversationBodies";
 import {
+    buildOperationRefusal,
+    executionError,
     executionFailureCode,
-    executionFailureValidation,
+    executionFailureIssues,
 } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import { operationReuseIdentity } from "@convex/execution/missionData";
-import { operationResultValidator } from "@convex/execution/operationResults";
+import {
+    observeOperationOutcome,
+    operationResultValidator,
+    validateOperationValue,
+} from "@convex/execution/operationResults";
 import { v } from "convex/values";
 import { validate } from "convex-helpers/validators";
+import { isUnresolvedEvent } from "./framingCondition";
+import {
+    FRAMING_RECEIPT_OPERATION_VERSION,
+    framingRevisionResult,
+    framingWriteReceipt,
+    legacyFramingWriteReceipt,
+} from "./framingContracts";
+import {
+    persistWorkbenchFraming,
+    prepareWorkbenchFraming,
+} from "./framingCore";
+import {
+    framingConditionalReferences,
+    framingPublicReferences,
+} from "./framingProvenance";
 import { savedMaterialOperations } from "./savedMaterialAgentOperations";
 import { readPreparedNeed } from "./sources";
 import { preparedNeedInspectionValidator } from "./sourcesContracts";
@@ -19,9 +45,16 @@ import {
     controlResearchInput,
     nativeAdjustFramingInput,
     nativeSourceRequestInput,
+    publicContextInput,
+    publicContextResultValidator,
+    publicReadInput,
+    publicReadResultValidator,
+    publicSearchInput,
+    publicSearchOutcomeValidator,
     requestApprovalInput,
     requestApprovalResultValidator,
     sourceRequestInput,
+    supportsFramingWriteReceipt,
     workbenchInstructionTransmissionStatus,
 } from "./workbenchContracts";
 import {
@@ -33,12 +66,21 @@ function recoverableWorkbenchRefusal(
     error: unknown,
 ): Extract<OperationOutcome, { kind: "refused" }> | undefined {
     const code = executionFailureCode(error);
-    const validation = executionFailureValidation(error);
+    const issues = executionFailureIssues(error);
     return code &&
         [
             "stale_instructions",
             "framing_version_conflict",
             "framing_fixed",
+            "framing_event_basis_required",
+            "framing_event_basis_invalid",
+            "framing_open_preserve_program",
+            "framing_public_lookup_invalid",
+            "framing_observation_stale",
+            "framing_public_reference_undated",
+            "framing_public_context_required",
+            "framing_documentary_reference_in_text",
+            "framing_citation_policy_unavailable",
             "framing_read_only",
             "framing_analyst_conflict",
             "framing_authority_unavailable",
@@ -50,13 +92,26 @@ function recoverableWorkbenchRefusal(
             "source_request_target_required",
             "version_conflict",
             "human_prerequisite_required",
+            "action_not_applicable",
         ].includes(code)
-        ? {
-              kind: "refused",
-              code,
-              ...(validation ? { validation } : {}),
-          }
+        ? buildOperationRefusal("refused", code, issues)
         : undefined;
+}
+
+function framingOperationResult(
+    result: Awaited<ReturnType<typeof persistWorkbenchFraming>>,
+) {
+    return {
+        outcome:
+            typeof result === "number"
+                ? { kind: "success" as const, value: { revision: result } }
+                : observeOperationOutcome({
+                      kind: "success",
+                      ...(typeof result === "string"
+                          ? { valueJson: result }
+                          : result),
+                  }),
+    };
 }
 
 const adjustFraming: Extract<
@@ -68,9 +123,7 @@ const adjustFraming: Extract<
     description:
         "Update the proposed activity and research questions before Start research. Read and preserve explicit analyst adjustments. Supply the currently observed revision; stale edits are refused.",
     inputValidator: adjustFramingInput,
-    resultValidator: operationResultValidator(
-        v.object({ revision: v.number() }),
-    ),
+    resultValidator: operationResultValidator(framingRevisionResult),
     identity: operationReuseIdentity,
     async pin(ctx, mission, input, _runId, effectPin) {
         if (!mission || input.kind !== "adjust_framing")
@@ -96,24 +149,39 @@ const adjustFraming: Extract<
                 outcome: { kind: "refused", code: "request_unavailable" },
             };
         try {
-            const revision = await ctx.runMutation(
+            const result = await ctx.runMutation(
                 internal.framing.applyFromWorkbench,
                 {
                     requestId: args.requestId,
                     expectedGeneration: args.expectedGeneration,
                 },
             );
-            return {
-                outcome: {
-                    kind: "success",
-                    value: { revision },
-                },
-            };
+            return framingOperationResult(result);
         } catch (error) {
             const refusal = recoverableWorkbenchRefusal(error);
             if (refusal) return { outcome: refusal };
             throw error;
         }
+    },
+    async executeInTransaction(ctx, args) {
+        if (!args.requestId)
+            return {
+                outcome: { kind: "refused", code: "request_unavailable" },
+            };
+        let prepared: Awaited<ReturnType<typeof prepareWorkbenchFraming>>;
+        try {
+            prepared = await prepareWorkbenchFraming(ctx, {
+                requestId: args.requestId,
+                expectedGeneration: args.expectedGeneration,
+            });
+        } catch (error) {
+            const refusal = recoverableWorkbenchRefusal(error);
+            if (refusal) return { outcome: refusal };
+            throw error;
+        }
+        return framingOperationResult(
+            await persistWorkbenchFraming(ctx, prepared),
+        );
     },
     validateOutcome(_request, outcome) {
         return outcome;
@@ -140,6 +208,7 @@ const instructionBehavior: Pick<
             !run?.fixedFramingRevisionId ||
             message?.runId !== run._id ||
             message.role !== "user" ||
+            (await selectedEventRevision(ctx, message)) ||
             message.turnId !== mission.conversationTurnId
         )
             return { kind: "unavailable", code: "instruction_not_authorized" };
@@ -263,6 +332,7 @@ export const responseCoherenceOperation: Extract<
             {
                 requestId: args.requestId,
                 expectedGeneration: args.expectedGeneration,
+                piLease: args.piLease,
             },
         );
         return {
@@ -366,16 +436,85 @@ export const workbenchOperations: Record<string, AgentOperationDefinition> = {
     transmit_source_request: transmitSourceRequest,
 };
 
+const publicContextOperation: Extract<
+    AgentOperationDefinition,
+    { effectKind: "durable_effect" }
+> = {
+    effectKind: "durable_effect",
+    unknownOutcome: {
+        kind: "unavailable",
+        code: "operation_outcome_unknown",
+    },
+    version: 1,
+    description:
+        "Read dated public context about the confirmed company while framing. Search for the unresolved event or context. Only returned excerpts are readings.",
+    inputValidator: publicContextInput,
+    resultValidator: operationResultValidator(publicContextResultValidator),
+    identity: operationReuseIdentity,
+    async pin(ctx, mission, input, _runId, effectPin) {
+        if (
+            !mission ||
+            (input.kind !== "verify_public_context" &&
+                input.kind !== "search_public_context" &&
+                input.kind !== "read_public_context")
+        )
+            return { kind: "unavailable", code: "mission_required" };
+        const run = await ctx.db.get(mission.runId);
+        if (run?.lifecycleState !== "framing" || !run.currentFramingRevisionId)
+            return { kind: "unavailable", code: "framing_fixed" };
+        if (
+            effectPin &&
+            (effectPin.kind !== "framing_revision" ||
+                effectPin.revisionId !== run.currentFramingRevisionId)
+        )
+            return {
+                kind: "unavailable",
+                code: "framing_version_conflict",
+            };
+        return {
+            kind: "available",
+            pin: {
+                kind: "framing_revision",
+                revisionId: run.currentFramingRevisionId,
+            },
+        };
+    },
+    async execute(ctx, args) {
+        if (!args.requestId)
+            return {
+                outcome: { kind: "refused", code: "request_unavailable" },
+            };
+        return {
+            outcome: observeOperationOutcome(
+                await ctx.runAction(
+                    internal.workbenchPublicContextActions.execute,
+                    {
+                        requestId: args.requestId,
+                        expectedGeneration: args.expectedGeneration,
+                        piLease: args.piLease,
+                    },
+                ),
+            ),
+        };
+    },
+    validateOutcome(_request, outcome) {
+        return outcome;
+    },
+};
+
+const nativeAdjustFraming = {
+    ...adjustFraming,
+    version: 2,
+    inputValidator: nativeAdjustFramingInput,
+} satisfies AgentOperationDefinition;
+
 export const nativeWorkbenchOperations: Record<
     string,
     AgentOperationDefinition
 > = {
     ...workbenchOperations,
-    adjust_framing: {
-        ...adjustFraming,
-        version: 2,
-        inputValidator: nativeAdjustFramingInput,
-    },
+    verify_public_context: publicContextOperation,
+    adjust_framing: nativeAdjustFraming,
     transmit_source_request: {
         ...transmitSourceRequest,
         version: 2,
@@ -383,3 +522,181 @@ export const nativeWorkbenchOperations: Record<
         description: `${transmitSourceRequest.description} Choose the matching coverageRole explicitly, or null if no supported role matches; never omit this choice. Public commercial terms use official_commercial_terms.`,
     },
 };
+
+export const adjustFramingWithReceipt: AgentOperationDefinition = {
+    ...nativeAdjustFraming,
+    version: FRAMING_RECEIPT_OPERATION_VERSION,
+    resultValidator: operationResultValidator(legacyFramingWriteReceipt),
+    description:
+        "Save the proposed activity and research questions before Start. The result reports the saved event basis and public citations for the event and individual questions.",
+};
+
+/** v5 separates discovery from reading; retained v4 keeps its combined operation object. */
+export const directedWorkbenchOperations: Record<
+    string,
+    AgentOperationDefinition
+> = {
+    ...Object.fromEntries(
+        Object.entries(nativeWorkbenchOperations).filter(
+            ([name]) => name !== "verify_public_context",
+        ),
+    ),
+    read_public_context: {
+        ...publicContextOperation,
+        description:
+            "Read a publication selected by index from an adopted search, or a public HTTPS reference supplied by the active analyst. Only the returned extent was read. If continuation is returned, repeat the same target with that continuation to read the next passage from the exact retained representation without another external acquisition. Acquisition completeness and remaining retained text are separate. Only returned passages are readings.",
+        inputValidator: publicReadInput,
+        resultValidator: operationResultValidator(publicReadResultValidator),
+    },
+    search_public_context: {
+        ...publicContextOperation,
+        effectKind: "durable_effect",
+        description:
+            "Discover public leads about the confirmed company without reading publications. Inspect dates and titles, reformulate if useful, and select a publication separately. Candidates are not evidence.",
+        inputValidator: publicSearchInput,
+        resultValidator: operationResultValidator(publicSearchOutcomeValidator),
+        async validateOutcome(request, outcome, ctx) {
+            if (outcome.kind !== "success") return outcome;
+            const mission = request.missionId
+                ? await ctx.db.get(request.missionId)
+                : null;
+            if (!mission)
+                return { kind: "refused", code: "operation_contract_invalid" };
+            validateOperationValue(
+                publicSearchWireResult(mission.definitionVersion),
+                JSON.parse(outcome.valueJson),
+                ctx.db,
+            );
+            return outcome;
+        },
+    },
+};
+
+/** Retained effect and admission order distinguish the latest attempt from the last committed write. */
+export async function framingTurnReceipt(
+    ctx: QueryCtx,
+    requests: readonly Doc<"agentOperationRequests">[],
+    run: Doc<"researchRuns">,
+    definitionVersion: number,
+) {
+    let latest:
+        | { request: Doc<"agentOperationRequests">; sequence: number }
+        | undefined;
+    let committed: typeof latest;
+    for (const request of requests) {
+        if (
+            request.status !== "completed" ||
+            (request.input.kind !== "adjust_framing" &&
+                !(
+                    request.input.kind === "invalid" &&
+                    request.input.name === "adjust_framing"
+                ))
+        )
+            continue;
+        const cause = await readOperationCause(
+            ctx,
+            request,
+            request.admissionEventId,
+        );
+        if (cause?.sequence === undefined)
+            throw executionError("framing_receipt_unavailable");
+        const attempt = { request, sequence: cause.sequence };
+        if (!latest || attempt.sequence > latest.sequence) latest = attempt;
+        if (
+            request.effect?.outcome.kind === "success" &&
+            (!committed || attempt.sequence > committed.sequence)
+        )
+            committed = attempt;
+    }
+    if (!latest) return;
+    const last = latest.request;
+    const failed =
+        last.effect?.outcome.kind !== "success" &&
+        (last.outcome?.kind !== "success" || !!last.adoptionRefusalCode);
+    if (
+        failed &&
+        last.outcome?.kind !== "refused" &&
+        last.outcome?.kind !== "unavailable" &&
+        !last.adoptionRefusalCode
+    )
+        throw executionError("framing_receipt_unavailable");
+    const refusal =
+        "The proposed framing change was not saved. No framing change from this response is waiting to run.";
+    if (!supportsFramingWriteReceipt(definitionVersion))
+        return failed ? { confirmation: refusal } : undefined;
+    if (!committed) {
+        if (!failed) throw executionError("framing_receipt_unavailable");
+        return { confirmation: refusal, latestAttempt: "refused" as const };
+    }
+
+    const effect = committed.request.effect;
+    if (
+        effect?.outcome.kind !== "success" ||
+        effect.pin.kind !== "framing_revision"
+    )
+        throw executionError("framing_receipt_unavailable");
+    const saved: unknown = JSON.parse(effect.outcome.valueJson);
+    const revision = await ctx.db.get(effect.pin.revisionId);
+    if (
+        !validate(framingWriteReceipt, saved) ||
+        revision?.runId !== run._id ||
+        revision.revision !== saved.revision
+    )
+        throw executionError("framing_receipt_unavailable");
+    const current = revision._id === run.currentFramingRevisionId;
+    const { event } = saved.publicCitations;
+    const groups =
+        "candidates" in saved.publicCitations
+            ? saved.publicCitations.candidates
+            : saved.publicCitations.conditions;
+    const conditionReferences = new Set(
+        groups.flatMap(({ references }) => references),
+    );
+    const hasPublicCitations = event.length > 0 || conditionReferences.size > 0;
+    const basis = revision.eventBasis;
+    const citationsUnavailable =
+        basis?.kind === "public"
+            ? (await framingPublicReferences(ctx, basis)).length < event.length
+            : isUnresolvedEvent(basis) &&
+              conditionReferences.size > 0 &&
+              (await framingConditionalReferences(ctx, basis)).length <
+                  conditionReferences.size;
+    const confirmation = [
+        failed
+            ? "The latest proposed framing change was not saved. An earlier change was saved."
+            : "Framing saved.",
+        ...(saved.eventBasis === "open" ||
+        saved.eventBasis === "unresolved_event"
+            ? [
+                  current
+                      ? "The event remains open."
+                      : "The event was left open in that revision.",
+              ]
+            : []),
+        ...(hasPublicCitations
+            ? [
+                  ...(event.length
+                      ? ["Public citation recorded for the event."]
+                      : []),
+                  ...(conditionReferences.size
+                      ? [
+                            "candidates" in saved.publicCitations
+                                ? "Public citation recorded for candidate events."
+                                : "Public citation recorded for conditional questions.",
+                        ]
+                      : []),
+                  ...(citationsUnavailable
+                      ? ["Some recorded passages are currently unavailable."]
+                      : []),
+              ]
+            : ["No public citation was recorded."]),
+        ...(!current ? ["The saved revision has since been superseded."] : []),
+    ].join(" ");
+    return {
+        confirmation,
+        latestAttempt: failed ? ("refused" as const) : ("saved" as const),
+        saved,
+        current,
+        citationsUnavailable,
+    };
+}

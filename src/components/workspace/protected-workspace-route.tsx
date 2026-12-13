@@ -34,11 +34,13 @@ function ProtectedWorkspaceContent() {
     const navigate = useNavigate();
     const visitor = useQuery(api.visitors.current, {});
     const [admissionPending, setAdmissionPending] = useState(false);
+    // Cancelling navigates away, but this route stays mounted until navigation commits; without this flag the closed drawer would reopen in that window.
+    const [admissionCancelled, setAdmissionCancelled] = useState(false);
     const { openInvitationDrawer, resolveInvitationDrawer, isOpen } =
         useInvitationAccess();
 
     useEffect(() => {
-        if (visitor?.status === "active" && isOpen) {
+        if (visitor?.admitted && isOpen) {
             void resolveInvitationDrawer(
                 { visitorId: visitor._id, role: visitor.role },
                 "session",
@@ -51,8 +53,9 @@ function ProtectedWorkspaceContent() {
         }
         if (
             visitor !== undefined &&
-            visitor?.status !== "active" &&
+            !visitor?.admitted &&
             !admissionPending &&
+            !admissionCancelled &&
             !isOpen
         ) {
             openInvitationDrawer({
@@ -64,6 +67,7 @@ function ProtectedWorkspaceContent() {
                     });
                 },
                 onCancel: () => {
+                    setAdmissionCancelled(true);
                     void navigate({ to: "/workspace/start" });
                 },
             });
@@ -71,20 +75,18 @@ function ProtectedWorkspaceContent() {
     }, [
         visitor,
         admissionPending,
+        admissionCancelled,
         isOpen,
         openInvitationDrawer,
         resolveInvitationDrawer,
         navigate,
     ]);
 
-    if (
-        visitor === undefined ||
-        (admissionPending && visitor?.status !== "active")
-    ) {
+    if (visitor === undefined || (admissionPending && !visitor?.admitted)) {
         return <ProtectedRouteLoading />;
     }
 
-    if (visitor?.status === "active") {
+    if (visitor?.admitted) {
         return <Outlet />;
     }
 

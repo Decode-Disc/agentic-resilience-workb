@@ -1,6 +1,29 @@
 import { api, internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
+import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
+import { readMissionState } from "@convex/execution/missionHistory";
+import { stageObservedBody } from "@convex/execution/observedReply";
+import {
+    retainedTextParts,
+    stageRetainedText,
+} from "@convex/execution/retainedText";
+import { preparePiReply } from "@convex/integrations/piInvocation";
+import { recoverCorrectionDraft } from "@convex/responseControl";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import {
+    beginFixtureInvocation,
+    claimFixtureOperation,
+    dispatchFixtureOperation,
+    recordFixtureAttempt,
+    retainFixtureOutput,
+} from "@/__tests__/setup/pi-mission";
+import { readRetainedBody } from "@/__tests__/setup/retained-history";
+import {
+    readConversationPageWithBodies,
+    readWorkbenchPageWithBodies,
+} from "@/__tests__/setup/retained-messages";
 import {
     seedWorkbench,
     workbenchAdmissionInput,
@@ -13,7 +36,205 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-test("a closed status conflict asks for one contextual correction without replacing the model reply", async () => {
+test("native correction reconstructs an exact draft above the transaction read limit", async () => {
+    const { t, runId } = await seedWorkbench(
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        5,
+        "balanced",
+        { bytesRead: 128 * 1024 },
+    );
+    await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
+    const active = await t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: true,
+        },
+    );
+    assert(active);
+    const scope = { missionId: active.missionId, expectedGeneration: 1 };
+    const begun = await beginFixtureInvocation(t, {
+        ...scope,
+        taskKey: "large-correction",
+        provenance: "simulation",
+        nativeInput: await workbenchAdmissionInput(t, active.missionId),
+    });
+    assert(begun.kind === "ready");
+    await t.run(async (ctx) => {
+        const delivery = await ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_turn", (q) => q.eq("turnId", active.turnId))
+            .first();
+        assert(delivery?.bodyTextId);
+        const old = await ctx.db.get(delivery.bodyTextId);
+        assert(old);
+        const { manifest, parts } = retainedTextParts("a".repeat(30_000));
+        const [content] = parts;
+        assert(content && parts.length === 1);
+        const replacement = await stageRetainedText(
+            ctx,
+            "large-correction-instruction",
+            {
+                ...manifest,
+                index: 0,
+                content,
+            },
+        );
+        await ctx.db.patch(old._id, { key: "small-correction-fixture" });
+        await ctx.db.patch(replacement, { key: old.key });
+        await ctx.db.patch(delivery._id, {
+            bodyTextId: replacement,
+            bodyContentHash: manifest.contentHash,
+        });
+    });
+    await expect(
+        t.mutation(internal.execution.invocations.finish, {
+            invocationId: begun.invocationId,
+            expectedGeneration: 1,
+            response: { kind: "complete", text: "Research is running." },
+        }),
+    ).resolves.toMatchObject({
+        kind: "blocked",
+        code: "mission_context_changed",
+    });
+    expect(await t.run((ctx) => ctx.db.get(active.turnId))).toMatchObject({
+        responseControl: {
+            correction: {
+                invocationId: begun.invocationId,
+                instructionVersion: 1,
+            },
+        },
+    });
+    const draft = `Research is running. ${"x".repeat(175_000)} 🧭`;
+    const { manifest, parts } = retainedTextParts(
+        JSON.stringify({ kind: "complete", text: draft }),
+    );
+    let textId: Id<"retainedTexts"> | undefined;
+    for (const [index, content] of parts.entries())
+        textId = await t.run((ctx) =>
+            stageRetainedText(
+                ctx,
+                `${begun.invocationId}:response:${manifest.contentHash}`,
+                { ...manifest, index, content },
+            ),
+        );
+    assert(textId);
+    await t.run((ctx) =>
+        ctx.db.patch(begun.invocationId, {
+            receivedOutputTextId: textId,
+            receivedOutputJson: undefined,
+        }),
+    );
+    const defaultContext = await t.query(
+        internal.execution.context.build,
+        scope,
+    );
+    assert(defaultContext.kind === "ready");
+    expect(
+        JSON.parse(defaultContext.inputJson).domain.responseControl,
+    ).toMatchObject({ draftResponseHash: manifest.contentHash });
+    expect(
+        JSON.parse(defaultContext.inputJson).domain.responseControl,
+    ).not.toHaveProperty("draft");
+    const admitted = await t.query(internal.execution.context.build, {
+        ...scope,
+        correctionAdmission: true,
+    });
+    assert(admitted.kind === "ready");
+    const { draftResponseHash } = JSON.parse(admitted.inputJson).domain
+        .responseControl;
+    expect(draftResponseHash).toBe(manifest.contentHash);
+    await expect(
+        t.run((ctx) => readMissionState(ctx, scope, 8_192)),
+    ).resolves.toMatchObject({
+        kind: "ready",
+        state: {
+            version: 2,
+            requiredState: {
+                contentHash: sha256Hex(admitted.inputJson),
+                generation: scope.expectedGeneration,
+            },
+        },
+    });
+    const recover = () =>
+        t.action((ctx) =>
+            recoverCorrectionDraft(ctx, {
+                ...scope,
+                contentHash: draftResponseHash,
+            }),
+        );
+    expect(await recover()).toBe(draft);
+    const retainedId = textId;
+    const last = await t.run(async (ctx) => {
+        const fragment = await ctx.db
+            .query("retainedTextFragments")
+            .withIndex("by_text_and_index", (q) =>
+                q.eq("textId", retainedId).eq("index", parts.length - 1),
+            )
+            .unique();
+        assert(fragment);
+        await ctx.db.patch(fragment._id, { content: "Corrupted tail" });
+        return fragment;
+    });
+    await expect(recover()).rejects.toThrow("retained_text_invalid");
+    await t.run((ctx) => ctx.db.patch(last._id, { content: last.content }));
+    expect(await recover()).toBe(draft);
+});
+
+async function prepareDraft(
+    t: Awaited<ReturnType<typeof seedWorkbench>>["t"],
+    invocationId: Id<"agentInvocations">,
+    text: string,
+    provenance: "simulation" | "live" = "simulation",
+) {
+    const authority = { invocationId, expectedGeneration: 1 };
+    const response = { kind: "complete" as const, text };
+    const json = stableStringify(response);
+    const responseTextId = await t.action((ctx) =>
+        stageObservedBody(ctx, authority, "response", json),
+    );
+    const envelope = stableStringify({
+        version: 1,
+        provenance,
+        response,
+    });
+    const observableReplyTextId = await t.action((ctx) =>
+        stageObservedBody(ctx, authority, "reply", envelope),
+    );
+    await retainFixtureOutput(t, {
+        ...authority,
+        ...(responseTextId ? { responseTextId } : { responseJson: json }),
+        ...(observableReplyTextId
+            ? { observableReplyTextId }
+            : { observableReplyJson: envelope }),
+    });
+    const { mission } = await t.query(
+        internal.execution.invocationLifecycle.forExecution,
+        authority,
+    );
+    const prepared = await t.action((ctx) =>
+        preparePiReply(
+            ctx,
+            authority,
+            response,
+            json,
+            getAgentDefinition(mission.definitionId, mission.definitionVersion),
+        ),
+    );
+    assert(prepared && "textId" in prepared);
+    return prepared;
+}
+
+test.each([
+    "Research is running.",
+    `Research is running. ${"Supporting explanation. ".repeat(3500)}`,
+])("a closed status conflict preserves its draft through contextual correction (%#)", async (draft) => {
     const { t, client, runId } = await seedWorkbench(true);
     await t.run((ctx) => ctx.db.patch(runId, { agentExecutionVersion: 3 }));
     const active = await t.mutation(
@@ -26,7 +247,7 @@ test("a closed status conflict asks for one contextual correction without replac
         },
     );
     assert(active);
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
         taskKey: "conflicting-draft",
@@ -34,11 +255,11 @@ test("a closed status conflict asks for one contextual correction without replac
         nativeInput: await workbenchAdmissionInput(t, active.missionId),
     });
     assert(invocation.kind === "ready");
-    const draft = "Research is running.";
+    const preparedDraft = await prepareDraft(t, invocation.invocationId, draft);
     const pending = await t.mutation(internal.execution.invocations.finish, {
         invocationId: invocation.invocationId,
         expectedGeneration: 1,
-        response: { kind: "complete", text: draft },
+        preparedReply: preparedDraft,
     });
     expect(pending).toMatchObject({
         kind: "blocked",
@@ -46,12 +267,52 @@ test("a closed status conflict asks for one contextual correction without replac
     });
     expect(
         (
-            await client.query(api.execution.conversations.listMessages, {
+            await readConversationPageWithBodies(client, {
                 runId,
                 paginationOpts: { numItems: 20, cursor: null },
             })
         ).page.filter((m) => m.role === "assistant"),
     ).toHaveLength(0);
+    const originalAdopted = await t.run(async (ctx) => {
+        const original = await ctx.db.get(invocation.invocationId);
+        assert(original);
+        const textId = original.receivedOutputTextId ?? original.outputTextId;
+        await ctx.db.patch(original._id, {
+            receivedOutputJson:
+                original.receivedOutputJson ?? original.outputJson,
+            receivedOutputTextId: textId,
+            outputTextId: textId,
+            outputJson: textId
+                ? "unrelated adopted reply"
+                : original.outputJson,
+        });
+        return {
+            outputJson: original.outputJson,
+            outputTextId: original.outputTextId,
+            receivedOutputJson: original.receivedOutputJson,
+            receivedOutputTextId: original.receivedOutputTextId,
+        };
+    });
+    const admission = await t.query(internal.execution.context.build, {
+        missionId: active.missionId,
+        expectedGeneration: 1,
+        correctionAdmission: true,
+    });
+    assert(admission.kind === "ready");
+    const admissionInput = JSON.parse(admission.inputJson);
+    expect(admissionInput.domain.responseControl.reminder).toContain(
+        "Research has not started.",
+    );
+    expect(admissionInput.domain.responseControl).not.toHaveProperty("draft");
+    expect(admissionInput.constraints.operations).toEqual([]);
+    await expect(
+        t.query(internal.responseControl.correctionFragment, {
+            missionId: active.missionId,
+            expectedGeneration: 1,
+            contentHash: "0".repeat(64),
+            index: 0,
+        }),
+    ).rejects.toThrow("mission_context_changed");
     const context = await t.query(internal.execution.context.build, {
         missionId: active.missionId,
         expectedGeneration: 1,
@@ -61,9 +322,55 @@ test("a closed status conflict asks for one contextual correction without replac
     expect(input.domain.responseControl.reminder).toContain(
         "Research has not started.",
     );
-    expect(input.domain.responseControl.draft).toBe(draft);
+    if (originalAdopted.receivedOutputTextId) {
+        expect(input.domain.responseControl).not.toHaveProperty("draft");
+        const contentHash = sha256Hex(
+            stableStringify({ kind: "complete", text: draft }),
+        );
+        expect(input.domain.responseControl.draftResponseHash).toBe(
+            contentHash,
+        );
+        expect(
+            await t.action((ctx) =>
+                recoverCorrectionDraft(ctx, {
+                    missionId: active.missionId,
+                    expectedGeneration: 1,
+                    contentHash,
+                }),
+            ),
+        ).toBe(draft);
+    } else expect(input.domain.responseControl.draft).toBe(draft);
     expect(input.constraints.operations).toEqual([]);
-    const correction = await t.mutation(internal.execution.invocations.begin, {
+    await t.run((ctx) =>
+        ctx.db.patch(invocation.invocationId, {
+            outputJson: originalAdopted.outputJson,
+            outputTextId: originalAdopted.outputTextId,
+            receivedOutputJson: originalAdopted.receivedOutputJson,
+            receivedOutputTextId: originalAdopted.receivedOutputTextId,
+        }),
+    );
+    const lease = await t.mutation(internal.execution.piStore.claim, {
+        missionId: active.missionId,
+        expectedGeneration: 1,
+        writer: "historical-correction-anchor",
+    });
+    await t.run((ctx) =>
+        ctx.db.patch(lease.sessionId, {
+            observationSequence: undefined,
+            observationEntry: undefined,
+        }),
+    );
+    const recovered = await t.mutation(
+        internal.execution.piStore.inputSnapshot,
+        lease,
+    );
+    assert(recovered.anchor);
+    const anchorControl = JSON.parse(recovered.anchor).domain.responseControl;
+    expect(anchorControl).not.toHaveProperty("draft");
+    expect(anchorControl.draftResponseHash).toBe(
+        admissionInput.domain.responseControl.draftResponseHash,
+    );
+    const correction = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
         taskKey: "corrected-draft",
@@ -71,22 +378,31 @@ test("a closed status conflict asks for one contextual correction without replac
         nativeInput: await workbenchAdmissionInput(t, active.missionId),
     });
     assert(correction.kind === "ready");
+    const preparedCorrection = await prepareDraft(
+        t,
+        correction.invocationId,
+        draft,
+    );
     const final = await t.mutation(internal.execution.invocations.finish, {
         invocationId: correction.invocationId,
         expectedGeneration: 1,
-        response: { kind: "complete", text: draft },
+        preparedReply: preparedCorrection,
     });
     expect(final.kind).toBe("completed");
-    const messages = await client.query(
-        api.execution.conversations.listMessages,
-        { runId, paginationOpts: { numItems: 20, cursor: null } },
-    );
+    const messages = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
     expect(messages.page.find((m) => m.role === "assistant")).toMatchObject({
         text: draft,
         responseControl: { status: "review_needed" },
     });
-    const original = await t.run((ctx) => ctx.db.get(invocation.invocationId));
-    expect(JSON.parse(original?.outputJson ?? "{}").text).toBe(draft);
+    const stored = await t.run((ctx) => ctx.db.get(invocation.invocationId));
+    assert(stored);
+    const original = stored.outputTextId
+        ? await readRetainedBody(t, stored.outputTextId)
+        : stored.outputJson;
+    expect(JSON.parse(original ?? "{}").text).toBe(draft);
 });
 
 test("an enabled controller defers an operation-bearing reply for a host-owned check", async () => {
@@ -113,7 +429,7 @@ test("an enabled controller defers an operation-bearing reply for a host-owned c
         },
     );
     assert(active);
-    const invocation = await t.mutation(internal.execution.invocations.begin, {
+    const invocation = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
         taskKey: "operation-bearing",
@@ -127,7 +443,7 @@ test("an enabled controller defers an operation-bearing reply for a host-owned c
         cause: "inspect-state",
         input: { kind: "consult_run_state" },
     });
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -185,16 +501,13 @@ async function liveReviewFixture() {
     assert(active);
     const missionId = active.missionId;
     async function draft(key: string) {
-        const invocation = await t.mutation(
-            internal.execution.invocations.begin,
-            {
-                missionId: missionId,
-                expectedGeneration: 1,
-                taskKey: key,
-                provenance: "live",
-                nativeInput: await workbenchAdmissionInput(t, missionId),
-            },
-        );
+        const invocation = await beginFixtureInvocation(t, {
+            missionId: missionId,
+            expectedGeneration: 1,
+            taskKey: key,
+            provenance: "live",
+            nativeInput: await workbenchAdmissionInput(t, missionId),
+        });
         assert(invocation.kind === "ready");
         const row = await t.run((ctx) => ctx.db.get(invocation.invocationId));
         assert(row);
@@ -212,11 +525,11 @@ async function liveReviewFixture() {
             inputHash: sha256Hex(row.inputJson),
             corpusRevisionId: row.corpusRevisionId,
         };
-        await t.mutation(internal.providerCalls.recordAttempt, {
+        await recordFixtureAttempt(t, {
             ...identity,
             status: "started",
         });
-        await t.mutation(internal.providerCalls.recordAttempt, {
+        await recordFixtureAttempt(t, {
             ...identity,
             status: "succeeded",
             dispatchOutcome: "response_received",
@@ -337,7 +650,7 @@ test.each([
         cause: "inspect",
         input: { kind: "consult_run_state" },
     });
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId: operation,
         expectedGeneration: 1,
     });
@@ -361,7 +674,7 @@ test.each([
     });
     const requestId = turn?.responseControl?.checks[0]?.requestId;
     assert(requestId);
-    const outcome = await t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -392,7 +705,7 @@ test.each([
         }),
     ).toMatchObject({ kind: "completed" });
     const reply = (
-        await client.query(api.execution.conversations.listMessages, {
+        await readConversationPageWithBodies(client, {
             runId,
             paginationOpts: { numItems: 20, cursor: null },
         })
@@ -401,7 +714,7 @@ test.each([
         text: response.text,
         responseControl: { status: "review_needed", support: 0.03 },
     });
-    const history = await client.query(api.workbench.history, {
+    const history = await readWorkbenchPageWithBodies(client, {
         runId,
         paginationOpts: { numItems: 20, cursor: null },
     });
@@ -471,7 +784,7 @@ test("an unavailable correction profile preserves the draft with an explicit res
     expect(result.kind).toBe("completed");
     expect(
         (
-            await client.query(api.execution.conversations.listMessages, {
+            await readConversationPageWithBodies(client, {
                 runId,
                 paginationOpts: { numItems: 20, cursor: null },
             })
@@ -491,7 +804,7 @@ test("unknown advisory work becomes unavailable without redispatch or refunding 
         cause: "inspect",
         input: { kind: "consult_run_state" },
     });
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId: read,
         expectedGeneration: 1,
     });
@@ -514,13 +827,13 @@ test("unknown advisory work becomes unavailable without redispatch or refunding 
     assert(review?.requestId && review.requestHash);
     expect(
         (
-            await t.mutation(internal.execution.operations.claim, {
+            await claimFixtureOperation(t, {
                 requestId: review.requestId,
                 expectedGeneration: 1,
             })
         ).kind,
     ).toBe("execute");
-    await t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(t, {
         operationRequestId: review.requestId,
         missionId,
         invocationId: row._id,
@@ -536,7 +849,7 @@ test("unknown advisory work becomes unavailable without redispatch or refunding 
         status: "started",
     });
     expect(
-        await t.mutation(internal.execution.operations.claim, {
+        await claimFixtureOperation(t, {
             requestId: review.requestId,
             expectedGeneration: 1,
         }),
@@ -562,7 +875,7 @@ test("unknown advisory work becomes unavailable without redispatch or refunding 
     ).toBe(1);
     expect(
         (
-            await client.query(api.execution.conversations.listMessages, {
+            await readConversationPageWithBodies(client, {
                 runId,
                 paginationOpts: { numItems: 20, cursor: null },
             })
@@ -638,7 +951,7 @@ test.each([
         cause: "inspect",
         input: { kind: "consult_run_state" },
     });
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId: op,
         expectedGeneration: 1,
     });
@@ -653,7 +966,7 @@ test.each([
     });
     const first = await latestReview(t, missionId);
     assert(first?.requestId);
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId: first.requestId,
         expectedGeneration: 1,
     });
@@ -687,7 +1000,7 @@ test.each([
     });
     const second = await latestReview(t, missionId);
     assert(second?.requestId);
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId: second.requestId,
         expectedGeneration: 1,
     });
@@ -701,7 +1014,7 @@ test.each([
         ).kind,
     ).toBe("completed");
     const reply = (
-        await client.query(api.execution.conversations.listMessages, {
+        await readConversationPageWithBodies(client, {
             runId,
             paginationOpts: { numItems: 20, cursor: null },
         })
@@ -746,8 +1059,92 @@ test("an enabled controller reviews the first reply even without operations", as
     expect(requests[0]?.input.kind).toBe("check_response_coherence");
 });
 
+test("a draft above advisory capacity publishes exact text and retains its review digest without a request", async () => {
+    const { sha256Hex } = await import("@convex/domain/sourcePassages");
+    const { RESPONSE_CONTROL_MAX_INPUT_BYTES } = await import(
+        "@convex/resourcePolicy"
+    );
+    const { t, client, runId, missionId, draft } = await liveReviewFixture();
+    const row = await draft("oversized-advisory-draft");
+    const turnId = row.conversationTurnId;
+    assert(turnId);
+    const text = `${"é".repeat(RESPONSE_CONTROL_MAX_INPUT_BYTES / 2)}!`;
+    const preparedReply = await prepareDraft(t, row._id, text, "live");
+    await expect(
+        t.mutation(internal.execution.invocations.finish, {
+            invocationId: row._id,
+            expectedGeneration: 1,
+            preparedReply,
+        }),
+    ).resolves.toMatchObject({ kind: "completed" });
+    const turn = await t.run((ctx) => ctx.db.get(turnId));
+    expect(turn?.responseControl).toMatchObject({
+        publicationReason: "context_capacity",
+        summary: { status: "unavailable" },
+        checks: [
+            {
+                draftHash: sha256Hex(text),
+                result: { status: "unavailable", reason: "context_capacity" },
+            },
+        ],
+    });
+    const requests = await t.run((ctx) =>
+        ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", missionId))
+            .take(1),
+    );
+    expect(requests).toEqual([]);
+    const history = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(
+        history.page
+            .filter((entry) => entry.role === "assistant")
+            .map((entry) => entry.text),
+    ).toEqual([text]);
+});
+
+test("a combined facts and draft request above 32 KiB within Convex storage capacity enqueues check_response_coherence", async () => {
+    const { RESPONSE_CONTROL_MAX_INPUT_BYTES } = await import(
+        "@convex/resourcePolicy"
+    );
+    const { t, missionId, draft } = await liveReviewFixture();
+    const row = await draft("over-32k-under-128k-draft");
+    const turnId = row.conversationTurnId;
+    assert(turnId);
+    const text = "Grounded tentative synthesis. ".padEnd(38 * 1024, "a");
+    expect(new TextEncoder().encode(text).length).toBeGreaterThan(32 * 1024);
+    expect(new TextEncoder().encode(text).length).toBeLessThan(
+        RESPONSE_CONTROL_MAX_INPUT_BYTES,
+    );
+    await expect(
+        t.mutation(internal.execution.invocations.finish, {
+            invocationId: row._id,
+            expectedGeneration: 1,
+            response: { kind: "complete", text },
+        }),
+    ).resolves.toMatchObject({ kind: "blocked", code: "pending_operations" });
+    const turn = await t.run((ctx) => ctx.db.get(turnId));
+    const check = turn?.responseControl?.checks[0];
+    assert(check?.requestId);
+    assert(check.requestJson);
+    expect(new TextEncoder().encode(check.requestJson).length).toBeGreaterThan(
+        32 * 1024,
+    );
+    const requests = await t.run((ctx) =>
+        ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission", (q) => q.eq("missionId", missionId))
+            .take(10),
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.input.kind).toBe("check_response_coherence");
+});
+
 test("the actual Pi worker delivers the reminder and publishes only the revised explanation", async () => {
-    const { workbenchDefinition } = await import(
+    const { directedWorkbenchDefinition: workbenchDefinition } = await import(
         "@convex/domain/workbenchAgent"
     );
     const generated = vi
@@ -785,7 +1182,7 @@ test("the actual Pi worker delivers the reminder and publishes only the revised 
             (await t.run((ctx) => ctx.db.get(active.missionId)))?.status,
         ).toBe("completed");
         const messages = (
-            await client.query(api.execution.conversations.listMessages, {
+            await readConversationPageWithBodies(client, {
                 runId,
                 paginationOpts: { numItems: 20, cursor: null },
             })
@@ -834,9 +1231,10 @@ test("the actual Pi worker delivers the reminder and publishes only the revised 
             )
             .join("\n");
         expect(actualMessageText).toContain('"draft":"Research is running."');
-        expect(
-            JSON.parse(corrected.inputJson).domain.responseControl.draft,
-        ).toBe("Research is running.");
+        const admittedControl = JSON.parse(corrected.inputJson).domain
+            .responseControl;
+        expect(admittedControl.draftResponseHash).toMatch(/^[0-9a-f]{64}$/);
+        expect(admittedControl).not.toHaveProperty("draft");
         expect(
             invocations.map(
                 (i) => JSON.parse(i.receivedOutputJson ?? "{}").text,
@@ -847,14 +1245,41 @@ test("the actual Pi worker delivers the reminder and publishes only the revised 
     }
 }, 30000);
 
-test("the native provider request receives the exact rejected draft with current facts and no tools", async () => {
+test.each([
+    5, 21,
+] as const)("the native provider request receives the exact rejected draft with current facts and no tools (v%s)", async (version) => {
     const { nativePiFixtureRoute } = await import(
         "@/__tests__/setup/pi-native"
     );
+    const { activateSourcesMission } = await import(
+        "@/__tests__/setup/sources-mission"
+    );
+    activateSourcesMission();
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
+        60000,
+        undefined,
+        undefined,
+        version,
     );
+    if (version >= 21)
+        await client.mutation(api.framing.save, {
+            runId,
+            expectedRevision: 1,
+            requestKey: "correction-program",
+            content: {
+                scope: "Claims coordination",
+                questions: [
+                    {
+                        id: "control",
+                        shortLabel: "Control",
+                        text: "Who controls validation?",
+                        rationale: "Inspect the workflow.",
+                    },
+                ],
+            },
+        });
     const requests: Array<{
         messages: Array<{ content: unknown }>;
         tools?: unknown[];
@@ -864,10 +1289,19 @@ test("the native provider request receives the exact rejected draft with current
         "fetch",
         vi.fn(async (_url, init) => {
             requests.push(JSON.parse(init.body));
-            if (requests.length > 2)
+            if (version >= 21 && requests.length === 1) {
+                const { nativeToolReply } = await import(
+                    "@/__tests__/setup/pi-native"
+                );
+                return nativeToolReply("read", {
+                    path: "/agent-skills/research-methods-v13/workbench-framing/SKILL.md",
+                });
+            }
+            const replyIndex = requests.length - (version >= 21 ? 1 : 0);
+            if (replyIndex > 2)
                 throw new Error("Unexpected additional correction");
             const text =
-                requests.length === 1
+                replyIndex === 1
                     ? "Research is running."
                     : "Research has not started. The current framing remains tentative.";
             return new Response(
@@ -882,8 +1316,8 @@ test("the native provider request receives the exact rejected draft with current
         }),
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(requests).toHaveLength(2);
-    const correctedRequest = requests[1];
+    expect(requests).toHaveLength(version >= 21 ? 3 : 2);
+    const correctedRequest = requests.at(-1);
     assert(correctedRequest);
     const currentState = correctedRequest.messages
         .map((message) =>
@@ -893,12 +1327,16 @@ test("the native provider request receives the exact rejected draft with current
         )
         .join("\n");
     expect(currentState).toContain('"draft":"Research is running."');
-    expect(currentState).toContain('"summary":"Research has not started."');
-    expect(correctedRequest.tools ?? []).toEqual([]);
-    const messages = await client.query(
-        api.execution.conversations.listMessages,
-        { runId, paginationOpts: { numItems: 20, cursor: null } },
+    expect(currentState).toContain(
+        version >= 21
+            ? '"summary":"Research has not started. Review the research program and choose Start research when ready."'
+            : '"summary":"Research has not started."',
     );
+    expect(correctedRequest.tools ?? []).toEqual([]);
+    const messages = await readConversationPageWithBodies(client, {
+        runId,
+        paginationOpts: { numItems: 20, cursor: null },
+    });
     expect(
         messages.page
             .filter((message) => message.role === "assistant")
@@ -912,7 +1350,7 @@ test("the native provider request receives the exact rejected draft with current
             .withIndex("by_run_and_task_key", (q) => q.eq("runId", runId))
             .take(3),
     );
-    expect(invocations).toHaveLength(2);
+    expect(invocations).toHaveLength(version >= 21 ? 3 : 2);
     expect(
         invocations.some(
             (invocation) =>
@@ -932,7 +1370,7 @@ async function pendingReviewFixture() {
         cause: "inspect",
         input: { kind: "consult_run_state" },
     });
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId: op,
         expectedGeneration: 1,
     });
@@ -1018,7 +1456,7 @@ test.each([
             await ctx.db.patch(policy._id, { enabled: false });
         });
     if (mode === "missing_key") vi.stubEnv("OPENROUTER_API_KEY", "");
-    const outcome = await t.action(internal.execution.operations.dispatch, {
+    const outcome = await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -1034,7 +1472,7 @@ test.each([
     ).toBe("completed");
     expect(
         (
-            await client.query(api.workbench.history, {
+            await readWorkbenchPageWithBodies(client, {
                 runId,
                 paginationOpts: { numItems: 20, cursor: null },
             })
@@ -1072,7 +1510,7 @@ test("changed facts require a new bounded check and never adopt the stale score"
     const { t, client, runId, missionId, row, response, requestId } =
         await pendingReviewFixture();
     vi.stubGlobal("fetch", decisionFetch());
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -1089,7 +1527,7 @@ test("changed facts require a new bounded check and never adopt the stale score"
     const second = await latestReview(t, missionId);
     assert(second?.requestId);
     expect(second.requestId).not.toBe(requestId);
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId: second.requestId,
         expectedGeneration: 1,
     });
@@ -1108,7 +1546,7 @@ test("changed facts require a new bounded check and never adopt the stale score"
         ).kind,
     ).toBe("completed");
     const reply = (
-        await client.query(api.workbench.history, {
+        await readWorkbenchPageWithBodies(client, {
             runId,
             paginationOpts: { numItems: 20, cursor: null },
         })
@@ -1123,6 +1561,64 @@ test("changed facts require a new bounded check and never adopt the stale score"
             .mocked(fetch)
             .mock.calls.filter((c) => String(c[0]).endsWith("/decisions")),
     ).toHaveLength(2);
+});
+
+test.each([
+    "before admission",
+    "after model verification",
+] as const)("dossier facts changed %s refuse the pending check without a paid model call", async (moment) => {
+    const { t, runId, missionId, row, response, requestId } =
+        await pendingReviewFixture();
+    const changeFacts = () =>
+        t.run((ctx) =>
+            ctx.db.patch(runId, { researchAngle: "Changed before the check" }),
+        );
+    const decisions = decisionFetch();
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: unknown) => {
+            if (
+                moment === "after model verification" &&
+                String(url).includes("/models?")
+            )
+                await changeFacts();
+            return decisions(url);
+        }),
+    );
+    if (moment === "before admission") await changeFacts();
+    await dispatchFixtureOperation(t, { requestId, expectedGeneration: 1 });
+    expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "unavailable", code: "response_review_stale" },
+    });
+    expect(
+        decisions.mock.calls.filter((c) => String(c[0]).endsWith("/decisions")),
+    ).toEqual([]);
+    const receipts = await t.run(async (ctx) =>
+        (await ctx.db.query("providerCalls").collect()).filter(
+            (call) => call.operationRequestId === requestId,
+        ),
+    );
+    expect(receipts).toMatchObject(
+        moment === "before admission"
+            ? []
+            : [
+                  {
+                      status: "failed",
+                      dispatchOutcome: "not_dispatched",
+                      errorCode: "response_review_stale",
+                  },
+              ],
+    );
+    // The stale score is never adopted: finishing the turn queues a check bound to the current facts.
+    expect(
+        await t.mutation(internal.execution.invocations.finish, {
+            invocationId: row._id,
+            expectedGeneration: 1,
+            response,
+        }),
+    ).toMatchObject({ kind: "blocked", code: "pending_operations" });
+    expect((await latestReview(t, missionId))?.requestId).not.toBe(requestId);
 });
 
 test("cancellation retains received review facts without publishing or adopting the assessment", async () => {
@@ -1143,7 +1639,7 @@ test("cancellation retains received review facts without publishing or adopting 
             return native(url);
         }),
     );
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -1163,7 +1659,7 @@ test("cancellation retains received review facts without publishing or adopting 
     });
     expect(
         (
-            await client.query(api.workbench.history, {
+            await readWorkbenchPageWithBodies(client, {
                 runId,
                 paginationOpts: { numItems: 20, cursor: null },
             })
@@ -1192,7 +1688,7 @@ test("a correction refused by the shared model budget publishes the original wit
     ).toBe("completed");
     expect(
         (
-            await client.query(api.workbench.history, {
+            await readWorkbenchPageWithBodies(client, {
                 runId,
                 paginationOpts: { numItems: 20, cursor: null },
             })
@@ -1207,7 +1703,7 @@ test("a correction refused by the shared model budget publishes the original wit
     ).toBe(1);
 });
 
-test("a residual closed-status conflict can still receive the configured final numeric assessment", async () => {
+test("a residual closed-status conflict queues host review instead of completing", async () => {
     const { t, missionId, draft } = await liveReviewFixture();
     const row = await draft("closed-conflict");
     const op = await t.mutation(internal.execution.operations.enqueue, {
@@ -1216,7 +1712,7 @@ test("a residual closed-status conflict can still receive the configured final n
         cause: "inspect",
         input: { kind: "consult_run_state" },
     });
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId: op,
         expectedGeneration: 1,
     });
@@ -1239,6 +1735,15 @@ test("a residual closed-status conflict can still receive the configured final n
             response,
         }),
     ).toMatchObject({ kind: "blocked", code: "pending_operations" });
+    const review = await latestReview(t, missionId);
+    assert(review?.requestId);
+    const requestId = review.requestId;
+    expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        missionId,
+        actor: "system",
+        status: "pending",
+        input: { kind: "check_response_coherence" },
+    });
 });
 
 test("oversized saved operation facts cannot expand turn audit or strand publication", async () => {
@@ -1258,7 +1763,7 @@ test("oversized saved operation facts cannot expand turn audit or strand publica
             },
         });
     });
-    await t.action(internal.execution.operations.dispatch, {
+    await dispatchFixtureOperation(t, {
         requestId,
         expectedGeneration: 1,
     });
@@ -1282,7 +1787,7 @@ test("oversized saved operation facts cannot expand turn audit or strand publica
     ).toBeLessThan(40000);
     expect(
         (
-            await client.query(api.workbench.history, {
+            await readWorkbenchPageWithBodies(client, {
                 runId,
                 paginationOpts: { numItems: 20, cursor: null },
             })
@@ -1307,7 +1812,7 @@ test("a model cannot request the host review operation", async () => {
     );
     assert(active);
     const input = await workbenchAdmissionInput(t, active.missionId);
-    const row = await t.mutation(internal.execution.invocations.begin, {
+    const row = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
         taskKey: "forged-host-operation",
@@ -1350,7 +1855,7 @@ test("a model cannot request the host review operation", async () => {
 });
 
 test("a corrective model attempting tools cannot obtain another generation", async () => {
-    const { workbenchDefinition } = await import(
+    const { directedWorkbenchDefinition: workbenchDefinition } = await import(
         "@convex/domain/workbenchAgent"
     );
     const generated = vi
@@ -1453,7 +1958,7 @@ test.each([
     );
     const { sha256Hex } = await import("@convex/domain/sourcePassages");
     const { searchAvailableMaterialResult } = await import(
-        "@convex/domain/savedMaterialOperations"
+        "@convex/domain/savedMaterialOperationResults"
     );
     const { t, runId, sourceId, captureId, start } =
         await seedWorkbenchMaterials(1, 1);
@@ -1533,7 +2038,7 @@ test.each([
                 ).length,
         ),
     ).toBeGreaterThan(32768);
-    const begun = await t.mutation(internal.execution.invocations.begin, {
+    const begun = await beginFixtureInvocation(t, {
         missionId: active.missionId,
         expectedGeneration: 1,
         taskKey: "large-status-draft",
@@ -1557,11 +2062,11 @@ test.each([
         inputHash: sha256Hex(row.inputJson),
         corpusRevisionId: row.corpusRevisionId,
     };
-    await t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(t, {
         ...identity,
         status: "started",
     });
-    await t.mutation(internal.providerCalls.recordAttempt, {
+    await recordFixtureAttempt(t, {
         ...identity,
         status: "succeeded",
         dispatchOutcome: "response_received",
@@ -1597,4 +2102,122 @@ test.each([
             expect(operation.outcome).toEqual({ kind: "success" });
         expect(check.factsJson).not.toContain("exactQuote");
     }
+});
+
+test("closed status verdict does not depend on summary wording", async () => {
+    const { conflictsWithResearchStatus } = await import(
+        "@convex/domain/workbenchResponseControlContracts"
+    );
+    expect(
+        conflictsWithResearchStatus("Research is running.", {
+            lifecycleState: "framing",
+            executionStatus: "running",
+        }),
+    ).toBe(false);
+    expect(
+        conflictsWithResearchStatus("Research has not started.", {
+            lifecycleState: "framing",
+            executionStatus: "running",
+        }),
+    ).toBe(true);
+    expect(
+        conflictsWithResearchStatus("Research is complete.", {
+            lifecycleState: "sources_prepared",
+            executionStatus: "idle",
+        }),
+    ).toBe(true);
+    expect(
+        conflictsWithResearchStatus(
+            "> Research is complete.\n```\nResearch is complete.\n```",
+            { lifecycleState: "sources_prepared", executionStatus: "idle" },
+        ),
+    ).toBe(false);
+});
+
+test("disabled advisory control preserves factual status correction without extra paid work", async () => {
+    const { seedResearchStateScenario } = await import(
+        "@/__tests__/setup/research-state"
+    );
+    const f = await seedResearchStateScenario(
+        {
+            outcome: "partial",
+            blockCode: "invalid_output",
+            retainedDocumentCount: 1,
+            capturedDocumentCount: 1,
+        },
+        { simulation: true },
+    );
+    const initial = await f.t.run(async (ctx) => ({
+        preparation: await ctx.db.get(f.preparationId),
+        calls: await ctx.db.query("providerCalls").collect(),
+        requests: await ctx.db.query("agentOperationRequests").collect(),
+    }));
+    const begin = async (taskKey: string) =>
+        beginFixtureInvocation(f.t, {
+            missionId: f.workbenchMissionId,
+            expectedGeneration: 1,
+            taskKey,
+            provenance: "simulation",
+            nativeInput: await workbenchAdmissionInput(
+                f.t,
+                f.workbenchMissionId,
+                1,
+            ),
+        });
+    const admitted = await begin("prepared-status-draft");
+    assert(admitted.kind === "ready");
+    expect(
+        await f.t.mutation(internal.execution.invocations.finish, {
+            invocationId: admitted.invocationId,
+            expectedGeneration: 1,
+            response: { kind: "complete", text: "Research is complete." },
+        }),
+    ).toMatchObject({ kind: "blocked", code: "mission_context_changed" });
+    const context = await f.t.query(internal.execution.context.build, {
+        missionId: f.workbenchMissionId,
+        expectedGeneration: 1,
+    });
+    assert(context.kind === "ready");
+    const input = JSON.parse(context.inputJson);
+    expect(input.domain.research.sources.outcome).toBe("partial");
+    expect(input.domain.responseControl.policy.enabled).toBe(false);
+    expect(input.constraints.operations).toEqual([]);
+    const corrected = await begin("prepared-status-correction");
+    assert(corrected.kind === "ready");
+    expect(
+        await f.t.mutation(internal.execution.invocations.finish, {
+            invocationId: corrected.invocationId,
+            expectedGeneration: 1,
+            response: {
+                kind: "complete",
+                text: "Sources preparation ended with partial material. The economic investigation remains unfinished.",
+            },
+        }),
+    ).toMatchObject({ kind: "completed" });
+    const after = await f.t.run(async (ctx) => ({
+        preparation: await ctx.db.get(f.preparationId),
+        calls: await ctx.db.query("providerCalls").collect(),
+        requests: await ctx.db.query("agentOperationRequests").collect(),
+        messages: await ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_run", (q) => q.eq("runId", f.runId))
+            .collect(),
+    }));
+    expect(after.preparation).toEqual(initial.preparation);
+    expect(after.calls).toEqual(initial.calls);
+    expect(after.requests).toEqual(initial.requests);
+    const messages = await readConversationPageWithBodies(
+        f.t.withIdentity({ subject: f.userId }),
+        {
+            runId: f.runId,
+            paginationOpts: { numItems: 20, cursor: null },
+        },
+    );
+    expect(messages.page.filter((m) => m.role === "assistant")).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                text: "Sources preparation ended with partial material. The economic investigation remains unfinished.",
+            }),
+        ]),
+    );
 });

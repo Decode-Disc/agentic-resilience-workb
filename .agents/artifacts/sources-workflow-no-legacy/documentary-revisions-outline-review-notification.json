@@ -1,0 +1,11 @@
+{
+  "project": "agentic-resilience-workbench",
+  "sender": "Codex",
+  "event": "outline-reviewed",
+  "key": "documentary-revisions-outline54-b0336087-review",
+  "outlineSha256": "b0336087eb814dbf8f0c52c67a041b00f2cc59292fb284f2622b1ec3277a464d",
+  "revision": "067d15d69f3da0b56f98f070377a2a5993747e78",
+  "messageId": 1167,
+  "receipt": "/home/abdwhb/.local/state/agent-stack/notify/5b17182fb401592f623897a2edb67eb6aa4bed6556453f945a43988977207217.json",
+  "accepted": true
+}

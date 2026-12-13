@@ -1,20 +1,21 @@
 @reference "../../styles.css";
 
+/* Sits directly in the stage panel: no card of its own, so the need column gets the width. */
 .panel {
-    @apply rounded-[24px] pt-[20px] px-[22px] pb-[14px] flex flex-col gap-[8px] min-w-[0];
+    @apply flex flex-col gap-[6px] min-w-[0];
     container-type: inline-size;
 }
 .head {
-    @apply flex items-baseline justify-between flex-wrap gap-y-[6px] gap-x-[24px] pb-[6px];
+    @apply flex items-baseline justify-between flex-wrap gap-y-[6px] gap-x-[24px];
 }
 .head h2 {
     @apply m-[0] text-[16px] font-semibold tracking-[-0.02em] leading-[24px];
 }
 .lens {
-    @apply m-[0] flex-[1] min-w-[0] flex justify-end;
+    @apply m-[0] min-w-[0] flex;
 }
 .lensLine {
-    @apply inline-flex flex-wrap items-baseline justify-end gap-y-[2px] gap-x-[8px] text-right text-[13.5px] leading-[20px];
+    @apply inline-flex flex-wrap items-baseline gap-y-[2px] gap-x-[8px] text-[13px] leading-[20px];
 }
 .lensLine[data-active] {
     animation: lens-in 0.24s var(--wb-ease-arrive);
@@ -38,11 +39,12 @@
 .table {
     @apply w-[100%] table-fixed border-separate border-spacing-0 text-left;
 }
+/* The need takes the remaining width; question marks and the outcome stay compact. */
 .questionCol {
-    @apply w-[60px];
+    @apply w-[44px];
 }
 .outcomeCol {
-    @apply w-[224px];
+    @apply w-[148px];
 }
 .table th,
 .table td {
@@ -53,7 +55,7 @@
     @apply pb-[10px] font-normal;
 }
 .outcomeHead {
-    @apply pl-[16px];
+    @apply pl-[14px];
 }
 .questionHead {
     @apply pb-[10px] text-center font-normal;
@@ -61,7 +63,7 @@
 }
 .question {
     all: unset;
-    @apply relative isolate inline-flex items-center justify-center h-[28px] min-w-[36px] px-[8px] rounded-[999px] font-mono text-[12px] font-medium text-muted-foreground cursor-pointer;
+    @apply relative isolate box-border inline-flex items-center justify-center h-[26px] min-w-[32px] max-w-[100%] px-[6px] rounded-full font-mono text-[12px] font-medium text-muted-foreground cursor-pointer;
     box-shadow: inset 0 0 0 1px
         color-mix(in oklab, var(--foreground) 12%, transparent);
     transition: color 0.15s ease-out;
@@ -103,6 +105,88 @@
 .needLabel {
     @apply block text-[14px] font-medium leading-[20px];
 }
+.moreToggle {
+    all: unset;
+    @apply mt-[4px] block w-fit text-[12.5px] font-medium text-accent-foreground cursor-pointer radius-4;
+}
+.moreToggle:hover {
+    @apply underline underline-offset-[3px];
+}
+.moreToggle:focus-visible {
+    outline: 2px solid var(--ring);
+    @apply outline-offset-[2px];
+}
+.needLabel[data-clamp] {
+    @apply line-clamp-2;
+}
+.documents {
+    @apply flex flex-col gap-[6px] min-w-[0] max-w-[100%];
+}
+/* The outcome badge, the documents toggle and any flag stack, so the column stays narrow. */
+.documentsHead {
+    @apply flex flex-col items-start gap-[4px];
+}
+.documentsToggle {
+    all: unset;
+    @apply inline-flex items-start gap-x-[6px] radius-6 py-[2px] px-[6px] -mx-[6px] font-mono text-[0.71875rem] leading-[17px] text-muted-foreground cursor-pointer;
+}
+.documentsToggle svg {
+    @apply shrink-0 mt-[3px];
+}
+.counts {
+    @apply flex flex-wrap gap-x-[0.6em] min-w-[0];
+}
+.counts > span {
+    @apply whitespace-nowrap;
+}
+.documentsToggle:hover {
+    @apply text-foreground bg-foreground/5 bg-none;
+}
+.documentsToggle:focus-visible {
+    outline: 2px solid var(--ring);
+    @apply outline-offset-[1px];
+}
+.documentsToggle svg {
+    transition: rotate 0.2s var(--wb-ease-arrive);
+}
+.documentsToggle[data-panel-open] svg {
+    rotate: 90deg;
+}
+.needSources {
+    @apply m-[0] p-[0] flex flex-col gap-[2px];
+    list-style: none;
+}
+/* Titles wrap and the count sits under them, so documents fit narrow cells. */
+.needSource {
+    all: unset;
+    @apply box-border w-[100%] grid grid-cols-[12px_minmax(0,_1fr)] items-start gap-x-[8px] gap-y-[1px] py-[5px] px-[6px] -mx-[6px] radius-8 cursor-pointer;
+}
+.needSource > :first-child {
+    @apply mt-[3px];
+}
+.needSource > .wb-meta,
+.needSource > :last-child {
+    grid-column: 2;
+}
+.needSource:hover {
+    @apply bg-foreground/5 bg-none;
+}
+.needSource:focus-visible {
+    outline: 2px solid var(--ring);
+    @apply -outline-offset-[2px];
+}
+.needSource:disabled {
+    @apply cursor-default;
+}
+.needSourceTitle {
+    @apply min-w-[0] text-[13px] leading-[18px] font-medium;
+    overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+    .documentsToggle svg {
+        transition: none;
+    }
+}
 .detail {
     @apply block mt-[3px] text-[12.5px] leading-[18px] text-muted-foreground;
 }
@@ -136,10 +220,15 @@
     @apply text-center;
 }
 .outcome {
-    @apply pl-[16px];
+    @apply pl-[14px];
 }
 .prepared {
-    @apply inline-flex flex-wrap items-center gap-[6px];
+    @apply inline-flex flex-col items-start gap-[4px] min-w-[0] max-w-[100%];
+}
+.need,
+.outcome {
+    @apply min-w-[0];
+    overflow-wrap: anywhere;
 }
 
 .mark {
@@ -169,7 +258,7 @@
 }
 .markButton {
     all: unset;
-    @apply inline-flex size-[28px] items-center justify-center rounded-[999px] cursor-help;
+    @apply inline-flex size-[28px] items-center justify-center rounded-full cursor-help;
     transition: background-color 0.15s ease-out;
 }
 .markButton:hover,
@@ -183,16 +272,12 @@
 .tip {
     @apply flex flex-col gap-[4px];
 }
-.tipNeed {
-    @apply font-semibold;
-}
 .tipOutcome {
     @apply inline-flex items-center gap-[7px] text-muted-foreground;
 }
 
 .legend {
-    @apply flex flex-wrap gap-y-[6px] gap-x-[18px] pt-[12px] text-[12.5px] text-muted-foreground;
-    border-top: 1px solid color-mix(in oklab, var(--foreground) 7%, transparent);
+    @apply flex flex-wrap gap-y-[6px] gap-x-[16px] text-[12.5px] text-muted-foreground;
 }
 .legendItem {
     @apply inline-flex items-center gap-[7px];
@@ -212,17 +297,8 @@
 
 /* Narrow panels keep every question column; the outcome moves under the need. */
 @container (max-width: 620px) {
-    .panel {
-        @apply px-[14px];
-    }
     .head {
         @apply flex-col;
-    }
-    .lens {
-        @apply w-[100%] justify-items-start;
-    }
-    .lensLine {
-        @apply justify-start text-left;
     }
     .questionCol {
         @apply w-[40px];

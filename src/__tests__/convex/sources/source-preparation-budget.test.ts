@@ -1,5 +1,7 @@
 import { internal } from "@convex/_generated/api";
+import { readingTransports } from "@convex/domain/documentReadingPlan";
 import { sha256Hex } from "@convex/domain/sourcePassages";
+import { nextPreparationAttempt } from "@convex/domain/sourcePreparationAuthority";
 import { modelCallSettings } from "@convex/integrations/modelRouting";
 import { afterEach, expect, test, vi } from "vitest";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
@@ -87,6 +89,147 @@ test("an explicit recovery can reserve a fourth lifetime attempt", async () => {
             status: "started",
         }),
     ).toMatchObject({ shouldExecute: true });
+});
+
+test.each([
+    ["a document read", "get_contents", 4, { attempt: 3 }],
+    [
+        "a document read in the same generation",
+        "get_contents",
+        3,
+        { errorCode: "explicit_recovery_required" },
+    ],
+    [
+        "a paid model assessment",
+        "source_qualification",
+        4,
+        { errorCode: "explicit_recovery_required" },
+    ],
+])("only resuming research grants a third attempt, and only to a read (%s)", async (_case, operation, executionGeneration, plan) => {
+    const { t, preparationId, preparation, attempt } =
+        await activePreparation();
+    const now = Date.now();
+    const calls = await t.run(async ({ db }) => {
+        for (const number of [1, 2])
+            await db.insert("providerCalls", {
+                ...attempt("read", number),
+                operation,
+                preparationId,
+                status: "failed",
+                dispatchOutcome: "response_received",
+                httpStatus: 503,
+                createdAt: now - 60_000,
+                completedAt: now - 60_000,
+            });
+        return db.query("providerCalls").collect();
+    });
+    expect(
+        nextPreparationAttempt(
+            calls,
+            { ...preparation, executionGeneration },
+            now,
+        ),
+    ).toEqual(plan);
+});
+
+const readingOperations: string[] = [
+    ...new Set(
+        Object.values(readingTransports).map(({ operation }) => operation),
+    ),
+];
+const lost = { status: "failed", dispatchOutcome: "unknown" } as const;
+const unanswered = (expiresIn: number) => ({
+    status: "started" as const,
+    leaseExpiresAt: Date.now() + expiresIn,
+});
+
+test.each([
+    ...readingOperations.flatMap((operation) => [
+        { operation, observed: lost, resumed: true, attempt: 2 },
+        { operation, observed: lost, resumed: false, attempt: undefined },
+        ...[true, false].flatMap((resumed) => [
+            { operation, observed: unanswered(0), resumed, attempt: 2 },
+            {
+                operation,
+                observed: unanswered(60_000),
+                resumed,
+                attempt: undefined,
+            },
+        ]),
+    ]),
+    ...[
+        "source_qualification",
+        "source_comparison",
+        "source_documentary_control",
+        "source_embedding",
+        "source_need_search",
+    ].flatMap((operation) =>
+        [lost, unanswered(0)].map((observed) => ({
+            operation,
+            observed,
+            resumed: true,
+            attempt: undefined,
+        })),
+    ),
+])("an unanswered $operation is repeated only as a read that has ended ($observed.status, resumed: $resumed, attempt: $attempt)", async ({
+    operation,
+    observed,
+    resumed,
+    attempt: expected,
+}) => {
+    const { t, preparationId, preparation, attempt } =
+        await activePreparation();
+    const now = Date.now();
+    const calls = await t.run(async ({ db }) => {
+        await db.insert("providerCalls", {
+            ...attempt("read"),
+            operation,
+            preparationId,
+            createdAt: now - 60_000,
+            ...observed,
+        });
+        return db.query("providerCalls").collect();
+    });
+    expect(
+        nextPreparationAttempt(
+            calls,
+            { ...preparation, executionGeneration: resumed ? 4 : 3 },
+            now,
+        ),
+    ).toEqual(
+        expected
+            ? { attempt: expected }
+            : {
+                  errorCode: "attempt_outcome_unknown",
+                  ...(readingOperations.includes(operation) &&
+                  observed.status === "started"
+                      ? { retryAt: observed.leaseExpiresAt }
+                      : {}),
+              },
+    );
+});
+
+test("a preparation never repeats a read another one left unanswered", async () => {
+    const { t, preparation, preparationId, attempt } =
+        await activePreparation();
+    const calls = await t.run(async ({ db }) => {
+        await db.insert("providerCalls", {
+            ...attempt("read"),
+            operation: "get_contents",
+            preparationId,
+            createdAt: Date.now() - 60_000,
+            ...unanswered(0),
+        });
+        return db.query("providerCalls").collect();
+    });
+    const { _id, ...later } = preparation;
+    expect(
+        nextPreparationAttempt(
+            calls,
+            { ...later, resumesPreparationId: _id, executionGeneration: 4 },
+            Date.now(),
+        ),
+    ).toEqual({ errorCode: "attempt_outcome_unknown" });
 });
 
 test("settlement is idempotent and technical failures do not consume work", async () => {

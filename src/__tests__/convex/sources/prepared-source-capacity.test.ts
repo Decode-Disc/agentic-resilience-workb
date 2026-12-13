@@ -17,6 +17,7 @@ async function preparedCandidates(count: number) {
     await t.run(async (ctx) => {
         for (let index = 1; index < count; index++) {
             const sourceId = await ctx.db.insert("sources", {
+                dateEvidence: [],
                 runId,
                 canonicalUrl: `https://www.servicenow.com/products/candidate-${index}`,
                 title: `Workflow candidate ${index}`,

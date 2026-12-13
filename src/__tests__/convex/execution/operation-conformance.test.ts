@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { savedMaterialBinding } from "@convex/domain/savedMaterialOperations";
 import { initializeSources } from "@convex/domain/sources";
 import {
     bindAgentDefinition,
@@ -14,8 +15,16 @@ import {
 } from "@convex/execution/agentDefinition";
 import { commonOperations } from "@convex/execution/commonOperations";
 import { validateOperationExecutionResult } from "@convex/execution/executionProtocol";
+import { readFramingCitationPolicy } from "@convex/framingCitationPolicy";
+import { retainedMethodVersion } from "@convex/qualificationAgentMethods";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedHistoryMission } from "@/__tests__/setup/execution-history";
+import {
+    beginFixtureInvocation,
+    claimFixturePiLease,
+    dispatchFixtureOperation,
+} from "@/__tests__/setup/pi-mission";
+import { admitMethodComparison } from "@/__tests__/setup/qualification-method-comparison";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
 
@@ -24,6 +33,26 @@ afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
 });
+
+/** Conformance starts from an active mission; seed its immutable owning campaign. */
+async function comparisonAuthority(
+    f:
+        | Awaited<ReturnType<typeof seedHistoryMission>>
+        | Awaited<ReturnType<typeof seedInspectedEvidence>>,
+    binding: AgentDefinition,
+) {
+    if (
+        (binding.id !== "workbench_v1" && binding.id !== "sources_v1") ||
+        binding.version !== retainedMethodVersion(binding.id)
+    )
+        return;
+    const lot = await admitMethodComparison(f.t, f.runId);
+    await f.t.run((ctx) =>
+        ctx.db.patch(lot.contextId, {
+            simulatedScenarios: [{ id: lot.scenarioId, runId: f.runId }],
+        }),
+    );
+}
 
 async function fixture(binding: AgentDefinition) {
     if (binding.executionScope === "conversation") {
@@ -40,6 +69,18 @@ async function fixture(binding: AgentDefinition) {
                 obligations: initial.obligations,
             }),
         );
+        if (
+            binding.id === "workbench_v1" &&
+            savedMaterialBinding(binding.id, binding.version) === "referenced"
+        )
+            await f.t.run(async (ctx) => {
+                const mission = await ctx.db.get(f.missionId);
+                assert(mission?.conversationTurnId);
+                await ctx.db.patch(mission.conversationTurnId, {
+                    framingCitationPolicy: await readFramingCitationPolicy(ctx),
+                });
+            });
+        await comparisonAuthority(f, binding);
         return { ...f, generation: 1 };
     }
     const f = await seedInspectedEvidence();
@@ -97,6 +138,7 @@ async function fixture(binding: AgentDefinition) {
             : binding.id === "saved_material_inspection_v1"
               ? { kind: binding.id, corpusRevisionId: f.corpusRevisionId }
               : { kind: "execution_validation_v1", values: [3, 7] };
+    await comparisonAuthority(f, binding);
     const missionId = await f.t.mutation(internal.execution.missions.start, {
         runId: f.runId,
         expectedGeneration: 4,
@@ -104,6 +146,9 @@ async function fixture(binding: AgentDefinition) {
         scope,
         requestKey: "conformance",
     });
+    await f.t.run((ctx) =>
+        ctx.db.patch(missionId, { definitionVersion: binding.version }),
+    );
     return { ...f, missionId, generation: 4 };
 }
 
@@ -118,6 +163,35 @@ test.each(
     for (const [name, operation] of Object.entries(commonOperations))
         expect(binding.operations[name]).toBe(operation);
     const f = await fixture(binding);
+    const piLease = await claimFixturePiLease(f.t, f.missionId, f.generation);
+    const stateRequestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: f.generation,
+            cause: "common-state-conformance",
+            input: { kind: "consult_run_state" },
+        },
+    );
+    const stateResult = await dispatchFixtureOperation(f.t, {
+        requestId: stateRequestId,
+        expectedGeneration: f.generation,
+        piLease,
+    });
+    assert(stateResult.kind === "success");
+    const state = JSON.parse(stateResult.valueJson);
+    expect(state.research).toMatchObject({
+        executionGeneration: expect.any(Number),
+        actions: {
+            resume: { applicable: expect.any(Boolean) },
+            usePrepared: { applicable: expect.any(Boolean) },
+        },
+        approvals: { pending: expect.any(Array), grants: expect.any(Array) },
+    });
+    expect(state.research).not.toHaveProperty("passages");
+    expect(stateResult.valueJson).not.toMatch(
+        /protectedDiagnostic|providerException|hiddenReasoning|passageBody/,
+    );
     const enqueue = (cursor?: string) =>
         f.t.mutation(internal.execution.operations.enqueue, {
             missionId: f.missionId,
@@ -125,7 +199,10 @@ test.each(
             cause: "conformance",
             input: { kind: "consult_mission_state", cursor },
         });
-    const begun = await f.t.mutation(internal.execution.invocations.begin, {
+    const initialProgress = (await f.t.run((ctx) => ctx.db.get(f.missionId)))
+        ?.progressKeys;
+    const begun = await beginFixtureInvocation(f.t, {
+        piLease,
         missionId: f.missionId,
         expectedGeneration: f.generation,
         taskKey: "conformance-unknown",
@@ -158,14 +235,16 @@ test.each(
         outcome: { kind: "refused", code: "invalid_operation_input" },
     });
     expect(
-        await f.t.action(internal.execution.operations.dispatch, {
+        await dispatchFixtureOperation(f.t, {
+            piLease,
             requestId: invalidId,
             expectedGeneration: f.generation,
         }),
     ).toEqual({ kind: "refused", code: "invalid_operation_input" });
     const requestId = await enqueue("history:invalid");
     const dispatch = (id: typeof requestId) =>
-        f.t.action(internal.execution.operations.dispatch, {
+        dispatchFixtureOperation(f.t, {
+            piLease,
             requestId: id,
             expectedGeneration: f.generation,
         });
@@ -183,7 +262,7 @@ test.each(
     ).toEqual(refused);
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.missionId)))?.progressKeys,
-    ).toEqual([]);
+    ).toEqual(initialProgress);
     const validId = await enqueue();
     const success = await dispatch(validId);
     assert(success.kind === "success");
@@ -263,4 +342,131 @@ test("all current bindings install one autonomous recovery method and one render
             definition.operations.consult_mission_state?.inputValidator,
         ).toHaveProperty("fields.reference");
     }
+});
+
+test("current documentary definitions preserve native completion and referenced material", async () => {
+    const { getAgentDefinition } = await import(
+        "@convex/execution/agentCatalog"
+    );
+    const { SUBMIT_COMPLETION_TOOL, agentToolSchemas } = await import(
+        "@convex/execution/agentDefinition"
+    );
+    // Sources and inspection use native completion, while Workbench publishes text.
+    for (const id of [
+        "sources_v1",
+        "saved_material_inspection_v1",
+        "conversation_validation_v1",
+        "execution_validation_v1",
+    ] as const)
+        expect(getAgentDefinition(id).completionTransport).toBe("native_tool");
+    const workbench = getAgentDefinition("workbench_v1");
+    expect(workbench.completionTransport).toBeUndefined();
+    expect(typeof workbench.textCompletion).toBe("function");
+
+    // Historical versions remain explicitly resolvable without native_tool completion.
+    for (const [id, version] of [
+        ["sources_v1", 7],
+        ["saved_material_inspection_v1", 3],
+        ["conversation_validation_v1", 2],
+        ["execution_validation_v1", 2],
+    ] as const) {
+        const historical = getAgentDefinition(id, version);
+        expect(historical.version).toBe(version);
+        expect(historical.completionTransport).toBeUndefined();
+        expect(agentToolSchemas(historical)).not.toHaveProperty(
+            SUBMIT_COMPLETION_TOOL,
+        );
+    }
+
+    // Documentary bindings grant referenced operations to new versions without broadening historical legacy versions.
+    expect(savedMaterialBinding("sources_v1", 8)).toBe("referenced");
+    expect(savedMaterialBinding("sources_v1", 7)).toBe("referenced");
+    expect(savedMaterialBinding("sources_v1", 5)).toBe("legacy");
+    expect(savedMaterialBinding("saved_material_inspection_v1", 4)).toBe(
+        "referenced",
+    );
+    expect(savedMaterialBinding("saved_material_inspection_v1", 3)).toBe(
+        "referenced",
+    );
+    expect(savedMaterialBinding("saved_material_inspection_v1", 2)).toBe(
+        "legacy",
+    );
+
+    // Reserved name collisions and contradictory capabilities are rejected without any allowlist bypass.
+    const latestInspection = getAgentDefinition("saved_material_inspection_v1");
+    expect(agentToolSchemas(latestInspection)).toHaveProperty(
+        SUBMIT_COMPLETION_TOOL,
+    );
+    expect(() =>
+        bindAgentDefinition({
+            ...workbench,
+            completionTransport: "native_tool",
+        }),
+    ).toThrow("definition_contract_invalid");
+    expect(() =>
+        bindAgentDefinition({
+            ...latestInspection,
+            operations: {
+                [SUBMIT_COMPLETION_TOOL]: commonOperations.consult_run_state,
+            },
+        }),
+    ).toThrow("operation_definition_conflict");
+});
+
+test("native completion cannot be bound to a native conversation", async () => {
+    const { getAgentDefinition } = await import(
+        "@convex/execution/agentCatalog"
+    );
+    expect(() =>
+        bindAgentDefinition({
+            ...getAgentDefinition("saved_material_inspection_v1"),
+            executionScope: "conversation",
+            conversationReply: () => "",
+            nativeConversation: true,
+        }),
+    ).toThrow("definition_contract_invalid");
+});
+
+test("an explicitly pinned native-tool conversation refuses a historical backend", async () => {
+    const { seedConversation } = await import(
+        "@/__tests__/setup/agent-harness"
+    );
+    const { HISTORICAL_AGENT_BACKEND } = await import(
+        "@convex/execution/executionProtocol"
+    );
+    const f = await seedConversation(true);
+    await f.client.mutation(
+        (await import("@convex/_generated/api")).api.execution.conversations
+            .submit,
+        {
+            runId: f.runId,
+            requestKey: "pinned-native",
+            text: "Inspect the current request",
+            delivery: "queue",
+        },
+    );
+    const turnId = await f.t.mutation(
+        internal.execution.conversations.claimTurn,
+        { runId: f.runId },
+    );
+    assert(turnId);
+    await f.t.run(async (ctx) => {
+        const turn = await ctx.db.get(turnId);
+        assert(turn);
+        await ctx.db.patch(turn.conversationId, {
+            definitionId: "conversation_validation_v1",
+            definitionVersion: 3,
+        });
+    });
+    await expect(
+        f.t.mutation(internal.execution.missions.start, {
+            runId: f.runId,
+            conversationTurnId: turnId,
+            definitionId: "conversation_validation_v1",
+            scope: { kind: "conversation_validation_v1" },
+            requestKey: "pinned-native-historical",
+            expectedGeneration: 1,
+            generationBackend: HISTORICAL_AGENT_BACKEND,
+        }),
+    ).rejects.toThrow("generation_backend_unknown");
 });

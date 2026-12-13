@@ -89,8 +89,10 @@ function WorkbenchHeader({ activeRunId }: { activeRunId?: string }) {
         }
         setIsSigningOut(true);
         try {
-            await signOut();
+            // Leave the protected route before identity flips: still mounted after
+            // sign-out, it would open the access drawer over the Start landing page.
             await navigate({ to: "/workspace/start" });
+            await signOut();
         } catch {
             toast.error("Could not log out. Try again.");
             setIsSigningOut(false);
@@ -174,14 +176,14 @@ function WorkbenchHeader({ activeRunId }: { activeRunId?: string }) {
                     ) : null}
                     <DossierSwitcher
                         activeRunId={activeRunId}
-                        enabled={visitor !== undefined && visitor !== null}
+                        enabled={visitor?.admitted === true}
                         isAdmissionLoading={visitor === undefined}
                         className="min-w-0 w-full justify-center md:justify-start"
                     />
                 </div>
                 <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
                     <ThemeToggle />
-                    {visitor?.status === "active" ? (
+                    {visitor?.admitted ? (
                         <NestedMenu
                             sections={sessionMenuSections}
                             side="bottom"
@@ -203,7 +205,7 @@ function WorkbenchHeader({ activeRunId }: { activeRunId?: string }) {
                                 </Button>
                             }
                         />
-                    ) : visitor === null ? (
+                    ) : visitor !== undefined ? (
                         <Button
                             type="button"
                             variant="secondary"

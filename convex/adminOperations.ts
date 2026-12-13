@@ -1,4 +1,7 @@
-import { hasKnownNonDispatch } from "@convex/execution/journal";
+import {
+    hasKnownNonDispatch,
+    invocationResponseManifest,
+} from "@convex/execution/journal";
 import {
     ADMIN_BACKFILL_PAGE_MAX_ITEMS,
     ADMIN_COUNT_LIMIT,
@@ -13,24 +16,22 @@ import {
     paginationResultValidator,
 } from "convex/server";
 import { type Infer, v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import {
-    env,
-    internalMutation,
-    internalQuery,
-    mutation,
-    query,
-} from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import { requireAdmin } from "./administrationAuthority";
 import { mergeRunCompanyMetadata } from "./domain/companyMetadata";
 import {
     ASSESSMENT_DIMENSION_KEYS,
     buildResearchPlanQuestions,
 } from "./domain/researchPlan";
-import { classifyRunPurpose, runPurposeValidator } from "./domain/runPurpose";
+import { runPurposeValidator } from "./domain/runPurpose";
 import { withdrawableRun } from "./domain/runWithdrawal";
 import { upsertSourceReviewItem } from "./domain/sourceReviewProjection";
+import { settledSourcesPhase } from "./domain/sources";
+import { sourcesPhaseValidator } from "./domain/validators";
 import { sourceDossierCandidateLimit } from "./resourceLimits";
+import { readReopenBlock } from "./runRecovery";
 import { isBrowserTestSlot } from "./runWorkspace";
 import schema from "./schema";
 import { createSourceSelectionProposal } from "./sourceSelectionProposals";
@@ -52,6 +53,7 @@ const runOverviewValidator = v.object({
     executionStatus: runFields.executionStatus,
     pauseReason: runFields.pauseReason,
     completionOutcome: runFields.completionOutcome,
+    sourcesPhase: v.optional(sourcesPhaseValidator),
     createdAt: runFields.createdAt,
     updatedAt: runFields.updatedAt,
     preparation: v.optional(
@@ -539,88 +541,6 @@ export const backfillPhase5Authority = mutation({
     },
 });
 
-function assertLocalPurposeMigration() {
-    const hostname = tryParseHostname(env.CONVEX_CLOUD_URL);
-    if (hostname === null || !["127.0.0.1", "localhost"].includes(hostname))
-        throw new Error("Run purpose migration requires the local deployment");
-}
-
-/** Treats an unparseable deployment URL as non-local instead of throwing. */
-function tryParseHostname(value: string): string | null {
-    try {
-        return new URL(value).hostname;
-    } catch {
-        return null;
-    }
-}
-
-/** Read-only preview; ambiguous legacy markers never silently acquire technical authority. */
-export const previewRunPurposes = internalQuery({
-    args: { paginationOpts: paginationOptsValidator },
-    returns: paginationResultValidator(
-        v.object({
-            runId: v.id("researchRuns"),
-            oldPurpose: v.optional(runPurposeValidator),
-            purpose: runPurposeValidator,
-            reason: v.string(),
-            requiresReview: v.boolean(),
-        }),
-    ),
-    handler: async (ctx, args) => {
-        assertLocalPurposeMigration();
-        const page = await ctx.db
-            .query("researchRuns")
-            .paginate(args.paginationOpts);
-        return {
-            ...page,
-            page: page.page.map((run) => {
-                const classified = classifyRunPurpose(run);
-                return {
-                    runId: run._id,
-                    oldPurpose: run.purpose,
-                    purpose: classified.purpose,
-                    reason: classified.reason,
-                    requiresReview: classified.requiresReview ?? false,
-                };
-            }),
-        };
-    },
-});
-
-/** Assigns metadata only, preserving business timestamps, ownership, evidence and accounting. */
-export const migrateRunPurposes = internalMutation({
-    args: { runIds: v.array(v.id("researchRuns")) },
-    returns: v.object({ changed: v.number() }),
-    handler: async (ctx, args) => {
-        assertLocalPurposeMigration();
-        if (
-            args.runIds.length > 50 ||
-            new Set(args.runIds).size !== args.runIds.length
-        )
-            throw new Error("Supply at most fifty distinct runs");
-        let changed = 0;
-        for (const id of args.runIds) {
-            const run = await ctx.db.get(id);
-            if (!run) throw new Error("Research run missing");
-            if (run.purpose) continue;
-            const classified = classifyRunPurpose(run);
-            if (classified.requiresReview)
-                throw new Error(`Run purpose requires review: ${id}`);
-            await ctx.db.patch(id, { purpose: classified.purpose });
-            await ctx.db.insert("auditEvents", {
-                actor: { type: "system" },
-                action: "run_purpose_classified",
-                targetType: "research_run",
-                targetId: id,
-                reason: `run-purpose-v1: ${classified.purpose}; ${classified.reason}`,
-                occurredAt: Date.now(),
-            });
-            changed++;
-        }
-        return { changed };
-    },
-});
-
 async function projectOperationsRun(
     ctx: QueryCtx,
     run: import("./_generated/dataModel").Doc<"researchRuns">,
@@ -645,6 +565,11 @@ async function projectOperationsRun(
         executionStatus: run.executionStatus,
         pauseReason: run.pauseReason,
         completionOutcome: run.completionOutcome,
+        sourcesPhase:
+            run.lifecycleState === "sources_prepared" &&
+            preparation?.runId === run._id
+                ? settledSourcesPhase(preparation)
+                : undefined,
         createdAt: run.createdAt,
         updatedAt: run.updatedAt,
         preparation:
@@ -735,15 +660,28 @@ export const inspectRun = query({
     args: { runId: v.id("researchRuns") },
     returns: v.object({
         run: schema.doc("researchRuns"),
+        sourcesPhase: v.optional(sourcesPhaseValidator),
         company: v.union(schema.doc("companies"), v.null()),
+        /** Whether the run failed at its Sources deadline and can be reopened into the time-limit decision. */
+        reopenable: v.boolean(),
     }),
     handler: async (ctx, args) => {
         await requireAdmin(ctx);
         const run = await ctx.db.get(args.runId);
         if (!run) throw new Error("Run not found");
+        const preparation =
+            run.lifecycleState === "sources_prepared" &&
+            run.sourcePreparationId &&
+            run.sourcesProtocol
+                ? await ctx.db.get(run.sourcePreparationId)
+                : null;
         return {
             run,
+            sourcesPhase: settledSourcesPhase(
+                preparation?.runId === run._id ? preparation : null,
+            ),
             company: run.companyId ? await ctx.db.get(run.companyId) : null,
+            reopenable: (await readReopenBlock(ctx, run)) === null,
         };
     },
 });
@@ -840,8 +778,13 @@ export const listRunJournalEventsPage = query({
     },
 });
 
-const journalInvocationValidator =
-    schema.tables.agentInvocations.validator.pick(
+const journalResponseReference = v.object({
+    contentHash: v.string(),
+    sizeBytes: v.number(),
+});
+
+const journalInvocationValidator = schema.tables.agentInvocations.validator
+    .pick(
         "generationBackend",
         "journalVersion",
         "provenance",
@@ -855,12 +798,18 @@ const journalInvocationValidator =
         "outputJson",
         "receivedOutputJson",
         "receivedWhileAuthorized",
-    );
+    )
+    .extend({
+        output: v.optional(journalResponseReference),
+        receivedOutput: v.optional(journalResponseReference),
+        hasReasoning: v.optional(v.boolean()),
+    });
 
 export const inspectJournalEvent = query({
     args: {
         runId: v.id("researchRuns"),
         eventId: v.id("agentExecutionEvents"),
+        bodyAccess: v.optional(v.literal("separate")),
     },
     returns: v.object({
         event: schema.doc("agentExecutionEvents"),
@@ -929,6 +878,26 @@ export const inspectJournalEvent = query({
                     providerCall.invocationId !== invocation?._id))
         )
             throw new Error("Journal correlation mismatch");
+        const responseReference = async (
+            textId: Id<"retainedTexts"> | undefined,
+        ) => {
+            if (!invocation || !textId) return undefined;
+            const text = await invocationResponseManifest(
+                ctx,
+                invocation,
+                textId,
+                "response",
+            );
+            return { contentHash: text.contentHash, sizeBytes: text.sizeBytes };
+        };
+        const receivedOutput = await responseReference(
+            invocation?.receivedOutputTextId,
+        );
+        const output =
+            invocation?.outputTextId &&
+            invocation.outputTextId === invocation.receivedOutputTextId
+                ? receivedOutput
+                : await responseReference(invocation?.outputTextId);
         return {
             event,
             request,
@@ -945,8 +914,19 @@ export const inspectJournalEvent = query({
                       createdAt: invocation.createdAt,
                       completedAt: invocation.completedAt,
                       blockCode: invocation.blockCode,
-                      outputJson: invocation.outputJson,
-                      receivedOutputJson: invocation.receivedOutputJson,
+                      output,
+                      receivedOutput,
+                      hasReasoning:
+                          invocation.reasoningTextId &&
+                          isCompleteRetainedText(
+                              await ctx.db.get(invocation.reasoningTextId),
+                          )
+                              ? true
+                              : undefined,
+                      outputJson: output ? undefined : invocation.outputJson,
+                      receivedOutputJson: receivedOutput
+                          ? undefined
+                          : invocation.receivedOutputJson,
                       receivedWhileAuthorized:
                           invocation.receivedWhileAuthorized,
                   }
@@ -957,6 +937,8 @@ export const inspectJournalEvent = query({
 
 import {
     completeRetainedText,
+    isCompleteRetainedText,
+    retainedDiagnosticText,
     retainedTextPage,
 } from "@convex/execution/retainedText";
 
@@ -964,6 +946,47 @@ const invocationPayloadArgs = v.object({
     runId: v.id("researchRuns"),
     invocationId: v.id("agentInvocations"),
     part: v.union(v.literal("request"), v.literal("reply")),
+});
+
+/** Visible prefixes are protected diagnostics, never an analyst or replay input. */
+export const readInvocationVisibleOutput = query({
+    args: {
+        runId: v.id("researchRuns"),
+        invocationId: v.id("agentInvocations"),
+        paginationOpts: paginationOptsValidator,
+    },
+    returns: v.union(
+        v.null(),
+        v.object({
+            capture:
+                schema.tables.agentInvocations.validator.fields.visibleOutput,
+            fragments: paginationResultValidator(
+                v.object({ index: v.number(), content: v.string() }),
+            ),
+        }),
+    ),
+    handler: async (ctx, args) => {
+        await requireAdmin(ctx);
+        const invocation = await ctx.db.get(args.invocationId);
+        if (!invocation || invocation.runId !== args.runId)
+            throw new Error("Journal entry not found");
+        if (!invocation.visibleOutput) return null;
+        const text = await retainedDiagnosticText(
+            ctx,
+            invocation.visibleOutput.textId,
+            `${invocation._id}:visible`,
+        );
+        if (text.key !== `${invocation._id}:visible`)
+            throw new Error("Journal correlation mismatch");
+        return {
+            capture: {
+                ...invocation.visibleOutput,
+                contentHash: text.contentHash,
+                sizeBytes: text.sizeBytes,
+            },
+            fragments: await retainedTextPage(ctx, text, args.paginationOpts),
+        };
+    },
 });
 
 /** Reads one bounded snapshot; legacy context is never invented into a provider request. */
@@ -1011,13 +1034,58 @@ async function readJournalPayload(
 export const listInvocationPayloadFragmentsPage = query({
     args: {
         ...invocationPayloadArgs.fields,
+        part: v.union(
+            v.literal("request"),
+            v.literal("reply"),
+            v.literal("received"),
+            v.literal("adopted"),
+            v.literal("reasoning"),
+        ),
+        contentHash: v.optional(v.string()),
         paginationOpts: paginationOptsValidator,
     },
     returns: paginationResultValidator(
         v.object({ index: v.number(), content: v.string() }),
     ),
     handler: async (ctx, args) => {
-        const result = await readJournalPayload(ctx, args);
+        if (args.part === "reasoning") {
+            await requireAdmin(ctx);
+            const invocation = await ctx.db.get(args.invocationId);
+            if (!invocation?.reasoningTextId || invocation.runId !== args.runId)
+                throw new Error("Journal entry not found");
+            const text = await completeRetainedText(
+                ctx,
+                invocation.reasoningTextId,
+            );
+            if (text.key !== `${invocation._id}:reasoning`)
+                throw new Error("Journal correlation mismatch");
+            return retainedTextPage(ctx, text, args.paginationOpts);
+        }
+        if (args.part === "received" || args.part === "adopted") {
+            await requireAdmin(ctx);
+            const invocation = await ctx.db.get(args.invocationId);
+            if (!invocation || invocation.runId !== args.runId)
+                throw new Error("Journal entry not found");
+            const textId =
+                args.part === "received"
+                    ? invocation.receivedOutputTextId
+                    : invocation.outputTextId;
+            if (!textId)
+                throw new Error("Complete fragmented snapshot not found");
+            const text = await invocationResponseManifest(
+                ctx,
+                invocation,
+                textId,
+                "response",
+            );
+            if (text.contentHash !== args.contentHash)
+                throw new Error("Journal correlation mismatch");
+            return retainedTextPage(ctx, text, args.paginationOpts);
+        }
+        const result = await readJournalPayload(ctx, {
+            ...args,
+            part: args.part,
+        });
         if (
             result.kind !== "recorded" ||
             result.payload.state !== "complete" ||
