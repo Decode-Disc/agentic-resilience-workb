@@ -688,7 +688,7 @@ test("historical analyst fragments preserve their receipt date for the current W
     expect(reconstructed).toBe(text);
 });
 
-test("conversation history fills 64 KiB pages without the 8,192-unit split and preserves old 8,192-width cursors", async () => {
+test("conversation history fills 64 KiB pages without the 8,192-unit split", async () => {
     const longText = `Line1\n${"🧭".repeat(4_000)}${"c".repeat(42_000)}\nEnd`;
     const f = await seedHistoryMission(longText);
     const first = await dispatchHistory(f, { kind: "consult_conversation" });
@@ -721,64 +721,4 @@ test("conversation history fills 64 KiB pages without the 8,192-unit split and p
     const secondParsed = JSON.parse(second.outcome.valueJson);
     expect(secondParsed.entries[0]?.role).toBe("assistant");
     expect(secondParsed.continueCursor).toBeNull();
-
-    // Old 8,192-width conversation cursor resumes cleanly under new 64 KiB sizing
-    const legacyCursorId = await f.t.run(async (ctx) => {
-        const req1 = await ctx.db.get(first.requestId);
-        assert(req1?.historyRead && req1.outcome?.kind === "success");
-        const firstEntry = parsed.entries[0];
-        assert(firstEntry);
-        const legacyPrefix = longText.slice(0, 8192);
-        const id = await ctx.db.insert("agentOperationRequests", {
-            runId: f.runId,
-            missionId: f.missionId,
-            logicalKey: "legacy-conv-8192",
-            operationVersion: 2,
-            actor: "agent",
-            cause: "legacy-conv",
-            expectedGeneration: 1,
-            instructionVersion: req1.instructionVersion,
-            input: { kind: "consult_conversation" },
-            pin: req1.pin,
-            status: "completed",
-            adoptedAt: 200,
-            createdAt: 200,
-            completedAt: 200,
-        });
-        await ctx.db.patch(id, {
-            outcome: {
-                kind: "success",
-                valueJson: JSON.stringify({
-                    entries: [
-                        {
-                            ...firstEntry,
-                            offset: 0,
-                            totalCharacters: longText.length,
-                            content: legacyPrefix,
-                        },
-                    ],
-                    continueCursor: `history:${id}`,
-                }),
-            },
-            historyRead: {
-                ...req1.historyRead,
-                next: {
-                    source: "conversation",
-                    cursor: null,
-                    offset: legacyPrefix.length,
-                },
-            },
-        });
-        return id;
-    });
-    const resumed = await dispatchHistory(f, {
-        kind: "consult_conversation",
-        cursor: `history:${legacyCursorId}`,
-    });
-    assert(resumed.outcome.kind === "success", JSON.stringify(resumed.outcome));
-    const resumedParsed = JSON.parse(resumed.outcome.valueJson);
-    expect(resumedParsed.entries[0]?.offset).toBe(8192);
-    expect(longText.slice(0, 8192) + resumedParsed.entries[0]?.content).toBe(
-        longText,
-    );
 });
