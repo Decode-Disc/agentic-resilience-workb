@@ -194,7 +194,6 @@ export default defineSchema({
         key: v.string(),
         manifest: zodToConvex(campaignManifestSchema),
         manifestHash: v.string(),
-        configurationHash: v.optional(v.string()),
         configurationHashes: v.optional(
             v.array(v.object({ id: v.string(), hash: v.string() })),
         ),
