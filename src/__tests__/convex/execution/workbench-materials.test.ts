@@ -1,5 +1,8 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
+import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
+import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { seedWorkbenchMaterials } from "@/__tests__/setup/workbench-materials";
 
 afterEach(() => vi.useRealTimers());
@@ -113,17 +116,51 @@ test("the grouped capture listing retains generation, ownership, availability an
 });
 
 test("ended documentary treatment has the same current outcome in model context and workspace", async () => {
-    const { t, runId, captureId, start, client } = await seedWorkbenchMaterials(
-        1,
-        1,
-    );
+    const { t, runId, corpusRevisionId, captureId, start, client } =
+        await seedWorkbenchMaterials(1, 1);
     await t.run(async (ctx) => {
         const capture = await ctx.db.get(captureId);
         assert(capture?.preparationId);
         await ctx.db.patch(capture.preparationId, { status: "complete" });
         const message = await ctx.db.query("agentMessageDeliveries").first();
         assert(message);
+        const fixtureRun = await ctx.db.get(runId);
+        assert(fixtureRun?.ownerVisitorId);
+        const missionId = await ctx.db.insert("agentMissions", {
+            runId,
+            ownerVisitorId: fixtureRun.ownerVisitorId,
+            definitionId: "saved_material_inspection_v1",
+            definitionVersion: currentVersions.saved_material_inspection_v1,
+            protocolVersion: 3,
+            executionScope: "research",
+            executionRuntime: "pi-durable",
+            generationBackend: { id: "pi-durable", version: 1 },
+            resourcePolicy: RESOURCE_POLICY_VERSION,
+            scope: {
+                kind: "saved_material_inspection_v1",
+                corpusRevisionId,
+            },
+            state: {
+                kind: "saved_material_inspection_v1",
+                inspectedCaptureIds: [],
+            },
+            requestKey: "fixture-instruction-mission",
+            objectiveKey: `saved-material:${corpusRevisionId}`,
+            generation: fixtureRun.executionGeneration,
+            status: "completed",
+            deadlineAt: Date.now() - 1,
+            modelLimits: readPreparationLimits(undefined),
+            noProgressTurns: 0,
+            progressKeys: [],
+            workingNotes: "",
+            obligations: [],
+            nextEventSequence: 1,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+        });
+
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            missionId,
             runId,
             actor: "agent",
             cause: "fixture",

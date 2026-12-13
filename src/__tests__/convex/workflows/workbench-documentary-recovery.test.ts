@@ -1,6 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
+import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
+import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
 afterEach(() => {
@@ -24,6 +27,42 @@ test("historical instructions settle without starting retired preparation", asyn
         },
     );
     const ids = await t.run(async (ctx) => {
+        const run = await ctx.db.get(runId);
+        if (!run?.ownerVisitorId) throw new Error("Expected fixture run owner");
+        const corpusRevisionId = f.corpusRevisionId;
+        const missionId = await ctx.db.insert("agentMissions", {
+            runId,
+            ownerVisitorId: run.ownerVisitorId,
+            definitionId: "saved_material_inspection_v1",
+            definitionVersion: currentVersions.saved_material_inspection_v1,
+            protocolVersion: 3,
+            executionScope: "research",
+            executionRuntime: "pi-durable",
+            generationBackend: { id: "pi-durable", version: 1 },
+            resourcePolicy: RESOURCE_POLICY_VERSION,
+            scope: {
+                kind: "saved_material_inspection_v1",
+                corpusRevisionId,
+            },
+            state: {
+                kind: "saved_material_inspection_v1",
+                inspectedCaptureIds: [],
+            },
+            requestKey: "fixture-instruction-mission",
+            objectiveKey: `saved-material:${corpusRevisionId}`,
+            generation: run.executionGeneration,
+            status: "completed",
+            deadlineAt: Date.now() - 1,
+            modelLimits: readPreparationLimits(undefined),
+            noProgressTurns: 0,
+            progressKeys: [],
+            workingNotes: "",
+            obligations: [],
+            nextEventSequence: 1,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+        });
+
         const framingId = await ctx.db.insert("framingRevisions", {
             runId,
             revision: 1,
@@ -45,6 +84,7 @@ test("historical instructions settle without starting retired preparation", asyn
         const ids = [];
         for (const key of ["one", "two"]) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                missionId,
                 runId,
                 actor: "agent",
                 cause: "fixture",

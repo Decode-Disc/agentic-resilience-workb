@@ -52,6 +52,7 @@ async function seedInstruction(
     );
     const instructionId = await f.t.run(async (ctx) => {
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            missionId: f.missionId,
             runId: f.runId,
             actor: "agent",
             cause: "fixture",

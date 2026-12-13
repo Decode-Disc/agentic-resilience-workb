@@ -931,6 +931,7 @@ test("Workbench qualification distinguishes refused inputs, applied effects and 
 
 test("Workbench operation inspection isolates the dossier and refuses overflow instead of truncating receipts", async () => {
     const f = await fixture();
+    const turn = await startWorkbenchTurn(f);
     const ownIds = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
         assert(run);
@@ -939,11 +940,13 @@ test("Workbench operation inspection isolates the dossier and refuses overflow i
             ...fields,
             reservationKey: "browser:foreign-inspection",
         });
+        const missionId = turn.missionId;
         const ids = [];
         for (const runId of [foreignRunId, f.runId]) {
             const count = runId === foreignRunId ? 101 : 100;
             for (let index = 0; index < count; index++) {
                 const id = await ctx.db.insert("agentOperationRequests", {
+                    missionId,
                     runId,
                     actor: "system",
                     cause: "inspection-capacity",

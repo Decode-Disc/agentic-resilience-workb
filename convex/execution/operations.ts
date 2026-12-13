@@ -2290,7 +2290,27 @@ export const seedFixtureReceipt = internalMutation({
         }
         if (!validate(documentarySubmissionValue, value, { db: ctx.db }))
             throw new Error("Invalid retained receipt payload");
+        let mission = null;
+        for (const status of [
+            "ready",
+            "running",
+            "waiting",
+            "completed",
+            "blocked",
+            "cancelled",
+        ] as const) {
+            mission = await ctx.db
+                .query("agentMissions")
+                .withIndex("by_run_and_status", (q) =>
+                    q.eq("runId", args.runId).eq("status", status),
+                )
+                .filter((q) => q.eq(q.field("definitionId"), "sources_v1"))
+                .first();
+            if (mission) break;
+        }
+        if (!mission) throw new Error("Fixture mission is unavailable");
         return ctx.db.insert("agentOperationRequests", {
+            missionId: mission._id,
             runId: args.runId,
             actor: "system",
             cause: "e2e-retained-documentary-receipt",

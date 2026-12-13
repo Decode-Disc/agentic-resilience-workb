@@ -938,13 +938,14 @@ export const history = query({
                     ? null
                     : await ctx.db.get(message.turnId);
                 if (turn) {
+                    const turnMissionId = turn.missionId;
                     const hasOperations =
                         turn.hasOperations ??
-                        (turn.missionId
+                        (turnMissionId
                             ? !!(await ctx.db
                                   .query("agentOperationRequests")
                                   .withIndex("by_mission", (q) =>
-                                      q.eq("missionId", turn.missionId),
+                                      q.eq("missionId", turnMissionId),
                                   )
                                   .first())
                             : false);
@@ -955,11 +956,11 @@ export const history = query({
                         operationsLimited: false,
                         deferred: hasOperations,
                     });
-                    if (turn.missionId) {
+                    if (turnMissionId) {
                         const ops = await ctx.db
                             .query("agentOperationRequests")
                             .withIndex("by_mission", (q) =>
-                                q.eq("missionId", turn.missionId),
+                                q.eq("missionId", turnMissionId),
                             )
                             .take(MAX_WORKBENCH_TURN_OPERATIONS);
                         const ids: Id<"approvalRequests">[] = [];
