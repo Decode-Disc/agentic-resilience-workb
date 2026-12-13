@@ -24,10 +24,7 @@ import { requireDocumentaryMaterialRequest } from "@convex/domain/savedMaterial"
 import { acquireDocumentRequest } from "@convex/domain/savedMaterialOperations";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import {
-    readPreparationConcurrency,
-    readPreparationSourceDecision,
-} from "@convex/domain/sourcePreparationAuthority";
+import { readPreparationSourceDecision } from "@convex/domain/sourcePreparationAuthority";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
     assertSourcesCompletionCapacity,
@@ -342,25 +339,6 @@ export const reserve = internalMutation({
         const acquires =
             input.kind === "make_source_consultable" ||
             input.kind === "acquire_document";
-        if (acquires) {
-            const acquisitions = await Promise.all(
-                data.work
-                    .filter(
-                        (w) =>
-                            w.kind === "make_source_consultable" ||
-                            w.kind === "acquire_document",
-                    )
-                    .map((w) => ctx.db.get(w.requestId)),
-            );
-            if (
-                acquisitions.filter(
-                    (r) =>
-                        r &&
-                        ["running", "waiting", "unknown"].includes(r.status),
-                ).length >= readPreparationConcurrency(preparation)
-            )
-                throw executionError("preparation_concurrency_limit");
-        }
         const field =
             input.kind === "discover_sources_for_need"
                 ? "searches"

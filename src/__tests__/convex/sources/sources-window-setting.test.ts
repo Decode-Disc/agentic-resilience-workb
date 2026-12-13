@@ -1,4 +1,5 @@
 import { internal } from "@convex/_generated/api";
+import { SOURCE_PREPARATION_EXECUTION_PLAN_VERSION } from "@convex/domain/sourcePreparationAuthority";
 import { SOURCE_QUALIFICATION_VERSION } from "@convex/domain/sourceQualification";
 import { initializeSources } from "@convex/domain/sources";
 import { executionFailureCode } from "@convex/execution/errors";
@@ -54,7 +55,10 @@ test("a new preparation takes the configured window", async () => {
         },
     );
     const preparation = await t.run((ctx) => ctx.db.get(preparationId));
-    expect(preparation?.deadlineAt).toBe(now + 30 * 60_000);
+    expect(preparation).toMatchObject({
+        deadlineAt: now + 30 * 60_000,
+        executionPlanVersion: SOURCE_PREPARATION_EXECUTION_PLAN_VERSION,
+    });
 });
 
 test("a research mission deadline follows its preparation, not a fixed fifteen minutes", async () => {
@@ -84,7 +88,6 @@ test("a research mission deadline follows its preparation, not a fixed fifteen m
             asOfTime: now,
             modelAttemptCount: 0,
             modelLimits: { work: 120, incidents: 40 },
-            maxConcurrentSources: 2,
             createdAt: now,
         });
         const frameId = await ctx.db.insert("framingRevisions", {

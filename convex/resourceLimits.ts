@@ -4,7 +4,6 @@ import { executionError } from "./execution/errors";
 import {
     configuredPositiveInteger,
     DEFAULT_COMPANY_SEARCH_RESULT_LIMIT,
-    DEFAULT_PREPARATION_MAX_CONCURRENCY,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_INITIAL_SOURCE_CANDIDATES,
     resolvePreparationModelLimits,
@@ -55,16 +54,6 @@ export function sourceRecommendedTarget(
 
 export function previewCacheTtlMs(): number {
     return resolvePreviewCacheTtlMs(env.PREVIEW_CACHE_TTL_MS);
-}
-
-/** Fan-out is independent of queue and request-size capacities. */
-export function preparationMaxConcurrency(): number {
-    return configuredPositiveInteger(
-        env.SOURCE_PREPARATION_MAX_CONCURRENCY,
-        DEFAULT_PREPARATION_MAX_CONCURRENCY,
-        "Preparation concurrency",
-        Number.MAX_SAFE_INTEGER,
-    );
 }
 
 /** Read at execution start; an updated default cannot change an admitted grant. */

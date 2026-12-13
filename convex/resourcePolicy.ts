@@ -88,7 +88,6 @@ export const DEFAULT_COMPANY_SEARCH_RESULT_LIMIT = 40;
 export const MAX_INITIAL_SOURCE_CANDIDATES = 48;
 const MAX_PREPARED_RECOMMENDATIONS = 24;
 const MAX_CONFIGURED_COLLECTION_LIMIT = 200;
-export const DEFAULT_PREPARATION_MAX_CONCURRENCY = 2;
 
 // Transport/persistence capacities are bytes, not model-context tokens.
 export const MAX_OPERATION_RESULT_BYTES = 64 * 1024;

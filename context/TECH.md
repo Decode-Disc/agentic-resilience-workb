@@ -307,7 +307,6 @@ Website enrichment is visual-only and accepts nonblank credential-free HTTPS URL
 | Source acquisition attempts | 2 initial (+1 explicit recovery for preparation); [SEC retry admission](#sec-retry-admission) and 10s abortable timeout; Exa Contents 120s timeout. |
 | One-shot qual/comp/control | 128 KiB serialized input; prepared capability native output (no fixed output-token fallback); mission deadline + 10s grace. |
 | Native replay storage | Commits above 512 KiB are fragmented; cumulative 32 MiB per conversation or mission; replay pages ≤256 commits / 2 MiB, checking cancellation and the 25s lease clock. |
-| Preparation concurrency | `SOURCE_PREPARATION_MAX_CONCURRENCY` (default 2), bounded by remaining sources; independent of the Workflow global queue. |
 | Preparation accounting | `SOURCE_PREPARATION_WORK_LIMIT` (valid responses, default 120) + `SOURCE_PREPARATION_INCIDENT_LIMIT` (confirmed dispatched failures, default 40), both reserved pre-dispatch (ceiling = sum, 160). |
 | Preparation execution | Positive `SOURCES_PREPARATION_WINDOW_MINUTES`; qualification runs keep `researchDurationMs`. |
 | Preparation route ceiling | USD 0.15 / 1M input tokens and USD 0.60 / 1M output tokens. |

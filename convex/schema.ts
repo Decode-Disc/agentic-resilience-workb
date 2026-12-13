@@ -693,6 +693,7 @@ export default defineSchema({
         executionPlanVersion: v.optional(
             sourcePreparationExecutionPlanValidator,
         ),
+        // Persistence-only for existing records; no longer written or read. Remove after the local database reset.
         maxConcurrentSources: v.optional(v.number()),
         preparationStudy: v.optional(
             v.object({

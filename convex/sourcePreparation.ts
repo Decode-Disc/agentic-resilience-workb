@@ -17,7 +17,6 @@ import { env, internalMutation, internalQuery } from "./_generated/server";
 import {
     assertPreparationExecutionFence,
     readPreparationBudget,
-    readPreparationConcurrency,
     readPreparationLimits,
     sourcePreparationError,
 } from "./domain/sourcePreparationAuthority";
@@ -140,7 +139,6 @@ export const claimForDiscovery = internalMutation({
                         : now,
                 modelAttemptCount: 0,
                 modelLimits: readPreparationLimits(),
-                maxConcurrentSources: readPreparationConcurrency(),
                 createdAt: now,
             },
         );

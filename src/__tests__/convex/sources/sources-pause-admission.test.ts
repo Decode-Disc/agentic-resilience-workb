@@ -10,7 +10,7 @@ import {
 
 afterEach(() => vi.useRealTimers());
 
-test("acquisitions of one mission start one at a time, and deferred ones leave the allowance untouched", async () => {
+test("acquisitions of one mission start one at a time", async () => {
     const f = await seedCapturedSources();
     const requests: Id<"agentOperationRequests">[] = [];
     for (let i = 0; i < 3; i++) {
@@ -57,13 +57,6 @@ test("acquisitions of one mission start one at a time, and deferred ones leave t
                 requests.map(async (id) => (await ctx.db.get(id))?.status),
             ),
         );
-    const consumed = async () => {
-        const mission = (await f.t.run((ctx) => ctx.db.get(f.preparationId)))
-            ?.sourcesMission;
-        return { acquisitions: mission?.acquisitions, work: mission?.work };
-    };
-    const before = await consumed();
-
     expect(await start(first)).toMatchObject({
         kind: "outcome",
         outcome: { kind: "waiting" },
@@ -71,7 +64,6 @@ test("acquisitions of one mission start one at a time, and deferred ones leave t
     expect(await start(second)).toMatchObject(deferred);
     expect(await start(third)).toMatchObject(deferred);
     expect(await statuses()).toEqual(["waiting", "pending", "pending"]);
-    expect(await consumed()).toEqual(before);
 
     await f.t.mutation(internal.execution.operations.recordResult, {
         requestId: first,

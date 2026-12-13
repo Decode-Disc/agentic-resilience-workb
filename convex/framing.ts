@@ -19,7 +19,6 @@ import {
 } from "@convex/domain/framingCore";
 import { researchStartBlock } from "@convex/domain/framingEditAuthority";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import { readPreparationConcurrency } from "@convex/domain/sourcePreparationAuthority";
 import { activatedSourcesEnvelope } from "@convex/domain/sources";
 import { SOURCES_COVERAGE_VERSION } from "@convex/domain/sourcesContracts";
 import { coveragePresetValidator } from "@convex/domain/validators";
@@ -291,7 +290,6 @@ export const startResearch = mutation({
         if (!sourcesMissionEnvelope)
             throw executionError("sources_configuration_unavailable");
         const prepareSources = sourcePreparationEnabled();
-        if (prepareSources) readPreparationConcurrency();
         const workflowId = await workflow.start(
             ctx,
             internal.researchWorkflow.run,
