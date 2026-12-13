@@ -152,6 +152,7 @@ import type * as execution_fixturePiWriter from "../execution/fixturePiWriter.js
 import type * as execution_fixtureQualificationInspection from "../execution/fixtureQualificationInspection.js";
 import type * as execution_fixtureRunScope from "../execution/fixtureRunScope.js";
 import type * as execution_fixtures from "../execution/fixtures.js";
+import type * as execution_fixturesHelpers from "../execution/fixturesHelpers.js";
 import type * as execution_handoffs from "../execution/handoffs.js";
 import type * as execution_history from "../execution/history.js";
 import type * as execution_invocationCompletionPreparation from "../execution/invocationCompletionPreparation.js";
@@ -438,6 +439,7 @@ declare const fullApi: ApiFromModules<{
   "execution/fixtureQualificationInspection": typeof execution_fixtureQualificationInspection;
   "execution/fixtureRunScope": typeof execution_fixtureRunScope;
   "execution/fixtures": typeof execution_fixtures;
+  "execution/fixturesHelpers": typeof execution_fixturesHelpers;
   "execution/handoffs": typeof execution_handoffs;
   "execution/history": typeof execution_history;
   "execution/invocationCompletionPreparation": typeof execution_invocationCompletionPreparation;
