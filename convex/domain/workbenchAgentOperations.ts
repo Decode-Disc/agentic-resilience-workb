@@ -559,7 +559,7 @@ export const directedWorkbenchOperations: Record<
             if (!mission)
                 return { kind: "refused", code: "operation_contract_invalid" };
             validateOperationValue(
-                publicSearchWireResult(mission.definitionVersion),
+                publicSearchWireResult,
                 JSON.parse(outcome.valueJson),
                 ctx.db,
             );

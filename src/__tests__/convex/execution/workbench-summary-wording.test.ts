@@ -291,7 +291,7 @@ test("the real native compaction request receives Workbench provenance and appro
     expect(await t.run((ctx) => ctx.db.get(active.missionId))).toMatchObject({
         status: "completed",
     });
-}, 60000);
+});
 
 test("partial handoff explains a model stop without claiming time exhaustion", async () => {
     const { seedResearchStateScenario } = await import(

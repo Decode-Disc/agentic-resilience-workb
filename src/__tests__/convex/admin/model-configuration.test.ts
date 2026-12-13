@@ -1046,30 +1046,36 @@ test.each([
     const route = revisionRoute(revisionBefore);
 
     // Start an already-admitted mission on another effort pin and a mission whose profile is missing.
-    const v3MissionId = await f.t.mutation(internal.execution.missions.start, {
-        runId: f.args.runId,
-        corpusRevisionId: f.args.corpusRevisionId,
-        definitionId: "saved_material_inspection_v1",
-        requestKey: `profile-refresh-retained-${mode}`,
-        expectedGeneration: 4,
-    });
+    const admittedMissionId = await f.t.mutation(
+        internal.execution.missions.start,
+        {
+            runId: f.args.runId,
+            corpusRevisionId: f.args.corpusRevisionId,
+            definitionId: "saved_material_inspection_v1",
+            requestKey: `profile-refresh-retained-${mode}`,
+            expectedGeneration: 4,
+        },
+    );
     await f.t.run((ctx) =>
-        ctx.db.patch(v3MissionId, {
+        ctx.db.patch(admittedMissionId, {
             objectiveKey: `saved-material-historical:${f.args.corpusRevisionId}`,
             modelRevisionId: revisionBefore._id,
             reasoningEffort: "medium",
         }),
     );
-    const v5MissionId = await f.t.mutation(internal.execution.missions.start, {
-        runId: f.args.runId,
-        corpusRevisionId: f.args.corpusRevisionId,
-        definitionId: "saved_material_inspection_v1",
-        requestKey: `profile-refresh-v5-${mode}`,
-        expectedGeneration: 4,
-    });
-    expect(v5MissionId).not.toBe(v3MissionId);
+    const missingProfileMissionId = await f.t.mutation(
+        internal.execution.missions.start,
+        {
+            runId: f.args.runId,
+            corpusRevisionId: f.args.corpusRevisionId,
+            definitionId: "saved_material_inspection_v1",
+            requestKey: `profile-refresh-missing-${mode}`,
+            expectedGeneration: 4,
+        },
+    );
+    expect(missingProfileMissionId).not.toBe(admittedMissionId);
     await f.t.run((ctx) =>
-        ctx.db.patch(v5MissionId, {
+        ctx.db.patch(missingProfileMissionId, {
             modelRevisionId: revisionBefore._id,
             reasoningEffort: "low",
         }),
@@ -1114,13 +1120,13 @@ test.each([
 
     // Historical v3 continues working with its retained DB profile, while v5 explicitly blocks before refresh.
     const v3Before = await f.t.query(internal.execution.context.build, {
-        missionId: v3MissionId,
+        missionId: admittedMissionId,
         expectedGeneration: 4,
     });
     expect(v3Before.kind).toBe("ready");
     await expect(
         f.t.query(internal.execution.context.build, {
-            missionId: v5MissionId,
+            missionId: missingProfileMissionId,
             expectedGeneration: 4,
         }),
     ).rejects.toThrow("model_input_profile_unavailable");
@@ -1155,16 +1161,17 @@ test.each([
     );
     expect(afterRevision?.reasoningEffort).toBe(revisionBefore.reasoningEffort);
     expect(
-        (await f.t.run((ctx) => ctx.db.get(v3MissionId)))?.modelRevisionId,
+        (await f.t.run((ctx) => ctx.db.get(admittedMissionId)))
+            ?.modelRevisionId,
     ).toBe(revisionBefore._id);
 
     // After refresh, both v3 and v5 resolve their DB profiles cleanly.
     const v3After = await f.t.query(internal.execution.context.build, {
-        missionId: v3MissionId,
+        missionId: admittedMissionId,
         expectedGeneration: 4,
     });
     const v5After = await f.t.query(internal.execution.context.build, {
-        missionId: v5MissionId,
+        missionId: missingProfileMissionId,
         expectedGeneration: 4,
     });
     expect(v3After.kind).toBe("ready");

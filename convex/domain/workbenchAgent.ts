@@ -178,9 +178,7 @@ function nativeWorkbenchOperation(
             inputValidator: single
                 ? operation.inputValidator.omit("messageId")
                 : operation.inputValidator,
-            resultValidator: publicSearchWireResult(
-                WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION,
-            ),
+            resultValidator: publicSearchWireResult,
         };
     }
     if (name === "adjust_framing") {

@@ -633,7 +633,7 @@ export default defineSchema({
             "updatedAt",
         ])
         .index("by_status_and_updated_at", ["status", "updatedAt"]),
-    // Corpus revision boundary for a run's source set; read by active Sources preparation and Phase 5 Evidence Matrix direct reads, so not scheduled for Phase 8 removal.
+    // Corpus revision boundary for a run's source set; read by active Sources preparation and Phase 5 Evidence Matrix direct reads.
     corpusRevisions: defineTable({
         runId: v.id("researchRuns"),
         revision: v.number(),
@@ -837,7 +837,7 @@ export default defineSchema({
             "rank",
             "sourceId",
         ]),
-    // Append-only analyst source decisions per corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix accepted-decision checks, so not scheduled for Phase 8 removal.
+    // Append-only analyst source decisions per corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix accepted-decision checks.
     sourceDecisions: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
@@ -856,7 +856,7 @@ export default defineSchema({
             "occurredAt",
         ])
         .index("by_run_and_decision_key", ["runId", "decisionKey"]),
-    // Projected source-review queue materialized from sourceDecisions for a corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix direct reads, so not scheduled for Phase 8 removal.
+    // Projected source-review queue materialized from sourceDecisions for a corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix direct reads.
     sourceReviewItems: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),

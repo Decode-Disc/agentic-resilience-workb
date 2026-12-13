@@ -221,6 +221,7 @@ async function expectFrozenCapture(
             byteCount: expected.bytes,
             contentHash: expected.hash,
         });
+        expect(capture).not.toHaveProperty("readingCompleteness");
     }
 }
 
@@ -348,6 +349,7 @@ test.each([
                 representationCompleteness: document.acquisition.status,
                 retrievalVersion: expect.stringContaining("sources-replay:"),
             });
+            expect(capture).not.toHaveProperty("readingCompleteness");
             const read = await execute({
                 kind: "search_available_material",
                 reference: JSON.parse(acquired.outcome.valueJson)

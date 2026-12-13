@@ -12,7 +12,7 @@ test("a search lead requires a date or an explicit unknown date", () => {
     const outcome = (
         candidate: typeof lead & { publishedAt?: string | null },
     ) => ({ searchId: "search", candidates: [candidate] });
-    const schema = publicSearchWireResult();
+    const schema = publicSearchWireResult;
     expect(() =>
         validateOperationValue(schema, outcome({ ...lead, publishedAt: null })),
     ).not.toThrow();
