@@ -715,14 +715,7 @@ for (const fault of [
                     "retained-reconcile-only",
                 ].includes(fault)
             ) {
-                const close = () =>
-                    runCampaign(
-                        "close",
-                        root,
-                        {},
-                        async () => assert.fail("no scenario replay"),
-                        boundaries,
-                    );
+                const close = () => runCampaign("close", root, {}, boundaries);
                 if (fault === "retained-reconcile-only") {
                     await close();
                     assert.equal(process.exitCode, 2);
@@ -998,13 +991,7 @@ for (const fault of [
                 delete stale.verdict;
                 writeFileSync(reportPath, JSON.stringify(stale));
                 const action = fault.endsWith("status") ? "status" : "close";
-                await runCampaign(
-                    action,
-                    root,
-                    {},
-                    async () => assert.fail("no scenario replay"),
-                    boundaries,
-                );
+                await runCampaign(action, root, {}, boundaries);
                 const restored = JSON.parse(readFileSync(reportPath, "utf8"));
                 assert.equal(
                     restored.assessment,
@@ -1303,13 +1290,7 @@ for (const fault of [
                         : null,
                 }),
             );
-            await runCampaign(
-                "close",
-                root,
-                {},
-                async () => assert.fail("no scenario replay"),
-                boundaries,
-            );
+            await runCampaign("close", root, {}, boundaries);
             assert.equal(
                 operations.filter((name) => name.endsWith(":assess")).length,
                 fault === "assess-ack" ? 2 : 1,

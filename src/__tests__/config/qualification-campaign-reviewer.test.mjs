@@ -58,9 +58,14 @@ test("fresh preparation keeps a declared subscription route when a shared API ke
             );
             // The declared accounting selects the route; a configured API key
             // neither overrides a subscription draft nor gets loaded by it.
-            await runCampaign("prepare", root, { manifest: input }, undefined, {
-                modelRuntime: runtime,
-            });
+            await runCampaign(
+                "prepare",
+                root,
+                { manifest: input },
+                {
+                    modelRuntime: runtime,
+                },
+            );
             const recorded = readFileSync(join(root, "campaign.json"), "utf8");
             const saved = JSON.parse(recorded).manifest;
             assert.equal(saved.analysis.routes[0].provider, "openai-codex");
@@ -199,8 +204,9 @@ for (const condition of [
                         "prepare",
                         root,
                         { manifest: input },
-                        undefined,
-                        { modelRuntime: runtime },
+                        {
+                            modelRuntime: runtime,
+                        },
                     );
                 // Subscription drafts ignore OpenAI API key state (empty,
                 // unreadable, malformed or unusable stored/runtime keys): the
@@ -848,9 +854,14 @@ for (const version of [3, 4])
         writeFileSync(draftPath, JSON.stringify(input));
         const runtime = await qualificationReviewRuntime("openai-codex");
         await withReviewerReasoningProject(() =>
-            runCampaign("prepare", root, { manifest: draftPath }, undefined, {
-                modelRuntime: runtime,
-            }),
+            runCampaign(
+                "prepare",
+                root,
+                { manifest: draftPath },
+                {
+                    modelRuntime: runtime,
+                },
+            ),
         );
         const prepared = JSON.parse(
             readFileSync(join(root, "campaign.json"), "utf8"),
@@ -1155,9 +1166,14 @@ async function prepareDefaultReviewerCampaign(t, sharedModel) {
                     },
                 }),
             );
-            await runCampaign("prepare", root, { manifest: input }, undefined, {
-                modelRuntime: runtime,
-            });
+            await runCampaign(
+                "prepare",
+                root,
+                { manifest: input },
+                {
+                    modelRuntime: runtime,
+                },
+            );
             saved = JSON.parse(
                 readFileSync(join(root, "campaign.json"), "utf8"),
             ).manifest;

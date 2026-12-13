@@ -636,8 +636,9 @@ test("campaign preparation freezes retrieval material for a future real-model ma
         await runCampaign(
             "prepare",
             join(root, "prepared"),
-            { manifest: path },
-            undefined,
+            {
+                manifest: path,
+            },
             {
                 connect: async () => {
                     throw new Error("Preparation must not connect");
