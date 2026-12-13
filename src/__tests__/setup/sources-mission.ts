@@ -32,7 +32,7 @@ export async function recordDocumentaryRead(
     ctx: MutationCtx,
     args: {
         runId: Id<"researchRuns">;
-        missionId?: Id<"agentMissions">;
+        missionId: Id<"agentMissions">;
         captureId: Id<"sourceCaptures">;
         evidence: readonly { passageOrder: number; quotation: string }[];
     },
@@ -43,17 +43,7 @@ export async function recordDocumentaryRead(
         throw new Error("Recorded read requires a captured source");
     const source = await ctx.db.get(capture.sourceId);
     if (!source) throw new Error("Recorded read requires source metadata");
-    const missionId =
-        args.missionId ??
-        [
-            ...(await ctx.db
-                .query("agentMissions")
-                .filter((q) => q.eq(q.field("runId"), args.runId))
-                .collect()),
-        ]
-            .reverse()
-            .find((mission) => mission.scope.kind === "sources_v1")?._id;
-    if (!missionId) throw new Error("Recorded read requires a Sources mission");
+    const missionId = args.missionId;
     const mission = await ctx.db.get(missionId);
     if (mission?.scope.kind !== "sources_v1")
         throw new Error("Recorded read requires a Sources mission");

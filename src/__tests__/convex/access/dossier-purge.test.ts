@@ -168,6 +168,7 @@ test("purging a dossier removes the retained text owned by its operation request
     const { operationId, textId } = await f.t.run(async (ctx) => {
         const operationId = await recordDocumentaryRead(ctx, {
             runId: f.runId,
+            missionId: f.missionId,
             captureId: f.captureId,
             evidence: [],
         });
