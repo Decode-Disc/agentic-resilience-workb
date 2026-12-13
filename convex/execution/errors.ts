@@ -56,15 +56,34 @@ export function executionError(
     return new ConvexError({ code, ...(issues ? { issues } : {}) });
 }
 
-export function executionFailureCode(error: unknown): string | undefined {
+/** Marks a deterministic pin refusal or revalidation mismatch so pre-callback settlement keeps its code without an incident diagnostic. */
+export function operationPinRefusalError(code: string) {
+    return new ConvexError({
+        code,
+        pinRefusal: true,
+    });
+}
+
+function convexErrorData(error: unknown): Record<string, unknown> | undefined {
     if (
         !(error instanceof ConvexError) ||
         typeof error.data !== "object" ||
-        !error.data ||
-        !("code" in error.data)
+        !error.data
     )
         return undefined;
-    return typeof error.data.code === "string" ? error.data.code : undefined;
+    return error.data;
+}
+
+function operationPinRefusalCode(error: unknown): string | undefined {
+    const data = convexErrorData(error);
+    if (data?.pinRefusal !== true) return undefined;
+    return typeof data.code === "string" ? data.code : undefined;
+}
+
+export function executionFailureCode(error: unknown): string | undefined {
+    const data = convexErrorData(error);
+    if (!data || !("code" in data)) return undefined;
+    return typeof data.code === "string" ? data.code : undefined;
 }
 
 /** Only domain-authored field guidance crosses the model boundary; exception text stays protected. */
@@ -131,6 +150,10 @@ export function classifyDispatchFailure(
     error: unknown,
     phase: "before_callback" | "read_callback" | "effect_callback",
 ): Infer<typeof dispatchFailureValidator> {
+    if (phase === "before_callback") {
+        const pinCode = operationPinRefusalCode(error);
+        if (pinCode) return { category: "authority", code: pinCode };
+    }
     const code = executionFailureCode(error);
     if (code && AUTHORITY_FAILURES.has(code))
         return { category: "authority", code };

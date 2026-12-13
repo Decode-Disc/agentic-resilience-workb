@@ -51,6 +51,7 @@ import {
     buildOperationRefusal,
     classifyDispatchFailure,
     executionFailureIssues,
+    operationPinRefusalError,
     protectedDiagnostic,
     refusalIssues,
 } from "./errors";
@@ -328,6 +329,7 @@ async function authority(
     ctx: QueryCtx,
     request: Doc<"agentOperationRequests">,
     expectedGeneration: number,
+    options?: { skipPin?: boolean },
 ) {
     const admittedRequest = await requestAtAdmission(ctx, request);
     const mission = request.missionId
@@ -413,19 +415,28 @@ async function authority(
                 ? "operation_version_conflict"
                 : "stale_execution",
         );
+    // Incident settlement must not re-run the pin whose uncoded failure caused it; every other authority check above still applies.
+    if (options?.skipPin) return { mission, operation, runId, admittedRequest };
     const expectedPin = request.effect?.pin ?? retainedOperationPin(request);
-    const pin = await operation.pin(
-        ctx,
-        mission,
-        request.input,
-        runId,
-        isCommonConsultation(request.input.kind)
-            ? request.pin
-            : request.effect?.pin,
-    );
-    if (pin.kind !== "available") throw executionError(pin.code);
+    let pin: Awaited<ReturnType<typeof operation.pin>>;
+    try {
+        pin = await operation.pin(
+            ctx,
+            mission,
+            request.input,
+            runId,
+            isCommonConsultation(request.input.kind)
+                ? request.pin
+                : request.effect?.pin,
+        );
+    } catch (error) {
+        const code = executionFailureCode(error);
+        if (!code) throw error;
+        throw operationPinRefusalError(code);
+    }
+    if (pin.kind !== "available") throw operationPinRefusalError(pin.code);
     if (stableStringify(pin.pin) !== stableStringify(expectedPin))
-        throw executionError("version_conflict");
+        throw operationPinRefusalError("version_conflict");
     return { mission, operation, runId, admittedRequest };
 }
 
@@ -1472,6 +1483,7 @@ async function notifyPiOperationResult(
 async function recordResultInTx(
     ctx: MutationCtx,
     args: Infer<typeof recordResultInTxArgs>,
+    authorityOptions?: { skipPin?: boolean },
 ): Promise<Outcome> {
     const request = await ctx.db.get(args.requestId);
     if (
@@ -1492,7 +1504,12 @@ async function recordResultInTx(
         request.deadlineAt <= Date.now()
     ) {
         try {
-            await authority(ctx, request, args.expectedGeneration);
+            await authority(
+                ctx,
+                request,
+                args.expectedGeneration,
+                authorityOptions,
+            );
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
@@ -1523,7 +1540,12 @@ async function recordResultInTx(
         throw executionError("operation_result_conflict");
     if (request.status === "completed") {
         try {
-            await authority(ctx, request, args.expectedGeneration);
+            await authority(
+                ctx,
+                request,
+                args.expectedGeneration,
+                authorityOptions,
+            );
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
@@ -1671,7 +1693,12 @@ async function recordResultInTx(
         }
     }
     try {
-        await authority(ctx, request, args.expectedGeneration);
+        await authority(
+            ctx,
+            request,
+            args.expectedGeneration,
+            authorityOptions,
+        );
     } catch (error) {
         const code = executionFailureCode(error);
         if (!code) throw error;
@@ -2146,18 +2173,23 @@ async function settleDispatchFailureInTx(
             "operation_execution_incident",
             "operation_execution_failed",
         );
-    return recordResultInTx(ctx, {
-        requestId: args.requestId,
-        expectedGeneration: args.expectedGeneration,
-        epoch: args.epoch,
-        outcome:
-            args.failure.category === "authority"
-                ? { kind: "refused", code: args.failure.code }
-                : {
-                      kind: "unavailable",
-                      code: "operation_execution_failed",
-                  },
-    });
+    return recordResultInTx(
+        ctx,
+        {
+            requestId: args.requestId,
+            expectedGeneration: args.expectedGeneration,
+            epoch: args.epoch,
+            outcome:
+                args.failure.category === "authority"
+                    ? { kind: "refused", code: args.failure.code }
+                    : {
+                          kind: "unavailable",
+                          code: "operation_execution_failed",
+                      },
+        },
+        // Only the incident outcome settles without re-running the pin; refusals, retained and recovered outcomes keep the full recheck.
+        args.failure.category === "incident" ? { skipPin: true } : undefined,
+    );
 }
 
 export const settleDispatchFailure = internalMutation({

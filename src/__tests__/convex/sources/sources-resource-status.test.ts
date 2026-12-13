@@ -107,6 +107,30 @@ async function runAcquisitionWithMutationHook(
     );
 }
 
+async function incidentEvents(f: Fixture) {
+    return f.t.run((ctx) =>
+        ctx.db
+            .query("agentExecutionEvents")
+            .withIndex("by_mission_and_kind", (q) =>
+                q
+                    .eq("missionId", f.missionId)
+                    .eq("kind", "operation_execution_incident"),
+            )
+            .collect(),
+    );
+}
+
+async function capturesFor(f: Fixture) {
+    return (
+        await f.t.run((ctx) => ctx.db.query("sourceCaptures").collect())
+    ).filter((capture) => capture.sourceId === f.sourceId);
+}
+
+async function acquisitionsOf(f: Fixture) {
+    return (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
+        ?.acquisitions;
+}
+
 test("an exhausted discovery allowance refuses only discovery and records its specific reason", async () => {
     const f = await seedCapturedSources();
     await f.t.run(async (ctx) => {
@@ -273,11 +297,7 @@ test("an exhausted acquisitions allowance is refused at reservation under its ow
 test("a source rejected after admission refuses acquisition", async () => {
     const f = await seedCapturedSources();
     const requestId = await enqueueAcquisition(f, "rejected-before-execution");
-    const captures = async () =>
-        (
-            await f.t.run((ctx) => ctx.db.query("sourceCaptures").collect())
-        ).filter((capture) => capture.sourceId === f.sourceId);
-    const capturesBefore = await captures();
+    const capturesBefore = await capturesFor(f);
     // The rejection lands after admission and the scheduled pin checks, in the
     // window immediately before reserve reads the source decision — the same
     // interleaving the analyst decision races in production.
@@ -292,9 +312,205 @@ test("a source rejected after admission refuses acquisition", async () => {
         status: "completed",
         outcome: { kind: "refused", code: "source_rejected" },
     });
-    expect((await captures()).map((capture) => capture._id)).toEqual(
+    expect((await capturesFor(f)).map((capture) => capture._id)).toEqual(
         capturesBefore.map((capture) => capture._id),
     );
+});
+
+test("a source rejected before a scheduled acquisition begins is refused with source_rejected, not an incident", async () => {
+    const f = await seedCapturedSources();
+    const requestId = await enqueueAcquisition(f, "rejected-before-begin");
+    const capturesBefore = await capturesFor(f);
+    const acquisitionsBefore = await acquisitionsOf(f);
+    const outcome = await runAcquisitionWithMutationHook(
+        f,
+        requestId,
+        internal.execution.operations.beginScheduledExecution,
+        () => rejectFixtureSource(f, "rejected-before-begin-fixture"),
+    );
+    expect(outcome).toEqual({ kind: "refused", code: "source_rejected" });
+    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "refused", code: "source_rejected" },
+    });
+    expect((await capturesFor(f)).map((capture) => capture._id)).toEqual(
+        capturesBefore.map((capture) => capture._id),
+    );
+    expect(await acquisitionsOf(f)).toBe(acquisitionsBefore);
+    expect(await incidentEvents(f)).toEqual([]);
+});
+
+test("a changed acquisition target after claim is refused with version_conflict at begin, not an incident", async () => {
+    const f = await seedCapturedSources();
+    const requestId = await enqueueAcquisition(f, "changed-before-begin");
+    const acquisitionsBefore = await acquisitionsOf(f);
+    const outcome = await runAcquisitionWithMutationHook(
+        f,
+        requestId,
+        internal.execution.operations.beginScheduledExecution,
+        () =>
+            f.t.run((ctx) =>
+                ctx.db.patch(f.sourceId, {
+                    canonicalUrl: "https://example.org/changed-after-claim",
+                }),
+            ),
+    );
+    expect(outcome).toEqual({ kind: "refused", code: "version_conflict" });
+    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "refused", code: "version_conflict" },
+    });
+    expect(await acquisitionsOf(f)).toBe(acquisitionsBefore);
+    expect(await incidentEvents(f)).toEqual([]);
+});
+
+test("a changed acquisition target after begin stays uncertain in the effect phase", async () => {
+    const f = await seedCapturedSources();
+    const requestId = await enqueueAcquisition(f, "changed-after-begin");
+    const acquisitionsBefore = await acquisitionsOf(f);
+    const outcome = await runAcquisitionWithMutationHook(
+        f,
+        requestId,
+        internal.execution.operations.beginScheduledExecution,
+        () =>
+            f.t.run((ctx) =>
+                ctx.db.patch(f.sourceId, {
+                    canonicalUrl: "https://example.org/changed-after-begin",
+                }),
+            ),
+        "after",
+    );
+    expect(outcome).toEqual({
+        kind: "unavailable",
+        code: "operation_outcome_unknown",
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "unavailable", code: "operation_outcome_unknown" },
+    });
+    expect(await acquisitionsOf(f)).toBe(acquisitionsBefore);
+    expect(await incidentEvents(f)).toEqual([
+        expect.objectContaining({
+            requestId,
+            code: "operation_outcome_unknown",
+            protectedDiagnostic: expect.objectContaining({
+                phase: "effect_callback",
+            }),
+        }),
+    ]);
+});
+
+test("an unsupported resource policy at begin is refused from the returned pin branch, not an incident", async () => {
+    const f = await seedCapturedSources();
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "unsupported-resource-policy",
+            input: {
+                kind: "discover_sources_for_need",
+                needId: "common-context",
+                query: "another independent source",
+            },
+        },
+    );
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "waiting" });
+    const scheduled = await f.t.run((ctx) => ctx.db.get(requestId));
+    assert(scheduled?.scheduledExecution);
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.preparationId, {
+            resourcePolicy: "unsupported_policy",
+        }),
+    );
+    const outcome = await f.t.action(internal.sourcesMissionActions.execute, {
+        requestId,
+        expectedGeneration: 4,
+        epoch: scheduled.scheduledExecution.epoch,
+    });
+    expect(outcome).toEqual({
+        kind: "refused",
+        code: "resource_policy_unsupported",
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "refused", code: "resource_policy_unsupported" },
+    });
+    expect(await incidentEvents(f)).toEqual([]);
+});
+
+test("a non-pin failure before a scheduled acquisition begins stays an incident", async () => {
+    const f = await seedCapturedSources();
+    const requestId = await enqueueAcquisition(f, "corrupt-correlation");
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "waiting" });
+    const read = await f.t.run((ctx) => ctx.db.get(f.readRequestId));
+    assert(read?.admissionEventId);
+    await f.t.run((ctx) =>
+        ctx.db.patch(requestId, { admissionEventId: read.admissionEventId }),
+    );
+    await f.t.action(internal.sourceCaptureActions.acquireDocument, {
+        requestId,
+        expectedGeneration: 4,
+        epoch: 1,
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "unavailable", code: "operation_execution_failed" },
+    });
+    expect(await incidentEvents(f)).toEqual([
+        expect.objectContaining({
+            requestId,
+            code: "operation_execution_failed",
+            protectedDiagnostic: expect.objectContaining({
+                phase: "before_callback",
+            }),
+        }),
+    ]);
+});
+
+test("an uncoded pin failure before a scheduled acquisition begins settles unavailable with an incident", async () => {
+    const f = await seedCapturedSources();
+    const requestId = await enqueueAcquisition(f, "uncoded-pin-before-begin");
+    const outcome = await runAcquisitionWithMutationHook(
+        f,
+        requestId,
+        internal.execution.operations.beginScheduledExecution,
+        () =>
+            f.t.run(async (ctx) => {
+                const run = await ctx.db.get(f.runId);
+                assert(run?.companyId);
+                await ctx.db.patch(run.companyId, {
+                    websiteUrl: "http://example.org",
+                });
+            }),
+    );
+    expect(outcome).toEqual({
+        kind: "unavailable",
+        code: "operation_execution_failed",
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "unavailable", code: "operation_execution_failed" },
+    });
+    expect(await incidentEvents(f)).toEqual([
+        expect.objectContaining({
+            requestId,
+            code: "operation_execution_failed",
+            protectedDiagnostic: expect.objectContaining({
+                phase: "before_callback",
+            }),
+        }),
+    ]);
 });
 
 test("a source rejected during retention stays uncertain instead of refused", async () => {
