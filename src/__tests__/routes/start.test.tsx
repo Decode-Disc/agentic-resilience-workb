@@ -152,6 +152,13 @@ describe("StartResearchPage", () => {
         convexReactHarness
             .query(api.visitors.current)
             .returns({ status: "active", admitted: true } as never);
+        convexReactHarness.query(api.deploymentReadiness.analyst).returns([
+            { capability: "workbench_agent", status: "ready" },
+            { capability: "public_context_search", status: "ready" },
+            { capability: "sources_mission", status: "ready" },
+            { capability: "documentary_qualification", status: "ready" },
+            { capability: "source_previews", status: "ready" },
+        ]);
         useAnonymousSession.mockReset();
         useAnonymousSession.mockReturnValue({
             isSessionLoading: false,

@@ -15,6 +15,7 @@ import {
     EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DeploymentReadinessWarning } from "@/components/workspace/deployment-readiness-warning";
 import { EvidenceInventory } from "@/components/workspace/evidence-inventory";
 import { RunProgress } from "@/components/workspace/run-progress";
 import {
@@ -200,6 +201,15 @@ export function RunRouteComponent({
                     </h1>
                 </div>
             </header>
+            <DeploymentReadinessWarning
+                needed={[
+                    "workbench_agent",
+                    "public_context_search",
+                    "sources_mission",
+                    "source_previews",
+                ]}
+                className="mb-5"
+            />
             <div className="min-w-0">
                 {section === "overview" ? (
                     <RunProgress

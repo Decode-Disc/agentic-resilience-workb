@@ -19,6 +19,7 @@ import { AdminModelStatusBadge } from "@/components/admin/admin-model-status-bad
 import { AdminReasonDialog } from "@/components/admin/admin-reason-dialog";
 import { AdminMarkBadge } from "@/components/admin/admin-status-badge";
 import Icon from "@/components/icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
     Card,
@@ -51,6 +52,7 @@ import {
     type AdminAttentionItem,
     adminAttention,
     adminRecentSpend,
+    deploymentCapabilityCopy,
     formatAdminCost,
 } from "@/lib/presentation/admin";
 import {
@@ -221,6 +223,7 @@ export function AdminOverview({
                     enabled={operations.paidWork.enabled}
                     onChange={setPaidWorkTarget}
                 />
+                <ConfigurationStateCard />
                 <AgentModelsCard config={config} onOpenModels={onOpenModels} />
                 <RecentSpendCard
                     providerCalls={operations.providerCalls}
@@ -378,6 +381,67 @@ function PaidWorkCard({
                     Changing it asks for a reason recorded in the audit trail.
                 </p>
             </CardFooter>
+        </Card>
+    );
+}
+
+/** Per-capability configuration state; variable names appear only as secondary detail. */
+export function ConfigurationStateCard() {
+    const readiness = useQuery(api.deploymentReadiness.admin, {});
+    return (
+        <Card size="sm">
+            <CardHeader>
+                <CardTitle>
+                    <h3>Configuration state</h3>
+                </CardTitle>
+                <CardDescription>
+                    Whether each capability can run in this deployment, and what
+                    to fix when it cannot.
+                </CardDescription>
+            </CardHeader>
+            <CardContent>
+                {!readiness ? (
+                    <div
+                        role="status"
+                        aria-label="Loading configuration state"
+                        className="space-y-2">
+                        <Skeleton className="h-10 w-full" />
+                        <Skeleton className="h-10 w-full" />
+                        <Skeleton className="h-10 w-full" />
+                    </div>
+                ) : (
+                    <ul className="space-y-3">
+                        {readiness.map((entry) => {
+                            const copy = deploymentCapabilityCopy(entry);
+                            return (
+                                <li
+                                    key={entry.capability}
+                                    className="flex items-start justify-between gap-3">
+                                    <div className="min-w-0 space-y-0.5">
+                                        <p className="font-medium">
+                                            {copy.label}
+                                        </p>
+                                        <p className="text-sm text-muted-foreground">
+                                            {copy.cause} {copy.nextAction}
+                                        </p>
+                                        {entry.missingVariables.length > 0 ? (
+                                            <p className="font-mono text-xs text-muted-foreground">
+                                                Missing:{" "}
+                                                {entry.missingVariables.join(
+                                                    ", ",
+                                                )}
+                                            </p>
+                                        ) : null}
+                                    </div>
+                                    <Badge tone={copy.tone}>
+                                        {copy.statusLabel}
+                                    </Badge>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+            </CardContent>
         </Card>
     );
 }

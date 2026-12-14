@@ -58,6 +58,7 @@ import {
     approvalCardElementId,
     ConnectedApprovalCard,
 } from "@/components/workspace/approvals/connected-approval-card";
+import { DeploymentReadinessWarning } from "@/components/workspace/deployment-readiness-warning";
 import { RunHistoryDisclosure } from "@/components/workspace/run-history";
 import { UsePreparedSourcesButton } from "@/components/workspace/use-prepared-sources-button";
 import { WorkspaceNavigation } from "@/components/workspace/workspace-navigation";
@@ -939,6 +940,14 @@ function StartWorkspaceContent({
                     </ConversationBodyRetryProvider>
                 </ConversationApprovalProvider>
             )}
+            <DeploymentReadinessWarning
+                needed={[
+                    "workbench_agent",
+                    "public_context_search",
+                    "sources_mission",
+                    "source_previews",
+                ]}
+            />
             {state?.execution?.status === "blocked" && (
                 <LoadErrorAlert
                     variant="inline"
