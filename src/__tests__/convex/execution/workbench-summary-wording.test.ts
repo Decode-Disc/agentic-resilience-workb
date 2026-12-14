@@ -1,17 +1,15 @@
 import { api, internal } from "@convex/_generated/api";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
-import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedPiHistory } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import {
     saveUsableFramingProgram,
     seedWorkbench,
 } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
-beforeEach(() => activateSourcesMission());
 
 afterEach(() => {
     vi.clearAllTimers();

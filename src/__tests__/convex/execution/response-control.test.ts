@@ -1235,10 +1235,6 @@ test("the native provider request receives the exact rejected draft with current
     const { nativePiFixtureRoute } = await import(
         "@/__tests__/setup/pi-native"
     );
-    const { activateSourcesMission } = await import(
-        "@/__tests__/setup/sources-mission"
-    );
-    activateSourcesMission();
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,

@@ -56,7 +56,6 @@ async function framedReading(
         seedSourcesAcquisition({ canonicalUrl: url }),
 ) {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", "15");
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     vi.spyOn(scheduled(runWorker), "_handler").mockResolvedValue(null);
     const f = await seed();

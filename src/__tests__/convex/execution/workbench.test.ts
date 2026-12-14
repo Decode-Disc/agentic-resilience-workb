@@ -1,14 +1,12 @@
 import { api, internal } from "@convex/_generated/api";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
-import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
-beforeEach(() => activateSourcesMission());
 
 const modules = import.meta.glob("/convex/**/*.ts");
 afterEach(() => {

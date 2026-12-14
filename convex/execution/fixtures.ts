@@ -14,10 +14,8 @@ import {
 } from "@convex/domain/executionClaim";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
-import {
-    activatedSourcesEnvelope,
-    initializeSources,
-} from "@convex/domain/sources";
+import { initializeSources } from "@convex/domain/sources";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
 import { SOURCE_READING_FIXTURE_TEXT } from "@convex/e2eFixtureSeeding";
 import { publishTurn } from "@convex/execution/conversationCore";
@@ -2149,9 +2147,8 @@ export const prepareSkillReadFixture = internalMutation({
                 runId: base.runId,
                 fixtureKey: args.fixtureKey,
             });
-            const envelope = activatedSourcesEnvelope();
-            if (!envelope)
-                throw new Error("Sources fixture envelope unavailable");
+            const envelope = (await readEffectiveDeploymentSettings(ctx))
+                .sourcesEnvelope;
             await ctx.db.patch(base.runId, {
                 lifecycleState: "corpus_approved",
                 executionStatus: "idle",

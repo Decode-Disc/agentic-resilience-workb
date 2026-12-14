@@ -564,14 +564,14 @@ test("an admitted native reply exposes committed public text before EOF and publ
 }, 15000);
 
 test("the admitted local simulation respects the current Sources question capacity", async () => {
+    const { t, client, runId } = await seedWorkbench(true);
     const { activateSourcesMission } = await import(
         "@/__tests__/setup/sources-mission"
     );
     const { SOURCES_QUALIFICATION_ENVELOPE } = await import(
         "@convex/runWorkspace"
     );
-    activateSourcesMission(SOURCES_QUALIFICATION_ENVELOPE);
-    const { t, client, runId } = await seedWorkbench(true);
+    await activateSourcesMission(t, SOURCES_QUALIFICATION_ENVELOPE);
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     const snapshot = await client.query(api.workbench.snapshot, { runId });
     expect(snapshot.researchStart.questionCapacity).toBe(3);

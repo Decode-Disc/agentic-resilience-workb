@@ -85,8 +85,6 @@ test.each([
     "SEC_USER_AGENT",
     "EXA_API_KEY",
     "OPENROUTER_API_KEY",
-    "SOURCES_PREPARATION_WINDOW_MINUTES",
-    "SOURCES_MISSION_ENVELOPE",
     "configured",
 ])("live research preflight checks configuration before admission: %s", async (missing) => {
     const root = mkdtempSync(join(tmpdir(), "campaign-sec-preflight-"));
@@ -130,31 +128,9 @@ test.each([
         status: args.includes("env") && args.includes("set") ? 1 : 0,
         stdout:
             args.includes("env") && args.includes("list")
-                ? [
-                      "OPENROUTER_API_KEY",
-                      "EXA_API_KEY",
-                      "SEC_USER_AGENT",
-                      "SOURCES_PREPARATION_WINDOW_MINUTES",
-                      "SOURCES_MISSION_ENVELOPE",
-                  ]
+                ? ["OPENROUTER_API_KEY", "EXA_API_KEY", "SEC_USER_AGENT"]
                       .filter((name) => name !== missing)
-                      .map(
-                          (name) =>
-                              `${name}=${
-                                  name === "SOURCES_PREPARATION_WINDOW_MINUTES"
-                                      ? "30"
-                                      : name === "SOURCES_MISSION_ENVELOPE"
-                                        ? JSON.stringify({
-                                              version: 1,
-                                              maxNeeds: 4,
-                                              initialSearches: 1,
-                                              complementSearches: 1,
-                                              acquisitions: 1,
-                                              controls: 1,
-                                          })
-                                        : "fixture-only"
-                              }`,
-                      )
+                      .map((name) => `${name}=fixture-only`)
                       .join("\n")
                 : "",
         stderr: "",

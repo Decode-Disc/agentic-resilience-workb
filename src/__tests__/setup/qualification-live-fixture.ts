@@ -3,7 +3,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { campaignManifestSchema } from "@convex/qualificationCampaignPolicy";
 import { makeFunctionReference } from "convex/server";
-import { assert, expect, vi } from "vitest";
+import { assert, expect } from "vitest";
 import { secFiling } from "@/__tests__/setup/framing-publisher";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";

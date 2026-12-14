@@ -6,7 +6,7 @@ import {
     SOURCE_RETRIEVAL_VERSION,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { isAdmitted } from "@convex/domain/visitorAdmission";
-import { sourcePreparationWindowMs } from "@convex/resourceLimits";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import {
     RESOURCE_POLICY_VERSION,
     SOURCE_RETRIEVAL_MODE,
@@ -84,12 +84,14 @@ export const claimForDiscovery = internalMutation({
             .unique();
         if (existing) return existing._id;
         const now = Date.now();
+        const windowMs =
+            (await readEffectiveDeploymentSettings(ctx))
+                .sourcesPreparationWindowMinutes * 60_000;
         const deadlineAt =
             previous?.kind === "preparation"
-                ? (previous.deadlineAt ??
-                  previous.createdAt + sourcePreparationWindowMs())
+                ? (previous.deadlineAt ?? previous.createdAt + windowMs)
                 : ((await readCampaignResearchDeadline(ctx, run)) ??
-                  now + sourcePreparationWindowMs());
+                  now + windowMs);
         const preparationId = await ctx.db.insert(
             "sourceSelectionProposalRebuilds",
             {

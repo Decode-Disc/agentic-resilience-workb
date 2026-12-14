@@ -20,7 +20,6 @@ import {
     explicitFramingPreservation,
     explicitResearchCommand,
     framingObservationRefusal,
-    publicContextAllowanceValidator,
     publicReadResultValidator,
     retainedPublicReadPage,
 } from "@convex/domain/workbenchContracts";
@@ -45,7 +44,6 @@ import { requireCampaignLot } from "@convex/qualificationCampaigns";
 import {
     DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
     MAX_OPERATION_RESULT_BYTES,
-    SOURCES_ENVELOPE_MAX_COUNT,
 } from "@convex/resourcePolicy";
 import {
     readWorkbenchQualification,
@@ -54,7 +52,6 @@ import {
 } from "@convex/runWorkspace";
 import { type Infer, v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod4";
-import { validate } from "convex-helpers/validators";
 
 type SuppliedReference = {
     url: string;
@@ -75,27 +72,6 @@ export function framingProviderInputHash(
                 : { acquisitionInputHash, input },
         ),
     );
-}
-
-/** Pin an explicitly configured cumulative framing allowance on new dossiers only. */
-export function configuredPublicContextAllowance() {
-    let value: unknown;
-    try {
-        value = JSON.parse(
-            process.env.WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE ?? "null",
-        );
-    } catch {
-        return undefined;
-    }
-    return validate(publicContextAllowanceValidator, value) &&
-        [value.searches, value.readings].every(
-            (limit) =>
-                Number.isSafeInteger(limit) &&
-                limit > 0 &&
-                limit <= SOURCES_ENVELOPE_MAX_COUNT,
-        )
-        ? value
-        : undefined;
 }
 
 /** The same claimed-turn fence protects provider admission and observation adoption. */

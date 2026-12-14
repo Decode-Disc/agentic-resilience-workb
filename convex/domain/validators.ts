@@ -150,6 +150,7 @@ export const auditEventActionValidator = v.union(
     v.literal("corpus_revision_approved"),
     v.literal("new_corpus_revision"),
     v.literal("paid_work_toggled"),
+    v.literal("deployment_settings_changed"),
     v.literal("model_configuration_changed"),
     v.literal("run_reopened_at_time_limit"),
 );

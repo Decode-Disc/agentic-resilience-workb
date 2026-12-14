@@ -430,7 +430,7 @@ test("a steered choice supersedes an older message's event authority and links t
         messageId: choiceMessage._id,
     });
     assert(saved);
-    activateSourcesMission();
+    await activateSourcesMission(t);
     await client.mutation(api.framing.startResearch, {
         runId,
         expectedRevision: saved.revision,

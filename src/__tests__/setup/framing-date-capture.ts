@@ -4,7 +4,7 @@ import { sha256Hex } from "@convex/domain/hashing";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import type { modelSourceDocumentMetadataValidator } from "@convex/domain/sourceRetrievalPolicy";
 import type { Infer } from "convex/values";
-import { assert, vi } from "vitest";
+import { assert } from "vitest";
 import { dispatchFixtureOperation } from "./pi-mission";
 import { nativePiFixtureRoute } from "./pi-native";
 import { seedWorkbench, startWorkbenchTurn } from "./workbench";
@@ -52,15 +52,16 @@ export function shownPublicationDate(evidence: DateEvidence = publicationDate) {
 export async function seedFramingDateCapture() {
     const url = "https://example.com/filing-date";
     const angle = `Investigate insurer estimate review using ${url}`;
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({ searches: 0, readings: 2 }),
-    );
     const fixture = await seedWorkbench(
         false,
         nativePiFixtureRoute,
         60_000,
         angle,
+    );
+    await fixture.t.run((ctx) =>
+        ctx.db.patch(fixture.runId, {
+            publicContextAllowance: { searches: 0, readings: 2 },
+        }),
     );
     const { t } = fixture;
     const active = await startWorkbenchTurn(fixture);

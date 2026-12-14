@@ -7,10 +7,8 @@ import type {
 } from "@convex/_generated/server";
 import { readInContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import {
-    activatedSourcesEnvelope,
-    readSourcesMission,
-} from "@convex/domain/sources";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
+import { readSourcesMission } from "@convex/domain/sources";
 import { requireCampaignLot } from "@convex/qualificationCampaigns";
 import {
     BROWSER_TEST_SLOT,
@@ -435,12 +433,12 @@ export async function reachSourcesTimeLimitHandler(
         });
         return null;
     }
-    const envelope = activatedSourcesEnvelope();
+    const envelope = (await readEffectiveDeploymentSettings(ctx))
+        .sourcesEnvelope;
     if (
         run.startMode !== "framed" ||
         !run.currentFramingRevisionId ||
-        !run.activeCorpusRevisionId ||
-        !envelope
+        !run.activeCorpusRevisionId
     )
         throw new Error(
             "An unlaunched START fixture with active Sources configuration is required",

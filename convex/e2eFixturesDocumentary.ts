@@ -4,7 +4,8 @@ import type { Id } from "./_generated/dataModel";
 import { env, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { sha256Hex } from "./domain/sourcePassages";
 import { sourceCaptureScopeKey } from "./domain/sourceRetrievalPolicy";
-import { initializeSources, sourcesEnvelope } from "./domain/sources";
+import { initializeSources } from "./domain/sources";
+import { readEffectiveDeploymentSettings } from "./deploymentSettingsEffective";
 import {
     type DocumentaryControlV2,
     SOURCES_PROTOCOL,
@@ -143,7 +144,8 @@ export async function seedDocumentaryRevision(
     });
     const text = `${DOCUMENTARY_PASSAGE}\n\n${FINANCE_PASSAGE}`;
     const contentHash = sha256Hex(text);
-    const envelope = sourcesEnvelope();
+    const envelope = (await readEffectiveDeploymentSettings(ctx))
+        .sourcesEnvelope;
     const preparationId: Id<"sourceSelectionProposalRebuilds"> =
         await ctx.runMutation(internal.sourcePreparation.claimForDiscovery, {
             runId,

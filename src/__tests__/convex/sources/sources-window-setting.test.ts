@@ -2,36 +2,14 @@ import { internal } from "@convex/_generated/api";
 import { SOURCE_PREPARATION_EXECUTION_PLAN_VERSION } from "@convex/domain/sourcePreparationAuthority";
 import { SOURCE_QUALIFICATION_VERSION } from "@convex/domain/sourceQualification";
 import { initializeSources } from "@convex/domain/sources";
-import { executionFailureCode } from "@convex/execution/errors";
 import { afterEach, expect, test, vi } from "vitest";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
+import { setDeploymentSettings } from "@/__tests__/setup/deployment-settings";
 import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
 
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
-});
-
-test("Sources does not start without a configured window", async () => {
-    vi.useFakeTimers();
-    const { t, runId, corpusRevisionId } = await seedSourcePreparation();
-    await t.run((ctx) =>
-        ctx.db.patch(runId, {
-            sourcesProtocol: "sources_mission_v1",
-            startMode: "framed",
-        }),
-    );
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", "");
-    const error = await t
-        .mutation(internal.sourcePreparation.claimForDiscovery, {
-            runId,
-            corpusRevisionId,
-            expectedExecutionGeneration: 3,
-        })
-        .catch((caught: unknown) => caught);
-    expect(executionFailureCode(error)).toBe(
-        "sources_configuration_unavailable",
-    );
 });
 
 test("a new preparation takes the configured window", async () => {
@@ -45,7 +23,7 @@ test("a new preparation takes the configured window", async () => {
             startMode: "framed",
         }),
     );
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", "30");
+    await setDeploymentSettings(t, { sourcesPreparationWindowMinutes: 30 });
     const preparationId = await t.mutation(
         internal.sourcePreparation.claimForDiscovery,
         {

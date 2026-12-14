@@ -353,10 +353,6 @@ test("native read runs through scheduled settlement and retains its exact packag
 });
 
 test("native provider requests retain consulted method and annex text", async () => {
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({ searches: 2, readings: 2 }),
-    );
     const activity = "Investigate routing control in logistics workflows.";
     const f = await seedWorkbench(
         false,
@@ -365,6 +361,9 @@ test("native provider requests retain consulted method and annex text", async ()
         activity,
         undefined,
         null,
+        "balanced",
+        false,
+        { publicContextBudget: { searches: 2, readings: 2 } },
     );
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     vi.stubEnv("EXA_API_KEY", "fixture-only");

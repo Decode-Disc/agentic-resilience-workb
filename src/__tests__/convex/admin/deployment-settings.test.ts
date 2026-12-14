@@ -1,0 +1,253 @@
+import { api } from "@convex/_generated/api";
+import schema from "@convex/schema";
+import { convexTest } from "convex-test";
+import { expect, test } from "vitest";
+import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
+import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
+
+const modules = import.meta.glob("/convex/**/*.ts");
+
+const defaultEnvelope = {
+    version: 1 as const,
+    maxNeeds: 4,
+    initialSearches: 2,
+    complementSearches: 1,
+    acquisitions: 6,
+    controls: 8,
+};
+
+async function createAdminAndAnalyst(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+        const adminUserId = await ctx.db.insert("users", {
+            isAnonymous: true,
+        });
+        const analystUserId = await ctx.db.insert("users", {
+            isAnonymous: true,
+        });
+        const adminInvitationId = await ctx.db.insert("invitations", {
+            slotKey: "admin",
+            role: "admin",
+            codeDigest: "deployment-settings-admin",
+            status: "claimed",
+            createdAt: 1,
+        });
+        const analystInvitationId = await ctx.db.insert("invitations", {
+            slotKey: "analyst",
+            role: "analyst",
+            codeDigest: "deployment-settings-analyst",
+            status: "claimed",
+            createdAt: 1,
+        });
+        const adminVisitorId = await ctx.db.insert("visitors", {
+            authUserId: adminUserId,
+            invitationId: adminInvitationId,
+            role: "admin",
+            status: "active",
+            analysesReserved: 0,
+            admittedAt: 1,
+        });
+        await ctx.db.patch(adminInvitationId, {
+            claimedByVisitorId: adminVisitorId,
+        });
+        await seedAdmittedVisitor(ctx, {
+            authUserId: analystUserId,
+            invitationId: analystInvitationId,
+            role: "analyst",
+            analysesReserved: 0,
+            admittedAt: 1,
+        });
+        return { adminUserId, analystUserId };
+    });
+}
+
+test("returns the code defaults when no settings row exists", async () => {
+    const t = convexTest(schema, modules);
+    const { adminUserId } = await createAdminAndAnalyst(t);
+    const admin = t.withIdentity({ subject: adminUserId });
+    expect(await admin.query(api.deploymentSettings.get, {})).toEqual({
+        publicContextBudget: { searches: 5, readings: 5 },
+        sourcesEnvelope: defaultEnvelope,
+        sourcesPreparationWindowMinutes: 15,
+        defaults: {
+            publicContextBudget: { searches: 5, readings: 5 },
+            sourcesEnvelope: defaultEnvelope,
+            sourcesPreparationWindowMinutes: 15,
+        },
+        revision: 0,
+    });
+});
+
+test("applies an administrator value over the code defaults", async () => {
+    const t = convexTest(schema, modules);
+    const { adminUserId } = await createAdminAndAnalyst(t);
+    const admin = t.withIdentity({ subject: adminUserId });
+    await admin.mutation(api.deploymentSettings.update, {
+        expectedRevision: 0,
+        settings: {
+            publicContextBudget: { searches: 7, readings: 9 },
+            sourcesPreparationWindowMinutes: 30,
+        },
+        reason: "Analysts need a larger initial context budget.",
+    });
+    expect(await admin.query(api.deploymentSettings.get, {})).toMatchObject({
+        publicContextBudget: { searches: 7, readings: 9 },
+        sourcesEnvelope: defaultEnvelope,
+        sourcesPreparationWindowMinutes: 30,
+        revision: 1,
+        reason: "Analysts need a larger initial context budget.",
+    });
+});
+
+test("refuses a non-administrator", async () => {
+    const t = convexTest(schema, modules);
+    const { analystUserId } = await createAdminAndAnalyst(t);
+    const analyst = t.withIdentity({ subject: analystUserId });
+    await expect(analyst.query(api.deploymentSettings.get, {})).rejects.toThrow(
+        "Unauthorized",
+    );
+    await expect(
+        analyst.mutation(api.deploymentSettings.update, {
+            expectedRevision: 0,
+            settings: { sourcesPreparationWindowMinutes: 20 },
+            reason: "Analysts must not change deployment budgets.",
+        }),
+    ).rejects.toThrow("Unauthorized");
+});
+
+test("refuses a reason that is too short", async () => {
+    const t = convexTest(schema, modules);
+    const { adminUserId } = await createAdminAndAnalyst(t);
+    const admin = t.withIdentity({ subject: adminUserId });
+    await expect(
+        admin.mutation(api.deploymentSettings.update, {
+            expectedRevision: 0,
+            settings: { sourcesPreparationWindowMinutes: 20 },
+            reason: "short",
+        }),
+    ).rejects.toThrow(/reason/);
+});
+
+test("refuses an envelope with 61 acquisitions", async () => {
+    const t = convexTest(schema, modules);
+    const { adminUserId } = await createAdminAndAnalyst(t);
+    const admin = t.withIdentity({ subject: adminUserId });
+    await expect(
+        admin.mutation(api.deploymentSettings.update, {
+            expectedRevision: 0,
+            settings: {
+                sourcesEnvelope: { ...defaultEnvelope, acquisitions: 61 },
+            },
+            reason: "The envelope ceiling must stay at sixty.",
+        }),
+    ).rejects.toThrow(/acquisitions|deployment settings/i);
+});
+
+test("refuses a zero preparation window", async () => {
+    const t = convexTest(schema, modules);
+    const { adminUserId } = await createAdminAndAnalyst(t);
+    const admin = t.withIdentity({ subject: adminUserId });
+    await expect(
+        admin.mutation(api.deploymentSettings.update, {
+            expectedRevision: 0,
+            settings: { sourcesPreparationWindowMinutes: 0 },
+            reason: "A zero window would strand every preparation.",
+        }),
+    ).rejects.toThrow(/window|deployment settings/i);
+});
+
+test("refuses a stale revision", async () => {
+    const t = convexTest(schema, modules);
+    const { adminUserId } = await createAdminAndAnalyst(t);
+    const admin = t.withIdentity({ subject: adminUserId });
+    await admin.mutation(api.deploymentSettings.update, {
+        expectedRevision: 0,
+        settings: { sourcesPreparationWindowMinutes: 20 },
+        reason: "First change moves the window to twenty minutes.",
+    });
+    await expect(
+        admin.mutation(api.deploymentSettings.update, {
+            expectedRevision: 0,
+            settings: { sourcesPreparationWindowMinutes: 25 },
+            reason: "A stale revision must not overwrite this change.",
+        }),
+    ).rejects.toThrow("version_conflict");
+});
+
+test("writes an audit event for an administrator change", async () => {
+    const t = convexTest(schema, modules);
+    const { adminUserId } = await createAdminAndAnalyst(t);
+    const admin = t.withIdentity({ subject: adminUserId });
+    await admin.mutation(api.deploymentSettings.update, {
+        expectedRevision: 0,
+        settings: { publicContextBudget: { searches: 6, readings: 6 } },
+        reason: "Audit this budget change for later review.",
+    });
+    const events = await t.run((ctx) =>
+        ctx.db
+            .query("auditEvents")
+            .filter((builder) =>
+                builder.eq(
+                    builder.field("action"),
+                    "deployment_settings_changed",
+                ),
+            )
+            .collect(),
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+        targetType: "deployment_settings",
+        targetId: "global",
+        reason: "Audit this budget change for later review.",
+    });
+});
+
+test("a new run freezes the default public context allowance 5/5", async () => {
+    const t = convexTest(schema, modules);
+    const { userId, preflightId } = await createAdmittedPreflight(t);
+    const analyst = t.withIdentity({ subject: userId });
+    const { runId } = await analyst.mutation(api.framing.confirmCompany, {
+        preflightId,
+        idempotencyKey: "deployment-settings-default",
+        coveragePreset: "balanced",
+    });
+    expect(await t.run((ctx) => ctx.db.get(runId))).toMatchObject({
+        publicContextAllowance: { searches: 5, readings: 5 },
+    });
+});
+
+test("an administrator change leaves a framed run unchanged but applies to the next run", async () => {
+    const t = convexTest(schema, modules);
+    const { adminUserId } = await createAdminAndAnalyst(t);
+    const admin = t.withIdentity({ subject: adminUserId });
+    const first = await createAdmittedPreflight(t);
+    const firstAnalyst = t.withIdentity({ subject: first.userId });
+    const { runId: firstRunId } = await firstAnalyst.mutation(
+        api.framing.confirmCompany,
+        {
+            preflightId: first.preflightId,
+            idempotencyKey: "deployment-settings-first",
+            coveragePreset: "balanced",
+        },
+    );
+    await admin.mutation(api.deploymentSettings.update, {
+        expectedRevision: 0,
+        settings: { publicContextBudget: { searches: 3, readings: 4 } },
+        reason: "Reduce the framing allowance for new dossiers only.",
+    });
+    expect(await t.run((ctx) => ctx.db.get(firstRunId))).toMatchObject({
+        publicContextAllowance: { searches: 5, readings: 5 },
+    });
+    const second = await createAdmittedPreflight(t);
+    const secondAnalyst = t.withIdentity({ subject: second.userId });
+    const { runId: secondRunId } = await secondAnalyst.mutation(
+        api.framing.confirmCompany,
+        {
+            preflightId: second.preflightId,
+            idempotencyKey: "deployment-settings-second",
+            coveragePreset: "balanced",
+        },
+    );
+    expect(await t.run((ctx) => ctx.db.get(secondRunId))).toMatchObject({
+        publicContextAllowance: { searches: 3, readings: 4 },
+    });
+});

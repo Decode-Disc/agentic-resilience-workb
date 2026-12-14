@@ -447,6 +447,20 @@ export const MAX_POLICY_REASON_CODES = 16;
 export const SOURCES_ENVELOPE_MAX_COUNT = 160;
 export const SOURCES_ENVELOPE_MAX_ACQUISITIONS = 60;
 export const SOURCES_WORK_ENTRY_CAPACITY = 160;
+/** Code defaults behind the administrator-owned deployment budgets; an absent settings field resolves to these. */
+export const DEFAULT_PUBLIC_CONTEXT_BUDGET = {
+    searches: 5,
+    readings: 5,
+} as const;
+export const DEFAULT_SOURCES_ENVELOPE = {
+    version: 1,
+    maxNeeds: 4,
+    initialSearches: 2,
+    complementSearches: 1,
+    acquisitions: 6,
+    controls: 8,
+} as const;
+export const DEFAULT_SOURCES_PREPARATION_WINDOW_MINUTES = 15;
 
 /** Scheduling, publication recovery and known-terminal settlement; none grants model dispatch authority. */
 export const NATIVE_WORKER_POLICY = {
@@ -589,19 +603,6 @@ export const CLIENT_PAGE_SIZE = {
 } as const;
 /** Admission ceiling for a separately authorized analysis window, never a per-call timer. */
 export const MAX_REVIEW_AUTHORITY_DURATION_MS = 15 * 60_000;
-
-/** Validate a positive integer setting; undefined when missing/blank, throws if invalid. */
-export function requiredPositiveInteger(
-    value: string | undefined,
-    label: string,
-    maximum: number,
-): number | undefined {
-    if (value === undefined || value.trim().length === 0) return undefined;
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > maximum)
-        throw new Error(`${label} must be an integer between 1 and ${maximum}`);
-    return parsed;
-}
 
 /** Recommendation capacity: prepared dossiers cap at the ceiling; legacy discovery keeps half its pool (rounded up). */
 export function resolveSourceRecommendedTarget(

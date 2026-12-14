@@ -1,11 +1,10 @@
 import { api, internal } from "@convex/_generated/api";
-import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
-import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import {
     removeSeededOpeningMessage,
     seedWorkbench,
@@ -13,7 +12,6 @@ import {
 } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
-beforeEach(() => activateSourcesMission());
 
 test.each([
     null,

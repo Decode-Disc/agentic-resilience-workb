@@ -242,7 +242,7 @@ test.each([
             turnId: f.turnId,
         });
     } else {
-        activateSourcesMission();
+        await activateSourcesMission(f.t);
         await f.client.mutation(api.framing.save, {
             runId: f.runId,
             expectedRevision: 1,

@@ -8,7 +8,7 @@ import {
 import { pauseResearchAtBoundary } from "@convex/execution/researchControl";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
-import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import {
     claimFixtureOperation,
@@ -25,7 +25,6 @@ import {
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
-beforeEach(() => activateSourcesMission());
 
 const modules = import.meta.glob("/convex/**/*.ts");
 afterEach(() => {
@@ -110,9 +109,9 @@ test.each([
 
 test("a Workbench proposal beyond documentary capacity is refused with guidance and leaves the program unchanged", async () => {
     vi.useFakeTimers();
-    // Two needs: the common context and one framed question.
-    activateSourcesMission({ ...sourcesTestEnvelope, maxNeeds: 2 });
     const t = convexTest(schema, modules);
+    // Two needs: the common context and one framed question.
+    await activateSourcesMission(t, { ...sourcesTestEnvelope, maxNeeds: 2 });
 
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t),

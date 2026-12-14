@@ -16,7 +16,7 @@ exports[`v21 renders phase-clean framing and post-Start contracts with frozen mo
     },
     "coverageGuidance": "Seek official material and independent sources that can challenge it.",
     "coveragePreset": "balanced",
-    "factsRevisionHash": "584a6bda20a33ef705e6eaa9c07fe30be3b9fba03d510dab4b1d5c63077e296c",
+    "factsRevisionHash": "3842cced6fb5d4b01cbce325610375cca6c9613e1c285f16237a74df04bea54a",
     "framing": {
       "fixed": false,
       "origin": "initial",
@@ -120,7 +120,7 @@ exports[`v21 renders phase-clean framing and post-Start contracts with frozen mo
     },
     "coverageGuidance": "Seek official material and independent sources that can challenge it.",
     "coveragePreset": "balanced",
-    "factsRevisionHash": "e4f8f3bfd20c6cb3c608a6f8e7d545880ebcda2611278be2539884776bcaf6fc",
+    "factsRevisionHash": "74d36ea0bfb989361d66226711a06a064fa67d73e0a16e1902a31d8f81df56b3",
     "framing": {
       "fixed": true,
       "origin": "analyst",

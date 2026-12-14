@@ -19,7 +19,7 @@ import {
 } from "@convex/domain/framingCore";
 import { researchStartBlock } from "@convex/domain/framingEditAuthority";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import { activatedSourcesEnvelope } from "@convex/domain/sources";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import { SOURCES_COVERAGE_VERSION } from "@convex/domain/sourcesContracts";
 import { coveragePresetValidator } from "@convex/domain/validators";
 import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
@@ -35,7 +35,6 @@ import { initialModelSelection } from "@convex/modelConfigurationSchema";
 import { requireWorkspaceRun } from "@convex/runWorkspace";
 import schema from "@convex/schema";
 import { sourcesQualificationEnvelope } from "@convex/sourcesSimulation";
-import { configuredPublicContextAllowance } from "@convex/workbenchPublicContext";
 import { workflow } from "@convex/workflow";
 import { type Infer, v } from "convex/values";
 
@@ -89,7 +88,11 @@ export async function initializeFraming(
         await ctx.db.patch(run._id, {
             currentFramingRevisionId: revisionId,
             ...(run.purpose !== "browser_test"
-                ? { publicContextAllowance: configuredPublicContextAllowance() }
+                ? {
+                      publicContextAllowance: (
+                          await readEffectiveDeploymentSettings(ctx)
+                      ).publicContextBudget,
+                  }
                 : {}),
         });
     }
@@ -285,9 +288,8 @@ export const startResearch = mutation({
         if (startBlock) throw executionError(startBlock);
         const qualifiedEnvelope = await sourcesQualificationEnvelope(ctx, run);
         const sourcesMissionEnvelope =
-            qualifiedEnvelope ?? activatedSourcesEnvelope();
-        if (!sourcesMissionEnvelope)
-            throw executionError("sources_configuration_unavailable");
+            qualifiedEnvelope ??
+            (await readEffectiveDeploymentSettings(ctx)).sourcesEnvelope;
         const workflowId = await workflow.start(
             ctx,
             internal.researchWorkflow.run,

@@ -1043,6 +1043,16 @@ export default defineSchema({
         reason: v.optional(v.string()),
         updatedAt: v.number(),
     }).index("by_key", ["key"]),
+    deploymentSettings: defineTable({
+        key: v.literal("global"),
+        publicContextBudget: v.optional(publicContextAllowanceValidator),
+        sourcesEnvelope: v.optional(sourcesEnvelopeValidator),
+        sourcesPreparationWindowMinutes: v.optional(v.number()),
+        revision: v.number(),
+        updatedByVisitorId: v.optional(v.id("visitors")),
+        reason: v.optional(v.string()),
+        updatedAt: v.number(),
+    }).index("by_key", ["key"]),
     workflowSteps: defineTable({
         runId: v.id("researchRuns"),
         key: workflowStepKeyValidator,

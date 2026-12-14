@@ -257,32 +257,6 @@ async function startQualifiedSources(
     };
 }
 
-test("a qualified Sources grant still requires the deployment preparation window before Start", async () => {
-    const f = await liveQualificationFixture();
-    const configuredWindow = process.env.SOURCES_PREPARATION_WINDOW_MINUTES;
-    assert(configuredWindow);
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", undefined);
-    await expect(startQualifiedSources(f)).rejects.toThrow(
-        "sources_configuration_unavailable",
-    );
-    expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
-        lifecycleState: "framing",
-        executionStatus: "idle",
-    });
-    expect(
-        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
-    ).toEqual([]);
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", configuredWindow);
-    await f.client.mutation(api.framing.startResearch, {
-        runId: f.runId,
-        expectedRevision: 2,
-        requestKey: "duration-start",
-    });
-    const started = await f.t.run((ctx) => ctx.db.get(f.runId));
-    expect(started?.researchStartedAt).toEqual(expect.any(Number));
-    expect(started?.sourcesEnvelope).toBeDefined();
-}, 30_000);
-
 test.each([
     25, 75,
 ])("explicit research authority (%i minutes) reaches preparation, mission and provider beyond the old cutoff without renewal", async (minutes) => {

@@ -16,9 +16,7 @@ import { sourceFindingUsage } from "@convex/domain/sourceSelectionPolicy";
 import schema from "@convex/schema";
 import type { FunctionArgs } from "convex/server";
 import { convexTest, type TestConvex } from "convex-test";
-import { vi } from "vitest";
 import { installModel } from "./model-configuration";
-import { SOURCES_TEST_WINDOW_MINUTES } from "./sources-mission";
 
 const modules = import.meta.glob("/convex/**/*.ts");
 
@@ -27,10 +25,6 @@ export async function seedSourcePreparation(
     options: { models?: boolean } = {},
     existing?: TestConvex<typeof schema>,
 ) {
-    vi.stubEnv(
-        "SOURCES_PREPARATION_WINDOW_MINUTES",
-        String(SOURCES_TEST_WINDOW_MINUTES),
-    );
     const t = existing ?? convexTest(schema, modules);
     const fixture = await t.run(async (ctx) => {
         const userId = await ctx.db.insert("users", { isAnonymous: true });

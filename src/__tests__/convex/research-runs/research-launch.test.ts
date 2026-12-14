@@ -12,7 +12,6 @@ import {
     simulateSec,
 } from "@/__tests__/setup/framing-publisher";
 import {
-    confirmCompanyAndSaveFraming,
     createAdmittedPreflight,
     seedHistoricalResearch,
 } from "@/__tests__/setup/research-launch";
@@ -447,8 +446,8 @@ test("adopts a pre-admission preflight for the admitted session", async () => {
 });
 
 test("explicit research start atomically admits one workflow per visitor and permits another after pause", async () => {
-    activateSourcesMission();
     const t = convexTest(schema, modules);
+    await activateSourcesMission(t);
 
     rateLimiterTest.register(t);
     workflowTest.register(t);
@@ -542,7 +541,6 @@ test.each([
     "valid",
     "malformed",
 ] as const)("research start carries SEC filing provenance through the durable workflow with %s filings", async (filings) => {
-    activateSourcesMission();
     vi.stubEnv("SEC_USER_AGENT", "Evidence Workbench test@example.com");
     if (filings === "valid") {
         simulateSec();
@@ -553,6 +551,7 @@ test.each([
         });
     }
     const t = convexTest(schema, modules);
+    await activateSourcesMission(t);
     rateLimiterTest.register(t);
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);

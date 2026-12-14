@@ -14,7 +14,7 @@ import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getFunctionName } from "convex/server";
-import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     type NativeWireRequest,
@@ -30,14 +30,10 @@ import {
     nativeTextReply,
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
-import {
-    activateSourcesMission,
-    seedCapturedSources,
-} from "@/__tests__/setup/sources-mission";
+import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
-beforeEach(() => activateSourcesMission());
 
 afterEach(() => {
     vi.useRealTimers();

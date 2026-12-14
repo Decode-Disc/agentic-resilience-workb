@@ -209,55 +209,6 @@ test("exhausted capacity refuses continue while settle stays available", async (
     });
 });
 
-test("invalid window refuses continue while settle remains available and applies", async () => {
-    const f = await seedExpiredPreparation();
-    await reachTimeLimit(f);
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", "");
-
-    await f.t.run(async (ctx) => {
-        const run = await ctx.db.get(f.runId);
-        assert(run);
-        expect(
-            await approvalCatalog.continue_sources_preparation.availability(
-                ctx,
-                run,
-            ),
-        ).toBe("sources_configuration_unavailable");
-        expect(
-            await approvalCatalog.resume_research.availability(ctx, run),
-        ).toBe("sources_configuration_unavailable");
-        expect(
-            await approvalCatalog.settle_sources_preparation.availability(
-                ctx,
-                run,
-            ),
-        ).toBeNull();
-
-        await approvalCatalog.settle_sources_preparation.apply(ctx, {
-            run,
-            actor: { type: "visitor", visitorId: f.visitorId },
-        });
-
-        expect(
-            await approvalCatalog.settle_sources_preparation.availability(
-                ctx,
-                run,
-            ),
-        ).toBe("stale_execution");
-        expect(
-            await approvalCatalog.continue_sources_preparation.availability(
-                ctx,
-                run,
-            ),
-        ).toBe("sources_settlement_requested");
-    });
-
-    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    expect(preparation?.settlementRequestedAt).toBeTypeOf("number");
-    const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
-    expect(mission?.blockCode).toBe("execution_time_limit");
-});
-
 test("analyst pause makes Sources continuation inapplicable while another dossier holds the slot", async () => {
     const f = await seedCapturedSources();
     await f.t.run(async (ctx) => {

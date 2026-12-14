@@ -17,7 +17,7 @@ import {
 import type schema from "@convex/schema";
 import type { Infer } from "convex/values";
 import type { TestConvex } from "convex-test";
-import { inject, vi } from "vitest";
+import { inject } from "vitest";
 import { seedAdmittedVisitor } from "@/__tests__/setup/admitted-visitor";
 import { SOURCES_TEST_WINDOW_MINUTES } from "./sources-mission";
 
@@ -111,11 +111,6 @@ export async function installModel(
         >
     > = {},
 ) {
-    if (process.env.SOURCES_PREPARATION_WINDOW_MINUTES === undefined)
-        vi.stubEnv(
-            "SOURCES_PREPARATION_WINDOW_MINUTES",
-            String(SOURCES_TEST_WINDOW_MINUTES),
-        );
     const admin = await admittedModelAdmin(t);
     const descriptor = {
         ...fixtureModelDescriptor,
