@@ -226,6 +226,7 @@ function PreviewResearchContext({
     open,
     onOpenChange,
     onInspectFraming,
+    onSelectQuestion,
 }: {
     activities: readonly ConversationWorkItem[];
     missions: readonly ConversationMissionSnapshot[];
@@ -238,6 +239,7 @@ function PreviewResearchContext({
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
     onInspectFraming?: () => void;
+    onSelectQuestion?: (id: string) => void;
 }) {
     return (
         <ConversationContext
@@ -248,6 +250,7 @@ function PreviewResearchContext({
             activities={activities}
             missions={missions}
             onChangeScope={onChangeScope}
+            onSelectQuestion={onSelectQuestion}
             scope={scopePending ? "Scope being clarified" : scope}
             questions={programLabels(
                 questions,
@@ -467,11 +470,7 @@ function FramingExample({
     onLaunch: () => void;
     composerControls: Pick<
         ComponentProps<typeof ConversationComposer>,
-        | "modelSelector"
-        | "controlsOpen"
-        | "onOpenModels"
-        | "onCommand"
-        | "availableCommands"
+        "modelSelector" | "onOpenModels" | "onCommand" | "availableCommands"
     >;
     trialControls: ReactNode;
 }) {
@@ -502,6 +501,7 @@ function FramingExample({
         suppliedContext,
     } = state;
     const [chosen, setChosen] = useState<string>();
+    const [revealedQuestion, setRevealedQuestion] = useState<{ id: string }>();
     const questions = uncertainty?.eventPhrase
         ? [
               ...savedQuestions
@@ -639,6 +639,11 @@ function FramingExample({
                         questions={questions}
                         openEvent={chosen ? undefined : uncertainty}
                         hasReference={scenario === "specific"}
+                        onSelectQuestion={
+                            !state.launched
+                                ? (id) => setRevealedQuestion({ id })
+                                : undefined
+                        }
                     />
                 }
                 runtime={conversation.runtime}
@@ -736,6 +741,7 @@ function FramingExample({
                             }
                             questions={questions}
                             selectedQuestionId={selectedQuestionId}
+                            revealedQuestion={revealedQuestion}
                             onEditRequest={(q) =>
                                 setQuestionAction({
                                     id: q.id,

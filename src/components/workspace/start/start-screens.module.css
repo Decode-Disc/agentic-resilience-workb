@@ -702,6 +702,51 @@
 .pendingAction {
     @apply min-h-[0] mx-[16px];
 }
+/*
+ * The dock floats over the conversation. A frosted band and translucent surfaces keep the latest messages and any
+ * work in progress perceptible behind it. On a screen tall enough to hold the summary, actions and composer, the dock
+ * always leaves a strip of the conversation visible: the questions shrink and scroll first, settling on whole
+ * questions, whatever height the analyst chose. A shorter screen keeps the panel's own question cap.
+ */
+.framingDock {
+    --dock-glass-band: 32px;
+    --pending-surface-alpha: 72%;
+    --composer-surface-alpha: 80%;
+}
+@media (height >= 700px) {
+    .framingDock {
+        max-height: calc(100% - 7rem);
+    }
+    .framingDock .pendingAction,
+    .framingDock .pendingAction > section {
+        @apply flex min-h-[0] flex-col;
+    }
+}
+/* The frosted band spans the whole conversation width; the framing surface clips it. */
+.framingDock::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--dock-glass-band)) -100vw
+        calc(-1 * var(--conversation-dock-bottom));
+    z-index: -1;
+    pointer-events: none;
+    backdrop-filter: blur(var(--blur-overlay));
+    mask-image: linear-gradient(
+        to bottom,
+        transparent,
+        black var(--dock-glass-band)
+    );
+}
+@media (prefers-reduced-transparency: reduce) {
+    .framingDock {
+        --pending-surface-alpha: 100%;
+        --composer-surface-alpha: 100%;
+    }
+    .framingDock::before {
+        backdrop-filter: none;
+        background: var(--background);
+    }
+}
 .pendingAction .framingProposal {
     @apply gap-[0];
 }
@@ -973,6 +1018,32 @@
 .newQuestion {
     --question-number-offset: 12px;
     @apply grid grid-cols-[22px_minmax(0,1fr)] items-start gap-[10px] px-[10px] pt-[6px] pb-[10px];
+}
+/* The rationale stays under the field as context for the rewrite. */
+.questionEditing {
+    @apply flex min-w-0 flex-col gap-[6px];
+}
+/* The analyst's own words sit under the question they changed, aligned with its wording. */
+.analystClarification {
+    @apply flex min-w-0 flex-wrap items-baseline gap-x-[6px] pt-[2px] pr-[12px] pb-[10px] pl-[42px] text-[13px] leading-[19px] text-muted-foreground;
+    overflow-wrap: anywhere;
+}
+.analystClarification p {
+    @apply m-0 min-w-0;
+}
+.analystClarification[data-clamped] p {
+    @apply line-clamp-2;
+}
+.analystClarification span {
+    @apply font-medium text-foreground/80;
+}
+.analystClarification q {
+    @apply text-foreground;
+}
+@media (max-width: 640px) {
+    .analystClarification {
+        @apply pl-[12px];
+    }
 }
 .handoff > [role="status"] > span {
     @apply flex-wrap;

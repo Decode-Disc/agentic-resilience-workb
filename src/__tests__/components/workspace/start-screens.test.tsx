@@ -710,7 +710,7 @@ it("a question shared by candidate events occupies one position and has one summ
         { versions: [{ event: "Launch or Renewal", question: questions[0] }] },
     ]);
     expect(programLabels(questions, open, (q) => q.text)).toEqual([
-        "Who decides?",
+        { label: "Who decides?" },
     ]);
 });
 

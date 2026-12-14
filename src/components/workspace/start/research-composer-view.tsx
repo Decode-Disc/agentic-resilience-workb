@@ -181,7 +181,6 @@ export function ResearchComposerView({
         <AssistantRuntimeProvider runtime={runtime}>
             <ComposerPrimitive.TriggerPopoverRoot>
                 <ComposerSurface
-                    expanded
                     context={
                         <CompanySlot
                             company={company}

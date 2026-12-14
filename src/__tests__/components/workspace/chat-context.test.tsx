@@ -10,7 +10,10 @@ import { ConversationContext } from "@/components/chat/workbench-conversation";
 
 const slots = {
     scope: "Claims coordination",
-    questions: ["Position", "Switching"],
+    questions: [
+        { id: "position", label: "Position" },
+        { id: "switching", label: "Switching" },
+    ],
     sources: <p>One supplied reference.</p>,
 };
 
@@ -25,10 +28,22 @@ it("shows scope, program and sources together without drill-down views", async (
         ),
     ).toBeTruthy();
     const program = within(
-        card.getByRole("region", { name: "Research program" }),
+        card.getByRole("region", { name: "Research questions" }),
     );
-    expect(program.getByText("2 questions")).toBeTruthy();
-    expect(program.getByText("Position · Switching")).toBeTruthy();
+    // The program stays folded behind its count; the dock already shows it in full.
+    expect(program.queryByRole("list")).toBeNull();
+    const showQuestions = program.getByRole("button", {
+        name: "Show research questions",
+    });
+    expect(showQuestions.textContent).toBe("2 questions");
+    fireEvent.click(showQuestions);
+    expect(
+        (await program.findAllByRole("listitem")).map(
+            (item) => item.textContent,
+        ),
+    ).toEqual(["Q1Position", "Q2Switching"]);
+    // Without a destination, the labels are an index, not commands.
+    expect(program.getAllByRole("button")).toEqual([showQuestions]);
     const sources = within(card.getByRole("region", { name: "Sources" }));
     expect(sources.getByText("1 reference")).toBeTruthy();
     expect(sources.queryByText("One supplied reference.")).toBeNull();
@@ -37,7 +52,9 @@ it("shows scope, program and sources together without drill-down views", async (
     expect(
         card.queryByRole("button", { name: "Back to research context" }),
     ).toBeNull();
-    expect(card.queryByRole("button", { name: "Research program" })).toBeNull();
+    expect(
+        card.queryByRole("button", { name: "Research questions" }),
+    ).toBeNull();
 });
 
 it("reduces work to the current status line instead of repeating the conversation", async () => {
@@ -151,4 +168,38 @@ it("keeps narrow context closed until requested, nonmodal, and closes it when ch
     } finally {
         bounds.mockRestore();
     }
+});
+
+it("names the program state and opens a question from its number", async () => {
+    const select = vi.fn();
+    render(
+        <ConversationContext
+            {...slots}
+            questions={[
+                ...slots.questions,
+                { label: "Platform control or Estimate review" },
+            ]}
+            programState="Proposed · not started"
+            onSelectQuestion={select}
+        />,
+    );
+    const program = within(
+        await screen.findByRole("region", { name: "Research questions" }),
+    );
+    expect(program.queryByText("Proposed · not started")).toBeNull();
+    fireEvent.click(
+        program.getByRole("button", { name: "Show research questions" }),
+    );
+    expect(await program.findByText("Proposed · not started")).toBeTruthy();
+    fireEvent.click(
+        program.getByRole("button", { name: "Open question 2: Switching" }),
+    );
+    expect(select).toHaveBeenCalledWith("switching");
+    // A position whose wording still depends on an unresolved event has no single question to open.
+    expect(
+        program.getAllByRole("button", { name: /^Open question/ }),
+    ).toHaveLength(2);
+    expect(
+        program.getByText("Platform control or Estimate review"),
+    ).toBeTruthy();
 });

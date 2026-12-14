@@ -35,7 +35,6 @@ export function usePreviewModelSelector() {
     const [open, setOpen] = useState(false);
     return {
         onOpenModels: () => setOpen(true),
-        controlsOpen: open,
         modelSelector: (
             <WorkbenchModelSelector
                 snapshot={snapshot}

@@ -82,8 +82,19 @@
     > [data-slot="message-body"] {
     width: 100%;
 }
+/*
+ * Layout contract: an ancestor may set --pending-surface-alpha to let content behind the panel show through. The
+ * body keeps its own height cap until the analyst resizes it from the handle on the panel's top edge. Inside a
+ * height-bounded parent the body is what shrinks and scrolls, settling on whole questions, while the summary, footer
+ * and composer keep their size.
+ */
 [data-slot="conversation-pending-panel"] {
-    --pending-surface: color-mix(in oklab, var(--foreground) 2%, var(--card));
+    --pending-surface: color-mix(
+        in oklab,
+        color-mix(in oklab, var(--foreground) 2%, var(--card))
+            var(--pending-surface-alpha, 100%),
+        transparent
+    );
     --pending-border: 1px solid var(--border);
     --pending-radius: calc(14px * var(--radius-scale));
     --pending-body-max-height: min(38dvh, 340px);
@@ -99,16 +110,74 @@
         }
     }
 
+    position: relative;
     border: 0;
     display: flex;
     flex-direction: column;
+    min-height: 0;
     overflow: visible;
 }
-[data-slot="conversation-pending-panel"],
+/* A grip centred on the top edge; its hit area exceeds the visible bar, more so for touch. */
+[data-slot="conversation-pending-resize"] {
+    position: absolute;
+    z-index: 2;
+    top: -9px;
+    left: 50%;
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 18px;
+    translate: -50% 0;
+    border-radius: var(--radius-full);
+    cursor: ns-resize;
+    touch-action: none;
+    outline: none;
+    &::before {
+        content: "";
+        width: 36px;
+        height: 4px;
+        border-radius: var(--radius-full);
+        background: color-mix(in oklab, var(--foreground) 22%, transparent);
+        transition:
+            background-color 120ms ease-out,
+            width 120ms ease-out;
+    }
+    &:hover::before,
+    &:active::before {
+        width: 44px;
+        background: color-mix(in oklab, var(--foreground) 45%, transparent);
+    }
+    &:focus-visible::before {
+        width: 44px;
+        background: var(--ring);
+    }
+    @media (pointer: coarse) {
+        top: -14px;
+        height: 28px;
+        width: 88px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        &::before {
+            transition: none;
+        }
+    }
+}
+/* Each region carries the surface once, so a translucent surface is not stacked into an opaque one. */
 [data-slot="conversation-pending-details"],
 [data-slot="conversation-pending-footer"],
 [data-slot="conversation-pending-summary"] {
     background: var(--pending-surface);
+}
+/* Details wraps everything after its summary in one content box, which must also shrink for the body to scroll. */
+[data-slot="conversation-pending-details"],
+[data-slot="conversation-pending-details"]::details-content {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+[data-slot="conversation-pending-details"] > summary,
+[data-slot="conversation-pending-footer"] {
+    flex: none;
 }
 [data-slot="conversation-pending-panel"],
 [data-slot="conversation-pending-details"],
@@ -182,6 +251,7 @@
 [data-slot="conversation-pending-panel"]:has([data-composer-action]) {
     border: var(--pending-border);
     border-radius: var(--pending-radius);
+    background: var(--pending-surface);
     > [data-slot="conversation-pending-details"],
     > [data-slot="conversation-pending-footer"] {
         border: 0;
@@ -234,9 +304,19 @@
     );
 }
 [data-slot="conversation-pending-body"] {
-    max-height: var(--pending-body-max-height);
+    min-height: 0;
+    /* The analyst's size is a ceiling: the body never grows past its questions. */
+    max-height: min(
+        var(--pending-body-size, var(--pending-body-max-height)),
+        75dvh
+    );
     overflow: auto;
     overscroll-behavior: contain;
+    scroll-snap-type: y proximity;
+    scroll-padding-block: 8px;
+}
+[data-slot="conversation-pending-body"] .chat-question-list > li {
+    scroll-snap-align: start;
 }
 [data-slot="conversation-pending-details"] > summary:focus-visible {
     outline: 2px solid var(--ring);
@@ -611,11 +691,20 @@
     outline-offset: 2px;
     border-radius: var(--radius-badge);
 }
+.chat-context-questions [data-slot="collapsible-trigger"] > svg,
 .chat-context-sources [data-slot="collapsible-trigger"] > svg {
     transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+.chat-context-questions
+    [data-slot="collapsible-trigger"][data-panel-open]
+    > svg,
 .chat-context-sources [data-slot="collapsible-trigger"][data-panel-open] > svg {
     transform: rotate(180deg);
+}
+.chat-context-program-state {
+    margin: 0 0 6px;
+    color: var(--muted-foreground);
+    font-size: 11.5px;
 }
 .chat-context-source-panel {
     max-height: 260px;
@@ -623,9 +712,44 @@
     overscroll-behavior: contain;
 }
 .chat-context-program {
+    display: grid;
+    gap: 2px;
     margin: 0;
+    padding: 0;
+    list-style: none;
     font-size: 12.5px;
     line-height: 19px;
+}
+.chat-context-program > li {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+.chat-context-program button {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: calc(100% + 12px);
+    min-width: 0;
+    margin-inline: -6px;
+    padding: 3px 6px;
+    border-radius: var(--radius-option);
+    text-align: left;
+    outline: none;
+}
+.chat-context-program button:hover {
+    background: var(--muted);
+}
+.chat-context-program button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+.chat-context-program-number {
+    flex: none;
+    min-width: 20px;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
 }
 .chat-context-status {
     display: grid;
@@ -791,16 +915,21 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 2px 4px;
-    margin: 6px 0 0 -10px;
+    margin: 8px 0 0;
 }
 .chat-question-more,
 .chat-question-edit {
     gap: 7px;
     font-size: 12px;
+}
+.chat-question-more {
     color: var(--muted-foreground);
 }
-.chat-question-more:hover,
-.chat-question-edit:hover {
+.chat-question-more:hover {
+    color: var(--foreground);
+}
+/* Editing is a real action on an open question, not secondary metadata. */
+.chat-question-edit {
     color: var(--foreground);
 }
 .chat-question-more[hidden],
@@ -853,7 +982,7 @@
 .chat-question-editor-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 2px;
+    gap: 6px;
 }
 @media (prefers-reduced-motion: reduce) {
     .chat-question-row,
@@ -961,6 +1090,31 @@
     padding-inline: 16px;
 }
 
+/*
+ * The conversation composer is one card: the draft sits on the card itself above a footer of tools, with no inner
+ * field colour or divider. It opens at one line and grows with the draft, never with focus alone.
+ */
+[data-slot="conversation-composer"] {
+    --composer-field-min-height: 48px;
+    --composer-field-max-height: 200px;
+    --composer-field-padding: 14px 16px 4px;
+
+    .composer-context,
+    .composer-field {
+        background: transparent;
+    }
+    [data-slot="composer-toolbar"] {
+        padding: 4px 8px 8px;
+        border-top: 0;
+    }
+    [data-slot="prompt-composer-input"] {
+        font-size: 14.5px;
+        line-height: 22px;
+    }
+    @media (max-width: 640px) {
+        --composer-field-padding: 12px 14px 2px;
+    }
+}
 [data-slot="conversation-composer"][data-composer-placement] {
     margin-inline: -16px;
     margin-top: -2px;
@@ -1022,12 +1176,6 @@
     }
 
     @media (max-width: 640px) {
-        [data-slot="composer-surface"][data-expanded="false"]
-            [data-slot="prompt-composer-input"] {
-            font-size: 13px;
-            line-height: 20px;
-        }
-
         &:not([data-composer-action]) [data-slot="prompt-composer-submit"] {
             position: relative;
             width: 34px;
@@ -1149,9 +1297,17 @@
         padding: 0;
         border-radius: 0;
     }
+    /* The transcript runs under the floating dock; its end stays reachable above the dock. */
+    [data-slot="conversation-scroll"] {
+        padding-bottom: 0;
+    }
     [data-slot="conversation-scroll-content"] {
         min-height: 100%;
-        padding-bottom: 12px;
+        padding-bottom: calc(
+            var(--conversation-dock-height, 0px) +
+            var(--conversation-dock-bottom, 0px) +
+            28px
+        );
     }
     [data-slot="conversation-thread-content"] {
         width: var(--conversation-content-width, var(--chat-lane, 100%));
@@ -1468,5 +1624,23 @@ summary:hover > .chat-pending-toggle {
         clip: rect(0, 0, 0, 0);
         white-space: nowrap;
         border-width: 0;
+    }
+}
+/* A response still arriving below the fold is named on the end control. */
+[data-slot="conversation-jump-activity"] {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--brand-purple);
+    animation: conversation-jump-pulse 1.6s ease-in-out infinite;
+}
+@keyframes conversation-jump-pulse {
+    50% {
+        opacity: 0.35;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    [data-slot="conversation-jump-activity"] {
+        animation: none;
     }
 }

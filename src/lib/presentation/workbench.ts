@@ -181,6 +181,12 @@ export function questionCapacityCopy(capacity: number) {
     return `This workspace can prepare sources for up to ${plural(capacity, "research question")}. Edit a question to change focus.`;
 }
 
+/** Why a question cannot be added or suggested while another question's wording is open for editing. */
+export const QUESTION_EDIT_OPEN_COPY =
+    "Finish editing the current question first.";
+/** Why a question cannot be added or suggested while the analyst's last program change is being saved. */
+export const QUESTION_SAVE_PENDING_COPY = "Saving your change…";
+
 /** Why Start cannot proceed, for the disabled control and for a refusal that raced it. Undefined when Start is available or no longer applies. */
 export function researchStartRefusalCopy(
     code: string | null | undefined,

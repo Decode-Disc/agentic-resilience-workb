@@ -6,15 +6,13 @@ export function ComposerSurface({
     input,
     footer,
     context,
-    expanded = true,
 }: {
     input: ReactNode;
     footer: ReactNode;
     context?: ReactNode;
-    expanded?: boolean;
 }) {
     return (
-        <div data-slot="composer-surface" data-expanded={expanded}>
+        <div data-slot="composer-surface">
             {context && <div className="composer-context">{context}</div>}
             <div className="composer-field">{input}</div>
             {footer}

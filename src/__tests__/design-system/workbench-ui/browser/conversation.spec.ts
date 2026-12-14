@@ -306,7 +306,7 @@ test("START copying initial and retained messages preserves text and creation ti
 
 for (const theme of ["light", "dark"]) {
     for (const width of [390, 1440]) {
-        test(`START ${theme} ${width} composer rests comfortably without losing its draft when focus leaves`, async ({
+        test(`START ${theme} ${width} composer sizes to its draft rather than to focus`, async ({
             page,
         }) => {
             await page.setViewportSize({ width, height: 1000 });
@@ -317,37 +317,27 @@ for (const theme of ["light", "dark"]) {
             const composer = page.getByRole("form", {
                 name: "Message the workbench",
             });
+            const height = async () =>
+                (await composer.boundingBox())?.height ?? 0;
+            await input.fill("");
+            await input.blur();
+            const resting = await height();
+            await input.focus();
+            await input.fill("Short note");
+            await expect.poll(height).toBe(resting);
             const draft =
                 "Examine decision rights.\nRetain competing interpretations.\nCheck substitution costs.";
-            const resting = await composer.boundingBox();
-            if (!resting) throw new Error("Missing resting composer");
             await input.fill(draft);
-            await expect
-                .poll(async () => (await composer.boundingBox())?.height ?? 0)
-                .toBeGreaterThan(resting.height);
-            const expanded = await composer.boundingBox();
-            if (!expanded) throw new Error("Missing expanded composer");
-            await page
-                .getByRole("button", { name: "Send refinement", exact: true })
-                .focus();
-            await expect
-                .poll(async () => (await composer.boundingBox())?.height)
-                .toBe(expanded.height);
+            await expect.poll(height).toBeGreaterThan(resting);
+            const expanded = await height();
             await page
                 .getByRole("navigation", { name: "Start screen previews" })
                 .getByRole("link", { name: "framing", exact: true })
                 .focus();
-            await expect
-                .poll(
-                    async () =>
-                        (await composer.boundingBox())?.height ?? Infinity,
-                )
-                .toBeLessThan(expanded.height);
-            await input.focus();
+            await expect.poll(height).toBe(expanded);
             await expect(input).toHaveValue(draft);
-            await expect
-                .poll(async () => (await composer.boundingBox())?.height)
-                .toBe(expanded.height);
+            await input.fill("");
+            await expect.poll(height).toBe(resting);
         });
     }
 }
@@ -385,7 +375,7 @@ for (const width of [390, 1440]) {
         });
         await context.focus();
         await page.keyboard.press("Enter");
-        for (const name of ["Research program", "Sources"])
+        for (const name of ["Research questions", "Sources"])
             await expect(
                 page
                     .locator(".chat-context-card")

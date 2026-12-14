@@ -88,3 +88,52 @@ test("context navigation stays usable while details scroll under the close actio
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(errors).toEqual([]);
 });
+
+test("the analyst drags the question panel taller without covering the latest conversation", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.goto("/?layout=start&screen=framing&theme=light");
+    await page
+        .getByRole("button", { name: "Close research context", exact: true })
+        .click();
+    await reviewResearchProgram(page);
+    await page.getByRole("button", { name: "1 Coordination" }).click();
+    const body = page.locator('[data-slot="conversation-pending-body"]');
+    const grip = page.getByRole("separator", {
+        name: "Resize proposed research program",
+    });
+    const height = async () => (await body.boundingBox())?.height ?? 0;
+    const full = await height();
+    const drag = async (distance: number) => {
+        const bounds = await grip.boundingBox();
+        if (!bounds) throw new Error("Missing resize grip");
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y - distance, { steps: 6 });
+        await page.mouse.up();
+    };
+    // Dragging down shortens the questions, which then scroll.
+    await drag(-80);
+    await expect.poll(height).toBeLessThan(full - 60);
+    expect(
+        await body.evaluate((node) => node.scrollHeight > node.clientHeight),
+    ).toBe(true);
+    // Dragging far upward restores them, keeping a strip of the conversation visible above the dock.
+    await drag(800);
+    await expect.poll(height).toBeGreaterThan(full - 60);
+    const dock = await page
+        .locator('[data-slot="conversation-thread-dock"]')
+        .boundingBox();
+    const thread = await page
+        .locator('[data-slot="conversation-thread-body"]')
+        .boundingBox();
+    if (!dock || !thread) throw new Error("Missing conversation geometry");
+    expect(dock.y - thread.y).toBeGreaterThanOrEqual(100);
+    await expect(grip).toHaveAttribute(
+        "aria-valuenow",
+        String(Math.round(await height())),
+    );
+});

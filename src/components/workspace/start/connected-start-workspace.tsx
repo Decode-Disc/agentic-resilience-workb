@@ -303,6 +303,7 @@ function StartWorkspaceContent({
     const selectModel = useMutation(api.workbench.setModel);
     const executeResearchCommand = useMutation(api.workbench.command);
     const [modelPickerOpen, setModelPickerOpen] = useState(false);
+    const [revealedQuestion, setRevealedQuestion] = useState<{ id: string }>();
     const [modelPending, setModelPending] = useState(false);
     const suggestion = useRef<{
         text: string;
@@ -1039,7 +1040,6 @@ function StartWorkspaceContent({
                 availableCommands={[...snapshot.availableCommands, "/model"]}
                 grants={!composerEdit ? grants : undefined}
                 onOpenModels={() => setModelPickerOpen(true)}
-                controlsOpen={modelPickerOpen}
                 modelSelector={
                     !composerEdit ? (
                         <WorkbenchModelSelector
@@ -1108,10 +1108,9 @@ function StartWorkspaceContent({
                 openEvent,
                 (q) => q.shortLabel,
             )}
-            programTitle={
-                launched
-                    ? "Accepted research program"
-                    : "Proposed research program"
+            programState={launched ? "Accepted" : "Proposed · not started"}
+            onSelectQuestion={
+                !launched ? (id) => setRevealedQuestion({ id }) : undefined
             }
             scopeAction={
                 launched ? (
@@ -1164,6 +1163,7 @@ function StartWorkspaceContent({
     };
     const program = (
         <FramingProposal
+            revealedQuestion={revealedQuestion}
             clarifiedQuestionId={snapshot.clarifiedQuestionId}
             chosenEvent={framing?.eventChoice?.candidateId}
             onTellWorkbench={() => inputRef.current?.focus()}

@@ -5,6 +5,7 @@ import {
     type AssistantRuntime,
     AssistantRuntimeProvider,
     ThreadPrimitive,
+    useAuiState,
 } from "@assistant-ui/react";
 import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
 import { useReducedMotion } from "motion/react";
@@ -13,6 +14,7 @@ import {
     createContext,
     type ReactNode,
     useContext,
+    useId,
     useLayoutEffect,
     useRef,
     useState,
@@ -147,12 +149,18 @@ export function ConversationThreadLog({
     className,
     children,
     scrollToBottomOnInitialize = true,
+    respondingAgent,
     ...props
 }: Omit<ComponentProps<"div">, "ref"> &
     Pick<
         ComponentProps<typeof ThreadPrimitive.Viewport>,
         "scrollToBottomOnInitialize" | "autoScroll"
-    >) {
+    > & {
+        /** Display name of the agent answering in this thread; the end control says when it is still responding. */
+        respondingAgent?: string;
+    }) {
+    const responding = useAuiState((s) => s.thread.isRunning);
+    const activityId = useId();
     const { variant } = useThread("ConversationThreadLog");
     const reduceMotion = useReducedMotion();
     const viewportRef = useRef<HTMLDivElement>(null);
@@ -231,13 +239,34 @@ export function ConversationThreadLog({
                     <ThreadPrimitive.ScrollToBottom
                         render={<Button variant="ghost" size="xs" />}
                         data-slot="conversation-jump-to-latest"
+                        aria-label="Scroll to end"
+                        aria-describedby={
+                            responding && respondingAgent
+                                ? activityId
+                                : undefined
+                        }
                         behavior={reduceMotion ? "instant" : "smooth"}
                         className="absolute left-1/2 -translate-x-1/2 rounded-full disabled:hidden border! border-primary"
                         style={{
                             bottom: "calc(var(--conversation-dock-height, 0px) + var(--conversation-jump-gap, 25px))",
                         }}>
-                        <Icon iconNode={ArrowDown01Icon} size={12} />
-                        <span>Scroll to end</span>
+                        {responding && respondingAgent ? (
+                            <>
+                                <span
+                                    aria-hidden
+                                    data-slot="conversation-jump-activity"
+                                />
+                                <span id={activityId}>
+                                    {respondingAgent} is responding
+                                </span>
+                                <Icon iconNode={ArrowDown01Icon} size={12} />
+                            </>
+                        ) : (
+                            <>
+                                <Icon iconNode={ArrowDown01Icon} size={12} />
+                                <span>Scroll to end</span>
+                            </>
+                        )}
                     </ThreadPrimitive.ScrollToBottom>
                 )}
             </div>
