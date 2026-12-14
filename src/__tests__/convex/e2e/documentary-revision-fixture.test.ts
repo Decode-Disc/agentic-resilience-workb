@@ -5,6 +5,7 @@ import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { insertAgentMission } from "@/__tests__/setup/agent-mission";
+import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import rateLimiterTest from "../integrations/rate-limiter-test-register.js";
 import workflowTest from "../workflows/workflow-test-register.js";
 
@@ -394,4 +395,92 @@ test("a fixture receipt binds to the run's owning sources mission, not a stray s
     const stored = await t.run((ctx) => ctx.db.get(requestId));
     expect(stored?.missionId).toBe(ids.owningMissionId);
     expect(stored?.missionId).not.toBe(ids.strayMissionId);
+});
+
+test("the documentary revision scenario seeds its receipts under the run's sources mission and replays idempotently", async () => {
+    const t = convexTest(schema, modules);
+    activateSourcesMission();
+    vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3232");
+    await t.run(async (ctx) => {
+        const userId = await ctx.db.insert("users", { isAnonymous: true });
+        const invitationId = await ctx.db.insert("invitations", {
+            slotKey: "analyst-4",
+            role: "analyst",
+            codeDigest: "seed-digest",
+            status: "claimed",
+            createdAt: 1,
+        });
+        const visitorId = await ctx.db.insert("visitors", {
+            authUserId: userId,
+            invitationId,
+            role: "analyst",
+            status: "active",
+            analysesReserved: 0,
+            admittedAt: 1,
+        });
+        await ctx.db.patch(invitationId, {
+            claimedByVisitorId: visitorId,
+            claimedAt: 1,
+        });
+        await ctx.db.insert("browserTestContexts", {
+            ownerVisitorId: visitorId,
+            authUserId: userId,
+            contextKey: "documentary-seed",
+            status: "active",
+            createdAt: 1,
+            expiresAt: Date.now() + 60_000,
+        });
+    });
+    const args = { slotKey: "analyst-4", fixtureKey: "seed" };
+    const seeded = await t.mutation(
+        internal.e2eFixtures.seedDocumentaryRevisionScenario,
+        args,
+    );
+    expect(seeded.qualificationIds).toHaveLength(3);
+    const stored = await t.run(async (ctx) => {
+        const missions = await ctx.db
+            .query("agentMissions")
+            .withIndex("by_run_and_status", (q) => q.eq("runId", seeded.runId))
+            .collect();
+        const requests = await ctx.db
+            .query("agentOperationRequests")
+            .filter((q) => q.eq(q.field("runId"), seeded.runId))
+            .collect();
+        return { missions, requests };
+    });
+    expect(stored.missions.map((m) => m.definitionId)).toEqual(["sources_v1"]);
+    expect(stored.requests).toHaveLength(3);
+    const mission = stored.missions[0];
+    if (!mission) throw new Error("Documentary fixture mission is missing");
+    for (const request of stored.requests)
+        expect(request.missionId).toBe(mission._id);
+    await expect(
+        t.mutation(internal.e2eFixtures.seedDocumentaryRevisionScenario, args),
+    ).resolves.toEqual(seeded);
+    const inspected = await t.query(
+        internal.e2eFixtures.inspectDocumentaryRevisionScenario,
+        {
+            slotKey: "analyst-4",
+            runId: seeded.runId,
+            sourceId: seeded.sourceId,
+        },
+    );
+    if (!inspected)
+        throw new Error("Documentary fixture inspection returned null");
+    expect(inspected.source.sourceId).toBe(seeded.sourceId);
+    expect(inspected.capture?.captureId).toBe(seeded.captureId);
+    expect(inspected.excerpts).toBe("cited");
+    expect(inspected.contributions.map((c) => c.id)).toEqual([
+        "speed",
+        "finance",
+    ]);
+    const [speed, finance] = inspected.contributions;
+    expect(speed?.permittedUse).toBe("attributed_argument_only");
+    expect(speed?.needs).toEqual({
+        "customer-outcomes": "attributed_argument_only",
+    });
+    expect(finance?.version).toBe(2);
+    expect(finance?.permittedUse).toBe("context_only");
+    expect(finance?.needs).toEqual({ "common-context": "context_only" });
 });
