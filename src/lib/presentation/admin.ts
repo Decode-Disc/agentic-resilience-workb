@@ -1,6 +1,10 @@
 import type { api } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { AGENT_IDENTITIES } from "@convex/domain/agentIdentities";
+import {
+    SOURCES_ENVELOPE_MAX_ACQUISITIONS,
+    SOURCES_ENVELOPE_MAX_COUNT,
+} from "@convex/resourcePolicy";
 import type { FunctionReturnType } from "convex/server";
 import type { BadgeTone } from "@/components/ui/badge";
 
@@ -129,6 +133,188 @@ export function deploymentCapabilityCopy(
     };
 }
 
+/** Effective deployment budgets with their code defaults, as the admin query returns them. */
+export type DeploymentBudgets = FunctionReturnType<
+    typeof api.deploymentSettings.get
+>;
+
+export type BudgetFieldKey =
+    | "searches"
+    | "readings"
+    | "maxNeeds"
+    | "initialSearches"
+    | "complementSearches"
+    | "acquisitions"
+    | "controls"
+    | "windowMinutes";
+
+const BUDGET_FIELDS: Array<{
+    key: BudgetFieldKey;
+    label: string;
+    group: string;
+    read: (settings: DeploymentBudgets) => number;
+    readDefault: (defaults: DeploymentBudgets["defaults"]) => number;
+}> = [
+    {
+        key: "searches",
+        label: "Public searches per dossier",
+        group: "Public context budget",
+        read: (s) => s.publicContextBudget.searches,
+        readDefault: (d) => d.publicContextBudget.searches,
+    },
+    {
+        key: "readings",
+        label: "Public readings per dossier",
+        group: "Public context budget",
+        read: (s) => s.publicContextBudget.readings,
+        readDefault: (d) => d.publicContextBudget.readings,
+    },
+    {
+        key: "maxNeeds",
+        label: "Maximum documentary needs",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.maxNeeds,
+        readDefault: (d) => d.sourcesEnvelope.maxNeeds,
+    },
+    {
+        key: "initialSearches",
+        label: "Initial searches",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.initialSearches,
+        readDefault: (d) => d.sourcesEnvelope.initialSearches,
+    },
+    {
+        key: "complementSearches",
+        label: "Complement searches",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.complementSearches,
+        readDefault: (d) => d.sourcesEnvelope.complementSearches,
+    },
+    {
+        key: "acquisitions",
+        label: "Acquisitions",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.acquisitions,
+        readDefault: (d) => d.sourcesEnvelope.acquisitions,
+    },
+    {
+        key: "controls",
+        label: "Controls",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.controls,
+        readDefault: (d) => d.sourcesEnvelope.controls,
+    },
+    {
+        key: "windowMinutes",
+        label: "Preparation window (minutes)",
+        group: "Sources preparation",
+        read: (s) => s.sourcesPreparationWindowMinutes,
+        readDefault: (d) => d.sourcesPreparationWindowMinutes,
+    },
+];
+
+/** One readable budget row: effective value, default, and whether it differs. */
+export function deploymentBudgetRows(settings: DeploymentBudgets): Array<{
+    key: BudgetFieldKey;
+    label: string;
+    group: string;
+    value: number;
+    defaultValue: number;
+    differsFromDefault: boolean;
+}> {
+    return BUDGET_FIELDS.map((field) => {
+        const value = field.read(settings);
+        const defaultValue = field.readDefault(settings.defaults);
+        return {
+            key: field.key,
+            label: field.label,
+            group: field.group,
+            value,
+            defaultValue,
+            differsFromDefault: value !== defaultValue,
+        };
+    });
+}
+
+/** Editable budget values as dialog text, keyed by field. */
+export function deploymentBudgetValues(
+    settings: DeploymentBudgets,
+): Record<BudgetFieldKey, string> {
+    return Object.fromEntries(
+        BUDGET_FIELDS.map((field) => [field.key, String(field.read(settings))]),
+    ) as Record<BudgetFieldKey, string>;
+}
+
+const COUNT_HINT = `a whole number from 1 to ${SOURCES_ENVELOPE_MAX_COUNT}`;
+
+/** Inline field errors mirroring the server bounds; empty when every value is valid. */
+export function deploymentBudgetFieldErrors(
+    values: Record<BudgetFieldKey, string>,
+): Partial<Record<BudgetFieldKey, string>> {
+    const errors: Partial<Record<BudgetFieldKey, string>> = {};
+    for (const field of BUDGET_FIELDS) {
+        const raw = values[field.key].trim();
+        const value = Number(raw);
+        const isCount = field.key !== "windowMinutes";
+        const valid = isCount
+            ? Number.isSafeInteger(value) &&
+              value >= 1 &&
+              value <= SOURCES_ENVELOPE_MAX_COUNT &&
+              (field.key !== "acquisitions" ||
+                  value <= SOURCES_ENVELOPE_MAX_ACQUISITIONS)
+            : Number.isSafeInteger(value) &&
+              value >= 1 &&
+              Number.isSafeInteger(value * 60_000);
+        if (!raw || !valid)
+            errors[field.key] =
+                field.key === "acquisitions"
+                    ? `Acquisitions must be a whole number from 1 to ${SOURCES_ENVELOPE_MAX_ACQUISITIONS}.`
+                    : field.key === "windowMinutes"
+                      ? "The preparation window must be a positive whole number of minutes."
+                      : `${field.label} must be ${COUNT_HINT}.`;
+    }
+    return errors;
+}
+
+/** The mutation patch for validated dialog values. */
+export function deploymentBudgetPatch(values: Record<BudgetFieldKey, string>) {
+    const n = (key: BudgetFieldKey) => Number(values[key]);
+    return {
+        publicContextBudget: {
+            searches: n("searches"),
+            readings: n("readings"),
+        },
+        sourcesEnvelope: {
+            version: 1 as const,
+            maxNeeds: n("maxNeeds"),
+            initialSearches: n("initialSearches"),
+            complementSearches: n("complementSearches"),
+            acquisitions: n("acquisitions"),
+            controls: n("controls"),
+        },
+        sourcesPreparationWindowMinutes: n("windowMinutes"),
+    };
+}
+
+/** Readable consequence text; changes apply to new dossiers only. */
+export const BUDGETS_FROZEN_COPY =
+    "Changes apply to new dossiers only. Dossiers already created keep the budgets they started with.";
+
+/** Inline copy for a stale-revision conflict; shown in the dialog, never as a toast. */
+const BUDGETS_CONFLICT_COPY =
+    "These budgets changed since you opened this dialog. Reload the page to see the current values, then try again.";
+
+const BUDGETS_FAILURE_COPY =
+    "We couldn't save these budgets. Review the values and try again.";
+
+/** Inline copy for a failed budget save, without raw server detail. */
+export function deploymentBudgetFailureCopy(error: unknown): string {
+    const message = error instanceof Error ? error.message : "";
+    return message.includes("version_conflict")
+        ? BUDGETS_CONFLICT_COPY
+        : BUDGETS_FAILURE_COPY;
+}
+
 /** One readable state per catalogue model, with what it means for analysts; shared by the overview and the model rows. */
 export function adminModelStatus(model: CatalogModel): {
     label: string;
@@ -233,7 +419,7 @@ export function adminAttention(
         items.push({
             key: `configuration:${entry.capability}`,
             kind: "configuration",
-            title: `${copy.label} is blocked`,
+            title: `${copy.label} ${entry.capability === "source_previews" ? "are" : "is"} blocked`,
             detail: [copy.cause, copy.nextAction].filter(Boolean).join(" "),
             action:
                 entry.cause === "paid_work_off"
