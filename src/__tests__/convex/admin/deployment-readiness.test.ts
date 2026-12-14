@@ -279,7 +279,7 @@ test("the analyst query exposes statuses only, with no causes or variable names"
     const readiness = await analyst.query(analystReadiness, {});
     expect(readiness).toHaveLength(5);
     for (const entry of readiness) {
-        expect(Object.keys(entry).toSorted()).toEqual(["capability", "status"]);
+        expect(Object.keys(entry).sort()).toEqual(["capability", "status"]);
     }
     const serialized = JSON.stringify(readiness);
     expect(serialized).not.toContain("OPENROUTER_API_KEY");
