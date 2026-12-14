@@ -276,8 +276,8 @@ export function deploymentBudgetFieldErrors(
     return errors;
 }
 
-/** The mutation patch for validated dialog values. */
-export function deploymentBudgetPatch(values: Record<BudgetFieldKey, string>) {
+/** The full mutation patch for validated dialog values. */
+function deploymentBudgetPatch(values: Record<BudgetFieldKey, string>) {
     const n = (key: BudgetFieldKey) => Number(values[key]);
     return {
         publicContextBudget: {
@@ -295,6 +295,46 @@ export function deploymentBudgetPatch(values: Record<BudgetFieldKey, string>) {
         sourcesPreparationWindowMinutes: n("windowMinutes"),
     };
 }
+
+/**
+ * Only the budget groups whose values differ from the currently effective
+ * values. Untouched groups stay absent from the stored row, so they keep
+ * following the code default instead of being pinned to today's value.
+ */
+export function deploymentBudgetChangedPatch(
+    settings: DeploymentBudgets,
+    values: Record<BudgetFieldKey, string>,
+) {
+    const patch = deploymentBudgetPatch(values);
+    const changed: Partial<ReturnType<typeof deploymentBudgetPatch>> = {};
+    if (
+        patch.publicContextBudget.searches !==
+            settings.publicContextBudget.searches ||
+        patch.publicContextBudget.readings !==
+            settings.publicContextBudget.readings
+    )
+        changed.publicContextBudget = patch.publicContextBudget;
+    const envelope = patch.sourcesEnvelope;
+    const currentEnvelope = settings.sourcesEnvelope;
+    if (
+        envelope.maxNeeds !== currentEnvelope.maxNeeds ||
+        envelope.initialSearches !== currentEnvelope.initialSearches ||
+        envelope.complementSearches !== currentEnvelope.complementSearches ||
+        envelope.acquisitions !== currentEnvelope.acquisitions ||
+        envelope.controls !== currentEnvelope.controls
+    )
+        changed.sourcesEnvelope = envelope;
+    if (
+        patch.sourcesPreparationWindowMinutes !==
+        settings.sourcesPreparationWindowMinutes
+    )
+        changed.sourcesPreparationWindowMinutes =
+            patch.sourcesPreparationWindowMinutes;
+    return changed;
+}
+
+/** Inline hint shown while the dialog values match the effective budgets. */
+export const BUDGETS_UNCHANGED_COPY = "No changes yet.";
 
 /** Readable consequence text; changes apply to new dossiers only. */
 export const BUDGETS_FROZEN_COPY =
