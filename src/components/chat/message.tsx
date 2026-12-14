@@ -231,7 +231,7 @@ function StreamingCaret() {
             ref={ref}
             aria-hidden="true"
             data-message-caret=""
-            className="ml-0.5 inline-block h-[15px] w-0.5 rounded-[1px] bg-foreground align-[-3px]"
+            className="ml-0.5 inline-block h-[15px] w-0.5 radius-1 bg-foreground align-[-3px]"
         />
     );
 }
@@ -260,7 +260,7 @@ export function MessageContent({
                 tool
                     ? compact
                         ? "rounded-lg"
-                        : "rounded-[10px]"
+                        : "radius-10"
                     : compact
                       ? "rounded-xl"
                       : "rounded-2xl",

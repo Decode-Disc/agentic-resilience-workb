@@ -7,31 +7,63 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { assert, describe, expect, it, vi } from "vitest";
+import {
+    researchRequest,
+    typeInResearchRequest,
+} from "@/__tests__/helpers/research-composer";
 import { ResearchComposerView } from "@/components/workspace/start/research-composer-view";
 import {
     CompanyMandatePanel,
     FramingClarification,
     FramingProposal,
+    StartAngleSuggestions,
 } from "@/components/workspace/start/start-screens";
+import { useCompanySearch } from "@/components/workspace/start/use-company-search";
 import { StartScreenPreview } from "@/development/workbench-ui/start-screen-examples";
 
 describe("Start presentation without backend providers", () => {
-    it("reports composer edits and leaves its supplied value under caller control", () => {
+    it("reports composer edits and shows a value supplied by the caller", async () => {
         const change = vi.fn();
+        const { rerender } = render(
+            <ComposerFixture value="Initial angle" onValueChange={change} />,
+        );
+        await waitFor(() =>
+            expect(researchRequest().textContent).toBe("Initial angle"),
+        );
+
+        await typeInResearchRequest("!");
+        expect(change).toHaveBeenLastCalledWith("Initial angle!");
+
+        rerender(
+            <ComposerFixture value="Preset angle" onValueChange={change} />,
+        );
+        await waitFor(() =>
+            expect(researchRequest().textContent).toBe("Preset angle"),
+        );
+    });
+    it("reveals the remaining suggested angles on request and moves focus to the first one", () => {
+        const select = vi.fn();
         render(
-            <ResearchComposerView
-                value="Initial angle"
-                onValueChange={change}
-                toolbar={<span>Supplied toolbar</span>}
+            <StartAngleSuggestions
+                angles={[
+                    { id: "first", label: "First angle" },
+                    { id: "second", label: "Second angle" },
+                    { id: "third", label: "Third angle" },
+                    { id: "fourth", label: "Fourth angle" },
+                ]}
+                onSelect={select}
             />,
         );
-        fireEvent.change(screen.getByRole("textbox"), {
-            target: { value: "Another angle" },
-        });
-        expect(change).toHaveBeenCalledWith("Another angle");
-        expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
-            "Initial angle",
+
+        fireEvent.click(
+            screen.getByRole("button", { name: "Show 2 more angles" }),
         );
+
+        expect(screen.queryByRole("button", { name: /more angle/ })).toBeNull();
+        const third = screen.getByRole("button", { name: "Third angle" });
+        expect(document.activeElement).toBe(third);
+        fireEvent.click(third);
+        expect(select).toHaveBeenCalledWith("third");
     });
     it("presents the research program directly without a questionnaire for each economic question", () => {
         render(<FramingFixture />);
@@ -681,3 +713,29 @@ it("a question shared by candidate events occupies one position and has one summ
         "Who decides?",
     ]);
 });
+
+function ComposerFixture({
+    value,
+    onValueChange,
+}: {
+    value: string;
+    onValueChange: (value: string) => void;
+}) {
+    const search = useCompanySearch({ search: async () => [], ready: true });
+    return (
+        <ResearchComposerView
+            value={value}
+            onValueChange={onValueChange}
+            placeholder="Describe the resilience question (optional). Type @ to add the company."
+            company={null}
+            selectingCik={null}
+            selectionError={null}
+            search={search}
+            onSelectCompany={async () => false}
+            onRemoveCompany={() => undefined}
+            slotOpen={false}
+            onSlotOpenChange={() => undefined}
+            toolbar={<span>Supplied toolbar</span>}
+        />
+    );
+}

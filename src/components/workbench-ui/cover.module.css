@@ -45,7 +45,7 @@
     @apply flex flex-wrap gap-[8px];
 }
 .balance {
-    @apply flex h-[7px] rounded-[4px] overflow-hidden gap-[2px];
+    @apply flex h-[7px] radius-4 overflow-hidden gap-[2px];
 }
 
 .lightMark {
@@ -54,7 +54,7 @@
 
 .darkMark {
     display: var(--wb-mark-dark-display);
-    @apply rounded-[12px];
+    @apply radius-12;
 }
 
 .cardHeader {

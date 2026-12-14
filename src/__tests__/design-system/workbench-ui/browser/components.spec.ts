@@ -1,12 +1,12 @@
+import { expect, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
 } from "@/__tests__/helpers/browser-observations";
-import { expect, test } from "@playwright/test";
 import {
+    addResearchQuestion,
     changeResearchScope,
     inspectResearchProgram,
-    addResearchQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -39,11 +39,11 @@ test("START company picker closes with Escape and restores keyboard focus", asyn
 }) => {
     await page.goto("/?layout=start&screen=composer&theme=light");
     const trigger = page.getByRole("button", {
-        name: "Company to investigate",
+        name: "Choose the company to investigate",
         exact: true,
     });
     await trigger.click();
-    const search = page.getByRole("textbox", {
+    const search = page.getByRole("combobox", {
         name: "Company search",
         exact: true,
     });
@@ -53,9 +53,8 @@ test("START company picker closes with Escape and restores keyboard focus", asyn
     await expect(trigger).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(
-        page.getByRole("button", {
-            name: "Composer tools",
-            exact: true,
+        page.getByRole("textbox", {
+            name: "Research request — optional research angle",
         }),
     ).toBeFocused();
 });
@@ -171,20 +170,24 @@ test("START Back returns to the company picker and search filters the illustrati
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page).toHaveURL(/screen=composer/);
     await page
-        .getByRole("button", { name: "Company to investigate", exact: true })
+        .getByRole("button", {
+            name: "Choose the company to investigate",
+            exact: true,
+        })
         .click();
-    const search = page.getByRole("textbox", {
+    const search = page.getByRole("combobox", {
         name: "Company search",
         exact: true,
     });
     await expect(search).toBeVisible();
     await search.fill("No matching fixture");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(
-        page.getByText("No matching companies.", { exact: true }),
+        page.getByText(
+            "No company in the SEC list matches “No matching fixture”. Try the ticker, CIK, or an SEC URL.",
+            { exact: true },
+        ),
     ).toBeVisible();
     await search.fill("CCCS");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(
         page
             .getByText("CCC Intelligent Solutions Holdings Inc.", {
@@ -266,7 +269,7 @@ test("START angle suggestions populate and focus the request composer", async ({
     const request = page.getByRole("textbox", {
         name: "Research request — optional research angle",
     });
-    await expect(request).toHaveValue(
+    await expect(request).toHaveText(
         "Which integrations would an agent have to replace?",
     );
     await expect(request).toBeFocused();

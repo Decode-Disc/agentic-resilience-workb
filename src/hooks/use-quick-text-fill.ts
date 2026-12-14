@@ -1,11 +1,12 @@
 import { useAnimate, useReducedMotion } from "motion/react";
 import { useRef } from "react";
 
-/** Fills and focuses an editable field, briefly revealing a selected text preset. */
-export function useQuickTextFill<
-    T extends HTMLInputElement | HTMLTextAreaElement,
->(onValueChange: (value: string) => void) {
-    const [inputRef, animate] = useAnimate<T>();
+/** Fills and focuses an editable element, briefly revealing a selected text preset. */
+export function useQuickTextFill<T extends HTMLElement>(
+    onValueChange: (value: string) => void,
+) {
+    const inputRef = useRef<T | null>(null);
+    const [, animate] = useAnimate();
     const reducedMotion = useReducedMotion();
     const playback = useRef<ReturnType<typeof animate> | null>(null);
 

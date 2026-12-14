@@ -1,14 +1,14 @@
 @reference "../../styles.css";
 
 .stage {
-    @apply rounded-[24px] p-[22px] flex flex-col gap-[16px] min-w-[0];
+    @apply radius-24 p-[22px] flex flex-col gap-[16px] min-w-[0];
 }
 .header {
     @apply flex items-center gap-[12px];
 }
 .step {
     @apply shrink-0 w-[36px] h-[36px] rounded-(--radius-tile) inline-flex items-center justify-center font-mono text-[12px] font-medium bg-primary bg-none text-primary-foreground;
-    box-shadow: inset 0 1px 0 color-mix(in oklab, white 20%, transparent);
+    box-shadow: var(--shadow-highlight);
 }
 .focal .step {
     @apply bg-brand-purple bg-none;

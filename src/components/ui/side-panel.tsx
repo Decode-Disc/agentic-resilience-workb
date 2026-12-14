@@ -47,7 +47,7 @@ export function SidePanel({
         <ResizablePanel ref={ref}>
             <motion.div
                 className={cn(
-                    "bg-neutral-900 rounded-r-[44px] w-[160px] md:w-[260px]",
+                    "bg-neutral-900 rounded-r-[calc(44px*var(--radius-scale))] w-[160px] md:w-[260px]",
                     className,
                 )}
                 animate={panelOpen ? "open" : "closed"}

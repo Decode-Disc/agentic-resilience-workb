@@ -90,7 +90,7 @@ export function BrowserView({
                         alt={`Preview of ${title}`}
                         className="max-h-full max-w-full rounded-lg border border-border/60 object-contain shadow-sm"
                     />
-                    <span className="absolute bottom-5 left-5 rounded-md border border-border/60 bg-background/80 px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground backdrop-blur-sm">
+                    <span className="absolute bottom-5 left-5 rounded-md border border-border/60 bg-background/80 px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground backdrop-blur-overlay">
                         Preview — for visual reference only
                     </span>
                 </div>

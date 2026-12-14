@@ -52,7 +52,7 @@ export function EvidenceInventory({
             </SheetTrigger>
             <SheetContent
                 keepMounted={hasOpened}
-                overlayClassName="bg-foreground/22 supports-backdrop-filter:backdrop-blur-[2px] motion-reduce:transition-none"
+                overlayClassName="bg-foreground/22 supports-backdrop-filter:backdrop-blur-[calc(var(--blur-overlay)/4)] motion-reduce:transition-none"
                 className="rounded-3xl border-0 bg-card/95 shadow-float backdrop-blur-glass motion-reduce:transition-none data-[side=right]:inset-2 data-[side=right]:h-auto data-[side=right]:w-auto sm:data-[side=right]:inset-x-6 sm:data-[side=right]:top-20 sm:data-[side=right]:bottom-7 sm:data-[side=right]:max-w-none md:data-[side=right]:inset-x-12"
                 showCloseButton>
                 <SheetHeader className="shrink-0 border-b border-divider pr-14">

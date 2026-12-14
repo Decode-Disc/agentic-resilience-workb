@@ -7,7 +7,7 @@ type Classification = FunctionReturnType<
     typeof api.evidenceMatrix.listClaims
 >["page"][number]["classification"];
 const treatments = {
-    Fact: { tone: "fact", glyph: "rounded-[2px] bg-current" },
+    Fact: { tone: "fact", glyph: "radius-2 bg-current" },
     Inference: {
         tone: "inference",
         glyph: "bg-current [clip-path:polygon(50%_0,100%_100%,0_100%)]",

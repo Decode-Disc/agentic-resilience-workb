@@ -10,6 +10,12 @@ import { ConvexError } from "convex/values";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+    pressBackspaceInResearchRequest,
+    pressKeyInResearchRequest,
+    researchRequest,
+    typeInResearchRequest,
+} from "@/__tests__/helpers/research-composer";
+import {
     renderWithInvitationAccess,
     submitWorkspaceAccessCode,
 } from "@/__tests__/helpers/workspace-access";
@@ -20,6 +26,7 @@ const {
     navigate,
     preflight,
     searchCompanies,
+    warmUpCompanySearch,
     submitManualUrl,
     retrySession,
     useAnonymousSession,
@@ -29,6 +36,7 @@ const {
     navigate: vi.fn(),
     preflight: vi.fn(),
     searchCompanies: vi.fn(),
+    warmUpCompanySearch: vi.fn(),
     submitManualUrl: vi.fn(),
     retrySession: vi.fn(),
     useAnonymousSession: vi.fn(),
@@ -65,22 +73,47 @@ const resolvedCompany = {
 };
 const companyCandidates = [resolvedCompany.company];
 
-async function searchAndSelectCompany(query = "CCC") {
+const otherCompany = {
+    legalName: "ServiceNow, Inc.",
+    ticker: "NOW",
+    exchange: "NYSE",
+    cik: "1373715",
+};
+const cccOption =
+    /CCC Intelligent Solutions Holdings Inc\..*CCCS.*NASDAQ.*CIK 1818201/i;
+
+function rankedCompanies(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+        legalName: `Ranked Company ${index + 1}`,
+        ticker: `R${index + 1}`,
+        exchange: "NASDAQ",
+        cik: String(2_000_000 + index),
+    }));
+}
+
+async function searchInCompanySlot(query: string) {
     fireEvent.click(
-        screen.getByRole("button", { name: /Company to investigate/i }),
+        screen.getByRole("button", {
+            name: "Choose the company to investigate",
+        }),
     );
     fireEvent.change(
-        screen.getByRole("textbox", { name: /^Company search$/i }),
-        {
-            target: { value: query },
-        },
+        await screen.findByRole("combobox", { name: "Company search" }),
+        { target: { value: query } },
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Search$/i }));
-    const candidate = await screen.findByRole("option", {
-        name: /CCC Intelligent Solutions Holdings Inc\..*CCCS.*NASDAQ.*CIK 1818201/i,
+}
+
+async function chooseCompanyFromSlot(query = "CCC") {
+    await searchInCompanySlot(query);
+    fireEvent.click(await screen.findByRole("option", { name: cccOption }));
+    await screen.findByRole("button", {
+        name: "Change company: CCC Intelligent Solutions Holdings Inc.",
     });
-    fireEvent.click(candidate);
-    fireEvent.click(await screen.findByRole("button", { name: /^Continue$/i }));
+}
+
+async function searchAndSelectCompany(query = "CCC") {
+    await chooseCompanyFromSlot(query);
+    fireEvent.click(screen.getByRole("button", { name: /^Continue$/i }));
     await screen.findByRole("region", { name: "Confirm company and mandate" });
 }
 
@@ -132,6 +165,14 @@ describe("StartResearchPage", () => {
         convexReactHarness
             .action(api.companyResolutionActions.preflight)
             .uses(preflight);
+        warmUpCompanySearch.mockReset();
+        warmUpCompanySearch.mockResolvedValue(null);
+        convexReactHarness
+            .action(api.companyResolutionActions.warmUp)
+            .uses(warmUpCompanySearch);
+        convexReactHarness
+            .query(api.companyResolution.knownWebsites)
+            .returns([]);
         convexReactHarness
             .mutation(api.framing.confirmCompany)
             .uses(confirmCompany);
@@ -139,21 +180,6 @@ describe("StartResearchPage", () => {
             .action(api.sourceActions.submitManualUrl)
             .uses(submitManualUrl);
         convexReactHarness.action(api.invitations.claim).uses(claimInvitation);
-    });
-
-    it("selects the company picker layer only while it is open", () => {
-        renderWithInvitationAccess(<StartResearchPage />);
-
-        const picker = screen.getByTestId("smooth-dropdown-container");
-        expect(picker.classList.contains("z-10")).toBe(false);
-
-        fireEvent.click(
-            screen.getByRole("button", { name: /Company to investigate/i }),
-        );
-        expect(picker.classList.contains("z-10")).toBe(true);
-
-        fireEvent.mouseDown(document.body);
-        expect(picker.classList.contains("z-10")).toBe(false);
     });
 
     it("retries anonymous session preparation", () => {
@@ -182,12 +208,7 @@ describe("StartResearchPage", () => {
 
         const { rerender } = renderWithInvitationAccess(<StartResearchPage />);
 
-        fireEvent.change(
-            screen.getByRole("textbox", { name: /Research request/i }),
-            {
-                target: { value: "Preserve this analyst draft." },
-            },
-        );
+        await typeInResearchRequest("Preserve this analyst draft.");
         await searchAndSelectCompany();
 
         visitorQuery.throws(new Error("Visitor query failed"));
@@ -206,12 +227,16 @@ describe("StartResearchPage", () => {
             }),
         ).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: /^Back$/i }));
+        await waitFor(() =>
+            expect(researchRequest().textContent).toBe(
+                "Preserve this analyst draft.",
+            ),
+        );
         expect(
-            await screen.findByRole("textbox", { name: /Research request/i }),
-        ).toHaveProperty("value", "Preserve this analyst draft.");
-        expect(
-            screen.getByText("Selected company:").parentElement?.textContent,
-        ).toContain("CCC Intelligent Solutions Holdings Inc.");
+            screen.getByRole("button", {
+                name: "Change company: CCC Intelligent Solutions Holdings Inc.",
+            }),
+        ).toBeTruthy();
         consoleError.mockRestore();
     });
 
@@ -220,77 +245,66 @@ describe("StartResearchPage", () => {
         preflight.mockResolvedValue(resolvedCompany);
         renderWithInvitationAccess(<StartResearchPage />);
 
-        fireEvent.click(
-            screen.getByRole("button", { name: /Company to investigate/i }),
-        );
-        fireEvent.change(
-            screen.getByRole("textbox", { name: /^Company search$/i }),
-            {
-                target: { value: "CCC" },
-            },
-        );
-        fireEvent.submit(screen.getByRole("form", { name: /Company lookup/i }));
-
+        await searchInCompanySlot("CCC");
         await waitFor(() =>
             expect(searchCompanies).toHaveBeenCalledWith({ query: "CCC" }),
         );
         const candidate = await screen.findByRole("option", {
-            name: /CCC Intelligent Solutions Holdings Inc\..*CCCS.*NASDAQ.*CIK 1818201/i,
+            name: cccOption,
         });
         expect(preflight).not.toHaveBeenCalled();
-        expect(screen.getByLabelText(/Research request/i)).toBeTruthy();
 
         fireEvent.click(candidate);
-
         await waitFor(() =>
             expect(preflight).toHaveBeenCalledWith({ cik: "1818201" }),
         );
-
-        expect(screen.getByLabelText(/Research request/i)).toBeTruthy();
-        expect(
-            screen.getByText("Selected company:").parentElement?.textContent,
-        ).toContain("CCC Intelligent Solutions Holdings Inc.");
+        await waitFor(() =>
+            expect(
+                screen.queryByRole("combobox", { name: "Company search" }),
+            ).toBeNull(),
+        );
+        expect(researchRequest()).toBeTruthy();
         expect(
             screen.queryByRole("button", {
                 name: /Confirm and propose framing/i,
             }),
         ).toBeNull();
 
-        fireEvent.change(
-            screen.getByRole("textbox", { name: /Research request/i }),
-            {
-                target: { value: "Investigate orchestration resilience." },
-            },
-        );
         fireEvent.click(screen.getByRole("button", { name: /^Continue$/i }));
 
         expect(screen.getByText(/CCCS · NASDAQ/i)).toBeTruthy();
         expect(screen.getByText(/CIK 1818201/i)).toBeTruthy();
         await waitFor(() =>
-            expect(screen.queryByLabelText(/Research request/i)).toBeNull(),
+            expect(
+                screen.queryByRole("textbox", { name: /Research request/i }),
+            ).toBeNull(),
         );
-        expect(screen.queryByText(/Prepare research|Step 2/i)).toBeNull();
         expect(confirmCompany).not.toHaveBeenCalled();
     });
 
-    it("pages ranked company results without repeating the search action", async () => {
-        const rankedCandidates = Array.from({ length: 17 }, (_, index) => ({
-            legalName: `Ranked Company ${index + 1}`,
-            ticker: `R${index + 1}`,
-            exchange: "NASDAQ",
-            cik: String(2_000_000 + index),
-        }));
-        searchCompanies.mockResolvedValue(rankedCandidates);
+    it("opens the company search when the analyst continues without a company", async () => {
         renderWithInvitationAccess(<StartResearchPage />);
 
         fireEvent.click(
-            screen.getByRole("button", { name: /Company to investigate/i }),
+            screen.getByRole("button", {
+                name: "Choose the company to continue",
+            }),
         );
-        fireEvent.change(
-            screen.getByRole("textbox", { name: /^Company search$/i }),
-            { target: { value: "ranked" } },
-        );
-        fireEvent.click(screen.getByRole("button", { name: /^Search$/i }));
+
+        expect(
+            await screen.findByRole("combobox", { name: "Company search" }),
+        ).toBeTruthy();
+        expect(
+            screen.getByText("Enter a company name, ticker, CIK, or SEC URL."),
+        ).toBeTruthy();
+        expect(searchCompanies).not.toHaveBeenCalled();
+    });
+
+    it("pages ranked company results without repeating the search action", async () => {
+        searchCompanies.mockResolvedValue(rankedCompanies(17));
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await searchInCompanySlot("ranked");
 
         expect(await screen.findAllByRole("option")).toHaveLength(5);
         fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
@@ -304,7 +318,59 @@ describe("StartResearchPage", () => {
         expect(searchCompanies).toHaveBeenCalledTimes(1);
     });
 
-    it("returns to the composer with the selected company shown as name and ticker once", async () => {
+    it("pages the @ company list without repeating rows from earlier pages", async () => {
+        searchCompanies.mockResolvedValue(rankedCompanies(17));
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("@ranked");
+        expect(await screen.findAllByRole("option")).toHaveLength(5);
+        for (const page of [2, 3, 4]) {
+            fireEvent.click(
+                screen.getByRole("button", { name: `Page ${page}` }),
+            );
+            await screen.findByRole("option", {
+                name: new RegExp(
+                    `Company ${(page - 1) * 5 + 1}R${(page - 1) * 5 + 1}`,
+                ),
+            });
+        }
+
+        expect(
+            screen.getAllByRole("option").map((option) => option.textContent),
+        ).toEqual([
+            expect.stringContaining("Ranked Company 16"),
+            expect.stringContaining("Ranked Company 17"),
+        ]);
+        expect(searchCompanies).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        [1, "1 match"],
+        [17, "17 matches"],
+        [40, "Top 40 matches — keep typing to narrow"],
+    ])("labels %i company results honestly", async (count, label) => {
+        searchCompanies.mockResolvedValue(rankedCompanies(count));
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await searchInCompanySlot("ranked");
+
+        expect(await screen.findByText(label)).toBeTruthy();
+    });
+
+    it("tells the analyst when no SEC company matches", async () => {
+        searchCompanies.mockResolvedValue([]);
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await searchInCompanySlot("zzzz");
+
+        expect(
+            await screen.findByText(
+                "No company in the SEC list matches “zzzz”. Try the ticker, CIK, or an SEC URL.",
+            ),
+        ).toBeTruthy();
+    });
+
+    it("shows the selected company once in the slot when returning to the composer", async () => {
         searchCompanies.mockResolvedValue(companyCandidates);
         preflight.mockResolvedValue(resolvedCompany);
         renderWithInvitationAccess(<StartResearchPage />);
@@ -312,22 +378,339 @@ describe("StartResearchPage", () => {
         await searchAndSelectCompany();
         fireEvent.click(screen.getByRole("button", { name: /^Back$/i }));
 
-        expect(await screen.findByLabelText(/Research request/i)).toBeTruthy();
-        const trigger = screen.getByRole("button", {
-            name: /CCC Intelligent Solutions Holdings Inc\./i,
+        const chip = await screen.findByRole("button", {
+            name: "Change company: CCC Intelligent Solutions Holdings Inc.",
         });
-        expect(
-            trigger.textContent?.match(
-                /CCC Intelligent Solutions Holdings Inc\./g,
-            ),
-        ).toHaveLength(1);
-        expect(trigger.textContent?.match(/CCCS/g)).toHaveLength(1);
-
-        const badge = screen.getByText("Selected company:").parentElement;
-        expect(badge?.textContent).toContain(
-            "CCC Intelligent Solutions Holdings Inc.",
+        expect(chip.textContent).toBe(
+            "CCCSCCC Intelligent Solutions Holdings Inc.",
         );
-        expect(badge?.textContent?.match(/CCCS/g)).toHaveLength(1);
+        expect(
+            screen.queryByRole("button", {
+                name: "Choose the company to investigate",
+            }),
+        ).toBeNull();
+    });
+
+    it("adds the company inline with @ and sends the question with its name", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        preflight.mockResolvedValue(resolvedCompany);
+        confirmCompany.mockResolvedValue({
+            runId: "run-mention",
+            remainingAnalyses: 1,
+        });
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Who controls claims at @CC");
+        await waitFor(() =>
+            expect(searchCompanies).toHaveBeenCalledWith({ query: "CC" }),
+        );
+        fireEvent.click(await screen.findByRole("option", { name: cccOption }));
+
+        await waitFor(() =>
+            expect(preflight).toHaveBeenCalledExactlyOnceWith({
+                cik: "1818201",
+            }),
+        );
+        await screen.findByRole("button", {
+            name: "Change company: CCC Intelligent Solutions Holdings Inc.",
+        });
+        expect(researchRequest().textContent).toContain(
+            "Who controls claims at CCC Intelligent Solutions Holdings Inc.",
+        );
+        expect(researchRequest().textContent).not.toContain("@");
+
+        fireEvent.click(screen.getByRole("button", { name: /^Continue$/i }));
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: /Confirm and propose framing/i,
+            }),
+        );
+        await waitFor(() =>
+            expect(confirmCompany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    researchAngle:
+                        "Who controls claims at CCC Intelligent Solutions Holdings Inc.",
+                }),
+            ),
+        );
+    });
+
+    it("replaces the company when the analyst mentions another one", async () => {
+        searchCompanies
+            .mockResolvedValueOnce(companyCandidates)
+            .mockResolvedValueOnce([otherCompany]);
+        preflight.mockResolvedValueOnce(resolvedCompany).mockResolvedValueOnce({
+            ...resolvedCompany,
+            preflightId: "preflight-2",
+            company: otherCompany,
+        });
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Compare @CC");
+        fireEvent.click(await screen.findByRole("option", { name: cccOption }));
+        await screen.findByRole("button", {
+            name: "Change company: CCC Intelligent Solutions Holdings Inc.",
+        });
+
+        await typeInResearchRequest(" with @Serv");
+        expect(
+            await screen.findByText(
+                "· Replaces CCC Intelligent Solutions Holdings Inc.",
+            ),
+        ).toBeTruthy();
+        fireEvent.click(
+            await screen.findByRole("option", { name: /ServiceNow, Inc\./ }),
+        );
+
+        await screen.findByRole("button", {
+            name: "Change company: ServiceNow, Inc.",
+        });
+        await waitFor(() =>
+            expect(researchRequest().textContent).not.toContain(
+                "CCC Intelligent Solutions",
+            ),
+        );
+        expect(researchRequest().textContent).toContain("ServiceNow, Inc.");
+    });
+
+    it("removes the company when the analyst deletes its block", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        preflight.mockResolvedValue(resolvedCompany);
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("@CC");
+        fireEvent.click(await screen.findByRole("option", { name: cccOption }));
+        await screen.findByRole("button", {
+            name: "Change company: CCC Intelligent Solutions Holdings Inc.",
+        });
+
+        while (researchRequest().textContent?.includes("CCC Intelligent"))
+            await pressBackspaceInResearchRequest();
+
+        expect(
+            await screen.findByRole("button", {
+                name: "Choose the company to investigate",
+            }),
+        ).toBeTruthy();
+        expect(
+            screen.getByRole("button", {
+                name: "Choose the company to continue",
+            }),
+        ).toBeTruthy();
+    });
+
+    it("removes the company and its block from the slot", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        preflight.mockResolvedValue(resolvedCompany);
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Risk at @CC");
+        fireEvent.click(await screen.findByRole("option", { name: cccOption }));
+        await screen.findByRole("button", {
+            name: "Change company: CCC Intelligent Solutions Holdings Inc.",
+        });
+
+        fireEvent.click(
+            screen.getByRole("button", { name: "Remove selected company" }),
+        );
+
+        expect(
+            await screen.findByRole("button", {
+                name: "Choose the company to investigate",
+            }),
+        ).toBeTruthy();
+        await waitFor(() =>
+            expect(researchRequest().textContent?.trim()).toBe("Risk at"),
+        );
+    });
+
+    it("closes the @ list on Escape and keeps it closed while the analyst keeps typing", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Who decides at @CC");
+        await screen.findByRole("option", { name: cccOption });
+        await pressKeyInResearchRequest("Escape");
+
+        await waitFor(() => expect(screen.queryByRole("option")).toBeNull());
+        await typeInResearchRequest("C today");
+        expect(screen.queryByText("Company to investigate")).toBeNull();
+        expect(researchRequest().textContent).toContain("@CCC today");
+
+        await typeInResearchRequest(" @CC");
+        expect(
+            await screen.findByRole("option", { name: cccOption }),
+        ).toBeTruthy();
+    });
+
+    it("lets the analyst write a plain @ without opening the company list", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Meet @ the board");
+
+        expect(screen.queryByText("Company to investigate")).toBeNull();
+        expect(researchRequest().textContent).toContain("Meet @ the board");
+        expect(searchCompanies).not.toHaveBeenCalled();
+    });
+
+    it("closes the @ list when the analyst leaves the question", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Who decides at @CC");
+        await screen.findByRole("option", { name: cccOption });
+        fireEvent.blur(researchRequest(), {
+            relatedTarget: screen.getByRole("button", {
+                name: "Choose the company to continue",
+            }),
+        });
+
+        await waitFor(() =>
+            expect(screen.queryByText("Company to investigate")).toBeNull(),
+        );
+    });
+
+    it("prepares the company search in the background once the session is ready", async () => {
+        useAnonymousSession.mockReturnValue({
+            isSessionLoading: true,
+            isSessionReady: false,
+            sessionError: null,
+            retrySession,
+        });
+        const { rerender } = renderWithInvitationAccess(<StartResearchPage />);
+        expect(warmUpCompanySearch).not.toHaveBeenCalled();
+
+        useAnonymousSession.mockReturnValue({
+            isSessionLoading: false,
+            isSessionReady: true,
+            sessionError: null,
+            retrySession,
+        });
+        rerender(
+            <InvitationAccessProvider>
+                <StartResearchPage />
+            </InvitationAccessProvider>,
+        );
+        rerender(
+            <InvitationAccessProvider>
+                <StartResearchPage />
+            </InvitationAccessProvider>,
+        );
+
+        await waitFor(() => expect(warmUpCompanySearch).toHaveBeenCalledOnce());
+        expect(researchRequest()).toBeTruthy();
+    });
+
+    it("shows the logo of a company whose website is already known once it arrives", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        convexReactHarness
+            .query(api.companyResolution.knownWebsites)
+            .returnsFrom(({ args }) =>
+                args !== "skip" && args.ciks.includes("1818201")
+                    ? [{ cik: "1818201", websiteUrl: "https://www.cccis.com/" }]
+                    : [],
+            );
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Who decides at @CC");
+        const option = await screen.findByRole("option", { name: cccOption });
+
+        expect(
+            within(option).getByLabelText(
+                "CCC Intelligent Solutions Holdings Inc. favicon",
+            ),
+        ).toBeTruthy();
+    });
+
+    it("continues as soon as the chosen company is confirmed when the analyst does not wait", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        let resolvePreflight: (result: typeof resolvedCompany) => void =
+            () => {};
+        preflight.mockReturnValue(
+            new Promise((resolve) => {
+                resolvePreflight = resolve;
+            }),
+        );
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Who decides at @CC");
+        fireEvent.click(await screen.findByRole("option", { name: cccOption }));
+        fireEvent.click(
+            await screen.findByRole("button", { name: /^Continue$/i }),
+        );
+
+        expect(
+            screen.queryByRole("region", {
+                name: "Confirm company and mandate",
+            }),
+        ).toBeNull();
+
+        await act(async () => resolvePreflight(resolvedCompany));
+
+        expect(
+            await screen.findByRole("region", {
+                name: "Confirm company and mandate",
+            }),
+        ).toBeTruthy();
+    });
+
+    it("shows the chosen company right away and withdraws it if it cannot be confirmed", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        let rejectPreflight: (error: Error) => void = () => {};
+        preflight.mockReturnValue(
+            new Promise((_resolve, reject) => {
+                rejectPreflight = reject;
+            }),
+        );
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Who decides at @CC");
+        fireEvent.click(await screen.findByRole("option", { name: cccOption }));
+
+        expect(
+            await screen.findByRole("button", {
+                name: "Change company: CCC Intelligent Solutions Holdings Inc.",
+            }),
+        ).toBeTruthy();
+        expect(screen.getByRole("status").textContent).toBe(
+            "Selecting company…",
+        );
+
+        await act(async () => rejectPreflight(new Error("unavailable")));
+
+        expect(await screen.findByRole("alert")).toBeTruthy();
+        expect(
+            screen.getByRole("button", {
+                name: "Choose the company to investigate",
+            }),
+        ).toBeTruthy();
+    });
+
+    it("keeps the question when the selected company cannot be confirmed", async () => {
+        searchCompanies.mockResolvedValue(companyCandidates);
+        preflight.mockRejectedValue(
+            new Error(
+                "[CONVEX A(companyResolutionActions:preflight)] Server Error",
+            ),
+        );
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Who decides at @CC");
+        fireEvent.click(await screen.findByRole("option", { name: cccOption }));
+
+        expect(await screen.findByRole("alert")).toBeTruthy();
+        expect(screen.queryByText(/CONVEX|preflight/)).toBeNull();
+        await waitFor(() =>
+            expect(researchRequest().textContent?.trim()).toBe(
+                "Who decides at",
+            ),
+        );
+        expect(
+            screen.getByRole("button", {
+                name: "Choose the company to investigate",
+            }),
+        ).toBeTruthy();
     });
 
     it("defaults to Balanced and navigates to the confirmed dossier once", async () => {
@@ -374,12 +757,7 @@ describe("StartResearchPage", () => {
         });
         renderWithInvitationAccess(<StartResearchPage />);
 
-        fireEvent.change(
-            screen.getByRole("textbox", { name: /Research request/i }),
-            {
-                target: { value: "Test workflow control claims." },
-            },
-        );
+        await typeInResearchRequest("Test workflow control claims.");
         await searchAndSelectCompany();
         fireEvent.click(
             screen.getByRole("radio", { name: /Independent scrutiny/i }),
@@ -702,47 +1080,47 @@ describe("StartResearchPage", () => {
         });
     });
 
-    it("renders lookup errors inline and keeps local upload controls absent", async () => {
-        searchCompanies.mockRejectedValue(
-            new Error(
-                "[CONVEX A(companyResolutionActions:search)] Server Error Uncaught Error: SEC request failed at searchCompaniesWithResolver Called by client",
-            ),
-        );
+    it("keeps the search calm when company search fails and retries on request", async () => {
+        searchCompanies
+            .mockRejectedValueOnce(
+                new Error(
+                    "[CONVEX A(companyResolutionActions:search)] Server Error Uncaught Error: SEC request failed at searchCompaniesWithResolver Called by client",
+                ),
+            )
+            .mockResolvedValueOnce(companyCandidates);
         renderWithInvitationAccess(<StartResearchPage />);
 
-        fireEvent.click(
-            screen.getByRole("button", { name: /Company to investigate/i }),
-        );
-        fireEvent.change(
-            screen.getByRole("textbox", { name: /^Company search$/i }),
-            {
-                target: { value: "unknown" },
-            },
-        );
-        fireEvent.click(screen.getByRole("button", { name: /^Search$/i }));
+        await searchInCompanySlot("CCC");
 
         expect(
-            await screen.findByText(
-                /We couldn't search for companies\. Try again\./i,
-            ),
+            await screen.findByText("Company search is unavailable right now."),
         ).toBeTruthy();
-        expect(screen.queryByText(/\[CONVEX A\(/i)).toBeNull();
+        expect(screen.getByText(/Your question is kept\./)).toBeTruthy();
         expect(
-            screen.getByRole("button", { name: /^Composer tools/ }),
-        ).toBeTruthy();
+            screen.queryByText(/\[CONVEX A\(|SEC request failed/i),
+        ).toBeNull();
         expect(screen.queryByText(/drop files/i)).toBeNull();
+
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+        expect(
+            await screen.findByRole("option", { name: cccOption }),
+        ).toBeTruthy();
+        expect(searchCompanies).toHaveBeenCalledTimes(2);
     });
 
-    it("debounces search-as-you-type without clicking Search and ignores 1-character non-numeric queries", async () => {
+    it("debounces search-as-you-type and ignores 1-character non-numeric queries", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         searchCompanies.mockResolvedValue(companyCandidates);
         const { unmount } = renderWithInvitationAccess(<StartResearchPage />);
         try {
             fireEvent.click(
-                screen.getByRole("button", { name: /Company to investigate/i }),
+                screen.getByRole("button", {
+                    name: "Choose the company to investigate",
+                }),
             );
-            const searchInput = screen.getByRole("textbox", {
-                name: /^Company search$/i,
+            const searchInput = screen.getByRole("combobox", {
+                name: "Company search",
             });
             fireEvent.change(searchInput, { target: { value: "C" } });
             await act(async () => vi.runOnlyPendingTimersAsync());
@@ -755,15 +1133,76 @@ describe("StartResearchPage", () => {
                 query: "CCC",
             });
             expect(
-                screen.getByRole("option", {
-                    name: /CCC Intelligent Solutions Holdings Inc\..*CCCS.*NASDAQ.*CIK 1818201/i,
-                }),
+                screen.getByRole("option", { name: cccOption }),
             ).toBeTruthy();
         } finally {
             unmount();
             vi.clearAllTimers();
             vi.useRealTimers();
         }
+    });
+
+    it("searches faster once a first search has completed", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        searchCompanies.mockResolvedValue(companyCandidates);
+        const { unmount } = renderWithInvitationAccess(<StartResearchPage />);
+        try {
+            fireEvent.click(
+                screen.getByRole("button", {
+                    name: "Choose the company to investigate",
+                }),
+            );
+            const searchInput = screen.getByRole("combobox", {
+                name: "Company search",
+            });
+            fireEvent.change(searchInput, { target: { value: "CCC" } });
+            await act(async () => vi.runOnlyPendingTimersAsync());
+            expect(searchCompanies).toHaveBeenCalledExactlyOnceWith({
+                query: "CCC",
+            });
+            fireEvent.change(searchInput, { target: { value: "Serv" } });
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(150);
+            });
+            expect(searchCompanies).toHaveBeenCalledWith({ query: "Serv" });
+        } finally {
+            unmount();
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps the previous matches on screen while the next search runs", async () => {
+        let resolveNextSearch: (value: (typeof otherCompany)[]) => void =
+            () => {};
+        searchCompanies
+            .mockResolvedValueOnce(companyCandidates)
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        resolveNextSearch = resolve;
+                    }),
+            );
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await searchInCompanySlot("CC");
+        await screen.findByRole("option", { name: cccOption });
+        fireEvent.change(
+            screen.getByRole("combobox", { name: "Company search" }),
+            { target: { value: "Serv" } },
+        );
+        await waitFor(() =>
+            expect(searchCompanies).toHaveBeenCalledWith({ query: "Serv" }),
+        );
+
+        expect(screen.getByRole("option", { name: cccOption })).toBeTruthy();
+        expect(screen.getByText("Searching companies…")).toBeTruthy();
+
+        await act(async () => resolveNextSearch([otherCompany]));
+        expect(
+            await screen.findByRole("option", { name: /ServiceNow, Inc\./ }),
+        ).toBeTruthy();
+        expect(screen.queryByRole("option", { name: cccOption })).toBeNull();
     });
 
     it("ignores stale search results when the user continues typing", async () => {
@@ -777,34 +1216,22 @@ describe("StartResearchPage", () => {
                         resolveStaleSearch = resolve;
                     }),
             )
-            .mockResolvedValueOnce([
-                {
-                    legalName: "ServiceNow, Inc.",
-                    ticker: "NOW",
-                    exchange: "NYSE",
-                    cik: "1373715",
-                },
-            ]);
+            .mockResolvedValueOnce([otherCompany]);
         renderWithInvitationAccess(<StartResearchPage />);
 
-        fireEvent.click(
-            screen.getByRole("button", { name: /Company to investigate/i }),
+        await searchInCompanySlot("CC");
+        await waitFor(() =>
+            expect(searchCompanies).toHaveBeenCalledWith({ query: "CC" }),
         );
-        const searchInput = screen.getByRole("textbox", {
-            name: /^Company search$/i,
-        });
 
-        fireEvent.change(searchInput, { target: { value: "CC" } });
-        fireEvent.click(screen.getByRole("button", { name: /^Search$/i }));
-        expect(searchCompanies).toHaveBeenCalledWith({ query: "CC" });
-
-        fireEvent.change(searchInput, { target: { value: "ServiceNow" } });
-        await waitFor(
-            () =>
-                expect(searchCompanies).toHaveBeenCalledWith({
-                    query: "ServiceNow",
-                }),
-            { timeout: 1_500 },
+        fireEvent.change(
+            screen.getByRole("combobox", { name: "Company search" }),
+            { target: { value: "ServiceNow" } },
+        );
+        await waitFor(() =>
+            expect(searchCompanies).toHaveBeenCalledWith({
+                query: "ServiceNow",
+            }),
         );
 
         resolveStaleSearch?.(companyCandidates);
@@ -829,7 +1256,7 @@ describe("StartAnalysisRoute", () => {
         expect(
             screen.getByRole("heading", { name: /Start a research dossier/i }),
         ).toBeTruthy();
-        expect(screen.getByLabelText(/Research request/i)).toBeTruthy();
+        expect(researchRequest()).toBeTruthy();
         expect(
             screen.getByRole("region", { name: "Suggested research angles" }),
         ).toBeTruthy();

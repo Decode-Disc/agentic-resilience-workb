@@ -6,6 +6,7 @@ import { pinnedSecFetch } from "@convex/integrations/pinnedSecRequest";
 import {
     classifyIrAsWebsite,
     createSecCompanyResolver,
+    secIdentityConfigured,
 } from "@convex/integrations/sec";
 import { resolveWebsiteUrl } from "@convex/integrations/websiteResolver";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
@@ -67,7 +68,8 @@ export const search = action({
         }
         if (!(await ctx.runQuery(internal.runWorkspace.authorizeProvider, {})))
             throw new Error("paid_work_disabled");
-        const results = [
+        // Websites are not looked up here: the page reads them with `companyResolution.knownWebsites`, so results never wait on them.
+        return [
             ...(await searchCompaniesWithResolver(args, {
                 resolver: createPublicCompanyResolver(
                     ctx,
@@ -75,52 +77,26 @@ export const search = action({
                 ),
             })),
         ];
-        // Best-effort cache-only enrichment during search/typeahead: reuse any
-        // website already persisted on the `companies` record (or SEC IR root)
-        // without consuming the user's Exa website quota on intermediate
-        // search keystrokes. External Exa resolution runs on `preflight`.
-        try {
-            const uncachedCiks = results
-                .filter((candidate) => !candidate.websiteUrl)
-                .map((candidate) => candidate.cik);
-            if (uncachedCiks.length > 0) {
-                const cachedEntries = await ctx.runQuery(
-                    internal.companyResolution.getWebsiteCachesByCiks,
-                    { ciks: uncachedCiks },
-                );
-                const cacheByCik = new Map(
-                    cachedEntries.map((entry) => [entry.cik, entry]),
-                );
-                for (let i = 0; i < results.length; i += 1) {
-                    const candidate = results[i];
-                    if (!candidate || candidate.websiteUrl) continue;
-                    const cached = cacheByCik.get(candidate.cik);
-                    if (cached) {
-                        results[i] = {
-                            ...candidate,
-                            websiteUrl: cached.websiteUrl,
-                            ...(cached.websiteUrlSource
-                                ? { websiteUrlSource: cached.websiteUrlSource }
-                                : {}),
-                        };
-                        continue;
-                    }
-                    const secWebsite = classifyIrAsWebsite(
-                        candidate.investorRelationsUrl,
-                    );
-                    if (secWebsite) {
-                        results[i] = {
-                            ...candidate,
-                            websiteUrl: secWebsite,
-                            websiteUrlSource: "sec_ir",
-                        };
-                    }
-                }
-            }
-        } catch {
-            // Enrichment is best-effort; core search results are still valid.
-        }
-        return results;
+    },
+});
+
+/** Loads the SEC company list in the background when a session opens, so the first search does not pay for it. */
+export const warmUp = action({
+    args: {},
+    returns: v.null(),
+    handler: async (ctx): Promise<null> => {
+        const authUserId = await getAuthUserId(ctx);
+        if (!authUserId) throw new Error("Not authenticated");
+        // Best-effort prefetch: without provider authority or a SEC identity there is
+        // nothing to load, and the first real search reports that refusal itself.
+        if (!(await ctx.runQuery(internal.runWorkspace.authorizeProvider, {})))
+            return null;
+        if (!secIdentityConfigured()) return null;
+        await createPublicCompanyResolver(
+            ctx,
+            `warm-up:${authUserId}:${Date.now()}`,
+        ).warmUp();
+        return null;
     },
 });
 

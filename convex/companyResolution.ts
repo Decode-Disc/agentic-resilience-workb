@@ -3,12 +3,13 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 
 import type { Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { internalMutation, internalQuery, query } from "./_generated/server";
 import {
     mergeRunCompanyMetadata,
     requireCompanyWebsiteUrl,
 } from "./domain/companyMetadata";
 import { companySnapshotValidator } from "./domain/validators";
+import { companySearchResultLimit } from "./resourceLimits";
 import {
     COMPANY_PREFLIGHT_TTL_MS as PREFLIGHT_TTL_MS,
     COMPANY_WEBSITE_TIMEOUT_MS as WEBSITE_TIMEOUT_MS,
@@ -445,42 +446,30 @@ export const getWebsiteCacheByCik = internalQuery({
     },
 });
 
-export const getWebsiteCachesByCiks = internalQuery({
+/**
+ * Websites already resolved for the listed companies, so search results can show logos without
+ * waiting on the database or calling Exa. Companies without a known website are omitted.
+ */
+export const knownWebsites = query({
     args: { ciks: v.array(v.string()) },
-    returns: v.array(
-        v.object({
-            cik: v.string(),
-            websiteUrl: v.string(),
-            websiteUrlSource: v.optional(
-                v.union(
-                    v.literal("sec_ir"),
-                    v.literal("exa"),
-                    v.literal("probe"),
-                ),
-            ),
-            websiteResolvedAt: v.optional(v.number()),
-        }),
-    ),
+    returns: v.array(v.object({ cik: v.string(), websiteUrl: v.string() })),
     handler: async (ctx, args) => {
-        const uniqueCiks = [...new Set(args.ciks)];
-        const entries = await Promise.all(
-            uniqueCiks.map((cik) =>
+        if (!(await getAuthUserId(ctx))) throw new Error("Not authenticated");
+        if (args.ciks.length > companySearchResultLimit())
+            throw new Error("Too many companies requested");
+        if (args.ciks.some((cik) => !/^\d{1,10}$/.test(cik)))
+            throw new Error("Invalid CIK");
+        const companies = await Promise.all(
+            [...new Set(args.ciks)].map((cik) =>
                 ctx.db
                     .query("companies")
-                    .withIndex("by_cik", (query) => query.eq("cik", cik))
+                    .withIndex("by_cik", (index) => index.eq("cik", cik))
                     .unique(),
             ),
         );
-        return entries.flatMap((company) =>
+        return companies.flatMap((company) =>
             company?.websiteUrl
-                ? [
-                      {
-                          cik: company.cik,
-                          websiteUrl: company.websiteUrl,
-                          websiteUrlSource: company.websiteUrlSource,
-                          websiteResolvedAt: company.websiteResolvedAt,
-                      },
-                  ]
+                ? [{ cik: company.cik, websiteUrl: company.websiteUrl }]
                 : [],
         );
     },

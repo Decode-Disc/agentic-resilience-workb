@@ -166,6 +166,31 @@ it("refuses an explicit reservation conflict without changing either worktree", 
     expect(runtimeModule.getLocalRuntimePorts(second)).toEqual(b);
 });
 
+it("does not let an unregistered peer's conflicting native ports block a registered worktree", async () => {
+    const { first, second } = await createWorktreePair();
+    const a = runtimeModule.getLocalRuntimePorts(first);
+    const registryPath = join(
+        runtimeModule.getLocalRuntimeIdentity(first).gitCommonDir,
+        "local-runtime-ports.json",
+    );
+    const registry = JSON.parse(readFileSync(registryPath, "utf8"));
+    delete registry.worktrees[
+        runtimeModule.getLocalRuntimeIdentity(second).worktreeId
+    ];
+    writeFileSync(registryPath, `${JSON.stringify(registry, null, 2)}\n`);
+    writeNativeConfig(second, "runtime-second", `http://127.0.0.1:${a.convex}`);
+
+    expect(runtimeModule.getLocalRuntimePorts(first)).toEqual(a);
+    const b = runtimeModule.readLocalRuntimePorts(second);
+    expect(b).not.toBeNull();
+    expect(new Set([...Object.values(a), ...Object.values(b ?? {})]).size).toBe(
+        10,
+    );
+    expect(
+        readFileSync(join(second, ".convex/local/default/config.json"), "utf8"),
+    ).toContain(`"cloud":${a.convex}`);
+});
+
 it("reports a corrupt reservation registry without replacing its contents", () => {
     const root = createProjectRoot();
     const path = join(

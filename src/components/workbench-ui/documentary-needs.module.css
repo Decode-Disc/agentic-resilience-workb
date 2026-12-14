@@ -63,7 +63,7 @@
 }
 .question {
     all: unset;
-    @apply relative isolate box-border inline-flex items-center justify-center h-[26px] min-w-[32px] max-w-[100%] px-[6px] rounded-[999px] font-mono text-[12px] font-medium text-muted-foreground cursor-pointer;
+    @apply relative isolate box-border inline-flex items-center justify-center h-[26px] min-w-[32px] max-w-[100%] px-[6px] rounded-full font-mono text-[12px] font-medium text-muted-foreground cursor-pointer;
     box-shadow: inset 0 0 0 1px
         color-mix(in oklab, var(--foreground) 12%, transparent);
     transition: color 0.15s ease-out;
@@ -107,7 +107,7 @@
 }
 .moreToggle {
     all: unset;
-    @apply mt-[4px] block w-fit text-[12.5px] font-medium text-accent-foreground cursor-pointer rounded-[4px];
+    @apply mt-[4px] block w-fit text-[12.5px] font-medium text-accent-foreground cursor-pointer radius-4;
 }
 .moreToggle:hover {
     @apply underline underline-offset-[3px];
@@ -128,7 +128,7 @@
 }
 .documentsToggle {
     all: unset;
-    @apply inline-flex items-start gap-x-[6px] rounded-[6px] py-[2px] px-[6px] -mx-[6px] font-mono text-[0.71875rem] leading-[17px] text-muted-foreground cursor-pointer;
+    @apply inline-flex items-start gap-x-[6px] radius-6 py-[2px] px-[6px] -mx-[6px] font-mono text-[0.71875rem] leading-[17px] text-muted-foreground cursor-pointer;
 }
 .documentsToggle svg {
     @apply shrink-0 mt-[3px];
@@ -159,7 +159,7 @@
 /* Titles wrap and the count sits under them, so documents fit narrow cells. */
 .needSource {
     all: unset;
-    @apply box-border w-[100%] grid grid-cols-[12px_minmax(0,_1fr)] items-start gap-x-[8px] gap-y-[1px] py-[5px] px-[6px] -mx-[6px] rounded-[8px] cursor-pointer;
+    @apply box-border w-[100%] grid grid-cols-[12px_minmax(0,_1fr)] items-start gap-x-[8px] gap-y-[1px] py-[5px] px-[6px] -mx-[6px] radius-8 cursor-pointer;
 }
 .needSource > :first-child {
     @apply mt-[3px];
@@ -258,7 +258,7 @@
 }
 .markButton {
     all: unset;
-    @apply inline-flex size-[28px] items-center justify-center rounded-[999px] cursor-help;
+    @apply inline-flex size-[28px] items-center justify-center rounded-full cursor-help;
     transition: background-color 0.15s ease-out;
 }
 .markButton:hover,

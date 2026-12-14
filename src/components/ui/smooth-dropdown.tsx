@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import Icon from "@/components/icon";
 import { uiLayerClasses } from "@/lib/ui-layers";
+import { themeRadius } from "@/lib/theme-radius";
 import { cn } from "@/lib/utils";
 import type { PlatformIcon } from "@/types/ui";
 
@@ -538,7 +539,7 @@ export function SmoothDropdwon({
             animate={{
                 width: isOpen ? effectiveOpenWidth : closedWidth,
                 height: isOpen ? openHeight : closedHeight,
-                borderRadius: isOpen ? 14 : closedRadius,
+                borderRadius: themeRadius(isOpen ? 14 : closedRadius),
             }}
             transition={{
                 type: "spring" as const,
@@ -610,7 +611,7 @@ export function SmoothDropdwon({
                         aria-describedby={triggerAriaDescriptionId}
                         aria-expanded={isOpen}
                         aria-haspopup="listbox"
-                        style={{ borderRadius: closedRadius }}
+                        style={{ borderRadius: themeRadius(closedRadius) }}
                         className={cn(
                             "absolute inset-0 cursor-pointer overflow-hidden border border-border bg-popover shadow-lg",
                             triggerClassName,

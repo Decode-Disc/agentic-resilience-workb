@@ -276,6 +276,14 @@ describe("WorkbenchShell", () => {
 
         await waitFor(() => expect(signOut).toHaveBeenCalledOnce());
         expect(navigate).toHaveBeenCalledWith({ to: "/workspace/start" });
+        // Navigation must commit before sign-out flips identity, or the still-mounted
+        // protected route opens the access drawer over the Start landing page.
+        const [navigateOrder] = navigate.mock.invocationCallOrder;
+        const [signOutOrder] = signOut.mock.invocationCallOrder;
+        if (navigateOrder === undefined || signOutOrder === undefined) {
+            throw new Error("logout call order was not recorded");
+        }
+        expect(navigateOrder).toBeLessThan(signOutOrder);
     });
 
     it("keeps Administration in the session menu for an admitted admin", async () => {

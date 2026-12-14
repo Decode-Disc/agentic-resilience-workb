@@ -147,6 +147,9 @@ type CompanyIndexEntry = {
     legalName: string;
     ticker: string;
     exchange: string;
+    /** Precomputed at index load so a warm search never re-normalizes every name. */
+    normalizedName: string;
+    normalizedTicker: string;
 };
 
 type CachedCompanyIndex = {
@@ -161,6 +164,11 @@ type CachedCompanyIndex = {
  */
 function configuredSecUserAgent(): string | undefined {
     return process.env.SEC_USER_AGENT?.trim() || undefined;
+}
+
+/** Whether the deployment declares a SEC identity; best-effort callers check this instead of catching `sec_not_configured`. */
+export function secIdentityConfigured(): boolean {
+    return configuredSecUserAgent() !== undefined;
 }
 
 /** The SEC client identity the pinned transport sends; refuses with `sec_not_configured` when the deployment declares none. */
@@ -179,6 +187,8 @@ export function resetSecCompanyIndexCache(): void {
 }
 
 export type SecCompanyEvidenceResolver = Pick<SecCompanyResolver, "search"> & {
+    /** Loads the shared company index ahead of the first search; a no-op while it is cached. */
+    warmUp(): Promise<void>;
     retrieveDocumentHtml(
         url: string,
         options?: { maxBytes?: number },
@@ -204,8 +214,8 @@ function deterministicSearchScore(
     normalizedQuery: string,
     searchedCik: string | null,
 ): number | null {
-    const normalizedName = normalizeSearchText(entry.legalName);
-    const normalizedTicker = entry.ticker.toLowerCase();
+    const normalizedName = entry.normalizedName;
+    const normalizedTicker = entry.normalizedTicker;
     if (entry.cik === searchedCik) {
         return 0;
     }
@@ -225,6 +235,27 @@ function deterministicSearchScore(
         return 5;
     }
     return null;
+}
+
+/** Search candidates expose only the snapshot fields; the precomputed search keys stay inside the index. */
+function toSearchCandidate(company: CompanyIndexEntry): SecCompanyMatch {
+    return {
+        cik: company.cik,
+        legalName: company.legalName,
+        ticker: company.ticker,
+        exchange: company.exchange,
+        investorRelationsUrl: undefined,
+        websiteUrl: undefined,
+        websiteUrlSource: undefined,
+    };
+}
+
+/** The SEC index lists a company once per ticker; a dossier is about the company, so ranked results keep each CIK's best-ranked row. */
+function oncePerCompany(
+    ranked: ReadonlyArray<CompanyIndexEntry>,
+): CompanyIndexEntry[] {
+    const seen = new Set<string>();
+    return ranked.filter(({ cik }) => !seen.has(cik) && seen.add(cik));
 }
 
 function extractCikSearch(query: string): string | null {
@@ -288,12 +319,15 @@ function parseCompanyIndex(value: unknown): ReadonlyArray<CompanyIndexEntry> {
         ) {
             return [];
         }
+        const upperTicker = ticker.toUpperCase();
         return [
             {
                 cik: normalizeCik(cik),
                 legalName,
-                ticker: ticker.toUpperCase(),
+                ticker: upperTicker,
                 exchange: normalizeExchange(exchange),
+                normalizedName: normalizeSearchText(legalName),
+                normalizedTicker: upperTicker.toLowerCase(),
             },
         ];
     });
@@ -810,6 +844,9 @@ export function createSecCompanyResolver(
 
     return {
         retrieveDocumentHtml,
+        async warmUp() {
+            await loadCompanyIndex();
+        },
         async search(query) {
             const { companies, fuse } = await loadCompanyIndex();
             const normalizedQuery = normalizeSearchText(query);
@@ -831,14 +868,11 @@ export function createSecCompanyResolver(
                         ),
                 );
             if (deterministicMatches.length > 0) {
-                return deterministicMatches
+                return oncePerCompany(
+                    deterministicMatches.map(({ company }) => company),
+                )
                     .slice(0, resultLimit)
-                    .map(({ company }) => ({
-                        ...company,
-                        investorRelationsUrl: undefined,
-                        websiteUrl: undefined,
-                        websiteUrlSource: undefined,
-                    }));
+                    .map(toSearchCandidate);
             }
 
             const fuzzyMatches = fuse
@@ -851,12 +885,7 @@ export function createSecCompanyResolver(
                 )
                 .map(({ item }) => item);
 
-            return fuzzyMatches.map((company) => ({
-                ...company,
-                investorRelationsUrl: undefined,
-                websiteUrl: undefined,
-                websiteUrlSource: undefined,
-            }));
+            return oncePerCompany(fuzzyMatches).map(toSearchCandidate);
         },
     };
 }

@@ -27,7 +27,7 @@ const buttonStyleVariants = cva("", {
             approved:
                 "bg-approved text-approved-foreground hover:bg-approved/90",
             launch: "border-0 rounded-full bg-linear-to-b from-primary-sheen to-primary to-55% text-primary-foreground shadow-launch hover:brightness-110",
-            round: "border-0 rounded-full bg-primary text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0_/_0.2)] hover:bg-primary/80",
+            round: "border-0 rounded-full bg-primary text-primary-foreground shadow-highlight hover:bg-primary/80",
         },
         size: {
             unstyled: "",

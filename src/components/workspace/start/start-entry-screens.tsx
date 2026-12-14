@@ -1,9 +1,14 @@
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { WorkbenchIcon } from "@/components/workbench-ui/glyphs";
 import { CompanyResolutionCard } from "@/components/workspace/company-resolution-card";
 import { StartDossierHeading } from "./start-dossier-heading";
 import styles from "./start-screens.module.css";
+
+/** Angles shown before "+N more" when the entry is narrow; wide layouts show them all. */
+const COMPACT_ANGLE_COUNT = 2;
+
 /** Suggested angles are supplied by the caller, independently of company resolution. */
 export function StartAngleSuggestions({
     angles,
@@ -12,36 +17,59 @@ export function StartAngleSuggestions({
     angles: readonly { id: string; label: string }[];
     onSelect: (id: string) => void;
 }) {
+    const [expanded, setExpanded] = useState(false);
+    const firstHidden = useRef<HTMLButtonElement>(null);
+    const hiddenCount = Math.max(angles.length - COMPACT_ANGLE_COUNT, 0);
     return (
         <section
             className={styles.angles}
             aria-label="Suggested research angles">
-            <span className={styles.label}>Try an angle</span>
-            {angles.map((angle) => (
-                <Button
-                    variant="ghost"
-                    key={angle.id}
-                    onClick={() => onSelect(angle.id)}>
-                    <WorkbenchIcon name="slashes" size={14} />
-                    {angle.label}
-                </Button>
-            ))}
+            <div
+                className={styles.angleList}
+                data-expanded={expanded || undefined}>
+                {angles.map((angle, index) => (
+                    <Button
+                        variant="ghost"
+                        key={angle.id}
+                        ref={
+                            index === COMPACT_ANGLE_COUNT
+                                ? firstHidden
+                                : undefined
+                        }
+                        data-compact-hidden={
+                            index >= COMPACT_ANGLE_COUNT || undefined
+                        }
+                        onClick={() => onSelect(angle.id)}>
+                        <WorkbenchIcon name="slashes" size={14} />
+                        <span className={styles.angleText}>{angle.label}</span>
+                    </Button>
+                ))}
+                {hiddenCount > 0 && !expanded ? (
+                    <button
+                        type="button"
+                        className={styles.moreAngles}
+                        aria-label={`Show ${hiddenCount} more ${hiddenCount === 1 ? "angle" : "angles"}`}
+                        onClick={() => {
+                            flushSync(() => setExpanded(true));
+                            firstHidden.current?.focus();
+                        }}>
+                        +{hiddenCount} more
+                    </button>
+                ) : null}
+            </div>
         </section>
     );
 }
-/** A single showcase action with the reference's identity, compact heading and metric footer. */
+/** One compact showcase action: curated tag, title with its integrity-bearing description, and the open link. */
 export function StartShowcaseCard({
     title,
     description,
-    metrics,
     onOpen,
-    avatar,
 }: {
     title: string;
+    /** Must keep the illustrative, not-live disclosure visible. */
     description: string;
-    metrics: readonly { value: string | number; label: string }[];
     onOpen: () => void;
-    avatar?: ReactNode;
 }) {
     return (
         <Button
@@ -49,44 +77,24 @@ export function StartShowcaseCard({
             className={styles.showcase}
             onClick={onOpen}
             aria-label={`Open showcase: ${title}`}>
-            <span className={styles.showcaseHeader}>
-                <span className={styles.curated}>Curated</span>
-                <span className={styles.label}>Showcase dossier</span>
-                <span className={styles.showcaseOpen}>
-                    Open showcase
-                    <WorkbenchIcon name="chevron" size={13} />
-                </span>
+            <span className={styles.curated}>Curated</span>
+            <span className={styles.showcaseText}>
+                {title} · {description}
             </span>
-            <span className={styles.showcaseIdentity}>
-                {avatar}
-                <span>
-                    <b>{title}</b>
-                    <span className={styles.description}>{description}</span>
-                </span>
-            </span>
-            <span className={styles.showcaseFooter}>
-                {metrics.map((metric) => (
-                    <span className={styles.stat} key={metric.label}>
-                        <b>{metric.value}</b>
-                        <span>{metric.label}</span>
-                    </span>
-                ))}
-                <span className={styles.integrity}>
-                    Illustrative analysis, clearly labelled
-                </span>
+            <span className={styles.showcaseOpen}>
+                Open showcase
+                <WorkbenchIcon name="chevron" size={13} />
             </span>
         </Button>
     );
 }
-/** The installed heading and composer form the entry surface; additional blocks remain composable. */
+/** The installed heading and composer form the entry surface; the composer carries its own suggestions. */
 export function StartEntryScreen({
     composer,
-    suggestions,
     showcase,
     title = "Start a research dossier",
 }: {
     composer: ReactNode;
-    suggestions?: ReactNode;
     showcase?: ReactNode;
     title?: string;
 }) {
@@ -96,7 +104,6 @@ export function StartEntryScreen({
             <div className={`${styles.composer} @container/research-composer`}>
                 {composer}
             </div>
-            {suggestions}
             {showcase}
         </section>
     );

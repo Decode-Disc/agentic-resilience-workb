@@ -1,10 +1,10 @@
 @reference "../../styles.css";
 
 .list {
-    @apply rounded-[22px] p-[10px] flex flex-col overflow-hidden min-w-[0] min-h-[0];
+    @apply radius-22 p-[10px] flex flex-col overflow-hidden min-w-[0] min-h-[0];
 }
 .filter {
-    @apply mx-[0] mt-[6px] mb-[4px] flex items-center gap-[8px] h-[34px] px-[10px] rounded-[10px] text-muted-foreground bg-foreground/5 bg-none;
+    @apply mx-[0] mt-[6px] mb-[4px] flex items-center gap-[8px] h-[34px] px-[10px] radius-10 text-muted-foreground bg-foreground/5 bg-none;
 }
 .filter:focus-within {
     outline: 2px solid var(--ring);
@@ -23,7 +23,7 @@
 /* Resets the button, so the label type is restated here rather than inherited from wb-label. */
 .groupToggle {
     all: unset;
-    @apply box-border w-[100%] flex items-center gap-[6px] pt-[12px] px-[10px] pb-[4px] rounded-[6px] cursor-pointer font-mono text-[0.6875rem] font-medium tracking-[0.12em] uppercase text-muted-foreground;
+    @apply box-border w-[100%] flex items-center gap-[6px] pt-[12px] px-[10px] pb-[4px] radius-6 cursor-pointer font-mono text-[0.6875rem] font-medium tracking-[0.12em] uppercase text-muted-foreground;
 }
 .groupToggle svg {
     transition: rotate 0.2s var(--wb-ease-arrive);
@@ -60,7 +60,7 @@
 }
 .item {
     all: unset;
-    @apply relative isolate box-border w-[100%] flex items-center gap-[10px] py-[8px] px-[10px] rounded-[12px] text-foreground cursor-pointer;
+    @apply relative isolate box-border w-[100%] flex items-center gap-[10px] py-[8px] px-[10px] radius-12 text-foreground cursor-pointer;
 }
 .item:hover {
     @apply bg-foreground/4 bg-none;
@@ -93,7 +93,7 @@
 }
 /* The selection card wraps the whole entry, so a source's conflict link stays inside it. */
 .entry {
-    @apply relative isolate flex flex-col rounded-[12px];
+    @apply relative isolate flex flex-col radius-12;
 }
 /* A hairline from the title column separates neighbouring sources; it gives way around the selection. */
 .entry + .entry::before {
@@ -107,7 +107,7 @@
 /* A direct way to a source's conflict, under its row. */
 .conflictLink {
     all: unset;
-    @apply ml-[52px] -mt-[2px] mb-[6px] inline-flex w-fit items-center gap-[6px] py-[2px] px-[8px] rounded-[999px] text-[12px] font-medium text-counter-evidence cursor-pointer;
+    @apply ml-[52px] -mt-[2px] mb-[6px] inline-flex w-fit items-center gap-[6px] py-[2px] px-[8px] rounded-full text-[12px] font-medium text-counter-evidence cursor-pointer;
     background: color-mix(in oklab, var(--counter-evidence) 9%, transparent);
 }
 .conflictLink:hover {

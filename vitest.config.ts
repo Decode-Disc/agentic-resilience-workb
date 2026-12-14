@@ -37,6 +37,7 @@ export default defineConfig({
                         "./src/__tests__/setup/offline-network.ts",
                         "./src/__tests__/setup/sec-identification.ts",
                         "./src/__tests__/setup/fake-timer-context.ts",
+                        "./src/__tests__/setup/dom-geometry.ts",
                         "./src/__tests__/setup/cleanup.ts",
                     ],
                 },

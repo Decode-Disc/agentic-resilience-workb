@@ -1,6 +1,7 @@
 "use client";
 import type React from "react";
 import { createContext, useContext } from "react";
+import { themeRadius } from "@/lib/theme-radius";
 import { cn } from "@/lib/utils";
 
 interface BlurVignetteContextProps {
@@ -11,7 +12,7 @@ interface BlurVignetteContextProps {
 }
 
 const BlurVignetteContext = createContext<BlurVignetteContextProps>({
-    radius: "24px",
+    radius: themeRadius(24),
     inset: "20px",
     transitionLength: "44px",
     blur: "6px",
@@ -31,7 +32,7 @@ interface BlurVignetteProps {
 export const BlurVignette: React.FC<BlurVignetteProps> = ({
     className,
     children,
-    radius = "24px",
+    radius = themeRadius(24),
     inset = "20px",
     transitionLength = "44px",
     blur = "6px",

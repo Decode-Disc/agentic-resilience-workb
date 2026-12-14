@@ -21,7 +21,7 @@ main .frame {
 }
 .trail button {
     all: unset;
-    @apply cursor-pointer rounded-[3px];
+    @apply cursor-pointer radius-3;
 }
 .trail button:hover {
     @apply text-foreground;

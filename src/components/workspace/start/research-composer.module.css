@@ -1,0 +1,270 @@
+/* Start composer: question editor with an inline company block, company slot and shared company search. */
+
+.field {
+    position: relative;
+}
+
+.searchMessage p {
+    margin: 0;
+}
+
+.editor {
+    max-height: var(--composer-field-max-height, 240px);
+    overflow-y: auto;
+}
+
+.editor [class~="aui-lexical-input"] {
+    min-height: var(--composer-field-min-height, 96px);
+    padding: var(--composer-field-padding, 20px 22px 12px);
+    color: var(--foreground);
+    font-size: 15px;
+    line-height: 24px;
+    outline: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.editor [class~="aui-lexical-input"] p {
+    margin: 0;
+}
+
+.editor [class~="aui-lexical-placeholder"] {
+    position: absolute;
+    inset: 0 auto auto 0;
+    padding: var(--composer-field-padding, 20px 22px 12px);
+    color: var(--muted-foreground);
+    font-size: 15px;
+    line-height: 24px;
+    pointer-events: none;
+    user-select: none;
+}
+
+.block {
+    display: inline;
+    padding: 1px 5px;
+    border-radius: calc(5px * var(--radius-scale));
+    background: color-mix(in oklab, var(--brand-purple) 10%, var(--card));
+    color: var(--brand-purple);
+    box-shadow: inset 0 -1.5px 0
+        color-mix(in oklab, var(--brand-purple) 50%, transparent);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+}
+
+.slotRow {
+    display: flex;
+    /* Aligns the slot's edge with the question text below it. */
+    margin-left: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+}
+
+.slot {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 11px 0 9px;
+    border: 1.5px dashed
+        color-mix(in oklab, var(--brand-purple) 45%, transparent);
+    border-radius: calc(8px * var(--radius-scale));
+    background: transparent;
+    color: var(--brand-purple);
+    font-size: 14.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 150ms ease-out;
+}
+
+.slot:hover,
+.slot[data-popup-open] {
+    background: color-mix(in oklab, var(--brand-purple) 10%, var(--card));
+}
+
+.selected {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    height: 30px;
+    padding: 0 2px 0 4px;
+    border-radius: calc(8px * var(--radius-scale));
+    background: color-mix(in oklab, var(--brand-purple) 10%, var(--card));
+}
+
+.selectedTrigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    height: 100%;
+    padding: 0 2px;
+    border: 0;
+    border-radius: calc(6px * var(--radius-scale));
+    background: transparent;
+    color: var(--brand-purple);
+    font-size: 14.5px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.ticker {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: calc(5px * var(--radius-scale));
+    background: var(--card);
+    font-size: 11.5px;
+}
+
+.selectedName {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.remove {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: calc(6px * var(--radius-scale));
+    background: transparent;
+    color: var(--brand-purple);
+    opacity: 0.6;
+    cursor: pointer;
+}
+
+.remove:hover {
+    opacity: 1;
+}
+
+.slot:focus-visible,
+.selectedTrigger:focus-visible,
+.remove:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.slotError {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--destructive-text);
+    font-size: 12px;
+}
+
+.slotPanel {
+    width: min(26rem, calc(100vw - 32px));
+    gap: 10px;
+    padding: 12px;
+}
+
+.slotSearch {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.mentionPopover {
+    /* Opens under the `@` being typed, kept inside the field. */
+    position: absolute;
+    top: calc(var(--mention-top, 100%) + 6px);
+    left: clamp(
+        12px,
+        calc(var(--mention-left, 12px) - 10px),
+        calc(100% - min(26rem, calc(100% - 24px)) - 12px)
+    );
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(26rem, calc(100% - 24px));
+    padding: 10px;
+    border-radius: calc(12px * var(--radius-scale));
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: var(--shadow-raised);
+    outline: 1px solid color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+
+.popoverHeading {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 550;
+}
+
+.popoverHeading span {
+    font-weight: 400;
+}
+
+.options {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.option {
+    display: flex;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: calc(8px * var(--radius-scale));
+    background: transparent;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.option[data-highlighted] {
+    background: var(--accent);
+}
+
+.searchMessage {
+    margin: 0;
+    padding: 6px 8px;
+    color: var(--foreground);
+    font-size: 13px;
+    line-height: 20px;
+}
+
+.searchHint {
+    color: var(--muted-foreground);
+}
+
+.retry {
+    height: auto;
+    padding: 0;
+    font-size: 13px;
+}
+
+.searchFooter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 4px 0;
+    border-top: 1px solid var(--divider);
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+
+@media (max-width: 760px) {
+    .editor [class~="aui-lexical-input"],
+    .editor [class~="aui-lexical-placeholder"] {
+        padding: var(--composer-field-padding, 16px);
+    }
+
+    .editor [class~="aui-lexical-input"] {
+        min-height: var(--composer-field-min-height, 84px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .slot {
+        transition: none;
+    }
+}

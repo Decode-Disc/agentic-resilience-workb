@@ -241,8 +241,6 @@
     "tile": "0.6875rem",
     "item": "0.875rem",
     "full": "9999px",
-    "input": "0.65rem",
-    "source-card": "0.75rem",
     "control": "0.6rem",
     "option": "0.5rem",
     "popup": "0.875rem",
@@ -374,17 +372,17 @@
 
 **Creative North Star: "The Evidence Workbench"**
 
-An understated, precise institutional-research interface on a faint neutral grid, using Geist reading text, compact Geist Mono metadata, selective glass, and one focal surface to frame current work without competing with evidence.
+An understated, precise institutional-research interface that frames current work with one focal surface, compact Geist Mono metadata and the Evidence palette, without competing with evidence. The default **Evidence Workbench** theme sets it in Geist text over a fading grid and fabric texture, with selective glass and generous corners. Other themes in `src/assets/styles/themes/` restate these values through the same contract.
 
 **Key Characteristics:**
 
-- Near-neutral reading surfaces on a quiet, fading workspace grid with hairline row separation.
-- Geist Variable prose and locally hosted Geist Mono metadata (`@fontsource-variable/geist`, local Mono OFL).
+- Near-neutral, opaque reading surfaces with hairline row separation.
+- Theme-selected prose family (Geist Variable in Evidence Workbench), with locally hosted Geist Mono metadata (local Mono OFL).
 - Analytical meaning carried by both label/glyph and tint; four workspace destinations plus an in-context inventory sheet.
 
-The [active theme](src/assets/styles/themes/evidence-workbench.css) owns token values, the [global stylesheet](src/styles.css) owns shared utilities, and shared components own reusable variants. Local design-tool exports are not runtime inputs or parallel authorities; [PRODUCT.md](PRODUCT.md) owns product behavior and [context/TECH.md](context/TECH.md) owns enforcement.
+The design system has three layers. The [contract](src/assets/styles/theme-contract.css) names every themeable value, the layout geometry and the Tailwind aliases components use, including `radius-<px>` corners that scale with the theme's `--radius-scale`. Each file in [the themes directory](src/assets/styles/themes/) is one complete theme holding values only: fonts, type scale, radii, blur, surfaces, depth and backdrop, including every step of Tailwind's radius, blur and shadow scales (`shadow-*`, `inset-shadow-*`, `drop-shadow-*`, `text-shadow-*`), so no Tailwind default draws material behind a theme's back; Evidence themes share the [Evidence palette](src/assets/styles/palettes/evidence.css) for brand, reading and analytical colors. Components read only contract names. `DESIGN_THEME` selects the compiled theme at build time (default `evidence-workbench`; for example `DESIGN_THEME=evidence-paper pnpm build`), and an unknown name fails the build. `pnpm lint` runs `scripts/check-design-tokens.ts`, which requires every theme to define the same tokens and every Tailwind material step, and keeps corner-radius, backdrop-blur and literal-color shadows, as well as Tailwind's fixed bare `rounded`, out of components. `cn()` merges `radius-<px>` and the named theme radii with `rounded-*`, so a caller's corner replaces a component's default. A new theme is a new file in the themes directory. The [global stylesheet](src/styles.css) owns shared utilities, and shared components own reusable variants. Local design-tool exports are not runtime inputs or parallel authorities; [PRODUCT.md](PRODUCT.md) owns product behavior and [context/TECH.md](context/TECH.md) owns enforcement.
 
-Run `pnpm design:sync` to refresh CSS-backed tokens in this frontmatter and regenerate `.impeccable/design.json`; run `pnpm design:check` to detect drift without writing. Component capture values and static samples require manual review when runtime owners change, and light/dark palettes remain explicit.
+Run `pnpm design:sync` to refresh this frontmatter from the default theme and regenerate `.impeccable/design.json`; run `pnpm design:check` to detect drift without writing. Component capture values and static samples require manual review when runtime owners change, and light/dark palettes remain explicit.
 
 ## Colors
 
@@ -402,7 +400,7 @@ Evidence classes use `evidence-fact`, `evidence-inference`, `evidence-hypothesis
 
 ## Typography
 
-Geist Variable is the shared heading and body family; Geist Mono 400/500 is hosted locally with its OFL license. Landing headline sizing stays with the screen. Shared composer sizing and touch targets stay with the composer. Conversation screens select the placement and own the surrounding layout.
+The active theme selects the shared heading and body family (Geist Variable in Evidence Workbench). Conversation prose uses the theme's `text-conversation` role (assistant turns) and `text-conversation-sm` (analyst bubbles); dense conversation metadata keeps component-owned sizes. Geist Mono 400/500 is hosted locally with its OFL license. Landing headline sizing stays with the screen. Shared composer sizing and touch targets stay with the composer. Conversation screens select the placement and own the surrounding layout.
 
 - **Display:** responsive page titles, semibold and tightly tracked.
 - **Title:** compact section titles.
@@ -422,7 +420,7 @@ Geist Variable is the shared heading and body family; Geist Mono 400/500 is host
 
 ### Shell, Start & Workspace Navigation
 
-`WorkbenchShell` owns outer gutters (1rem, 1.5rem, 3rem across Tailwind breakpoints inside a 100rem max container) and bounded viewport mode (`data-workbench-layout="viewport"`). `StartResearchPage` owns the Start layout: compact `//` title, 610px composer column (`ResearchComposerView` owns only input presentation), Evidence layers card, company search, HTTPS references, and in-place confirmation. Dossier headers show ticker/exchange above company favicon and name.
+`WorkbenchShell` owns outer gutters (1rem, 1.5rem, 3rem across Tailwind breakpoints inside a 100rem max container) and bounded viewport mode (`data-workbench-layout="viewport"`). `StartResearchPage` owns the Start layout: compact `//` title, 610px composer column, the compact illustrative showcase strip (curated tag, title with its not-live disclosure, `Open showcase`) below the composer, HTTPS references, and in-place confirmation. `ResearchComposerView` owns the composer presentation: a company slot on its own row (dashed `+ Company`, then a ticker-and-name chip with remove) above one question editor where `@` inserts the company as a single inline block; both open the same company search, which searches while typing, keeps the previous matches visible while the next search runs, lists each company once, pages five results, labels the result count honestly and fails calmly with Try again. The `@` list opens just below the caret line, starts only after a space or at the start of the text, stays closed for `@` followed by a space, and closes on Escape (staying closed while the analyst keeps typing) or when focus leaves the question. A chosen company shows in the slot immediately and is withdrawn with an inline alert if it cannot be confirmed. Suggested angles sit as chips inside the question field, above the toolbar divider; the slot, question text and chips share one left edge. Below a 600px entry width, angles collapse to two one-line chips with `+N more` that expands into a divided list, and the showcase strip wraps, sits lower and recedes; wider layouts keep every angle chip. Dossier headers show ticker/exchange above company favicon and name.
 
 The workspace top bar is 60px high, separating product navigation, active dossier context, and Account actions. Its right-hand `ThemeToggle` calls `useTheme` directly and persists appearance without navigation. The searchable dossier switcher (`SmoothDropdown`) replaces horizontal tabs and shows distinct scopes for repeated companies alongside `All dossiers` and `New dossier`, with a shared `DossierStatusBadge` showing live execution state even when closed.
 
@@ -446,13 +444,13 @@ Pending clarification and proposed framing occupy a foldable panel visually atta
 
 ## Elevation & Depth
 
-The workbench shell keeps its fixed gradient, 38px hairline grid fading downward, and 25% fabric texture (Continuous thread opts out to an opaque untextured canvas; Progress may add one subtle radial violet glow). Question-led glass panels use 68% card, 24px blur, and `shadow-glass`; `LiquidGlassCard` keeps 46% card (`glass-card`). Floating layers use 82% card and `shadow-float`; the top bar uses 55% card and 16px blur; opaque objects use `shadow-raised`. `shadow-focal` identifies one active surface (keeping reference violet drop in scoped library mode and black drop shadows on installed dark screens); `shadow-review` highlights a pending human decision.
+The theme owns the shell backdrop (`--workspace-gradient`, `--workspace-grid`, `--workspace-texture` and its opacity) and the material of each surface role (`surface-glass`, `surface-float`, `surface-bar`, the `--blur-*` tokens and `shadow-*` depth, including `shadow-menu` for command menus, `shadow-sheet` and `shadow-stacked` for bottom-anchored sheets and drawers, and `shadow-highlight` for the top sheen of filled marks; component-drawn shadows such as the landing metal button take their color from `--shadow-ink`), plus the landing backdrop (`--landing-gradient`, `--landing-grid-line`). Evidence Workbench keeps its fixed gradient, 38px hairline grid fading downward and 25% fabric texture; its glass panels use 68% card, 24px blur and `shadow-glass`, floating layers 82% card and `shadow-float`, the top bar 55% card and 16px blur. In every theme, Continuous thread opts out to an opaque untextured canvas, `LiquidGlassCard` keeps 46% card (`glass-card`), and opaque objects use `shadow-raised`. `shadow-focal` identifies one active surface (in dark mode, Evidence Workbench keeps a violet drop in the scoped library and black drops on installed screens); `shadow-review` highlights a pending human decision.
 
 **The Surface Hierarchy Rule.** Keep reading regions opaque inside selective glass panels, separate rows with hairlines, and reserve dashed outer edges (`OutcomeCard`) and dashed glyphs for unfinished execution or explicit uncertainty (`AppraisalBlock` decisive unknown).
 
 ## Shapes
 
-Metadata badges use 4px corners without hover chrome (claim/counter-evidence badges add a 1px inset contour; neutral badges stay borderless; dashed variants remain outlined). Section chips use 5px corners; standard controls/inputs/segments use `radius-control` / `radius-tile`; floating layers use `radius-popup` (6px inset, `radius-option` rows); tooltips use `radius-tooltip`; Dialogs use `radius-2xl`; Alert, Accordion, Card, and `OutcomeCard` use `radius-xl`; `GlassPanel` uses `radius-2xl`; `AppraisalBlock` and `InventorySheet` use `radius-3xl`; round/launch actions use `radius-full`; source cards keep `radius-source-card`.
+Metadata badges use 4px corners without hover chrome (claim/counter-evidence badges add a 1px inset contour; neutral badges stay borderless; dashed variants remain outlined). Section chips use 5px corners; standard controls/inputs/segments use `rounded-control` / `rounded-tile`; floating layers use `rounded-popup` (6px inset, `rounded-option` rows); tooltips use `rounded-tooltip`; Dialogs use `rounded-2xl`; Alert, Accordion, Card, and `OutcomeCard` use `rounded-xl`; `GlassPanel` uses `rounded-2xl`; `AppraisalBlock` and `InventorySheet` use `rounded-3xl`; round/launch actions use `rounded-full`. Every other component-owned corner uses `radius-<px>` (`calc(<px> * var(--radius-scale))` in plain CSS, `themeRadius(<px>)` from `src/lib/theme-radius.ts` for inline styles and Motion targets) so the theme's `--radius-scale` sets its roundness. Pills use `rounded-full`.
 
 ## Components
 
@@ -639,4 +637,5 @@ These samples are visual documentation only. Edit the definitions here, then reg
 - Don't use teal for routine success or evidence colors for unrelated source categories.
 - Don't fabricate execution, question relationships, appraisal outcomes or change counters.
 - Don't load the local design export at runtime or maintain a parallel palette.
+- Don't write corner radii, backdrop blur or theme values directly in components; read contract names so every theme reaches them.
 - Don't remove integrity disclosures or substitute a public page for protected workflow verification.
