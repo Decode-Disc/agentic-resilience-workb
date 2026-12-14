@@ -1,12 +1,8 @@
 import { api } from "@convex/_generated/api";
-import {
-    ArrowRight01Icon,
-    InformationCircleIcon,
-} from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, InformationCircleIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "convex/react";
 import { useState } from "react";
 import Icon from "@/components/icon";
-import { Button } from "@/components/ui/button";
 import {
     Collapsible,
     CollapsibleContent,
@@ -38,16 +34,16 @@ export function DeploymentReadinessWarning({
     return (
         <Collapsible open={open} onOpenChange={setOpen} className={className}>
             <CollapsibleTrigger
-                render={<Button type="button" variant="ghost" size="sm" />}
-                className="group h-auto w-full justify-start gap-1.5 px-0 text-left font-normal text-muted-foreground hover:bg-transparent hover:text-foreground">
-                <Icon iconNode={InformationCircleIcon} className="size-4" />
-                <span className="flex-1">{warning.title}</span>
+                render={<button type="button" />}
+                className="group inline-flex items-center gap-1.5 rounded-sm text-left text-xs text-muted-foreground outline-none hover:text-foreground hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/50">
+                <Icon iconNode={InformationCircleIcon} className="size-3.5" />
+                <span>{warning.title}</span>
                 <Icon
                     iconNode={ArrowRight01Icon}
-                    className="size-3.5 transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none"
+                    className="size-3 transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none"
                 />
             </CollapsibleTrigger>
-            <CollapsibleContent className="pt-1 pl-6 text-sm text-muted-foreground">
+            <CollapsibleContent className="pt-1 pl-5 text-xs text-muted-foreground">
                 {warning.description}
             </CollapsibleContent>
         </Collapsible>

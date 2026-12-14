@@ -230,7 +230,7 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
                         "public_context_search",
                         "sources_mission",
                     ]}
-                    className="mb-4"
+                    className="mb-2"
                 />
             </LoadErrorBoundary>
             <AnimatePresence initial={false} mode="wait">

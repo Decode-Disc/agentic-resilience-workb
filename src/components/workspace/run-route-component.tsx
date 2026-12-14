@@ -214,7 +214,7 @@ export function RunRouteComponent({
                         "sources_mission",
                         "source_previews",
                     ]}
-                    className="mb-5"
+                    className="mb-3"
                 />
             </LoadErrorBoundary>
             <div className="min-w-0">

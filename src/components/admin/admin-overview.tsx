@@ -498,7 +498,7 @@ export function ConfigurationStateCard({
         (entry) => entry.status === "blocked",
     ).length;
     return (
-        <Card size="sm" id="configuration-state-card">
+        <Card size="sm" id="configuration-state-card" className="scroll-mt-24">
             <CardHeader>
                 <CardTitle>
                     <h3>Configuration state</h3>

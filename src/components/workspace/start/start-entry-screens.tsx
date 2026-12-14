@@ -101,9 +101,7 @@ export function StartEntryScreen({
     return (
         <section className={styles.entry} aria-label={title}>
             <StartDossierHeading title={title} />
-            <div className={`${styles.composer} @container/research-composer`}>
-                {composer}
-            </div>
+            <div className="@container/research-composer">{composer}</div>
             {showcase}
         </section>
     );
