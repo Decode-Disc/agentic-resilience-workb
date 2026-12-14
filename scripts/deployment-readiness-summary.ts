@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
+import { LOCAL_PUBLICATION_GUARD_TIMEOUT_MS } from "../convex/resourcePolicy.ts";
 
 export type DeploymentReadinessEntry = {
     capability: string;
@@ -71,6 +72,14 @@ export async function printDeploymentReadiness(
         }
         const client = new ConvexHttpClient(`http://127.0.0.1:${convexPort}`, {
             logger: false,
+            fetch: (input, init) =>
+                fetch(input, {
+                    ...init,
+                    redirect: "error",
+                    signal: AbortSignal.timeout(
+                        LOCAL_PUBLICATION_GUARD_TIMEOUT_MS,
+                    ),
+                }),
         });
         (
             client as ConvexHttpClient & { setAdminAuth(key: string): void }

@@ -1,5 +1,19 @@
-import { expect, test } from "vitest";
-import { formatDeploymentReadinessSummary } from "../../../scripts/deployment-readiness-summary.ts";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import {
+    formatDeploymentReadinessSummary,
+    printDeploymentReadiness,
+} from "../../../scripts/deployment-readiness-summary.ts";
+
+function tempRootWithAdminKey(adminKey: string): string {
+    const root = mkdtempSync(join(tmpdir(), "readiness-summary-"));
+    const dir = join(root, ".convex/local/default");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ adminKey }));
+    return root;
+}
 
 test("formats one ready or blocked line per capability", () => {
     const lines = formatDeploymentReadinessSummary([
@@ -30,4 +44,24 @@ test("formats one ready or blocked line per capability", () => {
         "Sources mission: blocked (missing_search_key) (set EXA_API_KEY)",
         "Source previews: blocked (paid_work_off)",
     ]);
+});
+
+test("printDeploymentReadiness resolves with a warning when no admin key is configured", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const root = mkdtempSync(join(tmpdir(), "readiness-summary-"));
+    await expect(printDeploymentReadiness(root, 9)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("no local admin key"),
+    );
+    warn.mockRestore();
+});
+
+test("printDeploymentReadiness resolves with a warning when the backend is unreachable", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const root = tempRootWithAdminKey("test-admin-key");
+    await expect(printDeploymentReadiness(root, 9)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("startup continues"),
+    );
+    warn.mockRestore();
 });
