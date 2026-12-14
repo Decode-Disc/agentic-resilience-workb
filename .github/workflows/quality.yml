@@ -17,7 +17,32 @@ env:
   VITE_CONVEX_URL: http://127.0.0.1:3210
 
 jobs:
+  # On a push to main, an identical tree to a successful pull request run
+  # means the content (workflow included) was already fully tested.
+  tree-already-verified:
+    name: Check already-verified tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      already_verified: ${{ steps.check.outputs.already_verified }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+
+      - id: check
+        name: Compare pushed tree with successful pull request runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/check-tree-already-verified.sh
+
   quality:
+    needs: tree-already-verified
+    if: ${{ !cancelled() && needs.tree-already-verified.outputs.already_verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -71,6 +96,8 @@ jobs:
 
   # With quality, covers what `pnpm check` runs locally.
   unit-tests:
+    needs: tree-already-verified
+    if: ${{ !cancelled() && needs.tree-already-verified.outputs.already_verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -86,6 +113,8 @@ jobs:
         run: pnpm test:unit --shard=${{ matrix.shard }}/3
 
   preview-service:
+    needs: tree-already-verified
+    if: ${{ !cancelled() && needs.tree-already-verified.outputs.already_verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -110,6 +139,8 @@ jobs:
         run: npm test
 
   workbench-ui:
+    needs: tree-already-verified
+    if: ${{ !cancelled() && needs.tree-already-verified.outputs.already_verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -129,6 +160,8 @@ jobs:
         run: pnpm workbench-ui:check --shard=${{ matrix.shard }}/2
 
   browser-e2e:
+    needs: tree-already-verified
+    if: ${{ !cancelled() && needs.tree-already-verified.outputs.already_verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
