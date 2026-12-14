@@ -86,7 +86,7 @@ test("an oversized invalid operation retains its original arguments and returns 
     const preparedSubmission = preparePiSubmission(
         response,
         stableStringify(response),
-        getAgentDefinition("conversation_validation_v1", 3),
+        getAgentDefinition("conversation_validation_v1"),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -147,7 +147,7 @@ test.each([
     const preparedSubmission = preparePiSubmission(
         response,
         responseJson,
-        getAgentDefinition("conversation_validation_v1", 3),
+        getAgentDefinition("conversation_validation_v1"),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -215,7 +215,7 @@ test("blank textual completion remains a bounded refusal (native: true)", async 
     const preparedSubmission = preparePiSubmission(
         response,
         responseJson,
-        getAgentDefinition("conversation_validation_v1", 3),
+        getAgentDefinition("conversation_validation_v1"),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -269,7 +269,7 @@ test("oversized completion notes retain native correlation without crossing the 
     const preparedSubmission = preparePiSubmission(
         response,
         responseJson,
-        getAgentDefinition("conversation_validation_v1", 3),
+        getAgentDefinition("conversation_validation_v1"),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -313,7 +313,7 @@ test("a schema-valid operation beyond document capacity retains its arguments an
     const preparedSubmission = preparePiSubmission(
         response,
         responseJson,
-        getAgentDefinition("conversation_validation_v1", 3),
+        getAgentDefinition("conversation_validation_v1"),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -350,7 +350,7 @@ test("large original JSON formatting does not enlarge canonical operation adopti
     const preparedSubmission = preparePiSubmission(
         response,
         responseJson,
-        getAgentDefinition("conversation_validation_v1", 3),
+        getAgentDefinition("conversation_validation_v1"),
     );
     assert(preparedSubmission);
     expect(getDocumentSize(preparedSubmission)).toBeLessThan(1024);
@@ -496,7 +496,7 @@ test("recovers the exact retained invocation response beyond one read transactio
             args,
             response,
             restored,
-            getAgentDefinition("conversation_validation_v1", 3),
+            getAgentDefinition("conversation_validation_v1"),
         ),
     );
     assert(preparedReply && "textId" in preparedReply);
@@ -580,7 +580,7 @@ test("recovers the exact retained invocation response beyond one read transactio
             { invocationId: second.invocationId, expectedGeneration: 1 },
             secondResponse,
             secondJson,
-            getAgentDefinition("conversation_validation_v1", 3),
+            getAgentDefinition("conversation_validation_v1"),
         ),
     );
     assert(secondPrepared && "textId" in secondPrepared);
@@ -718,7 +718,7 @@ test.each([
             args,
             response,
             stableStringify(response),
-            getAgentDefinition("conversation_validation_v1", 3),
+            getAgentDefinition("conversation_validation_v1"),
         ),
     );
     assert(preparedReply && "textId" in preparedReply);
@@ -1068,7 +1068,7 @@ test.each([
             args,
             response,
             stableStringify(response),
-            getAgentDefinition("conversation_validation_v1", 3),
+            getAgentDefinition("conversation_validation_v1"),
         ),
     );
     assert(preparedReply && "textId" in preparedReply);

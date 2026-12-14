@@ -207,21 +207,15 @@ export function registeredAgentDefinitions(): readonly AgentDefinition[] {
     return supported.map(({ id, version }) => getAgentDefinition(id, version));
 }
 
-/** Resolves the static domain binding; routing and execution mechanics remain separate owners. */
+/** Resolves the static domain binding; routing and execution mechanics remain separate owners. Returns a fresh bound copy on each call. */
 export function getAgentDefinition(
     id: Doc<"agentMissions">["definitionId"],
     version?: number,
 ): AgentDefinition {
-    const current = definitions();
-    if (version !== undefined && version !== current[id].version)
+    const definition = definitions()[id];
+    if (version !== undefined && version !== definition.version)
         throw executionError("definition_version_conflict");
-    const selectedVersion = version ?? current[id].version;
-    const definition = supportedDefinitions().find(
-        (definition) =>
-            definition.id === id && definition.version === selectedVersion,
-    );
-    if (!definition) throw executionError("definition_version_conflict");
-    const authority = getAgentAuthority(definition.id, definition.version);
+    const authority = getAgentAuthority(definition.id);
     if (
         authority.executionScope !== definition.executionScope ||
         authority.nativeConversation !== definition.nativeConversation ||

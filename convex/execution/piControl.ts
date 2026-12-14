@@ -543,8 +543,8 @@ async function nativeCompletionInvocation(
     if (!mission) return invalid("mission_unavailable");
     if (options.requireCompleted && mission.status !== "completed") return null;
     if (
-        getAgentAuthority(mission.definitionId, mission.definitionVersion)
-            .completionTransport !== "native_tool"
+        getAgentAuthority(mission.definitionId).completionTransport !==
+        "native_tool"
     )
         return invalid("completion_correlation_invalid");
     const invocation = mission.lastInvocationId
@@ -1143,8 +1143,7 @@ export const publicationState = internalQuery({
         }
         if (
             !completed ||
-            !getAgentAuthority(mission.definitionId, mission.definitionVersion)
-                .hasConversationReply
+            !getAgentAuthority(mission.definitionId).hasConversationReply
         )
             return { completed, staleInstructions, correctionRequired };
         throw executionError("publication_context_unavailable");

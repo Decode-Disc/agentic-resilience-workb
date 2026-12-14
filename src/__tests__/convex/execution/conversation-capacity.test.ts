@@ -159,7 +159,7 @@ test("native invocation admission reuses the instruction identity from the check
     assert(context.kind === "ready");
     const toolSetKey = await agentToolSetKey(
         agentToolSchemas(
-            getAgentDefinition("workbench_v1", currentVersions.workbench_v1),
+            getAgentDefinition("workbench_v1"),
             JSON.parse(context.inputJson),
         ),
     );
@@ -399,7 +399,7 @@ test.each([
             { invocationId, expectedGeneration: 1 },
             response,
             responseJson,
-            getAgentDefinition("workbench_v1", currentVersions.workbench_v1),
+            getAgentDefinition("workbench_v1"),
         ),
     );
     if (framingCorrection) {

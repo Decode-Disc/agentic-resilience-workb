@@ -23,22 +23,23 @@ afterEach(() => {
 });
 
 test.each([
-    ["sources_v1", 8],
-    ["workbench_v1", 12],
-    ["saved_material_inspection_v1", 4],
-] as const)("%s accepts its current runtime and profile binding without registering the replaced version", (definitionId, replaced) => {
-    expect(getAgentDefinition(definitionId).version).toBe(
-        currentVersions[definitionId],
-    );
-    expect(() => getAgentDefinition(definitionId, replaced)).toThrow(
-        "definition_version_conflict",
-    );
-
-    expect(
-        registeredAgentDefinitions()
-            .filter((definition) => definition.id === definitionId)
-            .map((definition) => definition.version),
-    ).not.toContain(replaced);
+    "sources_v1",
+    "workbench_v1",
+    "saved_material_inspection_v1",
+] as const)("%s accepts its current runtime and profile binding without registering a non-current version", (definitionId) => {
+    for (const nonCurrentVersion of [
+        currentVersions[definitionId] - 1,
+        currentVersions[definitionId] + 1,
+    ]) {
+        expect(() =>
+            getAgentDefinition(definitionId, nonCurrentVersion),
+        ).toThrow("definition_version_conflict");
+        expect(
+            registeredAgentDefinitions()
+                .filter((definition) => definition.id === definitionId)
+                .map((definition) => definition.version),
+        ).not.toContain(nonCurrentVersion);
+    }
 });
 
 test("the published schema requires current accounting and has no legacy scheduling or cancellation fields", () => {

@@ -66,7 +66,7 @@ async function admissionCase(
 test.each([
     "start",
     "append",
-] as const)("v21 %s admission fits at its real capacity boundary", async (stage) => {
+] as const)("%s admission fits at its real capacity boundary", async (stage) => {
     const probe = await admissionCase(stage);
     const active = probe.active ?? (await startWorkbenchTurn(probe));
     if (stage === "append")
@@ -81,7 +81,7 @@ test.each([
         expectedGeneration: 1,
     });
     assert(context.kind === "ready");
-    const definition = getAgentDefinition("workbench_v1", 21);
+    const definition = getAgentDefinition("workbench_v1");
     const measure = async (admission: unknown) =>
         piRequiredContextTokens(
             definition.instructions,

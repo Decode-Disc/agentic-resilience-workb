@@ -1081,22 +1081,24 @@ test.each([
         }),
     );
 
-    // Simulate a database provisioned before v5 existed: remove the v5 profile key from DB.
-    const v5Def = getAgentDefinition("saved_material_inspection_v1", 5);
-    const v5Key = await piInputProfileKey({
-        instructions: v5Def.instructions,
-        operations: agentToolSchemas(v5Def),
+    // Simulate a database provisioned before the current inspection definition existed: remove its profile key from DB.
+    const inspectionDefinition = getAgentDefinition(
+        "saved_material_inspection_v1",
+    );
+    const profileKey = await piInputProfileKey({
+        instructions: inspectionDefinition.instructions,
+        operations: agentToolSchemas(inspectionDefinition),
         prompt: "",
-        definitionVersion: v5Def.version,
-        nativeConversation: v5Def.nativeConversation,
-        contextRendering: v5Def.contextRendering,
-        completionTransport: v5Def.completionTransport,
+        definitionVersion: inspectionDefinition.version,
+        nativeConversation: inspectionDefinition.nativeConversation,
+        contextRendering: inspectionDefinition.contextRendering,
+        completionTransport: inspectionDefinition.completionTransport,
         nativeRoute: { ...route, reasoningEffort: "low" },
     });
     await f.t.run(async (ctx) => {
         const row = await ctx.db
             .query("nativeInputProfiles")
-            .withIndex("by_key", (q) => q.eq("key", v5Key))
+            .withIndex("by_key", (q) => q.eq("key", profileKey))
             .unique();
         if (row) await ctx.db.delete(row._id);
         if (mode === "changed_catalog_revision") {
@@ -1118,12 +1120,12 @@ test.each([
         )?.compatible,
     ).toBe(mode === "unchanged_additive_catalog");
 
-    // Historical v3 continues working with its retained DB profile, while v5 explicitly blocks before refresh.
-    const v3Before = await f.t.query(internal.execution.context.build, {
+    // The retained-profile mission continues working, while the mission whose profile was removed explicitly blocks before refresh.
+    const retainedBefore = await f.t.query(internal.execution.context.build, {
         missionId: admittedMissionId,
         expectedGeneration: 4,
     });
-    expect(v3Before.kind).toBe("ready");
+    expect(retainedBefore.kind).toBe("ready");
     await expect(
         f.t.query(internal.execution.context.build, {
             missionId: missingProfileMissionId,
@@ -1165,17 +1167,20 @@ test.each([
             ?.modelRevisionId,
     ).toBe(revisionBefore._id);
 
-    // After refresh, both v3 and v5 resolve their DB profiles cleanly.
-    const v3After = await f.t.query(internal.execution.context.build, {
+    // After refresh, both missions resolve their DB profiles cleanly.
+    const retainedAfter = await f.t.query(internal.execution.context.build, {
         missionId: admittedMissionId,
         expectedGeneration: 4,
     });
-    const v5After = await f.t.query(internal.execution.context.build, {
-        missionId: missingProfileMissionId,
-        expectedGeneration: 4,
-    });
-    expect(v3After.kind).toBe("ready");
-    expect(v5After.kind).toBe("ready");
+    const missingProfileAfter = await f.t.query(
+        internal.execution.context.build,
+        {
+            missionId: missingProfileMissionId,
+            expectedGeneration: 4,
+        },
+    );
+    expect(retainedAfter.kind).toBe("ready");
+    expect(missingProfileAfter.kind).toBe("ready");
 }, 30000);
 
 test("profile reads reject a transaction exceeding 256 keys", async () => {
