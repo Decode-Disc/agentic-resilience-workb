@@ -6,7 +6,6 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { LOCAL_RUNTIME_POLICY } from "../convex/resourcePolicy.ts";
-import { printDeploymentReadiness } from "./deployment-readiness-summary.ts";
 import { expandRoundRobinShardArgs } from "./e2e-shards.ts";
 import { LocalProcessError } from "./local-processes.ts";
 import {
@@ -103,6 +102,25 @@ async function main(): Promise<number> {
             root,
         );
     throw new LocalDevError("Unknown local runtime command.");
+}
+
+/**
+ * Best-effort readiness summary, loaded lazily and never awaited on the startup path:
+ * a missing module or slow backend must not delay readiness signalling or service exit.
+ */
+function reportDeploymentReadiness(root: string, convexPort: number): void {
+    void (async () => {
+        try {
+            const { printDeploymentReadiness } = await import(
+                "./deployment-readiness-summary.ts"
+            );
+            await printDeploymentReadiness(root, convexPort);
+        } catch {
+            console.warn(
+                "Warning: deployment readiness summary unavailable; startup continues.",
+            );
+        }
+    })();
 }
 
 async function runWithStartupLock(
@@ -313,7 +331,7 @@ async function runNativeWatcher(
         console.log(
             `Reusing this worktree's runtime at http://127.0.0.1:${startWeb ? ports.web : ports.convex}`,
         );
-        await printDeploymentReadiness(root, ports.convex);
+        reportDeploymentReadiness(root, ports.convex);
         return 0;
     }
 
@@ -371,7 +389,7 @@ async function runNativeWatcher(
             );
         releaseRuntimeStartupLock();
         if (!runE2e) {
-            await printDeploymentReadiness(root, ports.convex);
+            reportDeploymentReadiness(root, ports.convex);
             return (await exit).code;
         }
         return await runE2eTests(root, args);
