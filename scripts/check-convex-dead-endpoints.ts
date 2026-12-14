@@ -25,8 +25,6 @@ export const ALLOWLIST = {
         "workflowControls.retry",
     ],
     adminOrCliEntrypoints: [
-        "deploymentSettings.get",
-        "deploymentSettings.update",
         "adminOperations.backfillPhase5Authority",
         "adminOperations.backfillSourceReviewProjection",
         "adminOperations.readInvocationVisibleOutput",
