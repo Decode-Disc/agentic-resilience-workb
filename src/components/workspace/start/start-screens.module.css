@@ -722,11 +722,11 @@
         @apply flex min-h-[0] flex-col;
     }
 }
-/* The frosted band spans the whole conversation width; the framing surface clips it. */
+/* The frosted band stays within the dock's own width, so the conversation scrollbar beside it stays visible. */
 .framingDock::before {
     content: "";
     position: absolute;
-    inset: calc(-1 * var(--dock-glass-band)) -100vw
+    inset: calc(-1 * var(--dock-glass-band)) 0
         calc(-1 * var(--conversation-dock-bottom));
     z-index: -1;
     pointer-events: none;

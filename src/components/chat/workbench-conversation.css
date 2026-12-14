@@ -333,9 +333,6 @@
     font-size: var(--text-conversation);
     line-height: var(--text-conversation--line-height);
 }
-[data-slot="conversation-thread"] ::selection {
-    background: var(--tint-violet);
-}
 .chat-pending-toggle svg {
     transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
