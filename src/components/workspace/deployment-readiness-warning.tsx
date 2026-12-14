@@ -1,8 +1,5 @@
 import { api } from "@convex/_generated/api";
-import {
-    ArrowRight01Icon,
-    InformationCircleIcon,
-} from "@hugeicons/core-free-icons";
+import { Alert02Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "convex/react";
 import { useState } from "react";
 import Icon from "@/components/icon";
@@ -38,8 +35,8 @@ export function DeploymentReadinessWarning({
         <Collapsible open={open} onOpenChange={setOpen} className={className}>
             <CollapsibleTrigger
                 render={<button type="button" />}
-                className="group inline-flex items-center gap-1.5 rounded-sm text-left text-xs text-muted-foreground outline-none hover:text-foreground hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/50">
-                <Icon iconNode={InformationCircleIcon} className="size-3.5" />
+                className="group inline-flex items-center gap-1.5 rounded-sm text-left text-xs font-medium text-review-foreground outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/50">
+                <Icon iconNode={Alert02Icon} className="size-3.5" />
                 <span>{warning.title}</span>
                 <Icon
                     iconNode={ArrowRight01Icon}
