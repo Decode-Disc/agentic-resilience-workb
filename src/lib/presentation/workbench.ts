@@ -80,6 +80,8 @@ export function workbenchTurn(work: Work): ConversationTurnSnapshot {
     };
 }
 export function workbenchFailureCopy(code?: string) {
+    if (code === "public_context_allowance_unavailable")
+        return "Public searches and readings are not available for this dossier, so this request cannot continue. Your dossier and messages are saved.";
     if (code === "definition_version_conflict")
         return "This conversation was started with an earlier version of the Workbench and cannot continue. Its messages remain readable. Start a new dossier to keep working with the Workbench.";
     if (code === "native_settlement_incomplete")
@@ -103,6 +105,45 @@ export function workbenchFailureCopy(code?: string) {
 
 const plural = (count: number, noun: string) =>
     `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+const ANALYST_CAPABILITY_COPY: Record<string, string> = {
+    workbench_agent: "the Workbench agent cannot respond",
+    public_context_search: "public searches and readings are unavailable",
+    sources_mission: "documentary preparation is unavailable",
+    source_previews: "source previews are unavailable",
+};
+
+/**
+ * A calm analyst warning naming only the capabilities the current surface needs.
+ * Returns undefined when every needed capability is ready; never exposes causes
+ * or configuration details.
+ */
+export function analystReadinessWarning(
+    readiness:
+        | ReadonlyArray<{ capability: string; status: string }>
+        | undefined,
+    needed: ReadonlyArray<string>,
+) {
+    if (!readiness) return undefined;
+    const blocked = needed
+        .map((capability) =>
+            readiness.find(
+                (entry) =>
+                    entry.capability === capability &&
+                    entry.status === "blocked",
+            ),
+        )
+        .filter((entry) => entry !== undefined)
+        .map(
+            (entry) =>
+                ANALYST_CAPABILITY_COPY[entry.capability] ?? entry.capability,
+        );
+    if (blocked.length === 0) return undefined;
+    return {
+        title: "Some capabilities are unavailable",
+        description: `In this workspace right now, ${blocked.join("; ")}. Existing results stay readable, and your work is saved.`,
+    };
+}
 
 /**
  * The research program's limits as the analyst reads them, from the server's Start admission. Start is offered

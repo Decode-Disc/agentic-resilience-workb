@@ -58,6 +58,17 @@ test("a conversation from an earlier Workbench version points to a new dossier i
     );
 });
 
+test("a dossier without a public-search allowance explains what cannot run", async () => {
+    const { workbenchFailureCopy } = await import(
+        "@/lib/presentation/workbench"
+    );
+    const copy = workbenchFailureCopy("public_context_allowance_unavailable");
+    expect(copy).toContain("Public searches and readings are not available");
+    expect(copy).toContain("saved");
+    expect(copy).not.toContain("public_context_allowance_unavailable");
+    expect(copy).not.toMatch(/WORKBENCH_|allowance/i);
+});
+
 test("an unavailable Workbench model is explained without assuming the dossier is still being framed", async () => {
     const { workbenchFailureCopy } = await import(
         "@/lib/presentation/workbench"

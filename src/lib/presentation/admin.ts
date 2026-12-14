@@ -52,6 +52,75 @@ export type AdminAttentionItem = {
     action: AdminAttentionAction;
 };
 
+type ReadinessEntry = FunctionReturnType<
+    typeof api.deploymentReadiness.admin
+>[number];
+
+const CAPABILITY_LABELS: Record<ReadinessEntry["capability"], string> = {
+    workbench_agent: "Workbench agent",
+    public_context_search: "Public context search",
+    sources_mission: "Sources mission",
+    documentary_qualification: "Documentary qualification",
+    source_previews: "Source previews",
+};
+
+const CAUSE_COPY: Record<
+    NonNullable<ReadinessEntry["cause"]>,
+    { cause: string; nextAction: string }
+> = {
+    paid_work_off: {
+        cause: "Paid work is turned off.",
+        nextAction: "Turn paid work on in the Paid work card above.",
+    },
+    missing_model_key: {
+        cause: "The model provider key is missing.",
+        nextAction:
+            "Add the model provider key to the deployment variables, then reload.",
+    },
+    missing_search_key: {
+        cause: "The search provider key is missing.",
+        nextAction:
+            "Add the search provider key to the deployment variables, then reload.",
+    },
+    missing_sec_identity: {
+        cause: "No SEC client identity is declared.",
+        nextAction:
+            "Declare the SEC client identity in the deployment variables, then reload.",
+    },
+    missing_preview_service: {
+        cause: "The preview service is not configured.",
+        nextAction:
+            "Configure the preview service coordinates in the deployment variables, then reload.",
+    },
+};
+
+/** Readable configuration state for one capability; variable names stay secondary detail in the card. */
+export function deploymentCapabilityCopy(entry: ReadinessEntry): {
+    label: string;
+    statusLabel: string;
+    tone: BadgeTone;
+    cause: string;
+    nextAction: string | null;
+} {
+    const label = CAPABILITY_LABELS[entry.capability];
+    if (entry.status === "ready" || entry.cause === null)
+        return {
+            label,
+            statusLabel: "Ready",
+            tone: "success",
+            cause: "Ready for analysts.",
+            nextAction: null,
+        };
+    const copy = CAUSE_COPY[entry.cause];
+    return {
+        label,
+        statusLabel: "Blocked",
+        tone: "review",
+        cause: copy.cause,
+        nextAction: copy.nextAction,
+    };
+}
+
 /** One readable state per catalogue model, with what it means for analysts; shared by the overview and the model rows. */
 export function adminModelStatus(model: CatalogModel): {
     label: string;
