@@ -6,6 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { LOCAL_RUNTIME_POLICY } from "../convex/resourcePolicy.ts";
+import { printDeploymentReadiness } from "./deployment-readiness-summary.ts";
 import { expandRoundRobinShardArgs } from "./e2e-shards.ts";
 import { LocalProcessError } from "./local-processes.ts";
 import {
@@ -312,6 +313,7 @@ async function runNativeWatcher(
         console.log(
             `Reusing this worktree's runtime at http://127.0.0.1:${startWeb ? ports.web : ports.convex}`,
         );
+        await printDeploymentReadiness(root, ports.convex);
         return 0;
     }
 
@@ -368,7 +370,10 @@ async function runNativeWatcher(
                 runE2e ? E2E_WEB_STARTUP_TIMEOUT_MS : STARTUP_TIMEOUT_MS,
             );
         releaseRuntimeStartupLock();
-        if (!runE2e) return (await exit).code;
+        if (!runE2e) {
+            await printDeploymentReadiness(root, ports.convex);
+            return (await exit).code;
+        }
         return await runE2eTests(root, args);
     } catch (error) {
         await stopChild(child, "SIGINT");
