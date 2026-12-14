@@ -942,6 +942,7 @@ function StartWorkspaceContent({
             )}
             <LoadErrorBoundary
                 variant="compact"
+                retryLabel="Retry capability check"
                 title="Workspace capabilities unavailable"
                 description="We couldn't check which capabilities are available. Your dossier and messages are saved; try again.">
                 <DeploymentReadinessWarning

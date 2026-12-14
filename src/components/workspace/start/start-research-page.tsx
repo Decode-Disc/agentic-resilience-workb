@@ -220,6 +220,7 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
             aria-label="Research launch">
             <LoadErrorBoundary
                 variant="compact"
+                retryLabel="Retry capability check"
                 title="Workspace capabilities unavailable"
                 description="We couldn't check which capabilities are available. Your research draft is kept; try again.">
                 <DeploymentReadinessWarning

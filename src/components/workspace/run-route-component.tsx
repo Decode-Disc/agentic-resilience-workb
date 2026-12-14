@@ -204,6 +204,7 @@ export function RunRouteComponent({
             </header>
             <LoadErrorBoundary
                 variant="compact"
+                retryLabel="Retry capability check"
                 title="Workspace capabilities unavailable"
                 description="We couldn't check which capabilities are available. Your dossier is saved; try again.">
                 <DeploymentReadinessWarning
