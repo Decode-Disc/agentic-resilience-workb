@@ -1478,10 +1478,6 @@ export const revealWorkbenchSources = internalMutation({
                     }),
                 );
             }
-            await ctx.db.patch(run._id, {
-                lifecycleState: "discovering_sources",
-                executionStatus: "running",
-            });
             const preparationId = await ctx.db.insert(
                 "sourceSelectionProposalRebuilds",
                 {
@@ -1510,19 +1506,67 @@ export const revealWorkbenchSources = internalMutation({
                 sourcePreparationId: preparationId,
             });
         }
+        // Fix the framing first (not a lifecycle change): createForRun reads it
+        // for framed runs. Lifecycle itself advances only through the owning
+        // transition mutation, which records each run_transitioned event.
+        await ctx.db.patch(run._id, {
+            fixedFramingRevisionId: framing._id,
+            agentExecutionVersion: 3,
+            researchStartedAt: Date.now(),
+        });
+        const advances = [
+            {
+                from: "framing",
+                lifecycleState: "draft",
+                executionStatus: "idle",
+                stepKey: "prepare_sources",
+            },
+            {
+                from: "draft",
+                lifecycleState: "checking_public_evidence",
+                executionStatus: "running",
+                stepKey: "check_public_evidence",
+            },
+            {
+                from: "checking_public_evidence",
+                lifecycleState: "discovering_sources",
+                executionStatus: "running",
+                stepKey: "prepare_sources",
+            },
+        ] as const;
+        for (const advance of advances) {
+            const current = await ctx.db.get(run._id);
+            if (current?.lifecycleState !== advance.from) continue;
+            await ctx.runMutation(internal.researchRuns.transition, {
+                runId: run._id,
+                expectedExecutionGeneration: current.executionGeneration,
+                lifecycleState: advance.lifecycleState,
+                executionStatus: advance.executionStatus,
+                stepKey: advance.stepKey,
+            });
+        }
+        const discovering = await ctx.db.get(run._id);
+        if (
+            discovering?.lifecycleState !== "discovering_sources" ||
+            discovering.executionStatus !== "running"
+        )
+            throw new Error("Unlaunched START fixture required");
+        await ctx.runMutation(internal.researchPlanning.createForRun, {
+            runId: run._id,
+            expectedExecutionGeneration: discovering.executionGeneration,
+        });
         const workflowId = await workflow.start(
             ctx,
             internal.execution.fixtures.revealSourceReviewWorkflow,
             { runId: run._id },
         );
-        await ctx.db.patch(run._id, {
-            fixedFramingRevisionId: framing._id,
-            agentExecutionVersion: 3,
-            researchStartedAt: Date.now(),
+        await ctx.db.patch(run._id, { workflowId });
+        await ctx.runMutation(internal.researchRuns.transition, {
+            runId: run._id,
+            expectedExecutionGeneration: discovering.executionGeneration,
             lifecycleState: "awaiting_source_review",
             executionStatus: "paused",
-            pauseReason: "source_review",
-            workflowId,
+            stepKey: "source_review",
         });
         return null;
     },

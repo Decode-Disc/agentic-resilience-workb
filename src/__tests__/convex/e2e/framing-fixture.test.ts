@@ -1,4 +1,4 @@
-import { internal } from "@convex/_generated/api";
+import { api, internal } from "@convex/_generated/api";
 import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
 import { expect, test } from "vitest";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
@@ -99,4 +99,72 @@ test("seedFramingScenario creates a minimal framed dossier that activateWorkbenc
     );
     expect(delivery).not.toBeNull();
     expect(delivery?.requestKey).toBe(INITIAL_FRAMING_MESSAGE_KEY);
+});
+
+test("revealWorkbenchSources records plan and transition events for History", async () => {
+    const f = await seedWorkbench(true);
+    const fixtureKey = "reveal-history";
+    const runId = await f.t.action(internal.execution.fixtures.startWorkbench, {
+        fixtureKey,
+        slotKey: "analyst-4",
+    });
+    const framing = await f.client.query(api.framing.get, { runId });
+    expect(framing).not.toBeNull();
+    await f.client.mutation(api.framing.save, {
+        runId,
+        expectedRevision: framing?.revision ?? 1,
+        requestKey: "reveal-history-framing",
+        content: {
+            scope: "Claims coordination",
+            questions: [
+                {
+                    id: "control",
+                    shortLabel: "Control",
+                    text: "Who controls validation?",
+                    rationale: "Inspect the documented workflow.",
+                },
+            ],
+        },
+    });
+    const runBefore = await f.t.run((ctx) => ctx.db.get(runId));
+
+    await f.t.mutation(internal.execution.fixtures.revealWorkbenchSources, {
+        runId,
+        fixtureKey,
+    });
+
+    const events = await f.t.run((ctx) =>
+        ctx.db
+            .query("runEvents")
+            .withIndex("by_run_and_sequence", (q) => q.eq("runId", runId))
+            .collect(),
+    );
+    const sequences = events.map((event) => event.sequence);
+    expect([...sequences]).toEqual([...sequences].sort((a, b) => a - b));
+    const planIndex = events.findIndex(
+        (event) => event.type === "research_plan_created",
+    );
+    expect(planIndex).toBeGreaterThanOrEqual(0);
+    const reviewTransitionIndex =
+        events.length -
+        1 -
+        [...events]
+            .reverse()
+            .findIndex(
+                (event) =>
+                    event.type === "run_transitioned" &&
+                    event.lifecycleState === "awaiting_source_review" &&
+                    event.executionStatus === "paused",
+            );
+    expect(reviewTransitionIndex).toBeGreaterThan(planIndex);
+    const run = await f.t.run((ctx) => ctx.db.get(runId));
+    expect(run).toMatchObject({
+        lifecycleState: "awaiting_source_review",
+        executionStatus: "paused",
+        pauseReason: "source_review",
+    });
+    expect(run?.fixedFramingRevisionId).toBe(
+        runBefore?.currentFramingRevisionId,
+    );
+    expect(run?.workflowId).toBeDefined();
 });
