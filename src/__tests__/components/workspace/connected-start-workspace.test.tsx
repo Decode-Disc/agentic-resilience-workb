@@ -97,6 +97,7 @@ beforeEach(() => {
     resumeResearch.mockReset().mockResolvedValue(4);
     convexReactHarness.query(api.workbench.snapshot).returns(readySnapshot);
     convexReactHarness.query(api.workbench.responsePreview).returns(null);
+    convexReactHarness.query(api.deploymentReadiness.analyst).returns([]);
     convexReactHarness.query(api.workbench.models).returns({
         selectedId: "model-glm",
         effort: "low",
