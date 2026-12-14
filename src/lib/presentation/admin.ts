@@ -245,6 +245,17 @@ export function deploymentBudgetValues(
     ) as Record<BudgetFieldKey, string>;
 }
 
+/** Compact per-group summaries for the budgets dialog accordion headers, from the dialog values. */
+export function deploymentBudgetGroupSummaries(
+    values: Record<BudgetFieldKey, string>,
+): Record<string, string> {
+    return {
+        "Public context budget": `${values.searches} searches · ${values.readings} readings`,
+        "Sources envelope": `${values.maxNeeds} needs · ${values.initialSearches}+${values.complementSearches} searches · ${values.acquisitions} acquisitions · ${values.controls} controls`,
+        "Sources preparation": `${values.windowMinutes} min`,
+    };
+}
+
 const COUNT_HINT = `a whole number from 1 to ${SOURCES_ENVELOPE_MAX_COUNT}`;
 
 /** Inline field errors mirroring the server bounds; empty when every value is valid. */
@@ -440,6 +451,37 @@ function modelItem(
     return null;
 }
 
+const BLOCKED_CAUSE_PHRASES: Record<
+    NonNullable<ReadinessEntry["cause"]>,
+    string
+> = {
+    paid_work_off: "paid work is off",
+    missing_model_key: "the model provider key is missing",
+    missing_search_key: "the search provider key is missing",
+    missing_sec_identity: "the SEC identity is missing",
+    missing_preview_service: "the preview service is not configured",
+};
+
+/** One plain sentence combining the distinct causes behind blocked capabilities. */
+function blockedCapabilitiesCause(
+    entries: readonly Pick<ReadinessEntry, "cause">[],
+): string {
+    const phrases = [
+        ...new Set(
+            entries
+                .map((entry) => entry.cause)
+                .filter((cause) => cause !== null)
+                .map((cause) => BLOCKED_CAUSE_PHRASES[cause]),
+        ),
+    ];
+    if (phrases.length === 0) return "Some capabilities cannot run.";
+    const joined =
+        phrases.length === 1
+            ? (phrases[0] ?? "")
+            : `${phrases.slice(0, -1).join(", ")} and ${phrases.at(-1)}`;
+    return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`;
+}
+
 /** What blocks analysts right now, limited to the conditions the administration brief accepted. */
 export function adminAttention(
     facts: AdminAttentionFacts,
@@ -453,18 +495,17 @@ export function adminAttention(
             detail: "No new research, source preparation or Workbench reply can start. Existing results stay readable.",
             action: { kind: "enable_paid_work" },
         });
-    for (const entry of facts.readiness ?? []) {
-        if (entry.status !== "blocked") continue;
-        const copy = deploymentCapabilityCopy(entry);
+    const blockedEntries = (facts.readiness ?? []).filter(
+        (entry) => entry.status === "blocked",
+    );
+    if (blockedEntries.length > 0) {
+        const count = blockedEntries.length;
         items.push({
-            key: `configuration:${entry.capability}`,
+            key: "configuration",
             kind: "configuration",
-            title: `${copy.label} ${entry.capability === "source_previews" ? "are" : "is"} blocked`,
-            detail: [copy.cause, copy.nextAction].filter(Boolean).join(" "),
-            action:
-                entry.cause === "paid_work_off"
-                    ? { kind: "enable_paid_work" }
-                    : { kind: "review_configuration" },
+            title: `${count} ${count === 1 ? "capability is" : "capabilities are"} blocked`,
+            detail: `${blockedCapabilitiesCause(blockedEntries)} Review the configuration state card to see exactly what to fix.`,
+            action: { kind: "review_configuration" },
         });
     }
     for (const model of facts.models) {
