@@ -50,10 +50,7 @@ import {
 } from "@/__tests__/setup/pi-native";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
-import {
-    activateSourcesMission,
-    sourcesTestEnvelope,
-} from "@/__tests__/setup/sources-mission";
+import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 afterEach(() => {
@@ -748,14 +745,9 @@ test.each([
     "first_party_depth",
     "independent_scrutiny",
 ] as const)("directed framing handoff fixes the agent's program and preset in the first Sources request (%s)", async (preset) => {
-    activateSourcesMission();
     vi.stubEnv("SEC_USER_AGENT", "Workbench fixture evidence@example.test");
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     vi.stubEnv("EXA_API_KEY", "fixture-only");
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({ searches: 1, readings: 1 }),
-    );
     const sourceRequests: string[] = [];
     const errors: unknown[] = [];
     let generation = 0;
@@ -905,6 +897,8 @@ test.each([
         undefined,
         undefined,
         preset,
+        false,
+        { publicContextBudget: { searches: 1, readings: 1 } },
     );
     rateLimiterTest.register(f.t);
     const conversation = await f.t.run((ctx) =>

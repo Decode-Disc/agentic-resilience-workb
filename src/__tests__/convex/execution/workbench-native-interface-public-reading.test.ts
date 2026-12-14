@@ -128,10 +128,6 @@ test.each([
 test("public discovery lets Workbench inspect dated leads and reformulate before choosing any reading", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     vi.stubEnv("EXA_API_KEY", "fixture-only");
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({ searches: 3, readings: 2 }),
-    );
     let generation = 0;
     let searches = 0;
     const contentsRequests: string[] = [];
@@ -228,6 +224,9 @@ test("public discovery lets Workbench inspect dated leads and reformulate before
         "Investigate the recent announcement.",
         undefined,
         currentVersions.workbench_v1,
+        "balanced",
+        false,
+        { publicContextBudget: { searches: 3, readings: 2 } },
     );
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     if (errors.length) throw errors[0];

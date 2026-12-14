@@ -3,7 +3,7 @@ import type { QueryCtx } from "@convex/_generated/server";
 import { researchSlotBlock } from "@convex/execution/authority";
 import { conversationInstructions } from "@convex/execution/conversationCore";
 import { executionError } from "@convex/execution/errors";
-import { sourcePreparationWindowMs } from "@convex/resourceLimits";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import {
     MAX_ANALYSES_PER_VISITOR,
     MAX_FRAMING_AUTHORITY_REVISIONS as MAX_AUTHORITY_REVISIONS,
@@ -14,10 +14,7 @@ import {
 } from "@convex/sourcesSimulation";
 import { hasFramingProgram } from "./framingContracts";
 import { stableStringify } from "./sourcePassages";
-import {
-    activatedSourcesEnvelope,
-    documentaryQuestionCapacity,
-} from "./sources";
+import { documentaryQuestionCapacity } from "./sources";
 import {
     explicitFramingPreservation,
     explicitResearchCommand,
@@ -184,14 +181,9 @@ export async function researchQuestionCapacity(
 ) {
     if (run.lifecycleState !== "framing" || run.fixedFramingRevisionId)
         return null;
-    try {
-        sourcePreparationWindowMs();
-    } catch {
-        return null;
-    }
     const envelope =
         (await sourcesQualificationEnvelope(ctx, run)) ??
-        activatedSourcesEnvelope();
+        (await readEffectiveDeploymentSettings(ctx)).sourcesEnvelope;
     const capacity = envelope ? documentaryQuestionCapacity(envelope) : 0;
     return capacity > 0 ? capacity : null;
 }

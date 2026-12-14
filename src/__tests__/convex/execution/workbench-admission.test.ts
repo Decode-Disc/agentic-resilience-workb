@@ -20,7 +20,6 @@ test("native conversation admission preserves recoverable refusal against the co
     const t = convexTest(schema, modules);
 
     workflowTest.register(t);
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const { installModel } = await import(
         "@/__tests__/setup/model-configuration"
     );

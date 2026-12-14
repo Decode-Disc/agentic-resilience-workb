@@ -8,9 +8,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { getFunctionName } from "convex/server";
-import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
-import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import {
     client,
     reachTimeLimit,
@@ -20,7 +19,6 @@ import {
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
-beforeEach(() => activateSourcesMission());
 
 afterEach(() => {
     vi.useRealTimers();

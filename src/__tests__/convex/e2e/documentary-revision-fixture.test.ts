@@ -399,7 +399,7 @@ test("a fixture receipt binds to the run's owning sources mission, not a stray s
 
 test("the documentary revision scenario seeds its receipts under the run's sources mission and replays idempotently", async () => {
     const t = convexTest(schema, modules);
-    activateSourcesMission();
+    await activateSourcesMission(t);
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3232");
     await t.run(async (ctx) => {

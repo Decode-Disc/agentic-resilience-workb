@@ -9,6 +9,7 @@ import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
+import { setDeploymentSettings } from "@/__tests__/setup/deployment-settings";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import {
     activateSourcesMission,
@@ -69,8 +70,8 @@ test("company confirmation retains a framing dossier without consuming an analys
 });
 
 test("framing edits use revisions and explicit research start consumes one analysis in the same dossier", async () => {
-    activateSourcesMission();
     const t = convexTest(schema, modules);
+    await activateSourcesMission(t);
 
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);
@@ -224,57 +225,6 @@ test("an incomplete framing draft can be saved without authorizing research", as
     });
 });
 
-test("research cannot start on a corpus-approval fallback when Sources is not activated", async () => {
-    vi.stubEnv("SOURCES_MISSION_ENABLED", "false");
-    try {
-        const t = convexTest(schema, modules);
-
-        workflowTest.register(t);
-        const { userId, preflightId } = await createAdmittedPreflight(t);
-        const analyst = t.withIdentity({ subject: userId });
-        const { runId } = await analyst.mutation(api.framing.confirmCompany, {
-            preflightId,
-            idempotencyKey: "inactive-sources",
-            coveragePreset: "balanced",
-        });
-        await analyst.mutation(api.framing.save, {
-            runId,
-            expectedRevision: 1,
-            requestKey: "inactive-brief",
-            content: {
-                scope: "Photo-led auto claims",
-                questions: [
-                    {
-                        id: "control",
-                        text: "Who controls coordination?",
-                        rationale: "Document coordination",
-                        shortLabel: "Control",
-                    },
-                ],
-            },
-        });
-        await expect(
-            analyst.mutation(api.framing.startResearch, {
-                runId,
-                expectedRevision: 2,
-                requestKey: "inactive-start",
-            }),
-        ).rejects.toThrow("sources_configuration_unavailable");
-        const run = await t.run((ctx) => ctx.db.get(runId));
-        expect(run).toMatchObject({
-            lifecycleState: "framing",
-            executionStatus: "idle",
-        });
-        expect(run?.workflowId).toBeUndefined();
-        expect(run?.researchStartedAt).toBeUndefined();
-        expect(
-            await t.run((ctx) => ctx.db.query("visitors").first()),
-        ).toMatchObject({ analysesReserved: 0 });
-    } finally {
-        vi.unstubAllEnvs();
-    }
-});
-
 const capacityQuestion = (id: string) => ({
     id,
     text: `Question ${id}?`,
@@ -322,9 +272,10 @@ async function researchSummary(
 }
 
 test("the research program cannot grow beyond the questions documentary preparation can take on", async () => {
+    const { t, analyst, runId, save } =
+        await framingDossier("question-capacity");
     // One need covers the common context, so three needs leave room for two framed questions.
-    activateSourcesMission({ ...sourcesTestEnvelope, maxNeeds: 3 });
-    const { analyst, runId, save } = await framingDossier("question-capacity");
+    await activateSourcesMission(t, { ...sourcesTestEnvelope, maxNeeds: 3 });
     expect(await save(1, "two-questions", ["a", "b"])).toBe(2);
     await expect(save(2, "three-questions", ["a", "b", "c"])).rejects.toThrow(
         "framing_question_capacity",
@@ -338,10 +289,10 @@ test("the research program cannot grow beyond the questions documentary preparat
 });
 
 test("a program left over capacity by a configuration change stays repairable and Start explains the block before any attempt", async () => {
-    activateSourcesMission({ ...sourcesTestEnvelope, maxNeeds: 4 });
     const { t, analyst, runId, save } = await framingDossier("over-capacity");
+    await activateSourcesMission(t, { ...sourcesTestEnvelope, maxNeeds: 4 });
     expect(await save(1, "three-questions", ["a", "b", "c"])).toBe(2);
-    activateSourcesMission({ ...sourcesTestEnvelope, maxNeeds: 2 });
+    await activateSourcesMission(t, { ...sourcesTestEnvelope, maxNeeds: 2 });
     expect(
         await analyst.query(api.workbench.snapshot, { runId }),
     ).toMatchObject({
@@ -382,54 +333,12 @@ test("a program left over capacity by a configuration change stays repairable an
     ).toMatchObject({ analysesReserved: 0 });
 });
 
-test.each([
-    "",
-    "abc",
-])("Start blocks an unavailable Sources window %j without consuming the dossier", async (window) => {
-    activateSourcesMission();
-    const { t, analyst, runId, save } =
-        await framingDossier("window-readiness");
-    await save(1, "one-question", ["a"]);
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", window);
-    const args = { runId, expectedRevision: 2, requestKey: "configured-start" };
-    await expect(
-        analyst.mutation(api.framing.startResearch, args),
-    ).rejects.toThrow("sources_configuration_unavailable");
-    expect(
-        await analyst.query(api.workbench.snapshot, { runId }),
-    ).toMatchObject({
-        researchStart: { block: "sources_configuration_unavailable" },
+test("Start reports unavailable documentary preparation when the configured envelope admits no questions", async () => {
+    const { t, analyst, runId, save } = await framingDossier("zero-capacity");
+    expect(await save(1, "one-question", ["a"])).toBe(2);
+    await setDeploymentSettings(t, {
+        sourcesEnvelope: { ...sourcesTestEnvelope, maxNeeds: 1 },
     });
-    const run = await t.run((ctx) => ctx.db.get(runId));
-    expect(run).toMatchObject({
-        lifecycleState: "framing",
-        executionStatus: "idle",
-    });
-    expect(run?.fixedFramingRevisionId).toBeUndefined();
-    expect(run?.workflowId).toBeUndefined();
-    expect(run?.researchStartRequestKey).toBeUndefined();
-    expect(
-        await t.run((ctx) => ctx.db.query("visitors").first()),
-    ).toMatchObject({ analysesReserved: 0 });
-    expect(await save(2, "still-editable", ["a"])).toBe(3);
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", "15");
-    await analyst.mutation(api.framing.startResearch, {
-        ...args,
-        expectedRevision: 3,
-    });
-    expect(await t.run((ctx) => ctx.db.get(runId))).toMatchObject({
-        executionStatus: "running",
-        reservationStatus: "consumed",
-    });
-    expect(
-        await t.run((ctx) => ctx.db.query("visitors").first()),
-    ).toMatchObject({ analysesReserved: 1 });
-});
-
-test("Start availability reports an inactive documentary preparation before any attempt", async () => {
-    const { t, analyst, runId, save } =
-        await framingDossier("inactive-readiness");
-    await save(1, "one-question", ["a"]);
     expect(
         await analyst.query(api.workbench.snapshot, { runId }),
     ).toMatchObject({
@@ -438,32 +347,35 @@ test("Start availability reports an inactive documentary preparation before any 
             questionCapacity: null,
         },
     });
-    // The agent explains research status from this summary; it must not imply a launch the workspace refuses.
     const summary = await researchSummary(t, runId);
-    expect(summary).toContain("Research has not started.");
     expect(summary).toContain(
         "Documentary preparation is not available in this workspace, so research cannot start yet.",
     );
     expect(summary).not.toMatch(/Start research when ready/);
     expect(summary).not.toMatch(/sources_configuration_unavailable/);
+    await expect(
+        analyst.mutation(api.framing.startResearch, {
+            runId,
+            expectedRevision: 2,
+            requestKey: "zero-capacity-start",
+        }),
+    ).rejects.toThrow("sources_configuration_unavailable");
+    const run = await t.run((ctx) => ctx.db.get(runId));
+    expect(run).toMatchObject({
+        lifecycleState: "framing",
+        executionStatus: "idle",
+    });
+    expect(run?.workflowId).toBeUndefined();
+    expect(run?.researchStartedAt).toBeUndefined();
+    expect(
+        await t.run((ctx) => ctx.db.query("visitors").first()),
+    ).toMatchObject({ analysesReserved: 0 });
 });
 
 test("new Sources research pins its protocol while repeated Start consumes no second analysis", async () => {
-    activateSourcesMission();
-    vi.stubEnv("SOURCES_MISSION_ENABLED", "true");
-    vi.stubEnv(
-        "SOURCES_MISSION_ENVELOPE",
-        JSON.stringify({
-            version: 1,
-            maxNeeds: 12,
-            initialSearches: 4,
-            complementSearches: 3,
-            acquisitions: 10,
-            controls: 20,
-        }),
-    );
     try {
         const t = convexTest(schema, modules);
+        await activateSourcesMission(t);
 
         workflowTest.register(t);
         const { userId, preflightId } = await createAdmittedPreflight(t);

@@ -2,7 +2,7 @@ import { api, internal } from "@convex/_generated/api";
 import { recordContextObservation } from "@convex/execution/journal";
 import { suspendInterruptedResearch } from "@convex/execution/researchControl";
 import { workflow } from "@convex/workflow";
-import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import {
     observations,
     program,
@@ -10,17 +10,13 @@ import {
 } from "@/__tests__/setup/native-state-observations";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import {
-    activateSourcesMission,
-    seedCapturedSources,
-} from "@/__tests__/setup/sources-mission";
+import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 import {
     saveUsableFramingProgram,
     seedWorkbench,
 } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
-beforeEach(() => activateSourcesMission());
 
 afterEach(() => {
     vi.useRealTimers();

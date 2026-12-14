@@ -9,7 +9,7 @@ import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { raiseApproval, readApprovalFacts } from "@convex/execution/approvals";
 import { buildMissionContext } from "@convex/execution/context";
 import { BROWSER_TEST_SLOT } from "@convex/runWorkspace";
-import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     beginFixtureInvocation,
@@ -22,7 +22,7 @@ import {
     readConversationPageWithBodies,
     readWorkbenchPageWithBodies,
 } from "@/__tests__/setup/retained-messages";
-import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
+import { setDeploymentSettings } from "@/__tests__/setup/deployment-settings";
 import {
     client,
     reachTimeLimit,
@@ -34,8 +34,6 @@ import {
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
-
-beforeEach(() => activateSourcesMission());
 
 afterEach(() => {
     vi.useRealTimers();
@@ -281,7 +279,6 @@ test("an interpreted request creates a pending approval instead of acting", asyn
 });
 
 test("asking about a pending system decision shows the same request again", async () => {
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const f = await seedExpiredPreparation();
     await installModel(f.t, nativePiFixtureRoute);
     await seedTimeLimitConversation(f);
@@ -838,7 +835,7 @@ test("reachSourcesTimeLimit repeats after Always continue, auto-continues while 
     const f = await seedExpiredPreparation();
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", "5");
+    await setDeploymentSettings(f.t, { sourcesPreparationWindowMinutes: 5 });
     await f.t.run(async (ctx) => {
         const visitor = await ctx.db.get(f.visitorId);
         assert(visitor);

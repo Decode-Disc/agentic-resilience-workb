@@ -13,7 +13,6 @@ import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
 import {
     seedPausedWorkbench,
     seedWorkbench,
@@ -58,7 +57,6 @@ async function renderedContractFixture() {
 }
 
 test("v21 renders phase-clean framing and post-Start contracts with frozen modern tools", async () => {
-    activateSourcesMission();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-06T12:00:00Z"));
     const { f, active } = await renderedContractFixture();
@@ -321,7 +319,6 @@ test.each([
 });
 
 test("the v21 native worker persists modern post-Start admission and adopts a source request", async () => {
-    activateSourcesMission();
     const { nativeToolReply, nativeTextReply } = await import(
         "@/__tests__/setup/pi-native"
     );

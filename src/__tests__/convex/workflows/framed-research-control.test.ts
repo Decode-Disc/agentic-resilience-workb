@@ -16,8 +16,8 @@ restoreTestGlobalsAfterEach();
 test("the durable framed workflow drains SEC revalidation, waits for Resume, then continues into Sources preparation", async () => {
     vi.useFakeTimers();
     vi.stubEnv("SEC_USER_AGENT", "Workbench test@example.com");
-    activateSourcesMission();
     const t = convexTest(schema, modules);
+    await activateSourcesMission(t);
 
     workflowTest.register(t);
     rateLimiterTest.register(t);

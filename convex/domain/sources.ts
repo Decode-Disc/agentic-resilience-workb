@@ -22,7 +22,6 @@ import {
     SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
     SOURCES_WORK_ENTRY_CAPACITY,
 } from "@convex/resourcePolicy";
-import { SOURCES_START_SETTINGS } from "@convex/sourcesStartSettings";
 import { getConvexSize, getDocumentSize, type Infer } from "convex/values";
 import { agentName } from "./agentIdentities";
 import { reusableFramingCaptureIds } from "./documentaryAccess";
@@ -72,25 +71,6 @@ import {
 } from "./sourceUsage";
 import { isDocumentaryResearchPhase } from "./transitions";
 import type { sourcesPhaseValidator } from "./validators";
-
-/** A missing or malformed envelope disables this protocol; historical defaults are not activation consent. */
-export function sourcesEnvelope() {
-    const value = SOURCES_START_SETTINGS.SOURCES_MISSION_ENVELOPE(
-        process.env.SOURCES_MISSION_ENVELOPE,
-    );
-    if (!value) throw executionError("sources_configuration_unavailable");
-    return value;
-}
-
-/** Ordinary starts require explicit Sources activation; a disabled flag or invalid envelope blocks them instead of falling back. */
-export function activatedSourcesEnvelope() {
-    if (process.env.SOURCES_MISSION_ENABLED !== "true") return undefined;
-    try {
-        return sourcesEnvelope();
-    } catch {
-        return undefined;
-    }
-}
 
 const SOURCES_RESOURCE_LIMIT_CODES = {
     searches: "sources_discovery_limit",

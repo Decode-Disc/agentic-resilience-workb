@@ -18,9 +18,8 @@ import {
 import { validatePublicSourceUrl } from "./domain/publicSourceUrl";
 import { assertSourceCandidateRequestFits } from "./domain/sourceCandidateCapacity";
 import type { ObserveProviderDispatch } from "./domain/sourcePreparationAuthority";
-import { sourceCandidateLimit } from "./resourceLimits";
-
 import {
+    SOURCE_CANDIDATE_LIMIT,
     MANUAL_SOURCE_MAX_REDIRECTS as MAX_REDIRECTS,
     MANUAL_SOURCE_METADATA_MAX_BYTES as MAX_RESPONSE_BYTES,
     MANUAL_SOURCE_PREPARATION_TTL_MS as PREPARATION_TTL_MS,
@@ -247,7 +246,7 @@ async function inspectPrelaunchManualSource(
     },
     inspect: (url: string) => Promise<{ canonicalUrl: string; title: string }>,
 ): Promise<PreparedLaunchManualSource> {
-    assertSourceCandidateRequestFits(1, sourceCandidateLimit());
+    assertSourceCandidateRequestFits(1, SOURCE_CANDIDATE_LIMIT);
     const url = args.url.trim();
     const operationKey = `launch_url_metadata:${createHash("sha256")
         .update(`${args.ownerAuthUserId}:${args.idempotencyKey.trim()}:${url}`)

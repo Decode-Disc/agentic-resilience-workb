@@ -3,7 +3,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { campaignManifestSchema } from "@convex/qualificationCampaignPolicy";
 import { makeFunctionReference } from "convex/server";
-import { assert, expect, vi } from "vitest";
+import { assert, expect } from "vitest";
 import { secFiling } from "@/__tests__/setup/framing-publisher";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
@@ -236,7 +236,6 @@ export async function liveQualificationFixture(
     expect(
         await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).toEqual([]);
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const missions = new Map<
         Id<"researchRuns">,
         import("@convex/_generated/dataModel").Doc<"agentMissions">

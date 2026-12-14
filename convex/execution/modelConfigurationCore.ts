@@ -97,12 +97,7 @@ export async function pinMissionModel(
               : mission.definitionId === "saved_material_inspection_v1"
                 ? "saved_material_inspection"
                 : null;
-    if (
-        !agent ||
-        (agent === "workbench" &&
-            process.env.WORKBENCH_AGENT_ENABLED !== "true")
-    )
-        return;
+    if (!agent) return;
     const conversation =
         agent === "workbench"
             ? await ctx.db
@@ -144,11 +139,6 @@ export async function missionModel(
     ctx: QueryCtx,
     mission: Doc<"agentMissions">,
 ) {
-    if (
-        mission.definitionId === "workbench_v1" &&
-        process.env.WORKBENCH_AGENT_ENABLED !== "true"
-    )
-        return undefined;
     const revision = mission.modelRevisionId
         ? await ctx.db.get(mission.modelRevisionId)
         : null;

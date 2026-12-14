@@ -295,10 +295,7 @@ export async function runWorkbenchQualification(
     let activeStep = "setup";
     const diagnostics: Array<ReturnType<typeof qualificationDiagnostic>> = [];
     try {
-        for (const name of [
-            "E2E_FIXTURES_ENABLED",
-            "WORKBENCH_AGENT_ENABLED",
-        ]) {
+        for (const name of ["E2E_FIXTURES_ENABLED"]) {
             if (initialEnv.get(name) !== "true") {
                 changedFlags.push(name);
                 cli(["env", "set", name, "true"]);

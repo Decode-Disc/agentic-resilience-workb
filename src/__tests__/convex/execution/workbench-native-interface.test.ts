@@ -174,10 +174,6 @@ test.each([
             },
         ],
     };
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({ searches: 1, readings: 1 }),
-    );
     const { t, client, runId } = await seedWorkbench(
         false,
         nativePiFixtureRoute,
@@ -185,6 +181,9 @@ test.each([
         original,
         undefined,
         currentVersions.workbench_v1,
+        "balanced",
+        false,
+        { publicContextBudget: { searches: 1, readings: 1 } },
     );
     vi.stubEnv("EXA_API_KEY", "");
     const originalMessage = await t.run((ctx) =>

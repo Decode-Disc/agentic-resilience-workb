@@ -11,7 +11,6 @@ afterEach(() => {
 
 test("a dossier selection changes future responses without changing an admitted response's model", async () => {
     const { t, client, runId } = await seedWorkbench();
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const first = await installModel(t, {
         model: "example/first",
         provider: "test",
@@ -167,7 +166,6 @@ test("default setup can be replayed without overwriting availability, assignment
 
 test("effort is persisted per dossier and pinned independently for each response", async () => {
     const { t, client, runId } = await seedWorkbench();
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const { catalogId } = await installModel(
         t,
         { model: "example/effort", provider: "test", reasoningEffort: "low" },
@@ -255,7 +253,6 @@ test("effort is persisted per dossier and pinned independently for each response
 
 test("a refreshed model blocks a new response without dispatch when its saved effort is no longer supported", async () => {
     const { t, client, runId } = await seedWorkbench();
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const route = {
         model: "example/refreshed-effort",
         provider: "test",

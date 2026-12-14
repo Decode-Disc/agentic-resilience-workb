@@ -84,10 +84,14 @@ export const BROWSER_QUALIFICATION_MAX_REQUESTS = 20;
 export const BROWSER_QUALIFICATION_MAX_COST_USD = 0.5;
 /** Historical aggregate Sources receipt envelope, including technical I/O. */
 export const MAX_SOURCES_QUALIFICATION_RECEIPTS = 128;
-export const DEFAULT_COMPANY_SEARCH_RESULT_LIMIT = 40;
-export const MAX_INITIAL_SOURCE_CANDIDATES = 48;
-const MAX_PREPARED_RECOMMENDATIONS = 24;
-const MAX_CONFIGURED_COLLECTION_LIMIT = 200;
+export const SOURCE_PREPARATION_WORK_LIMIT = 120;
+export const SOURCE_PREPARATION_INCIDENT_LIMIT = 40;
+export const COMPANY_SEARCH_RESULT_LIMIT = 40;
+export const SOURCE_CANDIDATE_LIMIT = 48;
+export const MAX_INITIAL_SOURCE_CANDIDATES = SOURCE_CANDIDATE_LIMIT;
+export const SOURCE_RECOMMENDATION_CEILING = 24;
+/** New preparations snapshot lexical retrieval; hybrid remains reachable only through explicit evaluation. */
+export const SOURCE_RETRIEVAL_MODE = "lexical" as const;
 
 // Transport/persistence capacities are bytes, not model-context tokens.
 export const MAX_OPERATION_RESULT_BYTES = 64 * 1024;
@@ -95,8 +99,7 @@ export const MAX_OPERATION_RESULT_BYTES = 64 * 1024;
 export const RETAINED_TEXT_INLINE_BYTES = 64 * 1024;
 // Replaceable analyst preview; the complete response is retained and published separately.
 export const CONVERSATION_PREVIEW_MAX_BYTES = 64 * 1024;
-const DEFAULT_PREVIEW_CACHE_TTL_MS = 60 * 60 * 1000;
-const MIN_PREVIEW_CACHE_TTL_MS = 1000;
+export const PREVIEW_CACHE_TTL_MS = 60 * 60 * 1000;
 /** Larger screenshots remain returnable but are not retained in the preview cache. */
 export const PREVIEW_CACHE_MAX_BYTES = 700 * 1024;
 /** Preview render/HTTP/egress capacities. Exhaustion returns a typed preview error, never a truncated image. */
@@ -418,7 +421,7 @@ export const PREPARATION_RECOVERY_COOLDOWN_MS = 15_000;
 // Default safety window before cleanup may delete an unattached storage object
 // or mark an expired upload lease reconciled. Crashed/abandoned uploads are
 // tolerated only inside this window; recent in-flight uploads are always kept.
-export const ARTIFACT_CLEANUP_SAFETY_INTERVAL_DEFAULT_MS = 24 * 60 * 60 * 1000;
+export const ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export const ARTIFACT_CLEANUP_PAGE_SIZE = 100;
 
@@ -444,6 +447,20 @@ export const MAX_POLICY_REASON_CODES = 16;
 export const SOURCES_ENVELOPE_MAX_COUNT = 160;
 export const SOURCES_ENVELOPE_MAX_ACQUISITIONS = 60;
 export const SOURCES_WORK_ENTRY_CAPACITY = 160;
+/** Code defaults behind the administrator-owned deployment budgets; an absent settings field resolves to these. */
+export const DEFAULT_PUBLIC_CONTEXT_BUDGET = {
+    searches: 5,
+    readings: 5,
+} as const;
+export const DEFAULT_SOURCES_ENVELOPE = {
+    version: 1,
+    maxNeeds: 4,
+    initialSearches: 2,
+    complementSearches: 1,
+    acquisitions: 6,
+    controls: 8,
+} as const;
+export const DEFAULT_SOURCES_PREPARATION_WINDOW_MINUTES = 15;
 
 /** Scheduling, publication recovery and known-terminal settlement; none grants model dispatch authority. */
 export const NATIVE_WORKER_POLICY = {
@@ -587,79 +604,14 @@ export const CLIENT_PAGE_SIZE = {
 /** Admission ceiling for a separately authorized analysis window, never a per-call timer. */
 export const MAX_REVIEW_AUTHORITY_DURATION_MS = 15 * 60_000;
 
-/** Validate required configuration without a fallback: undefined when missing/blank, throws if invalid. */
-export function requiredPositiveInteger(
-    value: string | undefined,
-    label: string,
-    maximum: number,
-): number | undefined {
-    if (value === undefined || value.trim().length === 0) return undefined;
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > maximum)
-        throw new Error(`${label} must be an integer between 1 and ${maximum}`);
-    return parsed;
-}
-
-/** Validate configuration at the caller's boundary without reading its environment. */
-export function configuredPositiveInteger(
-    value: string | undefined,
-    fallback: number,
-    label: string,
-    maximum = MAX_CONFIGURED_COLLECTION_LIMIT,
-): number {
-    return requiredPositiveInteger(value, label, maximum) ?? fallback;
-}
-
+/** Recommendation capacity: prepared dossiers cap at the ceiling; legacy discovery keeps half its pool (rounded up). */
 export function resolveSourceRecommendedTarget(
     candidateLimit: number,
-    value: string | undefined,
     preparation = false,
 ): number {
-    const ceiling = configuredPositiveInteger(
-        value,
-        preparation
-            ? MAX_PREPARED_RECOMMENDATIONS
-            : Math.ceil(candidateLimit / 2),
-        "Source recommendation ceiling",
-    );
-    if (ceiling > candidateLimit)
-        throw new Error(
-            "Source recommendation ceiling must not exceed source candidate limit",
-        );
     return preparation
-        ? Math.min(MAX_PREPARED_RECOMMENDATIONS, ceiling)
-        : ceiling;
-}
-
-export function resolvePreviewCacheTtlMs(value: string | undefined): number {
-    if (value === undefined || value.trim().length === 0)
-        return DEFAULT_PREVIEW_CACHE_TTL_MS;
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < MIN_PREVIEW_CACHE_TTL_MS)
-        throw new Error(
-            `PREVIEW_CACHE_TTL_MS must be an integer >= ${MIN_PREVIEW_CACHE_TTL_MS}`,
-        );
-    return parsed;
-}
-
-export function resolvePreparationModelLimits(
-    workValue?: string,
-    incidentValue?: string,
-) {
-    const read = (value: string | undefined, fallback: number) => {
-        if (value === undefined || value.trim() === "") return fallback;
-        const limit = Number(value);
-        if (!Number.isSafeInteger(limit) || limit < 1)
-            throw new Error(
-                "Preparation limits must be positive safe integers",
-            );
-        return limit;
-    };
-    const work = read(workValue, 120);
-    const incidents = read(incidentValue, 40);
-    if (!Number.isSafeInteger(work + incidents))
-        throw new Error("Combined preparation limit must be a safe integer");
-    return { work, incidents };
+        ? Math.min(SOURCE_RECOMMENDATION_CEILING, candidateLimit)
+        : Math.ceil(candidateLimit / 2);
 }
 
 /** Written justification required for administrative and recovery actions recorded in the audit log. */

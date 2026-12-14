@@ -5,8 +5,10 @@ import { internalMutation } from "./_generated/server";
 import { manualSourceIntakeError } from "./domain/manualSourceIntake";
 import { assertSourceCandidateRequestFits } from "./domain/sourceCandidateCapacity";
 import { coveragePresetValidator } from "./domain/validators";
-import { sourceCandidateLimit } from "./resourceLimits";
-import { MAX_ANALYSES_PER_VISITOR } from "./resourcePolicy";
+import {
+    MAX_ANALYSES_PER_VISITOR,
+    SOURCE_CANDIDATE_LIMIT,
+} from "./resourcePolicy";
 import { readWorkspace } from "./runWorkspace";
 import { insertPendingManualSource } from "./sources";
 
@@ -38,7 +40,7 @@ export const createFramingDossier = internalMutation({
         }
         assertSourceCandidateRequestFits(
             args.manualSourcePreparationIds?.length ?? 0,
-            sourceCandidateLimit(),
+            SOURCE_CANDIDATE_LIMIT,
         );
 
         const existing = await ctx.db

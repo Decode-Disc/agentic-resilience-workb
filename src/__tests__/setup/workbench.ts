@@ -16,7 +16,11 @@ import { installModel } from "./model-configuration";
 import { nativePiFixtureRoute } from "./pi-native";
 import { createAdmittedPreflight } from "./research-launch";
 import {
-    activateSourcesMission,
+    setDeploymentSettings,
+    type DeploymentSettingsPatch,
+} from "./deployment-settings";
+import {
+    sourcesTestEnvelope,
     SOURCES_TEST_WINDOW_MINUTES,
 } from "./sources-mission";
 
@@ -35,6 +39,7 @@ export async function seedWorkbench(
     transactionLimits: NonNullable<
         Parameters<typeof convexTest>[0]["transactionLimits"]
     > = false,
+    deploymentSettings?: DeploymentSettingsPatch,
 ) {
     vi.useFakeTimers();
     const t = convexTest({
@@ -44,6 +49,11 @@ export async function seedWorkbench(
     });
 
     workflowTest.register(t);
+    await setDeploymentSettings(t, {
+        sourcesEnvelope: sourcesTestEnvelope,
+        sourcesPreparationWindowMinutes: SOURCES_TEST_WINDOW_MINUTES,
+        ...deploymentSettings,
+    });
     const { userId, preflightId } = await createAdmittedPreflight(t, company);
     const client = t.withIdentity({ subject: userId });
     const { runId } = await client.mutation(api.framing.confirmCompany, {
@@ -70,10 +80,6 @@ export async function seedWorkbench(
         });
     }
     if (local) {
-        vi.stubEnv(
-            "SOURCES_PREPARATION_WINDOW_MINUTES",
-            String(SOURCES_TEST_WINDOW_MINUTES),
-        );
         vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
         vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
         const run = await t.run((ctx) => ctx.db.get(runId));
@@ -101,7 +107,6 @@ export async function seedWorkbench(
         );
     }
     if (route) {
-        vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
         await installModel(t, route);
     }
     return { t, client, runId };
@@ -223,8 +228,6 @@ export async function startWorkbenchTurn(
 
 /** Starts and pauses a real modern research run before testing its conversation boundary. */
 export async function seedPausedWorkbench(contextWindow?: number) {
-    activateSourcesMission();
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const f = await seedWorkbench(
         false,
         undefined,

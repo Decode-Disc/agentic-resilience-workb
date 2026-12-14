@@ -1,5 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
-import { assert, vi } from "vitest";
+import { assert } from "vitest";
 import rateLimiterTest from "@/__tests__/convex/integrations/rate-limiter-test-register.js";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
@@ -19,13 +19,6 @@ export async function enqueueLookup(
         | "independent_scrutiny" = "balanced",
     focus?: "mixed" | "official" | "independent",
 ) {
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({
-            searches: kind === "search_public_context" ? 5 : 1,
-            readings,
-        }),
-    );
     const fixture = await seedWorkbench(
         false,
         nativePiFixtureRoute,
@@ -34,6 +27,13 @@ export async function enqueueLookup(
         undefined,
         undefined,
         preset,
+        false,
+        {
+            publicContextBudget: {
+                searches: kind === "search_public_context" ? 5 : 1,
+                readings,
+            },
+        },
     );
     rateLimiterTest.register(fixture.t);
     const active = await fixture.t.mutation(

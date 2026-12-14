@@ -14,7 +14,7 @@ import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getFunctionName } from "convex/server";
-import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     type NativeWireRequest,
@@ -30,14 +30,10 @@ import {
     nativeTextReply,
 } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
-import {
-    activateSourcesMission,
-    seedCapturedSources,
-} from "@/__tests__/setup/sources-mission";
+import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
-beforeEach(() => activateSourcesMission());
 
 afterEach(() => {
     vi.useRealTimers();
@@ -1089,7 +1085,6 @@ test("an observation queued behind an active Pi generation is not acknowledged o
 test("native reopen and compaction preserve Sources assessment authorship and code-owned resource facts", async () => {
     vi.useFakeTimers();
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const requests: NativeWireRequest[] = [];
     vi.stubGlobal(
         "fetch",
@@ -1571,7 +1566,6 @@ test("a native input batch excludes messages and effects admitted after its comm
 }, 30000);
 
 test("native Workbench consultation preserves captured and retained sets through serialization", async () => {
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const { seedResearchStateScenario } = await import(
         "@/__tests__/setup/research-state"
     );

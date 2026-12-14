@@ -1032,48 +1032,6 @@ test("an Always continue grant never loops when nothing is left to continue with
     }
 });
 
-test("an invalid window setting blocks Continue but not Use what's prepared", async () => {
-    const f = await seedExpiredPreparation();
-    await seedTimeLimitConversation(f);
-    await reachTimeLimit(f);
-
-    const { sourcesDecisionRequestId: requestId } = await client(f).query(
-        api.researchRuns.getMine,
-        { runId: f.runId },
-    );
-    assert(requestId);
-    vi.stubEnv("SOURCES_PREPARATION_WINDOW_MINUTES", "abc");
-
-    const blockedError = await client(f)
-        .mutation(api.execution.approvals.decide, {
-            requestId,
-            choice: "once",
-        })
-        .catch((caught: unknown) => caught);
-    expect(executionFailureCode(blockedError)).toBe(
-        "sources_configuration_unavailable",
-    );
-
-    const settledView = await client(f).mutation(
-        api.execution.approvals.decide,
-        {
-            requestId,
-            choice: "alternative",
-        },
-    );
-    expect(settledView).toMatchObject({
-        id: requestId,
-        status: "approved",
-        decision: {
-            choice: "alternative",
-            outcome: {
-                kind: "applied",
-                action: "settle_sources_preparation",
-            },
-        },
-    });
-});
-
 test.each([
     "invalid_output",
     "repetition_stop",

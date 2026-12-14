@@ -46,7 +46,6 @@ import {
     RESOURCE_POLICY_VERSION,
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
-import { SOURCES_START_SETTINGS } from "../../../convex/sourcesStartSettings.ts";
 import {
     type RuntimeOrigins,
     resolveLocalRuntime,
@@ -1049,25 +1048,10 @@ async function executeCampaign(
         );
         const required = [
             "OPENROUTER_API_KEY",
-            ...(startsResearch
-                ? [
-                      "SEC_USER_AGENT",
-                      "EXA_API_KEY",
-                      ...Object.keys(SOURCES_START_SETTINGS),
-                  ]
-                : []),
+            ...(startsResearch ? ["SEC_USER_AGENT", "EXA_API_KEY"] : []),
         ];
         const missing = required.filter((name) => !previousFlags[name]?.trim());
-        const invalid = startsResearch
-            ? Object.entries(SOURCES_START_SETTINGS).flatMap(
-                  ([name, parse]) => {
-                      const value = previousFlags[name];
-                      return value?.trim() && parse(value) === undefined
-                          ? [name]
-                          : [];
-                  },
-              )
-            : [];
+        const invalid: string[] = [];
         const failures = [
             ...missing.map((name) => `configuration_missing:${name}` as const),
             ...invalid.map((name) => `configuration_invalid:${name}` as const),
@@ -1081,7 +1065,7 @@ async function executeCampaign(
         });
         if (failures[0]) throw new QualificationFailure(failures[0]);
     }
-    const flagNames = ["E2E_FIXTURES_ENABLED", "WORKBENCH_AGENT_ENABLED"];
+    const flagNames = ["E2E_FIXTURES_ENABLED"];
     // Intent survives process death; never replace a retained flag snapshot during recovery.
     const flagsPath = join(root, "flags.json");
     const flags: Array<{ name: string; previous: string | null }> =

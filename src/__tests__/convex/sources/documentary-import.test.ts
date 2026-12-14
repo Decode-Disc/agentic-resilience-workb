@@ -619,8 +619,6 @@ test("Start exposes a historical import without inventing its retrieval date", a
             ],
         },
     });
-    vi.stubEnv("SOURCES_MISSION_ENABLED", "true");
-    vi.stubEnv("SOURCES_MISSION_ENVELOPE", JSON.stringify(sourcesTestEnvelope));
     await client.mutation(api.framing.startResearch, {
         runId,
         expectedRevision: revision,

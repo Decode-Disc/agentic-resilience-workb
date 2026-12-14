@@ -1418,10 +1418,6 @@ test("Task5 defect 1: terminal telemetry unchanged after decision revocation", a
 
 test("search_public_context with a settled receipt and lost acknowledgement does not repeat dispatch", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({ searches: 1, readings: 1 }),
-    );
     const paidFetch = vi.fn(async () =>
         Response.json({
             results: [
@@ -1441,6 +1437,11 @@ test("search_public_context with a settled receipt and lost acknowledgement does
         nativePiFixtureRoute,
         60000,
         "Read the public announcement.",
+        undefined,
+        undefined,
+        undefined,
+        false,
+        { publicContextBudget: { searches: 1, readings: 1 } },
     );
     const active = await t.mutation(
         internal.execution.conversations.startTurn,

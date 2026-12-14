@@ -802,10 +802,6 @@ test("a saved-material read exposes the SEC date and keeps fetch provenance on t
 async function seedFramingAcquisition() {
     const url = "https://example.com/filing-date";
     const angle = `Investigate insurer estimate review using ${url}`;
-    vi.stubEnv(
-        "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
-        JSON.stringify({ searches: 0, readings: 2 }),
-    );
     const fixture = await seedWorkbench(
         false,
         nativePiFixtureRoute,
@@ -813,6 +809,11 @@ async function seedFramingAcquisition() {
         angle,
         undefined,
         null,
+    );
+    await fixture.t.run((ctx) =>
+        ctx.db.patch(fixture.runId, {
+            publicContextAllowance: { searches: 0, readings: 2 },
+        }),
     );
     const { t } = fixture;
     const active = await startWorkbenchTurn(fixture);

@@ -9,8 +9,8 @@ import {
     requireCompanyWebsiteUrl,
 } from "./domain/companyMetadata";
 import { companySnapshotValidator } from "./domain/validators";
-import { companySearchResultLimit } from "./resourceLimits";
 import {
+    COMPANY_SEARCH_RESULT_LIMIT,
     COMPANY_PREFLIGHT_TTL_MS as PREFLIGHT_TTL_MS,
     COMPANY_WEBSITE_TIMEOUT_MS as WEBSITE_TIMEOUT_MS,
 } from "./resourcePolicy";
@@ -455,7 +455,7 @@ export const knownWebsites = query({
     returns: v.array(v.object({ cik: v.string(), websiteUrl: v.string() })),
     handler: async (ctx, args) => {
         if (!(await getAuthUserId(ctx))) throw new Error("Not authenticated");
-        if (args.ciks.length > companySearchResultLimit())
+        if (args.ciks.length > COMPANY_SEARCH_RESULT_LIMIT)
             throw new Error("Too many companies requested");
         if (args.ciks.some((cik) => !/^\d{1,10}$/.test(cik)))
             throw new Error("Invalid CIK");

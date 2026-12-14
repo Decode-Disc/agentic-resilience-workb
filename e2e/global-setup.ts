@@ -33,17 +33,7 @@ export default async function globalSetup(config: FullConfig) {
             modulusLength: 2048,
         });
         await setConvexEnvironment({
-            SOURCES_PREPARATION_WINDOW_MINUTES: "15",
-            SOURCES_MISSION_ENABLED: "true",
             E2E_MODEL_METADATA_FIXTURE: "true",
-            SOURCES_MISSION_ENVELOPE: JSON.stringify({
-                version: 1,
-                maxNeeds: 12,
-                initialSearches: 4,
-                complementSearches: 3,
-                acquisitions: 10,
-                controls: 20,
-            }),
             JWT_PRIVATE_KEY: privateKey
                 .export({ type: "pkcs8", format: "pem" })
                 .toString()
@@ -68,6 +58,21 @@ export default async function globalSetup(config: FullConfig) {
     });
     await runConvexJson("invitations:syncE2EWorkerSlots", { slots: [] });
     await runConvexJson("invitations:bootstrapConfigured", {});
+    if (process.env.GITHUB_ACTIONS === "true") {
+        await runConvexJson("deploymentSettings:setForTest", {
+            settings: {
+                sourcesEnvelope: {
+                    version: 1,
+                    maxNeeds: 12,
+                    initialSearches: 4,
+                    complementSearches: 3,
+                    acquisitions: 10,
+                    controls: 20,
+                },
+                sourcesPreparationWindowMinutes: 15,
+            },
+        });
+    }
 
     const slotsPath = workerSlotsFilePath();
     const workerCount = Math.max(1, config.workers);

@@ -1,11 +1,8 @@
 import type { DataModel, Id } from "@convex/_generated/dataModel";
-import {
-    sourceCandidateLimit,
-    sourceDossierCandidateLimit,
-} from "@convex/resourceLimits";
+import { sourceDossierCandidateLimit } from "@convex/resourceLimits";
 import {
     MAX_HISTORICAL_SOURCE_CANDIDATES,
-    MAX_INITIAL_SOURCE_CANDIDATES,
+    SOURCE_CANDIDATE_LIMIT,
 } from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
 
@@ -27,11 +24,7 @@ export async function readSourceCandidateCapacity(
             : sourceDossierCandidateLimit(run?.sourcePreparationId);
     const limit =
         scope === "initial_discovery"
-            ? Math.min(
-                  sourceCandidateLimit(),
-                  MAX_INITIAL_SOURCE_CANDIDATES,
-                  historicalLimit,
-              )
+            ? Math.min(SOURCE_CANDIDATE_LIMIT, historicalLimit)
             : historicalLimit;
     const sources = await db
         .query("sources")

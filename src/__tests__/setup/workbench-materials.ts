@@ -16,7 +16,6 @@ export async function seedWorkbenchMaterials(
     const fixture = await seedInspectedEvidence();
     const { t, runId, corpusRevisionId, sourceId, captureId, userId } = fixture;
     if (route) {
-        vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
         await installModel(t, route);
     }
     await t.run(async (ctx) => {

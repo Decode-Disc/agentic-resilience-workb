@@ -26,6 +26,7 @@ import {
     seedInspectedEvidence,
     seedSourcePreparation,
 } from "./source-preparation";
+import { setDeploymentSettings } from "./deployment-settings";
 
 /** Declares an already-adopted referenced read for capacity/history fixtures; reading behavior tests dispatch the real operation. */
 export async function recordDocumentaryRead(
@@ -324,14 +325,15 @@ export async function startSourcesOperation(
     return claimed;
 }
 
-/** Ordinary starts require explicit Sources activation; tests that start research opt in here. Pair with `vi.unstubAllEnvs()`. */
-export function activateSourcesMission(envelope = sourcesTestEnvelope) {
-    vi.stubEnv("SOURCES_MISSION_ENABLED", "true");
-    vi.stubEnv("SOURCES_MISSION_ENVELOPE", JSON.stringify(envelope));
-    vi.stubEnv(
-        "SOURCES_PREPARATION_WINDOW_MINUTES",
-        String(SOURCES_TEST_WINDOW_MINUTES),
-    );
+/** Writes the test Sources envelope and window into the deployment settings singleton of `t`. */
+export async function activateSourcesMission(
+    t: Parameters<typeof setDeploymentSettings>[0],
+    envelope = sourcesTestEnvelope,
+) {
+    await setDeploymentSettings(t, {
+        sourcesEnvelope: envelope,
+        sourcesPreparationWindowMinutes: SOURCES_TEST_WINDOW_MINUTES,
+    });
 }
 
 /** Retained-receipt fixtures share the real operation path; optional model output replaces only simulation and requires vi.restoreAllMocks() at teardown. */
@@ -341,10 +343,6 @@ export async function seedCapturedSources(
         modelResponse?: NonNullable<AgentDefinition["simulate"]>;
     } = {},
 ) {
-    vi.stubEnv(
-        "SOURCES_PREPARATION_WINDOW_MINUTES",
-        String(SOURCES_TEST_WINDOW_MINUTES),
-    );
     const f = await seedInspectedEvidence({ text: options.text });
     if (options.modelResponse) {
         vi.spyOn(retainedSourcesDefinition, "simulate").mockImplementation(

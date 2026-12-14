@@ -188,14 +188,15 @@ test.each([
     true,
 ])("native reply preparation and adoption fit a transaction budget smaller than the analyst body (framing correction: %s)", async (framingCorrection) => {
     // Two maximum-size bodies transmitted in earlier turns push the wording past response-control review capacity, so it carries hashes only.
-    const wording = "w".repeat(42_000);
+    const wording = "w".repeat(44_000);
     const previousWordings = ["p", "q"].map((character) =>
         character.repeat(MAX_OPERATION_RESULT_BYTES),
     );
     expect(wording.length + previousWordings.join("").length).toBeGreaterThan(
         RESPONSE_CONTROL_MAX_INPUT_BYTES,
     );
-    const adoptionLimits = { bytesRead: 40 * 1024 };
+    // The budget also covers the single deployment-settings row read by the facts projection, and stays below the analyst body.
+    const adoptionLimits = { bytesRead: 41 * 1024 };
     expect(adoptionLimits.bytesRead).toBeLessThan(wording.length);
     const { t, runId, client } = await seedWorkbench(
         true,

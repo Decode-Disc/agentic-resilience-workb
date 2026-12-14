@@ -1154,7 +1154,6 @@ test("an unfinished real documentary examination reaches Sources with precise bo
 
 test("the native Sources continuation actually receives the unfinished examination feedback", async () => {
     const f = await fixture();
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     let nativeRequests = 0;
     vi.stubGlobal(
         "fetch",

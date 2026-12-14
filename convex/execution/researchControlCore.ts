@@ -15,7 +15,7 @@ import {
     supportsResearchControl,
 } from "@convex/domain/transitions";
 import { requireSupportedMissionBackend } from "@convex/execution/executionProtocol";
-import { sourcePreparationWindowMs } from "@convex/resourceLimits";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import { PERSISTENCE_PAGE_SIZE } from "@convex/resourcePolicy";
 import { researchResumed, workflow } from "@convex/workflow";
 import type { WorkflowId } from "@convex-dev/workflow";
@@ -472,23 +472,10 @@ export async function readResearchControlReadiness(
             .query("paidWorkControls")
             .withIndex("by_key", (q) => q.eq("key", "global"))
             .unique();
-        let windowBlock: string | null = null;
-        try {
-            sourcePreparationWindowMs();
-        } catch (error) {
-            if (
-                executionFailureCode(error) !==
-                "sources_configuration_unavailable"
-            )
-                throw error;
-            windowBlock = "sources_configuration_unavailable";
-        }
         return {
             block:
                 slotBlock ??
-                (paidWork?.enabled === false
-                    ? "paid_work_disabled"
-                    : windowBlock),
+                (paidWork?.enabled === false ? "paid_work_disabled" : null),
             transition: "renew_window",
         };
     }
@@ -603,7 +590,10 @@ export async function resumeResearch(
     const generation = run.executionGeneration + 1;
     const renewedDeadlineAt =
         readiness.transition === "renew_window"
-            ? Date.now() + sourcePreparationWindowMs()
+            ? Date.now() +
+              (await readEffectiveDeploymentSettings(ctx))
+                  .sourcesPreparationWindowMinutes *
+                  60_000
             : undefined;
     if (renewedDeadlineAt !== undefined && run.sourcePreparationId)
         await ctx.db.patch(run.sourcePreparationId, {

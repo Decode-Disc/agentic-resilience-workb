@@ -23,7 +23,6 @@ test.each([
 ] as const)("qualification refreshes %s profiles despite a compatible catalogue", async (state) => {
     const f = await seedWorkbench(false, undefined, 60_000);
     const installed = await installModel(f.t, nativePiFixtureRoute);
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const original = await installed.admin.query(
         api.modelConfiguration.list,
         {},
@@ -182,7 +181,6 @@ test("stored profiles refresh offline", async () => {
         undefined,
         null,
     );
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     await installModel(
         base.t,
         {
@@ -468,7 +466,6 @@ test("refreshProfiles collapses contiguous identical-descriptor revisions and re
         { catalogId: installed.catalogId, cursor: page1.continueCursor },
     );
     expect(page2).toEqual({ isDone: true, continueCursor: null });
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
         {

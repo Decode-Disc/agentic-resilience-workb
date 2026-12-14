@@ -182,6 +182,8 @@ const ADMINISTRATION = new Set([
     "adminOperations:readInvocationJournalPayload",
     "adminOperations:readInvocationVisibleOutput",
     "adminOperations:setPaidWorkEnabled",
+    "deploymentSettings:get",
+    "deploymentSettings:update",
     "evidenceArtifacts:adminReconcileArtifactStorage",
     "framingCitationPolicy:get",
     "framingCitationPolicy:set",
