@@ -25,6 +25,7 @@ beforeEach(() => {
     convexReactHarness.query(api.evidenceMatrix.getSummary).returns(undefined);
     navigate.mockReset();
     convexReactHarness.query(api.researchRuns.listMyEvents).returns([]);
+    convexReactHarness.query(api.deploymentReadiness.analyst).returns([]);
 });
 
 test("opens inventory from the current workspace without starting research", () => {

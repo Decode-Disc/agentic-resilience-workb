@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 export interface UsePaginationOptions<Item> {
     items: ReadonlyArray<Item>;
@@ -24,19 +24,15 @@ export function usePagination<Item>({
 
     const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
     const [page, setPageState] = useState(1);
-    const previousResetKey = useRef(resetKey);
-
-    useEffect(() => {
-        if (Object.is(previousResetKey.current, resetKey)) {
-            return;
-        }
-        previousResetKey.current = resetKey;
+    const [appliedResetKey, setAppliedResetKey] = useState(resetKey);
+    // Reset and clamp while rendering, not in an effect: an effect commits a frame late, so a page the
+    // analyst picks right after new items arrive would be overwritten by the pending reset.
+    if (!Object.is(appliedResetKey, resetKey)) {
+        setAppliedResetKey(resetKey);
         setPageState(1);
-    }, [resetKey]);
-
-    useEffect(() => {
-        setPageState((current) => Math.min(current, pageCount));
-    }, [pageCount]);
+    } else if (page > pageCount) {
+        setPageState(pageCount);
+    }
 
     const setPage = useCallback(
         (nextPage: number) => {
