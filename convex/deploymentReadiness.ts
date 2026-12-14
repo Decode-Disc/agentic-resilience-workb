@@ -54,14 +54,18 @@ const SEC_VARIABLE = "SEC_USER_AGENT";
 /**
  * Capability readiness derived from the refusal sites that gate each capability:
  * the Workbench agent refuses on a missing model key
- * (`convex/execution/invokeAgentModel.ts`), public-context verification on a
- * missing search key (`convex/workbenchPublicContextActions.ts`), Sources
- * discovery and documentary control on missing search and model keys
- * (`convex/sources/discoverForNeed.ts`, `convex/sources/examineContributions.ts`),
- * and SEC filing reads on a missing SEC identity
- * (`convex/integrations/sec.ts`). Paid work comes from the `paidWorkControls`
- * row (an absent row means enabled). The preview service is gated only by its
- * own coordinates (`convex/integrations/previewConfiguration.ts`).
+ * (`convex/execution/invokeAgentModel.ts`); public-context verification refuses
+ * only on a missing search key (`convex/workbenchPublicContextActions.ts:443-448`)
+ * — SEC is used only for the `sec_filing` reading entry
+ * (`convex/domain/documentReadingPlan.ts`), so it does not gate public search;
+ * Sources discovery and documentary control refuse on missing search and model
+ * keys (`convex/sources/discoverForNeed.ts`, `convex/sources/examineContributions.ts`),
+ * and documentary qualification refuses only on a missing model key
+ * (`convex/sources/examineContributions.ts:65-66`); SEC filing reads refuse on a
+ * missing SEC identity (`convex/integrations/sec.ts`). Paid work comes from the
+ * `paidWorkControls` row (an absent row means enabled). The preview service is
+ * gated only by its own coordinates
+ * (`convex/integrations/previewConfiguration.ts`).
  */
 async function evaluateReadiness(ctx: QueryCtx) {
     const paidWork = await ctx.db
@@ -112,9 +116,9 @@ async function evaluateReadiness(ctx: QueryCtx) {
         ),
         entry(
             "public_context_search",
-            [SEARCH_VARIABLE, SEC_VARIABLE],
-            [...missingSearch, ...missingSec],
-            paidCause ?? searchCause ?? secCause,
+            [SEARCH_VARIABLE],
+            missingSearch,
+            paidCause ?? searchCause,
         ),
         entry(
             "sources_mission",
@@ -124,9 +128,9 @@ async function evaluateReadiness(ctx: QueryCtx) {
         ),
         entry(
             "documentary_qualification",
-            [MODEL_VARIABLE, SEARCH_VARIABLE, SEC_VARIABLE],
-            [...missingModel, ...missingSearch, ...missingSec],
-            paidCause ?? modelCause ?? searchCause ?? secCause,
+            [MODEL_VARIABLE],
+            missingModel,
+            paidCause ?? modelCause,
         ),
         entry(
             "source_previews",
