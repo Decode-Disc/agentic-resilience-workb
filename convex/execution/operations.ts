@@ -1104,8 +1104,7 @@ export const wakeStructuredExecution = internalMutation({
     handler: async (ctx, args): Promise<null> => {
         const request = await ctx.db.get(args.requestId);
         if (
-            !request ||
-            request.status !== "waiting" ||
+            request?.status !== "waiting" ||
             request.outcome ||
             !ownsScheduledEpoch(request, args.expectedGeneration, args.epoch)
         )

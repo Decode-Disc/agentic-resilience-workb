@@ -1,9 +1,14 @@
 import { internal } from "@convex/_generated/api";
-import { emptyCampaignLimits } from "@convex/qualificationCampaignPolicy";
-import { campaignManifestSchema } from "@convex/qualificationCampaignPolicy";
+import {
+    campaignManifestSchema,
+    emptyCampaignLimits,
+} from "@convex/qualificationCampaignPolicy";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
+
+const modules = import.meta.glob("/convex/**/*.ts");
+
 function campaignManifest() {
     return campaignManifestSchema.parse({
         version: 2,
@@ -56,9 +61,10 @@ function campaignManifest() {
     });
 }
 
-const modules = import.meta.glob("/convex/**/*.ts");
-
-test("unsetRetiredFields removes only the retired fields and is idempotent", async () => {
+// The narrowed schema no longer admits the retired fields, so this covers the
+// migration's no-op/idempotent path on a clean deployment; the unset path was
+// verified against the pre-narrowing schema before the fields were removed.
+test("unsetRetiredFields is a no-op on documents without the retired fields", async () => {
     const t = convexTest(schema, modules);
     const ids = await t.run(async (ctx) => {
         const userId = await ctx.db.insert("users", { isAnonymous: true });
@@ -93,21 +99,11 @@ test("unsetRetiredFields removes only the retired fields and is idempotent", asy
             campaignId,
             key: "lot-1",
             candidateHash: "b".repeat(64),
-            configurationId: "first",
+            configurationId: "current",
             changedPaths: ["convex/schema.ts"],
             status: "running",
             allocation: manifest.perLot,
             createdAt: 1,
-            configurationHash: "c".repeat(64),
-        });
-        const cleanLotId = await ctx.db.insert("qualificationLots", {
-            campaignId,
-            key: "lot-2",
-            candidateHash: "b".repeat(64),
-            changedPaths: [],
-            status: "running",
-            allocation: manifest.perLot,
-            createdAt: 2,
         });
         const runId = await ctx.db.insert("researchRuns", {
             purpose: "research",
@@ -116,19 +112,8 @@ test("unsetRetiredFields removes only the retired fields and is idempotent", asy
             executionStatus: "idle",
             executionGeneration: 7,
             nextEventSequence: 1,
-            sourceQualificationAttemptCount: 3,
             createdAt: 1,
             updatedAt: 1,
-        });
-        const cleanRunId = await ctx.db.insert("researchRuns", {
-            purpose: "research",
-            ownerVisitorId: visitorId,
-            lifecycleState: "framing",
-            executionStatus: "idle",
-            executionGeneration: 7,
-            nextEventSequence: 1,
-            createdAt: 2,
-            updatedAt: 2,
         });
         const corpusRevisionId = await ctx.db.insert("corpusRevisions", {
             runId,
@@ -146,27 +131,26 @@ test("unsetRetiredFields removes only the retired fields and is idempotent", asy
                 operationKey: "migration-test-preparation",
                 status: "started",
                 leaseExpiresAt: 100,
-                modelAttemptCount: 4,
                 createdAt: 1,
             },
         );
-        return { lotId, cleanLotId, runId, cleanRunId, preparationId };
+        return { lotId, runId, preparationId };
     });
 
-    const first = await t.mutation(
-        internal.migrations.unsetRetiredFields.unsetRetiredFields,
-        {},
-    );
-    expect(first).toEqual({
-        qualificationLots: 1,
-        researchRuns: 1,
-        sourceSelectionProposalRebuilds: 1,
-    });
+    for (const args of [{}, { batchSize: 1 }, {}] as const) {
+        const result = await t.mutation(
+            internal.migrations.unsetRetiredFields.unsetRetiredFields,
+            args,
+        );
+        expect(result).toEqual({
+            qualificationLots: 0,
+            researchRuns: 0,
+            sourceSelectionProposalRebuilds: 0,
+        });
+    }
     const docs = await t.run(async (ctx) => ({
         lot: await ctx.db.get(ids.lotId),
-        cleanLot: await ctx.db.get(ids.cleanLotId),
         run: await ctx.db.get(ids.runId),
-        cleanRun: await ctx.db.get(ids.cleanRunId),
         preparation: await ctx.db.get(ids.preparationId),
     }));
     expect(docs.lot).toMatchObject({
@@ -174,55 +158,12 @@ test("unsetRetiredFields removes only the retired fields and is idempotent", asy
         candidateHash: "b".repeat(64),
         status: "running",
     });
-    expect(docs.lot?.configurationHash).toBeUndefined();
-    expect(docs.cleanLot?.key).toBe("lot-2");
     expect(docs.run).toMatchObject({
         purpose: "research",
         executionGeneration: 7,
     });
-    expect(docs.run?.sourceQualificationAttemptCount).toBeUndefined();
-    expect(docs.cleanRun?.executionGeneration).toBe(7);
-    expect(docs.cleanRun?.sourceQualificationAttemptCount).toBeUndefined();
     expect(docs.preparation).toMatchObject({
         operationKey: "migration-test-preparation",
         status: "started",
-    });
-    expect(docs.preparation?.modelAttemptCount).toBeUndefined();
-
-    const second = await t.mutation(
-        internal.migrations.unsetRetiredFields.unsetRetiredFields,
-        {},
-    );
-    expect(second).toEqual({
-        qualificationLots: 0,
-        researchRuns: 0,
-        sourceSelectionProposalRebuilds: 0,
-    });
-
-    const bounded = await t.run(async (ctx) => {
-        await ctx.db.patch(ids.lotId, { configurationHash: "d".repeat(64) });
-        await ctx.db.patch(ids.runId, {
-            sourceQualificationAttemptCount: 9,
-        });
-        return true;
-    });
-    expect(bounded).toBe(true);
-    const limited = await t.mutation(
-        internal.migrations.unsetRetiredFields.unsetRetiredFields,
-        { batchSize: 1 },
-    );
-    expect(limited).toEqual({
-        qualificationLots: 1,
-        researchRuns: 1,
-        sourceSelectionProposalRebuilds: 0,
-    });
-    const third = await t.mutation(
-        internal.migrations.unsetRetiredFields.unsetRetiredFields,
-        {},
-    );
-    expect(third).toEqual({
-        qualificationLots: 0,
-        researchRuns: 0,
-        sourceSelectionProposalRebuilds: 0,
     });
 });

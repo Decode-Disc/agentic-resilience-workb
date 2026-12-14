@@ -278,7 +278,6 @@ export default defineSchema({
                 v.literal("inconclusive"),
             ),
         ),
-        configurationHash: v.optional(v.string()),
     })
         .index("by_campaign_and_key", ["campaignId", "key"])
         .index("by_campaign", ["campaignId"]),
@@ -408,7 +407,6 @@ export default defineSchema({
         nextEventSequence: v.number(),
         workflowId: v.optional(v.string()),
         workflowVersion: v.optional(v.number()),
-        sourceQualificationAttemptCount: v.optional(v.number()),
         sourcePreparationBudget: v.optional(preparationBudgetValidator),
         executionHarnessDeadlineAt: v.optional(v.number()),
         sourceEmbeddingReservedBytes: v.optional(v.number()),
@@ -741,7 +739,6 @@ export default defineSchema({
         asOfTime: v.optional(v.number()),
         manualSourceIds: v.optional(v.array(v.id("sources"))),
         documentaryNeed: v.optional(v.string()),
-        modelAttemptCount: v.optional(v.number()),
         modelLimits: v.optional(preparationModelLimitsValidator),
         sourceOutcomes: v.optional(v.array(sourcePreparationOutcomeValidator)),
         stopCode: v.optional(sourcePreparationStopCodeValidator),

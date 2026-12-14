@@ -1071,8 +1071,7 @@ export const recoverScheduledControl = internalMutation({
     > => {
         const request = await ctx.db.get(args.requestId);
         if (
-            !request ||
-            request.pin?.kind !== "sources_v1" ||
+            request?.pin?.kind !== "sources_v1" ||
             (request.input.kind !== "submit_documentary_qualification" &&
                 request.input.kind !== "request_documentary_check")
         )
