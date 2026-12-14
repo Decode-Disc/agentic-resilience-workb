@@ -133,6 +133,10 @@ const EXCEPTIONS: Record<string, { reason: string; outcomes: Outcomes }> = {
         reason: "Lists only the caller's dossiers.",
         outcomes: ANY_ADMITTED,
     },
+    "deploymentReadiness:analyst": {
+        reason: "Returns no state for visitors who are not admitted; statuses only for admitted visitors.",
+        outcomes: EVERYONE,
+    },
     "browserPreviewInternals:getPreview": {
         reason: "Hides a preview instead of failing the review page.",
         outcomes: HIDDEN,
@@ -182,6 +186,7 @@ const ADMINISTRATION = new Set([
     "adminOperations:readInvocationJournalPayload",
     "adminOperations:readInvocationVisibleOutput",
     "adminOperations:setPaidWorkEnabled",
+    "deploymentReadiness:admin",
     "deploymentSettings:get",
     "deploymentSettings:update",
     "evidenceArtifacts:adminReconcileArtifactStorage",
