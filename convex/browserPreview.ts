@@ -5,6 +5,7 @@ import { v } from "convex/values";
 
 import { api, internal } from "./_generated/api";
 import { action } from "./_generated/server";
+import { readPreviewService } from "./integrations/previewConfiguration";
 import {
     PREVIEW_CACHE_MAX_BYTES,
     PREVIEW_CACHE_TTL_MS,
@@ -81,12 +82,11 @@ export const renderPreview = action({
             return { status: "unavailable", error: "rate_limited" };
         }
 
-        const serviceUrl = process.env.PREVIEW_SERVICE_URL;
-        const serviceSecret = process.env.PREVIEW_SERVICE_SECRET;
-
-        if (!serviceUrl || !serviceSecret) {
+        const previewService = readPreviewService();
+        if (!previewService) {
             return { status: "unavailable", error: "service_unavailable" };
         }
+        const { url: serviceUrl, secret: serviceSecret } = previewService;
 
         if (
             (
