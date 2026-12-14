@@ -35,6 +35,11 @@ export type AdminAttentionFacts = {
     restorableCount: number;
     /** The most recently updated research dossiers; failures older than this page are not reported. */
     recentRuns: readonly RunOverview[];
+    /** Deployment readiness per capability; omitted while it is still loading or unavailable. */
+    readiness?: readonly Pick<
+        ReadinessEntry,
+        "capability" | "status" | "cause"
+    >[];
 };
 
 export type AdminAttentionAction =
@@ -42,11 +47,12 @@ export type AdminAttentionAction =
     | { kind: "refresh_model"; catalogId: Id<"modelCatalog"> }
     | { kind: "open_models" }
     | { kind: "open_dossier"; runId: Id<"researchRuns"> }
-    | { kind: "open_reservations" };
+    | { kind: "open_reservations" }
+    | { kind: "review_configuration" };
 
 export type AdminAttentionItem = {
     key: string;
-    kind: "paid_work" | "model" | "dossier" | "reservations";
+    kind: "paid_work" | "model" | "dossier" | "reservations" | "configuration";
     title: string;
     detail: string;
     action: AdminAttentionAction;
@@ -95,7 +101,9 @@ const CAUSE_COPY: Record<
 };
 
 /** Readable configuration state for one capability; variable names stay secondary detail in the card. */
-export function deploymentCapabilityCopy(entry: ReadinessEntry): {
+export function deploymentCapabilityCopy(
+    entry: Pick<ReadinessEntry, "capability" | "status" | "cause">,
+): {
     label: string;
     statusLabel: string;
     tone: BadgeTone;
@@ -219,6 +227,20 @@ export function adminAttention(
             detail: "No new research, source preparation or Workbench reply can start. Existing results stay readable.",
             action: { kind: "enable_paid_work" },
         });
+    for (const entry of facts.readiness ?? []) {
+        if (entry.status !== "blocked") continue;
+        const copy = deploymentCapabilityCopy(entry);
+        items.push({
+            key: `configuration:${entry.capability}`,
+            kind: "configuration",
+            title: `${copy.label} is blocked`,
+            detail: [copy.cause, copy.nextAction].filter(Boolean).join(" "),
+            action:
+                entry.cause === "paid_work_off"
+                    ? { kind: "enable_paid_work" }
+                    : { kind: "review_configuration" },
+        });
+    }
     for (const model of facts.models) {
         const users = facts.agents
             .filter(

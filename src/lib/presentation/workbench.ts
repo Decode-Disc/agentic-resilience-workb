@@ -106,10 +106,18 @@ export function workbenchFailureCopy(code?: string) {
 const plural = (count: number, noun: string) =>
     `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-const ANALYST_CAPABILITY_COPY: Record<string, string> = {
+/** Analyst capability key, exactly as the server analyst query returns it. */
+export type AnalystCapability = FunctionReturnType<
+    typeof api.deploymentReadiness.analyst
+>[number]["capability"];
+
+// Exhaustive over the server capability union: every key has analyst copy, so
+// a blocked capability can never surface as a raw internal key.
+const ANALYST_CAPABILITY_COPY: Record<AnalystCapability, string> = {
     workbench_agent: "the Workbench agent cannot respond",
     public_context_search: "public searches and readings are unavailable",
     sources_mission: "documentary preparation is unavailable",
+    documentary_qualification: "documentary qualification is unavailable",
     source_previews: "source previews are unavailable",
 };
 
@@ -120,9 +128,9 @@ const ANALYST_CAPABILITY_COPY: Record<string, string> = {
  */
 export function analystReadinessWarning(
     readiness:
-        | ReadonlyArray<{ capability: string; status: string }>
+        | ReadonlyArray<{ capability: AnalystCapability; status: string }>
         | undefined,
-    needed: ReadonlyArray<string>,
+    needed: ReadonlyArray<AnalystCapability>,
 ) {
     if (!readiness) return undefined;
     const blocked = needed
@@ -134,10 +142,7 @@ export function analystReadinessWarning(
             ),
         )
         .filter((entry) => entry !== undefined)
-        .map(
-            (entry) =>
-                ANALYST_CAPABILITY_COPY[entry.capability] ?? entry.capability,
-        );
+        .map((entry) => ANALYST_CAPABILITY_COPY[entry.capability]);
     if (blocked.length === 0) return undefined;
     return {
         title: "Some capabilities are unavailable",
