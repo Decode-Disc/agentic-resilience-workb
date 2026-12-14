@@ -104,6 +104,25 @@ async function main(): Promise<number> {
     throw new LocalDevError("Unknown local runtime command.");
 }
 
+/**
+ * Best-effort readiness summary, loaded lazily and never awaited on the startup path:
+ * a missing module or slow backend must not delay readiness signalling or service exit.
+ */
+function reportDeploymentReadiness(root: string, convexPort: number): void {
+    void (async () => {
+        try {
+            const { printDeploymentReadiness } = await import(
+                "./deployment-readiness-summary.ts"
+            );
+            await printDeploymentReadiness(root, convexPort);
+        } catch {
+            console.warn(
+                "Warning: deployment readiness summary unavailable; startup continues.",
+            );
+        }
+    })();
+}
+
 async function runWithStartupLock(
     root: string,
     mode: string,
@@ -312,6 +331,7 @@ async function runNativeWatcher(
         console.log(
             `Reusing this worktree's runtime at http://127.0.0.1:${startWeb ? ports.web : ports.convex}`,
         );
+        reportDeploymentReadiness(root, ports.convex);
         return 0;
     }
 
@@ -368,7 +388,10 @@ async function runNativeWatcher(
                 runE2e ? E2E_WEB_STARTUP_TIMEOUT_MS : STARTUP_TIMEOUT_MS,
             );
         releaseRuntimeStartupLock();
-        if (!runE2e) return (await exit).code;
+        if (!runE2e) {
+            reportDeploymentReadiness(root, ports.convex);
+            return (await exit).code;
+        }
         return await runE2eTests(root, args);
     } catch (error) {
         await stopChild(child, "SIGINT");

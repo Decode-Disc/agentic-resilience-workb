@@ -27,6 +27,8 @@ export function AdminReasonDialog({
     confirmLabel,
     pendingLabel,
     destructive = false,
+    confirmDisabled = false,
+    children,
     onConfirm,
     onClose,
 }: {
@@ -37,6 +39,9 @@ export function AdminReasonDialog({
     confirmLabel: string;
     pendingLabel: string;
     destructive?: boolean;
+    confirmDisabled?: boolean;
+    /** Additional consumer-owned fields rendered above the reason. */
+    children?: React.ReactNode;
     /** Resolves to whether the action succeeded; a failure keeps the dialog and its reason. */
     onConfirm: (reason: string) => Promise<boolean>;
     onClose: () => void;
@@ -64,6 +69,7 @@ export function AdminReasonDialog({
                     <DialogTitle>{title}</DialogTitle>
                     <DialogDescription>{description}</DialogDescription>
                 </DialogHeader>
+                {children}
                 <div className="space-y-2">
                     <Label htmlFor={`${id}-reason`}>{reasonLabel}</Label>
                     <Textarea
@@ -89,7 +95,7 @@ export function AdminReasonDialog({
                     </Button>
                     <Button
                         variant={destructive ? "destructive" : "default"}
-                        disabled={pending || !valid}
+                        disabled={pending || !valid || confirmDisabled}
                         onClick={async () => {
                             setPending(true);
                             try {

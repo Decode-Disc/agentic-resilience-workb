@@ -4,6 +4,7 @@ import { CLIENT_PAGE_SIZE } from "@convex/resourcePolicy";
 import {
     AiBrain01Icon,
     Analytics01Icon,
+    ArrowRight01Icon,
     ArrowTurnBackwardIcon,
     CheckmarkCircle02Icon,
     FolderOpenIcon,
@@ -13,12 +14,20 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { Fragment, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AdminModelStatusBadge } from "@/components/admin/admin-model-status-badge";
 import { AdminReasonDialog } from "@/components/admin/admin-reason-dialog";
 import { AdminMarkBadge } from "@/components/admin/admin-status-badge";
 import Icon from "@/components/icon";
+import { LoadErrorBoundary } from "@/components/load-error-boundary";
+import {
+    Accordion,
+    AccordionContent,
+    AccordionItem,
+    AccordionTrigger,
+} from "@/components/ui/accordion";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
     Card,
@@ -30,12 +39,18 @@ import {
     CardTitle,
 } from "@/components/ui/card";
 import {
+    Collapsible,
+    CollapsibleContent,
+    CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
     Empty,
     EmptyDescription,
     EmptyHeader,
     EmptyMedia,
     EmptyTitle,
 } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
 import {
     Item,
     ItemActions,
@@ -45,12 +60,25 @@ import {
     ItemSeparator,
     ItemTitle,
 } from "@/components/ui/item";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { useMediaQuery } from "@/hooks/use-responsive";
 import {
     type AdminAttentionItem,
     adminAttention,
     adminRecentSpend,
+    BUDGETS_FROZEN_COPY,
+    BUDGETS_UNCHANGED_COPY,
+    type BudgetFieldKey,
+    type DeploymentBudgets,
+    deploymentBudgetChangedPatch,
+    deploymentBudgetFailureCopy,
+    deploymentBudgetFieldErrors,
+    deploymentBudgetGroupSummaries,
+    deploymentBudgetRows,
+    deploymentBudgetValues,
+    deploymentCapabilityCopy,
     formatAdminCost,
 } from "@/lib/presentation/admin";
 import {
@@ -59,6 +87,9 @@ import {
 } from "@/lib/workspace/use-refresh-model-profiles";
 
 type Operations = FunctionReturnType<typeof api.adminOperations.get>;
+type ReadinessEntries = FunctionReturnType<
+    typeof api.deploymentReadiness.admin
+>;
 
 /** The administration home: what blocks analysts first, then the deployment's standing state. */
 export function AdminOverview({
@@ -87,8 +118,15 @@ export function AdminOverview({
         { initialNumItems: CLIENT_PAGE_SIZE.adminReservations },
     );
     const [paidWorkTarget, setPaidWorkTarget] = useState<boolean | null>(null);
+    const [readiness, setReadiness] = useState<ReadinessEntries | undefined>(
+        undefined,
+    );
+    const [readinessFailed, setReadinessFailed] = useState(false);
+    const [configurationExpandSignal, setConfigurationExpandSignal] =
+        useState(0);
     const loading =
         !config ||
+        (!readiness && !readinessFailed) ||
         recentRuns.status === "LoadingFirstPage" ||
         restorable.status === "LoadingFirstPage";
     const items = loading
@@ -100,120 +138,149 @@ export function AdminOverview({
               agents: config.agents,
               restorableCount: restorable.results.length,
               recentRuns: recentRuns.results,
+              readiness: readinessFailed ? undefined : readiness,
           });
     return (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_23rem]">
-            <section aria-labelledby="admin-attention-title">
-                <Card>
-                    <CardHeader>
-                        <CardTitle>
-                            <h2
-                                id="admin-attention-title"
-                                className="text-section">
-                                Needs attention
-                                {items.length ? ` · ${items.length}` : ""}
-                            </h2>
-                        </CardTitle>
-                        <CardDescription>
-                            Conditions that stop analysts from working. Failed
-                            dossiers are checked among the{" "}
-                            {CLIENT_PAGE_SIZE.adminDossiers} most recently
-                            updated.
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        {profileRefresh.failed.size > 0 && (
-                            <div className="mb-3 space-y-2">
+            <div className="flex min-w-0 flex-col gap-4">
+                <section aria-labelledby="admin-attention-title">
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>
+                                <h2
+                                    id="admin-attention-title"
+                                    className="text-section">
+                                    Needs attention
+                                    {items.length ? ` · ${items.length}` : ""}
+                                </h2>
+                            </CardTitle>
+                            <CardDescription>
+                                Conditions that stop analysts from working.
+                                Failed dossiers are checked among the{" "}
+                                {CLIENT_PAGE_SIZE.adminDossiers} most recently
+                                updated.
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            {profileRefresh.failed.size > 0 && (
+                                <div className="mb-3 space-y-2">
+                                    <p
+                                        role="alert"
+                                        className="text-sm text-destructive">
+                                        {MODEL_REFRESH_FAILURE_COPY}
+                                    </p>
+                                    {config?.models
+                                        .filter(
+                                            (model) =>
+                                                model.compatible &&
+                                                profileRefresh.failed.has(
+                                                    model._id,
+                                                ),
+                                        )
+                                        .map((model) => (
+                                            <Button
+                                                key={model._id}
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={async () => {
+                                                    if (
+                                                        await profileRefresh.refresh(
+                                                            model,
+                                                        )
+                                                    )
+                                                        toast.success(
+                                                            `${model.label} is ready for analysts again.`,
+                                                        );
+                                                }}>
+                                                Retry {model.label}
+                                            </Button>
+                                        ))}
+                                </div>
+                            )}
+                            {profileRefresh.refreshing.size > 0 && (
                                 <p
-                                    role="alert"
-                                    className="text-sm text-destructive">
-                                    {MODEL_REFRESH_FAILURE_COPY}
-                                </p>
-                                {config?.models
-                                    .filter(
-                                        (model) =>
-                                            model.compatible &&
-                                            profileRefresh.failed.has(
+                                    role="status"
+                                    aria-label="Updating model profiles"
+                                    className="mb-3 text-sm text-muted-foreground">
+                                    Updating{" "}
+                                    {config?.models
+                                        .filter((model) =>
+                                            profileRefresh.refreshing.has(
                                                 model._id,
                                             ),
-                                    )
-                                    .map((model) => (
-                                        <Button
-                                            key={model._id}
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={async () => {
-                                                if (
-                                                    await profileRefresh.refresh(
-                                                        model,
-                                                    )
-                                                )
-                                                    toast.success(
-                                                        `${model.label} is ready for analysts again.`,
-                                                    );
-                                            }}>
-                                            Retry {model.label}
-                                        </Button>
-                                    ))}
-                            </div>
-                        )}
-                        {profileRefresh.refreshing.size > 0 && (
-                            <p
-                                role="status"
-                                aria-label="Updating model profiles"
-                                className="mb-3 text-sm text-muted-foreground">
-                                Updating{" "}
-                                {config?.models
-                                    .filter((model) =>
-                                        profileRefresh.refreshing.has(
-                                            model._id,
-                                        ),
-                                    )
-                                    .map((model) => model.label)
-                                    .join(", ")}
-                                …
-                            </p>
-                        )}
-                        {loading ? (
-                            <div
-                                role="status"
-                                aria-label="Checking what needs attention"
-                                className="space-y-3">
-                                <Skeleton className="h-14 w-full" />
-                                <Skeleton className="h-14 w-full" />
-                            </div>
-                        ) : items.length === 0 ? (
-                            <Empty className="py-8">
-                                <EmptyHeader>
-                                    <EmptyMedia variant="icon">
-                                        <Icon
-                                            iconNode={CheckmarkCircle02Icon}
-                                        />
-                                    </EmptyMedia>
-                                    <EmptyTitle>
-                                        Nothing needs attention
-                                    </EmptyTitle>
-                                    <EmptyDescription>
-                                        Paid work is on, the models agents use
-                                        are ready and no recent dossier has
-                                        failed.
-                                    </EmptyDescription>
-                                </EmptyHeader>
-                            </Empty>
-                        ) : (
-                            <AttentionList
-                                profileRefresh={profileRefresh}
-                                items={items}
-                                models={config?.models ?? []}
-                                onEnablePaidWork={() => setPaidWorkTarget(true)}
-                                onOpenModels={onOpenModels}
-                                onOpenDossier={onOpenDossier}
-                                onOpenReservations={onOpenReservations}
-                            />
-                        )}
-                    </CardContent>
-                </Card>
-            </section>
+                                        )
+                                        .map((model) => model.label)
+                                        .join(", ")}
+                                    …
+                                </p>
+                            )}
+                            {loading ? (
+                                <div
+                                    role="status"
+                                    aria-label="Checking what needs attention"
+                                    className="space-y-3">
+                                    <Skeleton className="h-14 w-full" />
+                                    <Skeleton className="h-14 w-full" />
+                                </div>
+                            ) : items.length === 0 ? (
+                                <Empty className="py-8">
+                                    <EmptyHeader>
+                                        <EmptyMedia variant="icon">
+                                            <Icon
+                                                iconNode={CheckmarkCircle02Icon}
+                                            />
+                                        </EmptyMedia>
+                                        <EmptyTitle>
+                                            Nothing needs attention
+                                        </EmptyTitle>
+                                        <EmptyDescription>
+                                            Paid work is on, the models agents
+                                            use are ready and no recent dossier
+                                            has failed.
+                                        </EmptyDescription>
+                                    </EmptyHeader>
+                                </Empty>
+                            ) : (
+                                <AttentionList
+                                    profileRefresh={profileRefresh}
+                                    items={items}
+                                    models={config?.models ?? []}
+                                    onEnablePaidWork={() =>
+                                        setPaidWorkTarget(true)
+                                    }
+                                    onReviewConfiguration={() =>
+                                        setConfigurationExpandSignal(
+                                            (n) => n + 1,
+                                        )
+                                    }
+                                    onOpenModels={onOpenModels}
+                                    onOpenDossier={onOpenDossier}
+                                    onOpenReservations={onOpenReservations}
+                                />
+                            )}
+                        </CardContent>
+                    </Card>
+                </section>
+                <LoadErrorBoundary
+                    variant="compact"
+                    title="Configuration state unavailable"
+                    description="Capability readiness could not be checked. Paid work and the models above remain available."
+                    onError={() => setReadinessFailed(true)}>
+                    <ConfigurationStateCardWithQuery
+                        expandSignal={configurationExpandSignal}
+                        onEntries={(entries) => {
+                            setReadinessFailed(false);
+                            setReadiness(entries);
+                        }}
+                    />
+                </LoadErrorBoundary>
+                <LoadErrorBoundary
+                    variant="compact"
+                    title="Budgets unavailable"
+                    description="Deployment budgets could not be loaded. Paid work and the models above remain available.">
+                    <BudgetsCardWithQuery />
+                </LoadErrorBoundary>
+            </div>
             <aside
                 aria-label="Deployment status"
                 className="flex flex-col gap-4">
@@ -241,6 +308,7 @@ const ATTENTION_MARKS: Record<AdminAttentionItem["kind"], string> = {
     dossier: "bg-destructive",
     model: "bg-(--review)",
     reservations: "bg-(--brand-purple)",
+    configuration: "bg-(--review)",
 };
 
 function AttentionList({
@@ -248,6 +316,7 @@ function AttentionList({
     items,
     models,
     onEnablePaidWork,
+    onReviewConfiguration,
     onOpenModels,
     onOpenDossier,
     onOpenReservations,
@@ -256,6 +325,7 @@ function AttentionList({
     items: AdminAttentionItem[];
     models: FunctionReturnType<typeof api.modelConfiguration.list>["models"];
     onEnablePaidWork: () => void;
+    onReviewConfiguration: () => void;
     onOpenModels: () => void;
     onOpenDossier: (runId: Id<"researchRuns">) => void;
     onOpenReservations: () => void;
@@ -316,6 +386,16 @@ function AttentionList({
                         onClick={onOpenReservations}>
                         <Icon iconNode={ArrowTurnBackwardIcon} />
                         Review reservations
+                    </Button>
+                );
+            case "review_configuration":
+                return (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={onReviewConfiguration}>
+                        <Icon iconNode={Settings02Icon} />
+                        Review configuration
                     </Button>
                 );
         }
@@ -379,6 +459,461 @@ function PaidWorkCard({
                 </p>
             </CardFooter>
         </Card>
+    );
+}
+
+/** Query-owning wrapper; lives inside its own LoadErrorBoundary in the aside. */
+function ConfigurationStateCardWithQuery({
+    expandSignal,
+    onEntries,
+}: {
+    expandSignal: number;
+    onEntries: (entries: ReadinessEntries) => void;
+}) {
+    const readiness = useQuery(api.deploymentReadiness.admin, {});
+    useEffect(() => {
+        if (readiness) onEntries(readiness);
+    }, [readiness, onEntries]);
+    return (
+        <ConfigurationStateCard
+            readiness={readiness}
+            expandSignal={expandSignal}
+        />
+    );
+}
+
+/** Per-capability configuration state; variable names appear only as secondary detail. */
+export function ConfigurationStateCard({
+    readiness,
+    expandSignal = 0,
+}: {
+    readiness: ReadinessEntries | undefined;
+    expandSignal?: number;
+}) {
+    const [open, setOpen] = useState(false);
+    useEffect(() => {
+        if (expandSignal === 0) return;
+        setOpen(true);
+        document
+            .getElementById("configuration-state-card")
+            ?.scrollIntoView?.({ block: "start" });
+        requestAnimationFrame(() =>
+            document.getElementById("configuration-state-trigger")?.focus(),
+        );
+    }, [expandSignal]);
+    const blockedCount = readiness?.filter(
+        (entry) => entry.status === "blocked",
+    ).length;
+    return (
+        <Card size="sm" id="configuration-state-card" className="scroll-mt-24">
+            <CardHeader>
+                <CardTitle>
+                    <h3>Configuration state</h3>
+                </CardTitle>
+                <CardDescription>
+                    Whether each capability can run in this deployment, and what
+                    to fix when it cannot.
+                </CardDescription>
+            </CardHeader>
+            <CardContent>
+                <SummaryDisclosure
+                    open={open}
+                    onOpenChange={setOpen}
+                    triggerId="configuration-state-trigger"
+                    summary={
+                        readiness ? (
+                            blockedCount === 0 ? (
+                                <Badge tone="success">All ready</Badge>
+                            ) : (
+                                <Badge tone="review">
+                                    {blockedCount} of {readiness.length} blocked
+                                </Badge>
+                            )
+                        ) : (
+                            <Badge tone="dashed">Checking</Badge>
+                        )
+                    }>
+                    {!readiness ? (
+                        <div
+                            role="status"
+                            aria-label="Loading configuration state"
+                            className="space-y-2">
+                            <Skeleton className="h-10 w-full" />
+                            <Skeleton className="h-10 w-full" />
+                            <Skeleton className="h-10 w-full" />
+                        </div>
+                    ) : (
+                        <ul className="space-y-3">
+                            {readiness.map((entry) => {
+                                const copy = deploymentCapabilityCopy(entry);
+                                return (
+                                    <li
+                                        key={entry.capability}
+                                        className="flex items-start justify-between gap-3">
+                                        <div className="min-w-0 space-y-0.5">
+                                            <p className="font-medium">
+                                                {copy.label}
+                                            </p>
+                                            <p className="text-sm text-muted-foreground">
+                                                {copy.cause} {copy.nextAction}
+                                            </p>
+                                            {entry.missingVariables.length >
+                                            0 ? (
+                                                <p className="font-mono text-xs text-muted-foreground">
+                                                    Missing:{" "}
+                                                    {entry.missingVariables.join(
+                                                        ", ",
+                                                    )}
+                                                </p>
+                                            ) : null}
+                                        </div>
+                                        <Badge tone={copy.tone}>
+                                            {copy.statusLabel}
+                                        </Badge>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
+                </SummaryDisclosure>
+            </CardContent>
+        </Card>
+    );
+}
+
+/**
+ * Summary line that discloses its details on narrow screens. From the `lg` breakpoint the overview has room, so the
+ * details are always shown and the summary is a plain line.
+ */
+function SummaryDisclosure({
+    summary,
+    open,
+    onOpenChange,
+    triggerId,
+    children,
+}: {
+    summary: ReactNode;
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    triggerId?: string;
+    children: ReactNode;
+}) {
+    const wide = useMediaQuery("(min-width: 64rem)");
+    if (wide)
+        return (
+            <div className="space-y-3">
+                <div className="flex items-center">{summary}</div>
+                {children}
+            </div>
+        );
+    return (
+        <Collapsible open={open} onOpenChange={onOpenChange}>
+            <CollapsibleTrigger
+                id={triggerId}
+                render={<Button type="button" variant="ghost" />}
+                className="group h-auto w-full justify-between px-0 hover:bg-transparent">
+                {summary}{" "}
+                <span className="flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                    Details
+                    <Icon
+                        iconNode={ArrowRight01Icon}
+                        className="size-3.5 transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none"
+                    />
+                </span>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-3">{children}</CollapsibleContent>
+        </Collapsible>
+    );
+}
+
+/** Query-owning wrapper for the budgets card and its edit dialog; lives inside its own LoadErrorBoundary. */
+function BudgetsCardWithQuery() {
+    const settings = useQuery(api.deploymentSettings.get, {});
+    const update = useMutation(api.deploymentSettings.update);
+    const [dialogOpen, setDialogOpen] = useState(false);
+    const [values, setValues] = useState<Record<BudgetFieldKey, string> | null>(
+        null,
+    );
+    const [failure, setFailure] = useState<string | null>(null);
+    const openDialog = () => {
+        if (!settings) return;
+        setValues(deploymentBudgetValues(settings));
+        setFailure(null);
+        setDialogOpen(true);
+    };
+    return (
+        <>
+            <BudgetsCard settings={settings} onEdit={openDialog} />
+            {settings && values ? (
+                <BudgetsDialog
+                    settings={settings}
+                    open={dialogOpen}
+                    values={values}
+                    failure={failure}
+                    onValuesChange={setValues}
+                    onClose={() => setDialogOpen(false)}
+                    onConfirm={async (reason) => {
+                        try {
+                            await update({
+                                expectedRevision: settings.revision,
+                                settings: deploymentBudgetChangedPatch(
+                                    settings,
+                                    values,
+                                ),
+                                reason,
+                            });
+                            toast.success(
+                                "Budgets saved. They apply to new dossiers only.",
+                            );
+                            return true;
+                        } catch (error) {
+                            setFailure(deploymentBudgetFailureCopy(error));
+                            return false;
+                        }
+                    }}
+                />
+            ) : null}
+        </>
+    );
+}
+
+/** Effective budgets per dossier; values differing from their default are marked. */
+export function BudgetsCard({
+    settings,
+    onEdit,
+}: {
+    settings: DeploymentBudgets | undefined;
+    onEdit: () => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const rows = settings ? deploymentBudgetRows(settings) : [];
+    const groups = [...new Set(rows.map((row) => row.group))];
+    const changedCount = rows.filter((row) => row.differsFromDefault).length;
+    return (
+        <Card size="sm">
+            <CardHeader>
+                <CardTitle>
+                    <h3>Budgets</h3>
+                </CardTitle>
+                <CardDescription>{BUDGETS_FROZEN_COPY}</CardDescription>
+            </CardHeader>
+            <CardContent>
+                <SummaryDisclosure
+                    open={open}
+                    onOpenChange={setOpen}
+                    summary={
+                        <span className="text-sm font-medium">
+                            {!settings
+                                ? "Checking"
+                                : changedCount === 0
+                                  ? "All at default"
+                                  : `${changedCount} changed`}
+                        </span>
+                    }>
+                    {!settings ? (
+                        <div
+                            role="status"
+                            aria-label="Loading budgets"
+                            className="space-y-2">
+                            <Skeleton className="h-5 w-full" />
+                            <Skeleton className="h-5 w-full" />
+                            <Skeleton className="h-5 w-full" />
+                        </div>
+                    ) : (
+                        <div className="space-y-3 xl:grid xl:grid-cols-3 xl:gap-x-8 xl:space-y-0">
+                            {groups.map((group) => (
+                                <div key={group} className="space-y-1.5">
+                                    <p className="text-xs font-medium text-muted-foreground">
+                                        {group}
+                                    </p>
+                                    <dl className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1.5">
+                                        {rows
+                                            .filter(
+                                                (row) => row.group === group,
+                                            )
+                                            .map((row) => (
+                                                <Fragment key={row.key}>
+                                                    <dt className="min-w-0 truncate text-sm">
+                                                        {row.label}
+                                                    </dt>
+                                                    <dd className="font-medium tabular-nums">
+                                                        {row.value}
+                                                    </dd>
+                                                    <dd>
+                                                        {row.differsFromDefault ? (
+                                                            <Badge tone="review">
+                                                                Changed
+                                                            </Badge>
+                                                        ) : (
+                                                            <span className="text-xs text-muted-foreground">
+                                                                Default
+                                                            </span>
+                                                        )}
+                                                    </dd>
+                                                </Fragment>
+                                            ))}
+                                    </dl>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </SummaryDisclosure>
+            </CardContent>
+            <CardFooter className="mt-auto">
+                <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!settings}
+                    onClick={onEdit}>
+                    <Icon iconNode={Settings02Icon} />
+                    Edit budgets
+                </Button>
+            </CardFooter>
+        </Card>
+    );
+}
+
+function BudgetsDialog({
+    settings,
+    open,
+    values,
+    failure,
+    onValuesChange,
+    onClose,
+    onConfirm,
+}: {
+    settings: DeploymentBudgets;
+    open: boolean;
+    values: Record<BudgetFieldKey, string>;
+    failure: string | null;
+    onValuesChange: (values: Record<BudgetFieldKey, string>) => void;
+    onClose: () => void;
+    onConfirm: (reason: string) => Promise<boolean>;
+}) {
+    const errors = deploymentBudgetFieldErrors(values);
+    const changedPatch = deploymentBudgetChangedPatch(settings, values);
+    const unchanged = Object.keys(changedPatch).length === 0;
+    const changedGroups = new Set<string>([
+        ...("publicContextBudget" in changedPatch
+            ? ["Public context budget"]
+            : []),
+        ...("sourcesEnvelope" in changedPatch ? ["Sources envelope"] : []),
+        ...("sourcesPreparationWindowMinutes" in changedPatch
+            ? ["Sources preparation"]
+            : []),
+    ]);
+    const rows = deploymentBudgetRows(settings);
+    const summaries = deploymentBudgetGroupSummaries(values);
+    const [openSections, setOpenSections] = useState<Array<string>>([]);
+    const errorSections = [
+        ...new Set(
+            rows.filter((row) => errors[row.key]).map((row) => row.group),
+        ),
+    ];
+    const accordionValue = [...new Set([...openSections, ...errorSections])];
+    return (
+        <AdminReasonDialog
+            open={open}
+            title="Edit budgets"
+            description={`These budgets are frozen onto each new dossier when it is created. ${BUDGETS_FROZEN_COPY}`}
+            reasonLabel="Reason for this change"
+            confirmLabel="Save budgets"
+            pendingLabel="Saving…"
+            confirmDisabled={Object.keys(errors).length > 0 || unchanged}
+            onClose={onClose}
+            onConfirm={onConfirm}>
+            <div className="space-y-4">
+                <Accordion
+                    multiple
+                    value={accordionValue}
+                    onValueChange={(value) =>
+                        setOpenSections(
+                            Array.isArray(value)
+                                ? value
+                                : [value].filter(Boolean),
+                        )
+                    }>
+                    {[...new Set(rows.map((row) => row.group))].map((group) => (
+                        <AccordionItem key={group} value={group}>
+                            <AccordionTrigger className="items-center py-3">
+                                <span className="flex min-w-0 flex-col gap-0.5">
+                                    <span className="flex items-center gap-2">
+                                        {group}
+                                        {changedGroups.has(group) ? (
+                                            <Badge tone="review">Changed</Badge>
+                                        ) : null}
+                                    </span>
+                                    <span className="text-xs font-normal text-muted-foreground">
+                                        {summaries[group]}
+                                    </span>
+                                </span>
+                            </AccordionTrigger>
+                            <AccordionContent>
+                                <div className="grid grid-cols-2 items-end gap-3">
+                                    {rows
+                                        .filter((row) => row.group === group)
+                                        .map((row) => {
+                                            const error = errors[row.key];
+                                            return (
+                                                <div
+                                                    key={row.key}
+                                                    className="space-y-1">
+                                                    <Label
+                                                        htmlFor={`budget-${row.key}`}>
+                                                        {row.label}
+                                                    </Label>
+                                                    <Input
+                                                        id={`budget-${row.key}`}
+                                                        type="number"
+                                                        inputMode="numeric"
+                                                        min={1}
+                                                        aria-invalid={
+                                                            error
+                                                                ? true
+                                                                : undefined
+                                                        }
+                                                        aria-describedby={
+                                                            error
+                                                                ? `budget-${row.key}-error`
+                                                                : undefined
+                                                        }
+                                                        value={values[row.key]}
+                                                        onChange={(event) =>
+                                                            onValuesChange({
+                                                                ...values,
+                                                                [row.key]:
+                                                                    event.target
+                                                                        .value,
+                                                            })
+                                                        }
+                                                    />
+                                                    {error ? (
+                                                        <p
+                                                            id={`budget-${row.key}-error`}
+                                                            className="text-xs text-destructive">
+                                                            {error}
+                                                        </p>
+                                                    ) : null}
+                                                </div>
+                                            );
+                                        })}
+                                </div>
+                            </AccordionContent>
+                        </AccordionItem>
+                    ))}
+                </Accordion>
+                {unchanged ? (
+                    <p className="text-xs text-muted-foreground">
+                        {BUDGETS_UNCHANGED_COPY}
+                    </p>
+                ) : null}
+                {failure ? (
+                    <p role="alert" className="text-sm text-destructive">
+                        {failure}
+                    </p>
+                ) : null}
+            </div>
+        </AdminReasonDialog>
     );
 }
 

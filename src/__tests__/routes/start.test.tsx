@@ -152,6 +152,13 @@ describe("StartResearchPage", () => {
         convexReactHarness
             .query(api.visitors.current)
             .returns({ status: "active", admitted: true } as never);
+        convexReactHarness.query(api.deploymentReadiness.analyst).returns([
+            { capability: "workbench_agent", status: "ready" },
+            { capability: "public_context_search", status: "ready" },
+            { capability: "sources_mission", status: "ready" },
+            { capability: "documentary_qualification", status: "ready" },
+            { capability: "source_previews", status: "ready" },
+        ]);
         useAnonymousSession.mockReset();
         useAnonymousSession.mockReturnValue({
             isSessionLoading: false,
@@ -237,6 +244,26 @@ describe("StartResearchPage", () => {
                 name: "Change company: CCC Intelligent Solutions Holdings Inc.",
             }),
         ).toBeTruthy();
+        consoleError.mockRestore();
+    });
+
+    it("keeps the draft when the readiness query fails", async () => {
+        const consoleError = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => undefined);
+        convexReactHarness
+            .query(api.deploymentReadiness.analyst)
+            .throws(new Error("Readiness query failed"));
+
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Draft survives a readiness failure.");
+        expect(
+            screen.getByText("Workspace capabilities unavailable"),
+        ).toBeTruthy();
+        expect(researchRequest().textContent).toBe(
+            "Draft survives a readiness failure.",
+        );
         consoleError.mockRestore();
     });
 

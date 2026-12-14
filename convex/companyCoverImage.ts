@@ -7,6 +7,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action } from "./_generated/server";
 import { validateCoverImageUrl } from "./domain/coverImageUrl";
+import { readPreviewService } from "./integrations/previewConfiguration";
 
 /**
  * Renders a decorative cover image for a company website using the
@@ -46,11 +47,11 @@ export const renderCompanyPreview = action({
             return { status: "unavailable", error: "invalid_url" };
         }
 
-        const serviceUrl = process.env.PREVIEW_SERVICE_URL;
-        const serviceSecret = process.env.PREVIEW_SERVICE_SECRET;
-        if (!serviceUrl || !serviceSecret) {
+        const previewService = readPreviewService();
+        if (!previewService) {
             return { status: "unavailable", error: "service_unavailable" };
         }
+        const { url: serviceUrl, secret: serviceSecret } = previewService;
 
         const authorization = await ctx.runMutation(
             internal.browserPreviewInternals.authorizeCompanyPreview,

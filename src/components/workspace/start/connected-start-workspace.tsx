@@ -58,6 +58,7 @@ import {
     approvalCardElementId,
     ConnectedApprovalCard,
 } from "@/components/workspace/approvals/connected-approval-card";
+import { DeploymentReadinessWarning } from "@/components/workspace/deployment-readiness-warning";
 import { RunHistoryDisclosure } from "@/components/workspace/run-history";
 import { UsePreparedSourcesButton } from "@/components/workspace/use-prepared-sources-button";
 import { WorkspaceNavigation } from "@/components/workspace/workspace-navigation";
@@ -939,6 +940,20 @@ function StartWorkspaceContent({
                     </ConversationBodyRetryProvider>
                 </ConversationApprovalProvider>
             )}
+            <LoadErrorBoundary
+                variant="compact"
+                retryLabel="Retry capability check"
+                title="Workspace capabilities unavailable"
+                description="We couldn't check which capabilities are available. Your dossier and messages are saved; try again.">
+                <DeploymentReadinessWarning
+                    needed={[
+                        "workbench_agent",
+                        "public_context_search",
+                        "sources_mission",
+                        "source_previews",
+                    ]}
+                />
+            </LoadErrorBoundary>
             {state?.execution?.status === "blocked" && (
                 <LoadErrorAlert
                     variant="inline"

@@ -19,6 +19,7 @@ import type * as claimGeneration from "../claimGeneration.js";
 import type * as companyCoverImage from "../companyCoverImage.js";
 import type * as companyResolution from "../companyResolution.js";
 import type * as companyResolutionActions from "../companyResolutionActions.js";
+import type * as deploymentReadiness from "../deploymentReadiness.js";
 import type * as deploymentSettings from "../deploymentSettings.js";
 import type * as deploymentSettingsEffective from "../deploymentSettingsEffective.js";
 import type * as documentReading from "../documentReading.js";
@@ -221,6 +222,7 @@ import type * as integrations_piNativeInput from "../integrations/piNativeInput.
 import type * as integrations_piStorage from "../integrations/piStorage.js";
 import type * as integrations_piToolArguments from "../integrations/piToolArguments.js";
 import type * as integrations_pinnedSecRequest from "../integrations/pinnedSecRequest.js";
+import type * as integrations_previewConfiguration from "../integrations/previewConfiguration.js";
 import type * as integrations_publicPdfEvidence from "../integrations/publicPdfEvidence.js";
 import type * as integrations_responseCoherence from "../integrations/responseCoherence.js";
 import type * as integrations_sec from "../integrations/sec.js";
@@ -309,6 +311,7 @@ declare const fullApi: ApiFromModules<{
   companyCoverImage: typeof companyCoverImage;
   companyResolution: typeof companyResolution;
   companyResolutionActions: typeof companyResolutionActions;
+  deploymentReadiness: typeof deploymentReadiness;
   deploymentSettings: typeof deploymentSettings;
   deploymentSettingsEffective: typeof deploymentSettingsEffective;
   documentReading: typeof documentReading;
@@ -511,6 +514,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/piStorage": typeof integrations_piStorage;
   "integrations/piToolArguments": typeof integrations_piToolArguments;
   "integrations/pinnedSecRequest": typeof integrations_pinnedSecRequest;
+  "integrations/previewConfiguration": typeof integrations_previewConfiguration;
   "integrations/publicPdfEvidence": typeof integrations_publicPdfEvidence;
   "integrations/responseCoherence": typeof integrations_responseCoherence;
   "integrations/sec": typeof integrations_sec;

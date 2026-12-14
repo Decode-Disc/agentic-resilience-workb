@@ -206,6 +206,71 @@ beforeEach(() => {
     refreshProfiles.mockReset();
     refreshProfiles.mockResolvedValue({ isDone: true, continueCursor: null });
     convexReactHarness.query(api.visitors.current).returns(adminVisitor);
+    convexReactHarness.query(api.deploymentSettings.get).returns({
+        publicContextBudget: { searches: 5, readings: 5 },
+        sourcesEnvelope: {
+            version: 1,
+            maxNeeds: 4,
+            initialSearches: 2,
+            complementSearches: 1,
+            acquisitions: 6,
+            controls: 8,
+        },
+        sourcesPreparationWindowMinutes: 15,
+        defaults: {
+            publicContextBudget: { searches: 5, readings: 5 },
+            sourcesEnvelope: {
+                version: 1,
+                maxNeeds: 4,
+                initialSearches: 2,
+                complementSearches: 1,
+                acquisitions: 6,
+                controls: 8,
+            },
+            sourcesPreparationWindowMinutes: 15,
+        },
+        revision: 3,
+    } as never);
+    convexReactHarness
+        .mutation(api.deploymentSettings.update)
+        .uses(vi.fn().mockResolvedValue({ revision: 4 }));
+    convexReactHarness.query(api.deploymentReadiness.admin).returns([
+        {
+            capability: "workbench_agent",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "public_context_search",
+            status: "ready",
+            cause: null,
+            variables: ["EXA_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "sources_mission",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY", "EXA_API_KEY", "SEC_USER_AGENT"],
+            missingVariables: [],
+        },
+        {
+            capability: "documentary_qualification",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "source_previews",
+            status: "ready",
+            cause: null,
+            variables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
+            missingVariables: [],
+        },
+    ]);
     convexReactHarness
         .query(api.modelConfiguration.list)
         .returns(healthyModels as never);
@@ -1018,4 +1083,290 @@ test("a dossier opened under the wrong list moves the view to its own purpose", 
             dossier: "run-evaluation",
         }),
     );
+});
+
+test("a blocked capability appears in Needs attention instead of the ready empty state", async () => {
+    convexReactHarness.query(api.deploymentReadiness.admin).returns([
+        {
+            capability: "workbench_agent",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "public_context_search",
+            status: "blocked",
+            cause: "missing_search_key",
+            variables: ["EXA_API_KEY"],
+            missingVariables: ["EXA_API_KEY"],
+        },
+        {
+            capability: "sources_mission",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY", "EXA_API_KEY", "SEC_USER_AGENT"],
+            missingVariables: [],
+        },
+        {
+            capability: "documentary_qualification",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "source_previews",
+            status: "blocked",
+            cause: "missing_preview_service",
+            variables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
+            missingVariables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
+        },
+    ]);
+    render(<AdminPage />);
+    expect(await screen.findByText("2 capabilities are blocked")).toBeTruthy();
+    expect(screen.getByText(/search provider key is missing/)).toBeTruthy();
+    expect(screen.queryByText("Public context search is blocked")).toBeNull();
+    expect(screen.queryByText("Nothing needs attention")).toBeNull();
+    // The configuration card starts collapsed; its action expands and focuses it.
+    expect(screen.queryByText("Missing: EXA_API_KEY")).toBeNull();
+    fireEvent.click(
+        screen.getByRole("button", { name: "Review configuration" }),
+    );
+    expect(await screen.findByText("Missing: EXA_API_KEY")).toBeTruthy();
+    expect(
+        screen
+            .getByRole("button", { name: /blocked Details/ })
+            .getAttribute("aria-expanded"),
+    ).toBe("true");
+});
+
+test("paid work off keeps priority over the grouped configuration item", async () => {
+    convexReactHarness.query(api.adminOperations.get).returns({
+        ...(operations as Record<string, unknown>),
+        paidWork: { enabled: false },
+    } as never);
+    convexReactHarness.query(api.deploymentReadiness.admin).returns([
+        {
+            capability: "workbench_agent",
+            status: "blocked",
+            cause: "paid_work_off",
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "public_context_search",
+            status: "ready",
+            cause: null,
+            variables: ["EXA_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "sources_mission",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY", "EXA_API_KEY", "SEC_USER_AGENT"],
+            missingVariables: [],
+        },
+        {
+            capability: "documentary_qualification",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "source_previews",
+            status: "ready",
+            cause: null,
+            variables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
+            missingVariables: [],
+        },
+    ]);
+    const { container } = render(<AdminPage />);
+    expect(await screen.findByText("Paid work is stopped")).toBeTruthy();
+    expect(await screen.findByText("1 capability is blocked")).toBeTruthy();
+    const text = container.textContent ?? "";
+    expect(text.indexOf("Paid work is stopped")).toBeLessThan(
+        text.indexOf("capability is blocked"),
+    );
+});
+
+test("a failing readiness query keeps the paid-work card rendered", async () => {
+    const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => undefined);
+    convexReactHarness
+        .query(api.deploymentReadiness.admin)
+        .throws(new Error("Readiness query failed"));
+    render(<AdminPage />);
+    expect(await screen.findByText("Paid work")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Paid work" })).toBeTruthy();
+    expect(screen.getByText("Configuration state unavailable")).toBeTruthy();
+    consoleError.mockRestore();
+});
+
+test("budget sections start closed with summaries; editing marks the section changed", async () => {
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    expect(screen.getByText("5 searches · 5 readings")).toBeTruthy();
+    expect(
+        screen.getByText(
+            "4 needs · 2+1 searches · 6 acquisitions · 8 controls",
+        ),
+    ).toBeTruthy();
+    expect(screen.getByText("15 min")).toBeTruthy();
+    expect(screen.queryByLabelText("Acquisitions")).toBeNull();
+    fireEvent.click(
+        screen.getByRole("button", { name: /Sources preparation/ }),
+    );
+    fireEvent.change(screen.getByLabelText("Preparation window (minutes)"), {
+        target: { value: "20" },
+    });
+    expect(screen.getByText("20 min")).toBeTruthy();
+    expect(screen.getByText("Changed")).toBeTruthy();
+});
+
+test("saving budgets submits the revision, every budget and the reason", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: /Public context budget/ }),
+    );
+    fireEvent.change(screen.getByLabelText("Public searches per dossier"), {
+        target: { value: "7" },
+    });
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "Analysts need more public context this quarter." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save budgets" }));
+    await waitFor(() =>
+        expect(update).toHaveBeenCalledWith({
+            expectedRevision: 3,
+            settings: {
+                publicContextBudget: { searches: 7, readings: 5 },
+            },
+            reason: "Analysts need more public context this quarter.",
+        }),
+    );
+});
+
+test("editing only the window sends only the window", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: /Sources preparation/ }),
+    );
+    fireEvent.change(screen.getByLabelText("Preparation window (minutes)"), {
+        target: { value: "20" },
+    });
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "Analysts need more public context this quarter." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save budgets" }));
+    await waitFor(() =>
+        expect(update).toHaveBeenCalledWith({
+            expectedRevision: 3,
+            settings: { sourcesPreparationWindowMinutes: 20 },
+            reason: "Analysts need more public context this quarter.",
+        }),
+    );
+});
+
+test("no change keeps Save disabled, shows the hint and makes no call", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    expect(await screen.findByText("No changes yet.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save budgets" })).toHaveProperty(
+        "disabled",
+        true,
+    );
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "Analysts need more public context this quarter." },
+    });
+    expect(screen.getByRole("button", { name: "Save budgets" })).toHaveProperty(
+        "disabled",
+        true,
+    );
+    expect(update).not.toHaveBeenCalled();
+});
+
+test("an out-of-bounds budget shows an inline error and makes no call", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Sources envelope/ }));
+    fireEvent.change(screen.getByLabelText("Acquisitions"), {
+        target: { value: "61" },
+    });
+    expect(
+        await screen.findByText(
+            "Acquisitions must be a whole number from 1 to 60.",
+        ),
+    ).toBeTruthy();
+    // A section with a field error stays open even when its header is clicked.
+    fireEvent.click(screen.getByRole("button", { name: /Sources envelope/ }));
+    expect(screen.getByLabelText("Acquisitions")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save budgets" })).toHaveProperty(
+        "disabled",
+        true,
+    );
+    expect(update).not.toHaveBeenCalled();
+});
+
+test("a short reason blocks saving budgets", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "short" },
+    });
+    expect(screen.getByRole("button", { name: "Save budgets" })).toHaveProperty(
+        "disabled",
+        true,
+    );
+    expect(update).not.toHaveBeenCalled();
+});
+
+test("a revision conflict is shown inline in the budgets dialog", async () => {
+    const update = vi.fn().mockRejectedValue(new Error("version_conflict"));
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: /Public context budget/ }),
+    );
+    fireEvent.change(screen.getByLabelText("Public readings per dossier"), {
+        target: { value: "6" },
+    });
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "Analysts need more public context this quarter." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save budgets" }));
+    expect(
+        await screen.findByText(/changed since you opened this dialog/),
+    ).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
 });

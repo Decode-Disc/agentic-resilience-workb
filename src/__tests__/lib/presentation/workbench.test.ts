@@ -58,6 +58,35 @@ test("a conversation from an earlier Workbench version points to a new dossier i
     );
 });
 
+test("a dossier without a public-search allowance explains what cannot run", async () => {
+    const { workbenchFailureCopy } = await import(
+        "@/lib/presentation/workbench"
+    );
+    const copy = workbenchFailureCopy("public_context_allowance_unavailable");
+    expect(copy).toContain("Public searches and readings are not available");
+    expect(copy).toContain("saved");
+    expect(copy).not.toContain("public_context_allowance_unavailable");
+    expect(copy).not.toMatch(/WORKBENCH_|allowance/i);
+});
+
+test("a blocked documentary qualification is named in plain copy, never as a raw key", async () => {
+    const { analystReadinessWarning } = await import(
+        "@/lib/presentation/workbench"
+    );
+    const warning = analystReadinessWarning(
+        [
+            { capability: "workbench_agent", status: "ready" },
+            { capability: "documentary_qualification", status: "blocked" },
+        ],
+        ["documentary_qualification"],
+    );
+    expect(warning?.description).toContain(
+        "documentary qualification is unavailable",
+    );
+    expect(warning?.description).not.toContain("documentary_qualification");
+    expect(warning?.description).not.toContain("workbench_agent");
+});
+
 test("an unavailable Workbench model is explained without assuming the dossier is still being framed", async () => {
     const { workbenchFailureCopy } = await import(
         "@/lib/presentation/workbench"

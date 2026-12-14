@@ -1,6 +1,10 @@
 import type { api } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { AGENT_IDENTITIES } from "@convex/domain/agentIdentities";
+import {
+    SOURCES_ENVELOPE_MAX_ACQUISITIONS,
+    SOURCES_ENVELOPE_MAX_COUNT,
+} from "@convex/resourcePolicy";
 import type { FunctionReturnType } from "convex/server";
 import type { BadgeTone } from "@/components/ui/badge";
 
@@ -35,6 +39,11 @@ export type AdminAttentionFacts = {
     restorableCount: number;
     /** The most recently updated research dossiers; failures older than this page are not reported. */
     recentRuns: readonly RunOverview[];
+    /** Deployment readiness per capability; omitted while it is still loading or unavailable. */
+    readiness?: readonly Pick<
+        ReadinessEntry,
+        "capability" | "status" | "cause"
+    >[];
 };
 
 export type AdminAttentionAction =
@@ -42,15 +51,320 @@ export type AdminAttentionAction =
     | { kind: "refresh_model"; catalogId: Id<"modelCatalog"> }
     | { kind: "open_models" }
     | { kind: "open_dossier"; runId: Id<"researchRuns"> }
-    | { kind: "open_reservations" };
+    | { kind: "open_reservations" }
+    | { kind: "review_configuration" };
 
 export type AdminAttentionItem = {
     key: string;
-    kind: "paid_work" | "model" | "dossier" | "reservations";
+    kind: "paid_work" | "model" | "dossier" | "reservations" | "configuration";
     title: string;
     detail: string;
     action: AdminAttentionAction;
 };
+
+type ReadinessEntry = FunctionReturnType<
+    typeof api.deploymentReadiness.admin
+>[number];
+
+const CAPABILITY_LABELS: Record<ReadinessEntry["capability"], string> = {
+    workbench_agent: "Workbench agent",
+    public_context_search: "Public context search",
+    sources_mission: "Sources mission",
+    documentary_qualification: "Documentary qualification",
+    source_previews: "Source previews",
+};
+
+const CAUSE_COPY: Record<
+    NonNullable<ReadinessEntry["cause"]>,
+    { cause: string; nextAction: string }
+> = {
+    paid_work_off: {
+        cause: "Paid work is turned off.",
+        nextAction: "Turn paid work on in the Paid work card above.",
+    },
+    missing_model_key: {
+        cause: "The model provider key is missing.",
+        nextAction:
+            "Add the model provider key to the deployment variables, then reload.",
+    },
+    missing_search_key: {
+        cause: "The search provider key is missing.",
+        nextAction:
+            "Add the search provider key to the deployment variables, then reload.",
+    },
+    missing_sec_identity: {
+        cause: "No SEC client identity is declared.",
+        nextAction:
+            "Declare the SEC client identity in the deployment variables, then reload.",
+    },
+    missing_preview_service: {
+        cause: "The preview service is not configured.",
+        nextAction:
+            "Configure the preview service coordinates in the deployment variables, then reload.",
+    },
+};
+
+/** Readable configuration state for one capability; variable names stay secondary detail in the card. */
+export function deploymentCapabilityCopy(
+    entry: Pick<ReadinessEntry, "capability" | "status" | "cause">,
+): {
+    label: string;
+    statusLabel: string;
+    tone: BadgeTone;
+    cause: string;
+    nextAction: string | null;
+} {
+    const label = CAPABILITY_LABELS[entry.capability];
+    if (entry.status === "ready" || entry.cause === null)
+        return {
+            label,
+            statusLabel: "Ready",
+            tone: "success",
+            cause: "Ready for analysts.",
+            nextAction: null,
+        };
+    const copy = CAUSE_COPY[entry.cause];
+    return {
+        label,
+        statusLabel: "Blocked",
+        tone: "review",
+        cause: copy.cause,
+        nextAction: copy.nextAction,
+    };
+}
+
+/** Effective deployment budgets with their code defaults, as the admin query returns them. */
+export type DeploymentBudgets = FunctionReturnType<
+    typeof api.deploymentSettings.get
+>;
+
+export type BudgetFieldKey =
+    | "searches"
+    | "readings"
+    | "maxNeeds"
+    | "initialSearches"
+    | "complementSearches"
+    | "acquisitions"
+    | "controls"
+    | "windowMinutes";
+
+const BUDGET_FIELDS: Array<{
+    key: BudgetFieldKey;
+    label: string;
+    group: string;
+    read: (settings: DeploymentBudgets) => number;
+    readDefault: (defaults: DeploymentBudgets["defaults"]) => number;
+}> = [
+    {
+        key: "searches",
+        label: "Public searches per dossier",
+        group: "Public context budget",
+        read: (s) => s.publicContextBudget.searches,
+        readDefault: (d) => d.publicContextBudget.searches,
+    },
+    {
+        key: "readings",
+        label: "Public readings per dossier",
+        group: "Public context budget",
+        read: (s) => s.publicContextBudget.readings,
+        readDefault: (d) => d.publicContextBudget.readings,
+    },
+    {
+        key: "maxNeeds",
+        label: "Maximum documentary needs",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.maxNeeds,
+        readDefault: (d) => d.sourcesEnvelope.maxNeeds,
+    },
+    {
+        key: "initialSearches",
+        label: "Initial searches",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.initialSearches,
+        readDefault: (d) => d.sourcesEnvelope.initialSearches,
+    },
+    {
+        key: "complementSearches",
+        label: "Complement searches",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.complementSearches,
+        readDefault: (d) => d.sourcesEnvelope.complementSearches,
+    },
+    {
+        key: "acquisitions",
+        label: "Acquisitions",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.acquisitions,
+        readDefault: (d) => d.sourcesEnvelope.acquisitions,
+    },
+    {
+        key: "controls",
+        label: "Controls",
+        group: "Sources envelope",
+        read: (s) => s.sourcesEnvelope.controls,
+        readDefault: (d) => d.sourcesEnvelope.controls,
+    },
+    {
+        key: "windowMinutes",
+        label: "Preparation window (minutes)",
+        group: "Sources preparation",
+        read: (s) => s.sourcesPreparationWindowMinutes,
+        readDefault: (d) => d.sourcesPreparationWindowMinutes,
+    },
+];
+
+/** One readable budget row: effective value, default, and whether it differs. */
+export function deploymentBudgetRows(settings: DeploymentBudgets): Array<{
+    key: BudgetFieldKey;
+    label: string;
+    group: string;
+    value: number;
+    defaultValue: number;
+    differsFromDefault: boolean;
+}> {
+    return BUDGET_FIELDS.map((field) => {
+        const value = field.read(settings);
+        const defaultValue = field.readDefault(settings.defaults);
+        return {
+            key: field.key,
+            label: field.label,
+            group: field.group,
+            value,
+            defaultValue,
+            differsFromDefault: value !== defaultValue,
+        };
+    });
+}
+
+/** Editable budget values as dialog text, keyed by field. */
+export function deploymentBudgetValues(
+    settings: DeploymentBudgets,
+): Record<BudgetFieldKey, string> {
+    return Object.fromEntries(
+        BUDGET_FIELDS.map((field) => [field.key, String(field.read(settings))]),
+    ) as Record<BudgetFieldKey, string>;
+}
+
+/** Compact per-group summaries for the budgets dialog accordion headers, from the dialog values. */
+export function deploymentBudgetGroupSummaries(
+    values: Record<BudgetFieldKey, string>,
+): Record<string, string> {
+    return {
+        "Public context budget": `${values.searches} searches · ${values.readings} readings`,
+        "Sources envelope": `${values.maxNeeds} needs · ${values.initialSearches}+${values.complementSearches} searches · ${values.acquisitions} acquisitions · ${values.controls} controls`,
+        "Sources preparation": `${values.windowMinutes} min`,
+    };
+}
+
+const COUNT_HINT = `a whole number from 1 to ${SOURCES_ENVELOPE_MAX_COUNT}`;
+
+/** Inline field errors mirroring the server bounds; empty when every value is valid. */
+export function deploymentBudgetFieldErrors(
+    values: Record<BudgetFieldKey, string>,
+): Partial<Record<BudgetFieldKey, string>> {
+    const errors: Partial<Record<BudgetFieldKey, string>> = {};
+    for (const field of BUDGET_FIELDS) {
+        const raw = values[field.key].trim();
+        const value = Number(raw);
+        const isCount = field.key !== "windowMinutes";
+        const valid = isCount
+            ? Number.isSafeInteger(value) &&
+              value >= 1 &&
+              value <= SOURCES_ENVELOPE_MAX_COUNT &&
+              (field.key !== "acquisitions" ||
+                  value <= SOURCES_ENVELOPE_MAX_ACQUISITIONS)
+            : Number.isSafeInteger(value) &&
+              value >= 1 &&
+              Number.isSafeInteger(value * 60_000);
+        if (!raw || !valid)
+            errors[field.key] =
+                field.key === "acquisitions"
+                    ? `Acquisitions must be a whole number from 1 to ${SOURCES_ENVELOPE_MAX_ACQUISITIONS}.`
+                    : field.key === "windowMinutes"
+                      ? "The preparation window must be a positive whole number of minutes."
+                      : `${field.label} must be ${COUNT_HINT}.`;
+    }
+    return errors;
+}
+
+/** The full mutation patch for validated dialog values. */
+function deploymentBudgetPatch(values: Record<BudgetFieldKey, string>) {
+    const n = (key: BudgetFieldKey) => Number(values[key]);
+    return {
+        publicContextBudget: {
+            searches: n("searches"),
+            readings: n("readings"),
+        },
+        sourcesEnvelope: {
+            version: 1 as const,
+            maxNeeds: n("maxNeeds"),
+            initialSearches: n("initialSearches"),
+            complementSearches: n("complementSearches"),
+            acquisitions: n("acquisitions"),
+            controls: n("controls"),
+        },
+        sourcesPreparationWindowMinutes: n("windowMinutes"),
+    };
+}
+
+/**
+ * Only the budget groups whose values differ from the currently effective
+ * values. Untouched groups stay absent from the stored row, so they keep
+ * following the code default instead of being pinned to today's value.
+ */
+export function deploymentBudgetChangedPatch(
+    settings: DeploymentBudgets,
+    values: Record<BudgetFieldKey, string>,
+) {
+    const patch = deploymentBudgetPatch(values);
+    const changed: Partial<ReturnType<typeof deploymentBudgetPatch>> = {};
+    if (
+        patch.publicContextBudget.searches !==
+            settings.publicContextBudget.searches ||
+        patch.publicContextBudget.readings !==
+            settings.publicContextBudget.readings
+    )
+        changed.publicContextBudget = patch.publicContextBudget;
+    const envelope = patch.sourcesEnvelope;
+    const currentEnvelope = settings.sourcesEnvelope;
+    if (
+        envelope.maxNeeds !== currentEnvelope.maxNeeds ||
+        envelope.initialSearches !== currentEnvelope.initialSearches ||
+        envelope.complementSearches !== currentEnvelope.complementSearches ||
+        envelope.acquisitions !== currentEnvelope.acquisitions ||
+        envelope.controls !== currentEnvelope.controls
+    )
+        changed.sourcesEnvelope = envelope;
+    if (
+        patch.sourcesPreparationWindowMinutes !==
+        settings.sourcesPreparationWindowMinutes
+    )
+        changed.sourcesPreparationWindowMinutes =
+            patch.sourcesPreparationWindowMinutes;
+    return changed;
+}
+
+/** Inline hint shown while the dialog values match the effective budgets. */
+export const BUDGETS_UNCHANGED_COPY = "No changes yet.";
+
+/** Readable consequence text; changes apply to new dossiers only. */
+export const BUDGETS_FROZEN_COPY =
+    "Changes apply to new dossiers only. Dossiers already created keep the budgets they started with.";
+
+/** Inline copy for a stale-revision conflict; shown in the dialog, never as a toast. */
+const BUDGETS_CONFLICT_COPY =
+    "These budgets changed since you opened this dialog. Reload the page to see the current values, then try again.";
+
+const BUDGETS_FAILURE_COPY =
+    "We couldn't save these budgets. Review the values and try again.";
+
+/** Inline copy for a failed budget save, without raw server detail. */
+export function deploymentBudgetFailureCopy(error: unknown): string {
+    const message = error instanceof Error ? error.message : "";
+    return message.includes("version_conflict")
+        ? BUDGETS_CONFLICT_COPY
+        : BUDGETS_FAILURE_COPY;
+}
 
 /** One readable state per catalogue model, with what it means for analysts; shared by the overview and the model rows. */
 export function adminModelStatus(model: CatalogModel): {
@@ -137,6 +451,37 @@ function modelItem(
     return null;
 }
 
+const BLOCKED_CAUSE_PHRASES: Record<
+    NonNullable<ReadinessEntry["cause"]>,
+    string
+> = {
+    paid_work_off: "paid work is off",
+    missing_model_key: "the model provider key is missing",
+    missing_search_key: "the search provider key is missing",
+    missing_sec_identity: "the SEC identity is missing",
+    missing_preview_service: "the preview service is not configured",
+};
+
+/** One plain sentence combining the distinct causes behind blocked capabilities. */
+function blockedCapabilitiesCause(
+    entries: readonly Pick<ReadinessEntry, "cause">[],
+): string {
+    const phrases = [
+        ...new Set(
+            entries
+                .map((entry) => entry.cause)
+                .filter((cause) => cause !== null)
+                .map((cause) => BLOCKED_CAUSE_PHRASES[cause]),
+        ),
+    ];
+    if (phrases.length === 0) return "Some capabilities cannot run.";
+    const joined =
+        phrases.length === 1
+            ? (phrases[0] ?? "")
+            : `${phrases.slice(0, -1).join(", ")} and ${phrases.at(-1)}`;
+    return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`;
+}
+
 /** What blocks analysts right now, limited to the conditions the administration brief accepted. */
 export function adminAttention(
     facts: AdminAttentionFacts,
@@ -150,6 +495,19 @@ export function adminAttention(
             detail: "No new research, source preparation or Workbench reply can start. Existing results stay readable.",
             action: { kind: "enable_paid_work" },
         });
+    const blockedEntries = (facts.readiness ?? []).filter(
+        (entry) => entry.status === "blocked",
+    );
+    if (blockedEntries.length > 0) {
+        const count = blockedEntries.length;
+        items.push({
+            key: "configuration",
+            kind: "configuration",
+            title: `${count} ${count === 1 ? "capability is" : "capabilities are"} blocked`,
+            detail: `${blockedCapabilitiesCause(blockedEntries)} Review the configuration state card to see exactly what to fix.`,
+            action: { kind: "review_configuration" },
+        });
+    }
     for (const model of facts.models) {
         const users = facts.agents
             .filter(

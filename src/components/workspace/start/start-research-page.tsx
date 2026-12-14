@@ -21,6 +21,7 @@ import {
     type CoveragePreset,
     CoveragePresetPicker,
 } from "@/components/workspace/coverage-preset-picker";
+import { DeploymentReadinessWarning } from "@/components/workspace/deployment-readiness-warning";
 import { useInvitationAccess } from "@/components/workspace/invitation-access-context";
 import {
     ResearchComposerView,
@@ -217,6 +218,21 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
         <section
             className="@container/research-composer w-full overflow-visible"
             aria-label="Research launch">
+            <LoadErrorBoundary
+                variant="compact"
+                retryLabel="Retry capability check"
+                title="Workspace capabilities unavailable"
+                description="We couldn't check which capabilities are available. Your research draft is kept; try again.">
+                <DeploymentReadinessWarning
+                    enabled={isSessionReady}
+                    needed={[
+                        "workbench_agent",
+                        "public_context_search",
+                        "sources_mission",
+                    ]}
+                    className="mb-2"
+                />
+            </LoadErrorBoundary>
             <AnimatePresence initial={false} mode="wait">
                 {view === "compose" ? (
                     <motion.div
