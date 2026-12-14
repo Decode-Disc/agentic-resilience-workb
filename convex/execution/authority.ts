@@ -38,7 +38,7 @@ export async function readOperationCause(
         !cause ||
         cause.requestId !== request._id ||
         cause.missionId !== request.missionId ||
-        (request.runId && cause.runId !== request.runId) ||
+        cause.runId !== request.runId ||
         ![
             "operation_requested",
             "operation_reused",

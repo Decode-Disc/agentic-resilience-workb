@@ -153,6 +153,7 @@ test("a deferred request records transmission and adds the same need to current 
     );
     await f.t.run(async (ctx) => {
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             missionId: f.missionId,
             runId: f.runId,
             actor: "agent",

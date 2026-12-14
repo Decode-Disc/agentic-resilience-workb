@@ -321,19 +321,9 @@ export async function patchQualificationReceipt(
             const budget = readPreparationBudget(run);
             if (before !== "released") budget[before]--;
             if (after !== "released") budget[after]++;
-            else {
-                budget.dispatches--;
-                if (preparation)
-                    await ctx.db.patch(preparation._id, {
-                        modelAttemptCount: Math.max(
-                            0,
-                            (preparation.modelAttemptCount ?? 0) - 1,
-                        ),
-                    });
-            }
+            else budget.dispatches--;
             await ctx.db.patch(run._id, {
                 sourcePreparationBudget: budget,
-                sourceQualificationAttemptCount: budget.dispatches,
             });
         }
     }

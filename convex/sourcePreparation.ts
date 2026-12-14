@@ -137,7 +137,6 @@ export const claimForDiscovery = internalMutation({
                     previous?.kind === "preparation"
                         ? (previous.asOfTime ?? previous.createdAt)
                         : now,
-                modelAttemptCount: 0,
                 modelLimits: readPreparationLimits(),
                 createdAt: now,
             },

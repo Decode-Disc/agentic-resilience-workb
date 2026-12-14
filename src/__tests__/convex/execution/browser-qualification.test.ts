@@ -946,6 +946,7 @@ test("Workbench operation inspection isolates the dossier and refuses overflow i
             const count = runId === foreignRunId ? 101 : 100;
             for (let index = 0; index < count; index++) {
                 const id = await ctx.db.insert("agentOperationRequests", {
+                    protocolVersion: 3,
                     missionId,
                     runId,
                     actor: "system",

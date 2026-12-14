@@ -138,6 +138,7 @@ test("ended documentary treatment has the same current outcome in model context 
         });
 
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             missionId,
             runId,
             actor: "agent",

@@ -199,8 +199,7 @@ export async function registerOperationWaitEvent(
 ): Promise<EventId | null> {
     const request = await ctx.db.get(args.requestId);
     if (!request) throw executionError("operation_unavailable");
-    const runId = request.runId ?? (await ctx.db.get(request.missionId))?.runId;
-    if (!runId) throw executionError("operation_scope_invalid");
+    const runId = request.runId;
     const { run } = await requireRunAuthority(
         ctx,
         runId,
@@ -1068,7 +1067,7 @@ async function deferStructuredExecution(
         firstInvocationId: execution.firstInvocationId ?? call.invocationId,
     };
     await ctx.db.patch(request._id, { scheduledExecution });
-    if (request.runId) await pauseResearchAtBoundary(ctx, request.runId);
+    await pauseResearchAtBoundary(ctx, request.runId);
     return scheduledExecution;
 }
 
@@ -1105,7 +1104,7 @@ export const wakeStructuredExecution = internalMutation({
     handler: async (ctx, args): Promise<null> => {
         const request = await ctx.db.get(args.requestId);
         if (
-            !request?.runId ||
+            !request ||
             request.status !== "waiting" ||
             request.outcome ||
             !ownsScheduledEpoch(request, args.expectedGeneration, args.epoch)
@@ -1282,7 +1281,6 @@ export const beginScheduledExecution = internalMutation({
             return false;
         if (
             scheduled.firstInvocationId &&
-            request.runId &&
             (await ctx.db.get(request.runId))?.researchPauseRequested
         ) {
             const prior = await ctx.db
@@ -1990,7 +1988,7 @@ async function settleDispatchFailureInTx(
             operation.scheduledAction &&
             operation.scheduledRecovery === "structured_model_v1"
         ) {
-            const run = request.runId ? await ctx.db.get(request.runId) : null;
+            const run = await ctx.db.get(request.runId);
             const recovered = run?.researchPauseRequested
                 ? null
                 : await operation.recoverScheduledResult?.(
@@ -2305,6 +2303,7 @@ export const seedFixtureReceipt = internalMutation({
         return ctx.db.insert("agentOperationRequests", {
             missionId: mission._id,
             runId: args.runId,
+            protocolVersion: 3,
             actor: "system",
             cause: "e2e-retained-documentary-receipt",
             logicalKey: args.logicalKey,

@@ -1987,6 +1987,7 @@ test.each([
                 limitReached: false,
             });
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
                 runId,
                 missionId: active.missionId,
                 actor: "agent",

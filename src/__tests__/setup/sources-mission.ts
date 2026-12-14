@@ -106,6 +106,7 @@ export async function recordDocumentaryRead(
             limitReached: false,
         });
     const requestId = await ctx.db.insert("agentOperationRequests", {
+        protocolVersion: 3,
         runId: args.runId,
         missionId,
         actor: "agent",

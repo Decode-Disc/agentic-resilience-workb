@@ -191,7 +191,7 @@ async function cancelMission(
             await ctx.scheduler.cancel(request.expiryJobId);
         await ctx.db.patch(
             request._id,
-            request.protocolVersion === 3 && request.status !== "pending"
+            request.status !== "pending"
                 ? { status: "unknown" }
                 : {
                       status: "completed",

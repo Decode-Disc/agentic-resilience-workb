@@ -153,6 +153,7 @@ test("an operation input sourceId surfaces its title as the operation subject", 
             updatedAt: 1,
         });
         await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             missionId: active.missionId,
             runId,
             actor: "agent",

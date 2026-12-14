@@ -78,6 +78,7 @@ async function seedHistoricalRead(
             .first();
         assert(run?.currentFramingRevisionId && message);
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             runId,
             missionId: active.missionId,
             actor: "agent",

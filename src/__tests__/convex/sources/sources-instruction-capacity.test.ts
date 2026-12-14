@@ -83,6 +83,7 @@ async function registerInstructions(
         const ids = [];
         for (const [i, interpretedNeed] of information.entries()) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
                 missionId: f.missionId,
                 runId: f.runId,
                 actor: "agent",

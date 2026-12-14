@@ -1773,23 +1773,16 @@ test("a fresh native turn preserves the real stop over a historical time-limit e
     expect(JSON.parse(consultation.outcome.valueJson).research).toEqual(
         after.research,
     );
-    const {
-        sourcePreparationBudget: beforeBudget,
-        sourceQualificationAttemptCount: beforeAttempts,
-        ...beforeAuthority
-    } = before.run ?? {};
-    const {
-        sourcePreparationBudget: afterBudget,
-        sourceQualificationAttemptCount: afterAttempts,
-        ...afterAuthority
-    } = after.run;
+    const { sourcePreparationBudget: beforeBudget, ...beforeAuthority } =
+        before.run ?? {};
+    const { sourcePreparationBudget: afterBudget, ...afterAuthority } =
+        after.run;
     expect(afterAuthority).toEqual(beforeAuthority);
     expect(afterBudget).toEqual({
         ...beforeBudget,
         dispatches: (beforeBudget?.dispatches ?? 0) + 2,
         work: (beforeBudget?.work ?? 0) + 2,
     });
-    expect(afterAttempts).toBe((beforeAttempts ?? 0) + 2);
     expect(after.preparation).toEqual(before.preparation);
     expect(after.observation).toEqual(before.observation);
     expect(after.sourceMission).toEqual(before.sourceMission);

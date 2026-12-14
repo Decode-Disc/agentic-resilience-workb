@@ -86,7 +86,6 @@ test("a research mission deadline follows its preparation, not a fixed fifteen m
             deadlineAt,
             leaseExpiresAt: deadlineAt,
             asOfTime: now,
-            modelAttemptCount: 0,
             modelLimits: { work: 120, incidents: 40 },
             createdAt: now,
         });

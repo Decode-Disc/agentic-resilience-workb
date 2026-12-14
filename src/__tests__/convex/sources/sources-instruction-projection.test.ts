@@ -54,6 +54,7 @@ test("many instructions share a preparation read and keep the authenticated snap
             const interpretedNeed =
                 "研究".repeat(995) + String(i).padStart(10, "0");
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
                 missionId: f.missionId,
                 runId: f.runId,
                 actor: "agent",

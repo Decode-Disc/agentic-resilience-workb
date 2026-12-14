@@ -1071,7 +1071,7 @@ export const recoverScheduledControl = internalMutation({
     > => {
         const request = await ctx.db.get(args.requestId);
         if (
-            !request?.runId ||
+            !request ||
             request.pin?.kind !== "sources_v1" ||
             (request.input.kind !== "submit_documentary_qualification" &&
                 request.input.kind !== "request_documentary_check")
@@ -1854,7 +1854,6 @@ export const inspectPreparedNeed = internalQuery({
         const request = await ctx.db.get(args.requestId);
         if (
             request?.status !== "running" ||
-            !request.runId ||
             request.expectedGeneration !== args.expectedGeneration ||
             request.input.kind !== "consult_prepared_material" ||
             request.pin?.kind !== "prepared_material"

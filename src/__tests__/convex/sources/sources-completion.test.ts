@@ -101,6 +101,7 @@ async function queueInstructions(
         const ids: Id<"workbenchInstructions">[] = [];
         for (const [i, interpretedNeed] of texts.entries()) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
                 missionId: f.missionId,
                 runId: f.runId,
                 actor: "agent",

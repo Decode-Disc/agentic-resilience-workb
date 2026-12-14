@@ -59,6 +59,7 @@ test("historical instructions settle without starting retired preparation", asyn
         const ids = [];
         for (const key of ["one", "two"]) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
                 missionId,
                 runId,
                 actor: "agent",

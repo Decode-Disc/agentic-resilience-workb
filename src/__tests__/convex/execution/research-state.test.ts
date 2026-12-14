@@ -1481,6 +1481,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
             notCapturedSourceId,
         ]) {
             const reqId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
                 runId: f.runId,
                 missionId: f.missionId,
                 logicalKey: `work-${sourceId}`,
@@ -1504,6 +1505,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
             const readRequestId = await ctx.db.insert(
                 "agentOperationRequests",
                 {
+                    protocolVersion: 3,
                     runId: f.runId,
                     missionId: f.missionId,
                     logicalKey: `read-window-${i}`,

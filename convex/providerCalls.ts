@@ -138,7 +138,7 @@ async function structuredBillingOwner(
         return null;
     const request = await ctx.db.get(call.operationRequestId);
     if (
-        !request?.runId ||
+        !request ||
         request.status !== "waiting" ||
         request.outcome ||
         !ownsScheduledEpoch(

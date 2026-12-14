@@ -274,10 +274,12 @@ test.each([
         );
         for (const originalId of [messageId, ...previous.map(({ id }) => id)]) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
                 runId,
                 actor: "agent",
                 missionId: active.missionId,
-                cause: "transmitted-wording",
+                // Compact seed strings: these requests now carry protocolVersion, and the byte-budget assertions below must measure the wording, not fixture overhead.
+                cause: "seeded",
                 input: {
                     kind: "transmit_source_request",
                     messageId: originalId,
@@ -286,7 +288,7 @@ test.each([
                 },
                 operationVersion: 1,
                 expectedGeneration: 1,
-                logicalKey: `transmitted-wording:${originalId}`,
+                logicalKey: `tw:${originalId}`,
                 status: "completed",
                 createdAt: 1,
             });
@@ -527,6 +529,7 @@ test("Workbench context reuses exact wording for a retained request from the act
             createdAt: 1,
         });
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             runId,
             actor: "agent",
             missionId: active.missionId,

@@ -64,6 +64,7 @@ test("a research dossier purge removes its owned records and stored captures, re
             runId,
         });
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             missionId: f.missionId,
             runId,
             actor: "system",
@@ -754,6 +755,7 @@ test("purge finishes a maximum-size retained observation within transaction limi
             generation: run.executionGeneration,
         });
         return ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             missionId,
             runId,
             actor: "system",

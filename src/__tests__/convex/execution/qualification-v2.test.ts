@@ -912,7 +912,6 @@ test.each([
                     calls: await ctx.db.query("providerCalls").collect(),
                     usage: await ctx.db.query("qualificationUsage").collect(),
                     budget: run?.sourcePreparationBudget,
-                    attempts: run?.sourceQualificationAttemptCount,
                 };
             });
         const before = await snapshotAllowance();
@@ -1400,6 +1399,7 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
         await ctx.scheduler.cancel(wake);
         await ctx.db.patch(m._id, { piWakeId: undefined });
         return ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             runId: m.runId,
             missionId: m._id,
             actor: "agent",

@@ -1148,7 +1148,6 @@ export const authorizeWorkbenchQualification = internalMutation({
                     model: maximumRequests,
                     costUsd: maximumCostUsd,
                 });
-            await ctx.db.patch(lot._id, { configurationHash });
             campaignLimits = {
                 search: lot.allocation.search,
                 acquisition: lot.allocation.acquisition,
