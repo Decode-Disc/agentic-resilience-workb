@@ -1167,19 +1167,55 @@ test("saving budgets submits the revision, every budget and the reason", async (
             expectedRevision: 3,
             settings: {
                 publicContextBudget: { searches: 7, readings: 5 },
-                sourcesEnvelope: {
-                    version: 1,
-                    maxNeeds: 4,
-                    initialSearches: 2,
-                    complementSearches: 1,
-                    acquisitions: 6,
-                    controls: 8,
-                },
-                sourcesPreparationWindowMinutes: 15,
             },
             reason: "Analysts need more public context this quarter.",
         }),
     );
+});
+
+test("editing only the window sends only the window", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.change(screen.getByLabelText("Preparation window (minutes)"), {
+        target: { value: "20" },
+    });
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "Analysts need more public context this quarter." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save budgets" }));
+    await waitFor(() =>
+        expect(update).toHaveBeenCalledWith({
+            expectedRevision: 3,
+            settings: { sourcesPreparationWindowMinutes: 20 },
+            reason: "Analysts need more public context this quarter.",
+        }),
+    );
+});
+
+test("no change keeps Save disabled, shows the hint and makes no call", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    expect(await screen.findByText("No changes yet.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save budgets" })).toHaveProperty(
+        "disabled",
+        true,
+    );
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "Analysts need more public context this quarter." },
+    });
+    expect(screen.getByRole("button", { name: "Save budgets" })).toHaveProperty(
+        "disabled",
+        true,
+    );
+    expect(update).not.toHaveBeenCalled();
 });
 
 test("an out-of-bounds budget shows an inline error and makes no call", async () => {
@@ -1228,6 +1264,9 @@ test("a revision conflict is shown inline in the budgets dialog", async () => {
     fireEvent.click(
         await screen.findByRole("button", { name: "Edit budgets" }),
     );
+    fireEvent.change(screen.getByLabelText("Public readings per dossier"), {
+        target: { value: "6" },
+    });
     fireEvent.change(screen.getByLabelText("Reason for this change"), {
         target: { value: "Analysts need more public context this quarter." },
     });

@@ -56,11 +56,12 @@ import {
     adminAttention,
     adminRecentSpend,
     BUDGETS_FROZEN_COPY,
+    BUDGETS_UNCHANGED_COPY,
     type BudgetFieldKey,
     type DeploymentBudgets,
+    deploymentBudgetChangedPatch,
     deploymentBudgetFailureCopy,
     deploymentBudgetFieldErrors,
-    deploymentBudgetPatch,
     deploymentBudgetRows,
     deploymentBudgetValues,
     deploymentCapabilityCopy,
@@ -544,7 +545,10 @@ function BudgetsCardWithQuery() {
                         try {
                             await update({
                                 expectedRevision: settings.revision,
-                                settings: deploymentBudgetPatch(values),
+                                settings: deploymentBudgetChangedPatch(
+                                    settings,
+                                    values,
+                                ),
                                 reason,
                             });
                             toast.success(
@@ -659,6 +663,9 @@ function BudgetsDialog({
     onConfirm: (reason: string) => Promise<boolean>;
 }) {
     const errors = deploymentBudgetFieldErrors(values);
+    const unchanged =
+        Object.keys(deploymentBudgetChangedPatch(settings, values)).length ===
+        0;
     const rows = deploymentBudgetRows(settings);
     return (
         <AdminReasonDialog
@@ -668,7 +675,7 @@ function BudgetsDialog({
             reasonLabel="Reason for this change"
             confirmLabel="Save budgets"
             pendingLabel="Saving…"
-            confirmDisabled={Object.keys(errors).length > 0}
+            confirmDisabled={Object.keys(errors).length > 0 || unchanged}
             onClose={onClose}
             onConfirm={onConfirm}>
             <div className="max-h-[52vh] space-y-4 overflow-y-auto pr-1">
@@ -677,7 +684,7 @@ function BudgetsDialog({
                         <p className="text-xs font-medium text-muted-foreground">
                             {group}
                         </p>
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-2 items-end gap-3">
                             {rows
                                 .filter((row) => row.group === group)
                                 .map((row) => {
@@ -725,6 +732,11 @@ function BudgetsDialog({
                         </div>
                     </div>
                 ))}
+                {unchanged ? (
+                    <p className="text-xs text-muted-foreground">
+                        {BUDGETS_UNCHANGED_COPY}
+                    </p>
+                ) : null}
                 {failure ? (
                     <p role="alert" className="text-sm text-destructive">
                         {failure}
