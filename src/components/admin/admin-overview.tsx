@@ -4,6 +4,7 @@ import { CLIENT_PAGE_SIZE } from "@convex/resourcePolicy";
 import {
     AiBrain01Icon,
     Analytics01Icon,
+    ArrowRight01Icon,
     ArrowTurnBackwardIcon,
     CheckmarkCircle02Icon,
     FolderOpenIcon,
@@ -20,6 +21,12 @@ import { AdminReasonDialog } from "@/components/admin/admin-reason-dialog";
 import { AdminMarkBadge } from "@/components/admin/admin-status-badge";
 import Icon from "@/components/icon";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
+import {
+    Accordion,
+    AccordionContent,
+    AccordionItem,
+    AccordionTrigger,
+} from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +38,11 @@ import {
     CardHeader,
     CardTitle,
 } from "@/components/ui/card";
+import {
+    Collapsible,
+    CollapsibleContent,
+    CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
     Empty,
     EmptyDescription,
@@ -62,6 +74,7 @@ import {
     deploymentBudgetChangedPatch,
     deploymentBudgetFailureCopy,
     deploymentBudgetFieldErrors,
+    deploymentBudgetGroupSummaries,
     deploymentBudgetRows,
     deploymentBudgetValues,
     deploymentCapabilityCopy,
@@ -108,6 +121,8 @@ export function AdminOverview({
         undefined,
     );
     const [readinessFailed, setReadinessFailed] = useState(false);
+    const [configurationExpandSignal, setConfigurationExpandSignal] =
+        useState(0);
     const loading =
         !config ||
         (!readiness && !readinessFailed) ||
@@ -229,6 +244,9 @@ export function AdminOverview({
                                 items={items}
                                 models={config?.models ?? []}
                                 onEnablePaidWork={() => setPaidWorkTarget(true)}
+                                onReviewConfiguration={() =>
+                                    setConfigurationExpandSignal((n) => n + 1)
+                                }
                                 onOpenModels={onOpenModels}
                                 onOpenDossier={onOpenDossier}
                                 onOpenReservations={onOpenReservations}
@@ -250,6 +268,7 @@ export function AdminOverview({
                     description="Capability readiness could not be checked. Paid work and the models above remain available."
                     onError={() => setReadinessFailed(true)}>
                     <ConfigurationStateCardWithQuery
+                        expandSignal={configurationExpandSignal}
                         onEntries={(entries) => {
                             setReadinessFailed(false);
                             setReadiness(entries);
@@ -290,6 +309,7 @@ function AttentionList({
     items,
     models,
     onEnablePaidWork,
+    onReviewConfiguration,
     onOpenModels,
     onOpenDossier,
     onOpenReservations,
@@ -298,6 +318,7 @@ function AttentionList({
     items: AdminAttentionItem[];
     models: FunctionReturnType<typeof api.modelConfiguration.list>["models"];
     onEnablePaidWork: () => void;
+    onReviewConfiguration: () => void;
     onOpenModels: () => void;
     onOpenDossier: (runId: Id<"researchRuns">) => void;
     onOpenReservations: () => void;
@@ -365,11 +386,7 @@ function AttentionList({
                     <Button
                         size="sm"
                         variant="outline"
-                        onClick={() =>
-                            document
-                                .getElementById("configuration-state-card")
-                                ?.scrollIntoView({ block: "start" })
-                        }>
+                        onClick={onReviewConfiguration}>
                         <Icon iconNode={Settings02Icon} />
                         Review configuration
                     </Button>
@@ -440,23 +457,46 @@ function PaidWorkCard({
 
 /** Query-owning wrapper; lives inside its own LoadErrorBoundary in the aside. */
 function ConfigurationStateCardWithQuery({
+    expandSignal,
     onEntries,
 }: {
+    expandSignal: number;
     onEntries: (entries: ReadinessEntries) => void;
 }) {
     const readiness = useQuery(api.deploymentReadiness.admin, {});
     useEffect(() => {
         if (readiness) onEntries(readiness);
     }, [readiness, onEntries]);
-    return <ConfigurationStateCard readiness={readiness} />;
+    return (
+        <ConfigurationStateCard
+            readiness={readiness}
+            expandSignal={expandSignal}
+        />
+    );
 }
 
 /** Per-capability configuration state; variable names appear only as secondary detail. */
 export function ConfigurationStateCard({
     readiness,
+    expandSignal = 0,
 }: {
     readiness: ReadinessEntries | undefined;
+    expandSignal?: number;
 }) {
+    const [open, setOpen] = useState(false);
+    useEffect(() => {
+        if (expandSignal === 0) return;
+        setOpen(true);
+        document
+            .getElementById("configuration-state-card")
+            ?.scrollIntoView?.({ block: "start" });
+        requestAnimationFrame(() =>
+            document.getElementById("configuration-state-trigger")?.focus(),
+        );
+    }, [expandSignal]);
+    const blockedCount = readiness?.filter(
+        (entry) => entry.status === "blocked",
+    ).length;
     return (
         <Card size="sm" id="configuration-state-card">
             <CardHeader>
@@ -469,47 +509,77 @@ export function ConfigurationStateCard({
                 </CardDescription>
             </CardHeader>
             <CardContent>
-                {!readiness ? (
-                    <div
-                        role="status"
-                        aria-label="Loading configuration state"
-                        className="space-y-2">
-                        <Skeleton className="h-10 w-full" />
-                        <Skeleton className="h-10 w-full" />
-                        <Skeleton className="h-10 w-full" />
-                    </div>
-                ) : (
-                    <ul className="space-y-3">
-                        {readiness.map((entry) => {
-                            const copy = deploymentCapabilityCopy(entry);
-                            return (
-                                <li
-                                    key={entry.capability}
-                                    className="flex items-start justify-between gap-3">
-                                    <div className="min-w-0 space-y-0.5">
-                                        <p className="font-medium">
-                                            {copy.label}
-                                        </p>
-                                        <p className="text-sm text-muted-foreground">
-                                            {copy.cause} {copy.nextAction}
-                                        </p>
-                                        {entry.missingVariables.length > 0 ? (
-                                            <p className="font-mono text-xs text-muted-foreground">
-                                                Missing:{" "}
-                                                {entry.missingVariables.join(
-                                                    ", ",
-                                                )}
-                                            </p>
-                                        ) : null}
-                                    </div>
-                                    <Badge tone={copy.tone}>
-                                        {copy.statusLabel}
-                                    </Badge>
-                                </li>
-                            );
-                        })}
-                    </ul>
-                )}
+                <Collapsible open={open} onOpenChange={setOpen}>
+                    <CollapsibleTrigger
+                        id="configuration-state-trigger"
+                        render={<Button type="button" variant="ghost" />}
+                        className="group h-auto w-full justify-between px-0 hover:bg-transparent">
+                        {readiness ? (
+                            blockedCount === 0 ? (
+                                <Badge tone="success">All ready</Badge>
+                            ) : (
+                                <Badge tone="review">
+                                    {blockedCount} of {readiness.length} blocked
+                                </Badge>
+                            )
+                        ) : (
+                            <Badge tone="dashed">Checking</Badge>
+                        )}{" "}
+                        <span className="flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                            Details
+                            <Icon
+                                iconNode={ArrowRight01Icon}
+                                className="size-3.5 transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none"
+                            />
+                        </span>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="pt-3">
+                        {!readiness ? (
+                            <div
+                                role="status"
+                                aria-label="Loading configuration state"
+                                className="space-y-2">
+                                <Skeleton className="h-10 w-full" />
+                                <Skeleton className="h-10 w-full" />
+                                <Skeleton className="h-10 w-full" />
+                            </div>
+                        ) : (
+                            <ul className="space-y-3">
+                                {readiness.map((entry) => {
+                                    const copy =
+                                        deploymentCapabilityCopy(entry);
+                                    return (
+                                        <li
+                                            key={entry.capability}
+                                            className="flex items-start justify-between gap-3">
+                                            <div className="min-w-0 space-y-0.5">
+                                                <p className="font-medium">
+                                                    {copy.label}
+                                                </p>
+                                                <p className="text-sm text-muted-foreground">
+                                                    {copy.cause}{" "}
+                                                    {copy.nextAction}
+                                                </p>
+                                                {entry.missingVariables.length >
+                                                0 ? (
+                                                    <p className="font-mono text-xs text-muted-foreground">
+                                                        Missing:{" "}
+                                                        {entry.missingVariables.join(
+                                                            ", ",
+                                                        )}
+                                                    </p>
+                                                ) : null}
+                                            </div>
+                                            <Badge tone={copy.tone}>
+                                                {copy.statusLabel}
+                                            </Badge>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                    </CollapsibleContent>
+                </Collapsible>
             </CardContent>
         </Card>
     );
@@ -574,8 +644,10 @@ export function BudgetsCard({
     settings: DeploymentBudgets | undefined;
     onEdit: () => void;
 }) {
+    const [open, setOpen] = useState(false);
     const rows = settings ? deploymentBudgetRows(settings) : [];
     const groups = [...new Set(rows.map((row) => row.group))];
+    const changedCount = rows.filter((row) => row.differsFromDefault).length;
     return (
         <Card size="sm">
             <CardHeader>
@@ -585,51 +657,84 @@ export function BudgetsCard({
                 <CardDescription>{BUDGETS_FROZEN_COPY}</CardDescription>
             </CardHeader>
             <CardContent>
-                {!settings ? (
-                    <div
-                        role="status"
-                        aria-label="Loading budgets"
-                        className="space-y-2">
-                        <Skeleton className="h-5 w-full" />
-                        <Skeleton className="h-5 w-full" />
-                        <Skeleton className="h-5 w-full" />
-                    </div>
-                ) : (
-                    <div className="space-y-3">
-                        {groups.map((group) => (
-                            <div key={group} className="space-y-1.5">
-                                <p className="text-xs font-medium text-muted-foreground">
-                                    {group}
-                                </p>
-                                <dl className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1.5">
-                                    {rows
-                                        .filter((row) => row.group === group)
-                                        .map((row) => (
-                                            <Fragment key={row.key}>
-                                                <dt className="min-w-0 truncate text-sm">
-                                                    {row.label}
-                                                </dt>
-                                                <dd className="font-medium tabular-nums">
-                                                    {row.value}
-                                                </dd>
-                                                <dd>
-                                                    {row.differsFromDefault ? (
-                                                        <Badge tone="review">
-                                                            Changed
-                                                        </Badge>
-                                                    ) : (
-                                                        <span className="text-xs text-muted-foreground">
-                                                            Default
-                                                        </span>
-                                                    )}
-                                                </dd>
-                                            </Fragment>
-                                        ))}
-                                </dl>
+                <Collapsible open={open} onOpenChange={setOpen}>
+                    <CollapsibleTrigger
+                        render={<Button type="button" variant="ghost" />}
+                        className="group h-auto w-full justify-between px-0 hover:bg-transparent">
+                        {settings ? (
+                            changedCount === 0 ? (
+                                <span className="text-sm font-medium">
+                                    All at default
+                                </span>
+                            ) : (
+                                <span className="text-sm font-medium">
+                                    {changedCount} changed
+                                </span>
+                            )
+                        ) : (
+                            <span className="text-sm font-medium">
+                                Checking
+                            </span>
+                        )}{" "}
+                        <span className="flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                            Details
+                            <Icon
+                                iconNode={ArrowRight01Icon}
+                                className="size-3.5 transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none"
+                            />
+                        </span>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="pt-3">
+                        {!settings ? (
+                            <div
+                                role="status"
+                                aria-label="Loading budgets"
+                                className="space-y-2">
+                                <Skeleton className="h-5 w-full" />
+                                <Skeleton className="h-5 w-full" />
+                                <Skeleton className="h-5 w-full" />
                             </div>
-                        ))}
-                    </div>
-                )}
+                        ) : (
+                            <div className="space-y-3">
+                                {groups.map((group) => (
+                                    <div key={group} className="space-y-1.5">
+                                        <p className="text-xs font-medium text-muted-foreground">
+                                            {group}
+                                        </p>
+                                        <dl className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1.5">
+                                            {rows
+                                                .filter(
+                                                    (row) =>
+                                                        row.group === group,
+                                                )
+                                                .map((row) => (
+                                                    <Fragment key={row.key}>
+                                                        <dt className="min-w-0 truncate text-sm">
+                                                            {row.label}
+                                                        </dt>
+                                                        <dd className="font-medium tabular-nums">
+                                                            {row.value}
+                                                        </dd>
+                                                        <dd>
+                                                            {row.differsFromDefault ? (
+                                                                <Badge tone="review">
+                                                                    Changed
+                                                                </Badge>
+                                                            ) : (
+                                                                <span className="text-xs text-muted-foreground">
+                                                                    Default
+                                                                </span>
+                                                            )}
+                                                        </dd>
+                                                    </Fragment>
+                                                ))}
+                                        </dl>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </CollapsibleContent>
+                </Collapsible>
             </CardContent>
             <CardFooter className="mt-auto">
                 <Button
@@ -663,10 +768,26 @@ function BudgetsDialog({
     onConfirm: (reason: string) => Promise<boolean>;
 }) {
     const errors = deploymentBudgetFieldErrors(values);
-    const unchanged =
-        Object.keys(deploymentBudgetChangedPatch(settings, values)).length ===
-        0;
+    const changedPatch = deploymentBudgetChangedPatch(settings, values);
+    const unchanged = Object.keys(changedPatch).length === 0;
+    const changedGroups = new Set<string>([
+        ...("publicContextBudget" in changedPatch
+            ? ["Public context budget"]
+            : []),
+        ...("sourcesEnvelope" in changedPatch ? ["Sources envelope"] : []),
+        ...("sourcesPreparationWindowMinutes" in changedPatch
+            ? ["Sources preparation"]
+            : []),
+    ]);
     const rows = deploymentBudgetRows(settings);
+    const summaries = deploymentBudgetGroupSummaries(values);
+    const [openSections, setOpenSections] = useState<Array<string>>([]);
+    const errorSections = [
+        ...new Set(
+            rows.filter((row) => errors[row.key]).map((row) => row.group),
+        ),
+    ];
+    const accordionValue = [...new Set([...openSections, ...errorSections])];
     return (
         <AdminReasonDialog
             open={open}
@@ -678,60 +799,86 @@ function BudgetsDialog({
             confirmDisabled={Object.keys(errors).length > 0 || unchanged}
             onClose={onClose}
             onConfirm={onConfirm}>
-            <div className="max-h-[52vh] space-y-4 overflow-y-auto pr-1">
-                {[...new Set(rows.map((row) => row.group))].map((group) => (
-                    <div key={group} className="space-y-2">
-                        <p className="text-xs font-medium text-muted-foreground">
-                            {group}
-                        </p>
-                        <div className="grid grid-cols-2 items-end gap-3">
-                            {rows
-                                .filter((row) => row.group === group)
-                                .map((row) => {
-                                    const error = errors[row.key];
-                                    return (
-                                        <div
-                                            key={row.key}
-                                            className="space-y-1">
-                                            <Label
-                                                htmlFor={`budget-${row.key}`}>
-                                                {row.label}
-                                            </Label>
-                                            <Input
-                                                id={`budget-${row.key}`}
-                                                type="number"
-                                                inputMode="numeric"
-                                                min={1}
-                                                aria-invalid={
-                                                    error ? true : undefined
-                                                }
-                                                aria-describedby={
-                                                    error
-                                                        ? `budget-${row.key}-error`
-                                                        : undefined
-                                                }
-                                                value={values[row.key]}
-                                                onChange={(event) =>
-                                                    onValuesChange({
-                                                        ...values,
-                                                        [row.key]:
-                                                            event.target.value,
-                                                    })
-                                                }
-                                            />
-                                            {error ? (
-                                                <p
-                                                    id={`budget-${row.key}-error`}
-                                                    className="text-xs text-destructive">
-                                                    {error}
-                                                </p>
-                                            ) : null}
-                                        </div>
-                                    );
-                                })}
-                        </div>
-                    </div>
-                ))}
+            <div className="space-y-4">
+                <Accordion
+                    multiple
+                    value={accordionValue}
+                    onValueChange={(value) =>
+                        setOpenSections(
+                            Array.isArray(value)
+                                ? value
+                                : [value].filter(Boolean),
+                        )
+                    }>
+                    {[...new Set(rows.map((row) => row.group))].map((group) => (
+                        <AccordionItem key={group} value={group}>
+                            <AccordionTrigger className="items-center py-3">
+                                <span className="flex min-w-0 flex-col gap-0.5">
+                                    <span className="flex items-center gap-2">
+                                        {group}
+                                        {changedGroups.has(group) ? (
+                                            <Badge tone="review">Changed</Badge>
+                                        ) : null}
+                                    </span>
+                                    <span className="text-xs font-normal text-muted-foreground">
+                                        {summaries[group]}
+                                    </span>
+                                </span>
+                            </AccordionTrigger>
+                            <AccordionContent>
+                                <div className="grid grid-cols-2 items-end gap-3">
+                                    {rows
+                                        .filter((row) => row.group === group)
+                                        .map((row) => {
+                                            const error = errors[row.key];
+                                            return (
+                                                <div
+                                                    key={row.key}
+                                                    className="space-y-1">
+                                                    <Label
+                                                        htmlFor={`budget-${row.key}`}>
+                                                        {row.label}
+                                                    </Label>
+                                                    <Input
+                                                        id={`budget-${row.key}`}
+                                                        type="number"
+                                                        inputMode="numeric"
+                                                        min={1}
+                                                        aria-invalid={
+                                                            error
+                                                                ? true
+                                                                : undefined
+                                                        }
+                                                        aria-describedby={
+                                                            error
+                                                                ? `budget-${row.key}-error`
+                                                                : undefined
+                                                        }
+                                                        value={values[row.key]}
+                                                        onChange={(event) =>
+                                                            onValuesChange({
+                                                                ...values,
+                                                                [row.key]:
+                                                                    event.target
+                                                                        .value,
+                                                            })
+                                                        }
+                                                    />
+                                                    {error ? (
+                                                        <p
+                                                            id={`budget-${row.key}-error`}
+                                                            className="text-xs text-destructive">
+                                                            {error}
+                                                        </p>
+                                                    ) : null}
+                                                </div>
+                                            );
+                                        })}
+                                </div>
+                            </AccordionContent>
+                        </AccordionItem>
+                    ))}
+                </Accordion>
                 {unchanged ? (
                     <p className="text-xs text-muted-foreground">
                         {BUDGETS_UNCHANGED_COPY}
