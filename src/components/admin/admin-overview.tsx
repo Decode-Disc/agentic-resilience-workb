@@ -38,6 +38,7 @@ import {
     EmptyMedia,
     EmptyTitle,
 } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
 import {
     Item,
     ItemActions,
@@ -47,12 +48,21 @@ import {
     ItemSeparator,
     ItemTitle,
 } from "@/components/ui/item";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
     type AdminAttentionItem,
     adminAttention,
     adminRecentSpend,
+    BUDGETS_FROZEN_COPY,
+    type BudgetFieldKey,
+    type DeploymentBudgets,
+    deploymentBudgetFailureCopy,
+    deploymentBudgetFieldErrors,
+    deploymentBudgetPatch,
+    deploymentBudgetRows,
+    deploymentBudgetValues,
     deploymentCapabilityCopy,
     formatAdminCost,
 } from "@/lib/presentation/admin";
@@ -244,6 +254,12 @@ export function AdminOverview({
                             setReadiness(entries);
                         }}
                     />
+                </LoadErrorBoundary>
+                <LoadErrorBoundary
+                    variant="compact"
+                    title="Budgets unavailable"
+                    description="Deployment budgets could not be loaded. Paid work and the models above remain available.">
+                    <BudgetsCardWithQuery />
                 </LoadErrorBoundary>
                 <AgentModelsCard config={config} onOpenModels={onOpenModels} />
                 <RecentSpendCard
@@ -495,6 +511,227 @@ export function ConfigurationStateCard({
                 )}
             </CardContent>
         </Card>
+    );
+}
+
+/** Query-owning wrapper for the budgets card and its edit dialog; lives inside its own LoadErrorBoundary. */
+function BudgetsCardWithQuery() {
+    const settings = useQuery(api.deploymentSettings.get, {});
+    const update = useMutation(api.deploymentSettings.update);
+    const [dialogOpen, setDialogOpen] = useState(false);
+    const [values, setValues] = useState<Record<BudgetFieldKey, string> | null>(
+        null,
+    );
+    const [failure, setFailure] = useState<string | null>(null);
+    const openDialog = () => {
+        if (!settings) return;
+        setValues(deploymentBudgetValues(settings));
+        setFailure(null);
+        setDialogOpen(true);
+    };
+    return (
+        <>
+            <BudgetsCard settings={settings} onEdit={openDialog} />
+            {settings && values ? (
+                <BudgetsDialog
+                    settings={settings}
+                    open={dialogOpen}
+                    values={values}
+                    failure={failure}
+                    onValuesChange={setValues}
+                    onClose={() => setDialogOpen(false)}
+                    onConfirm={async (reason) => {
+                        try {
+                            await update({
+                                expectedRevision: settings.revision,
+                                settings: deploymentBudgetPatch(values),
+                                reason,
+                            });
+                            toast.success(
+                                "Budgets saved. They apply to new dossiers only.",
+                            );
+                            return true;
+                        } catch (error) {
+                            setFailure(deploymentBudgetFailureCopy(error));
+                            return false;
+                        }
+                    }}
+                />
+            ) : null}
+        </>
+    );
+}
+
+/** Effective budgets per dossier; values differing from their default are marked. */
+export function BudgetsCard({
+    settings,
+    onEdit,
+}: {
+    settings: DeploymentBudgets | undefined;
+    onEdit: () => void;
+}) {
+    const rows = settings ? deploymentBudgetRows(settings) : [];
+    const groups = [...new Set(rows.map((row) => row.group))];
+    return (
+        <Card size="sm">
+            <CardHeader>
+                <CardTitle>
+                    <h3>Budgets</h3>
+                </CardTitle>
+                <CardDescription>{BUDGETS_FROZEN_COPY}</CardDescription>
+            </CardHeader>
+            <CardContent>
+                {!settings ? (
+                    <div
+                        role="status"
+                        aria-label="Loading budgets"
+                        className="space-y-2">
+                        <Skeleton className="h-5 w-full" />
+                        <Skeleton className="h-5 w-full" />
+                        <Skeleton className="h-5 w-full" />
+                    </div>
+                ) : (
+                    <div className="space-y-3">
+                        {groups.map((group) => (
+                            <div key={group} className="space-y-1.5">
+                                <p className="text-xs font-medium text-muted-foreground">
+                                    {group}
+                                </p>
+                                <dl className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1.5">
+                                    {rows
+                                        .filter((row) => row.group === group)
+                                        .map((row) => (
+                                            <Fragment key={row.key}>
+                                                <dt className="min-w-0 truncate text-sm">
+                                                    {row.label}
+                                                </dt>
+                                                <dd className="font-medium tabular-nums">
+                                                    {row.value}
+                                                </dd>
+                                                <dd>
+                                                    {row.differsFromDefault ? (
+                                                        <Badge tone="review">
+                                                            Changed
+                                                        </Badge>
+                                                    ) : (
+                                                        <span className="text-xs text-muted-foreground">
+                                                            Default
+                                                        </span>
+                                                    )}
+                                                </dd>
+                                            </Fragment>
+                                        ))}
+                                </dl>
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </CardContent>
+            <CardFooter className="mt-auto">
+                <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!settings}
+                    onClick={onEdit}>
+                    <Icon iconNode={Settings02Icon} />
+                    Edit budgets
+                </Button>
+            </CardFooter>
+        </Card>
+    );
+}
+
+function BudgetsDialog({
+    settings,
+    open,
+    values,
+    failure,
+    onValuesChange,
+    onClose,
+    onConfirm,
+}: {
+    settings: DeploymentBudgets;
+    open: boolean;
+    values: Record<BudgetFieldKey, string>;
+    failure: string | null;
+    onValuesChange: (values: Record<BudgetFieldKey, string>) => void;
+    onClose: () => void;
+    onConfirm: (reason: string) => Promise<boolean>;
+}) {
+    const errors = deploymentBudgetFieldErrors(values);
+    const rows = deploymentBudgetRows(settings);
+    return (
+        <AdminReasonDialog
+            open={open}
+            title="Edit budgets"
+            description={`These budgets are frozen onto each new dossier when it is created. ${BUDGETS_FROZEN_COPY}`}
+            reasonLabel="Reason for this change"
+            confirmLabel="Save budgets"
+            pendingLabel="Saving…"
+            confirmDisabled={Object.keys(errors).length > 0}
+            onClose={onClose}
+            onConfirm={onConfirm}>
+            <div className="max-h-[52vh] space-y-4 overflow-y-auto pr-1">
+                {[...new Set(rows.map((row) => row.group))].map((group) => (
+                    <div key={group} className="space-y-2">
+                        <p className="text-xs font-medium text-muted-foreground">
+                            {group}
+                        </p>
+                        <div className="grid grid-cols-2 gap-3">
+                            {rows
+                                .filter((row) => row.group === group)
+                                .map((row) => {
+                                    const error = errors[row.key];
+                                    return (
+                                        <div
+                                            key={row.key}
+                                            className="space-y-1">
+                                            <Label
+                                                htmlFor={`budget-${row.key}`}>
+                                                {row.label}
+                                            </Label>
+                                            <Input
+                                                id={`budget-${row.key}`}
+                                                type="number"
+                                                inputMode="numeric"
+                                                min={1}
+                                                aria-invalid={
+                                                    error ? true : undefined
+                                                }
+                                                aria-describedby={
+                                                    error
+                                                        ? `budget-${row.key}-error`
+                                                        : undefined
+                                                }
+                                                value={values[row.key]}
+                                                onChange={(event) =>
+                                                    onValuesChange({
+                                                        ...values,
+                                                        [row.key]:
+                                                            event.target.value,
+                                                    })
+                                                }
+                                            />
+                                            {error ? (
+                                                <p
+                                                    id={`budget-${row.key}-error`}
+                                                    className="text-xs text-destructive">
+                                                    {error}
+                                                </p>
+                                            ) : null}
+                                        </div>
+                                    );
+                                })}
+                        </div>
+                    </div>
+                ))}
+                {failure ? (
+                    <p role="alert" className="text-sm text-destructive">
+                        {failure}
+                    </p>
+                ) : null}
+            </div>
+        </AdminReasonDialog>
     );
 }
 

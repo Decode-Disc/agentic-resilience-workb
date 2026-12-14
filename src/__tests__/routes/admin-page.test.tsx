@@ -206,6 +206,34 @@ beforeEach(() => {
     refreshProfiles.mockReset();
     refreshProfiles.mockResolvedValue({ isDone: true, continueCursor: null });
     convexReactHarness.query(api.visitors.current).returns(adminVisitor);
+    convexReactHarness.query(api.deploymentSettings.get).returns({
+        publicContextBudget: { searches: 5, readings: 5 },
+        sourcesEnvelope: {
+            version: 1,
+            maxNeeds: 4,
+            initialSearches: 2,
+            complementSearches: 1,
+            acquisitions: 6,
+            controls: 8,
+        },
+        sourcesPreparationWindowMinutes: 15,
+        defaults: {
+            publicContextBudget: { searches: 5, readings: 5 },
+            sourcesEnvelope: {
+                version: 1,
+                maxNeeds: 4,
+                initialSearches: 2,
+                complementSearches: 1,
+                acquisitions: 6,
+                controls: 8,
+            },
+            sourcesPreparationWindowMinutes: 15,
+        },
+        revision: 3,
+    } as never);
+    convexReactHarness
+        .mutation(api.deploymentSettings.update)
+        .uses(vi.fn().mockResolvedValue({ revision: 4 }));
     convexReactHarness.query(api.deploymentReadiness.admin).returns([
         {
             capability: "workbench_agent",
@@ -1089,20 +1117,21 @@ test("a blocked capability appears in Needs attention instead of the ready empty
         },
         {
             capability: "source_previews",
-            status: "ready",
-            cause: null,
+            status: "blocked",
+            cause: "missing_preview_service",
             variables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
-            missingVariables: [],
+            missingVariables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
         },
     ]);
     render(<AdminPage />);
     expect(
         await screen.findByText("Public context search is blocked"),
     ).toBeTruthy();
+    expect(screen.getByText("Source previews are blocked")).toBeTruthy();
     expect(screen.queryByText("Nothing needs attention")).toBeNull();
     expect(
-        screen.getByRole("button", { name: "Review configuration" }),
-    ).toBeTruthy();
+        screen.getAllByRole("button", { name: "Review configuration" }).length,
+    ).toBeGreaterThan(0);
 });
 
 test("a failing readiness query keeps the paid-work card rendered", async () => {
@@ -1117,4 +1146,94 @@ test("a failing readiness query keeps the paid-work card rendered", async () => 
     expect(screen.getByRole("switch", { name: "Paid work" })).toBeTruthy();
     expect(screen.getByText("Configuration state unavailable")).toBeTruthy();
     consoleError.mockRestore();
+});
+
+test("saving budgets submits the revision, every budget and the reason", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.change(screen.getByLabelText("Public searches per dossier"), {
+        target: { value: "7" },
+    });
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "Analysts need more public context this quarter." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save budgets" }));
+    await waitFor(() =>
+        expect(update).toHaveBeenCalledWith({
+            expectedRevision: 3,
+            settings: {
+                publicContextBudget: { searches: 7, readings: 5 },
+                sourcesEnvelope: {
+                    version: 1,
+                    maxNeeds: 4,
+                    initialSearches: 2,
+                    complementSearches: 1,
+                    acquisitions: 6,
+                    controls: 8,
+                },
+                sourcesPreparationWindowMinutes: 15,
+            },
+            reason: "Analysts need more public context this quarter.",
+        }),
+    );
+});
+
+test("an out-of-bounds budget shows an inline error and makes no call", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.change(screen.getByLabelText("Acquisitions"), {
+        target: { value: "61" },
+    });
+    expect(
+        await screen.findByText(
+            "Acquisitions must be a whole number from 1 to 60.",
+        ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save budgets" })).toHaveProperty(
+        "disabled",
+        true,
+    );
+    expect(update).not.toHaveBeenCalled();
+});
+
+test("a short reason blocks saving budgets", async () => {
+    const update = vi.fn().mockResolvedValue({ revision: 4 });
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "short" },
+    });
+    expect(screen.getByRole("button", { name: "Save budgets" })).toHaveProperty(
+        "disabled",
+        true,
+    );
+    expect(update).not.toHaveBeenCalled();
+});
+
+test("a revision conflict is shown inline in the budgets dialog", async () => {
+    const update = vi.fn().mockRejectedValue(new Error("version_conflict"));
+    convexReactHarness.mutation(api.deploymentSettings.update).uses(update);
+    render(<AdminPage />);
+    fireEvent.click(
+        await screen.findByRole("button", { name: "Edit budgets" }),
+    );
+    fireEvent.change(screen.getByLabelText("Reason for this change"), {
+        target: { value: "Analysts need more public context this quarter." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save budgets" }));
+    expect(
+        await screen.findByText(/changed since you opened this dialog/),
+    ).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
 });
