@@ -1,5 +1,8 @@
 import { api } from "@convex/_generated/api";
-import { ArrowRight01Icon, InformationCircleIcon } from "@hugeicons/core-free-icons";
+import {
+    ArrowRight01Icon,
+    InformationCircleIcon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "convex/react";
 import { useState } from "react";
 import Icon from "@/components/icon";
