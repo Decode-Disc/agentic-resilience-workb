@@ -20,6 +20,8 @@ import type * as companyCoverImage from "../companyCoverImage.js";
 import type * as companyResolution from "../companyResolution.js";
 import type * as companyResolutionActions from "../companyResolutionActions.js";
 import type * as deploymentReadiness from "../deploymentReadiness.js";
+import type * as deploymentSettings from "../deploymentSettings.js";
+import type * as deploymentSettingsEffective from "../deploymentSettingsEffective.js";
 import type * as documentReading from "../documentReading.js";
 import type * as domain_agentIdentities from "../domain/agentIdentities.js";
 import type * as domain_approvalCopy from "../domain/approvalCopy.js";
@@ -310,6 +312,8 @@ declare const fullApi: ApiFromModules<{
   companyResolution: typeof companyResolution;
   companyResolutionActions: typeof companyResolutionActions;
   deploymentReadiness: typeof deploymentReadiness;
+  deploymentSettings: typeof deploymentSettings;
+  deploymentSettingsEffective: typeof deploymentSettingsEffective;
   documentReading: typeof documentReading;
   "domain/agentIdentities": typeof domain_agentIdentities;
   "domain/approvalCopy": typeof domain_approvalCopy;
