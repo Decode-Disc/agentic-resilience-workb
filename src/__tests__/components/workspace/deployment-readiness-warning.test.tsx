@@ -1,5 +1,5 @@
 import { api } from "@convex/_generated/api";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("convex/react", async () => {
@@ -16,7 +16,7 @@ beforeEach(() => {
     convexReactHarness.reset();
 });
 
-test("warns calmly, naming only needed blocked capabilities and no configuration detail", () => {
+test("collapsed by default; expanding names only needed blocked capabilities plainly", () => {
     convexReactHarness.query(api.deploymentReadiness.analyst).returns([
         { capability: "workbench_agent", status: "ready" },
         { capability: "public_context_search", status: "blocked" },
@@ -33,15 +33,23 @@ test("warns calmly, naming only needed blocked capabilities and no configuration
             ]}
         />,
     );
-    const alert = screen.getByRole("alert");
-    expect(alert.textContent).toContain("Some capabilities are unavailable");
-    expect(alert.textContent).toContain(
-        "public searches and readings are unavailable",
+    const toggle = screen.getByRole("button", {
+        name: "Some capabilities are unavailable",
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(
+        screen.queryByText(/public searches and readings are unavailable/),
+    ).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const detail = screen.getByText(
+        /public searches and readings are unavailable/,
     );
-    expect(alert.textContent).toContain("Existing results stay readable");
+    expect(detail.textContent).toContain("Existing results stay readable");
     // Unneeded capabilities and every internal detail stay out.
-    expect(alert.textContent).not.toContain("documentary preparation");
-    expect(alert.textContent).not.toMatch(
+    expect(detail.textContent).not.toContain("documentary preparation");
+    expect(detail.textContent).not.toMatch(
         /OPENROUTER|EXA_API_KEY|SEC_USER_AGENT|missing_|paid_work|_off|blocked/i,
     );
 });
@@ -56,6 +64,6 @@ test("renders nothing when every needed capability is ready", () => {
             needed={["workbench_agent", "public_context_search"]}
         />,
     );
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
     expect(container.firstChild).toBeNull();
 });
