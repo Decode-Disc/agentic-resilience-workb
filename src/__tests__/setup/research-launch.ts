@@ -85,7 +85,6 @@ export async function seedHistoricalResearch(
         FunctionArgs<typeof api.framing.confirmCompany>,
         "preflightId" | "idempotencyKey" | "coveragePreset" | "researchAngle"
     >,
-    prepareSources = false,
 ) {
     return t.run(async (ctx) => {
         const preflight = await ctx.db.get(args.preflightId);
@@ -153,7 +152,6 @@ export async function seedHistoricalResearch(
             {
                 runId,
                 executionGeneration: 1,
-                prepareSources,
             },
             {
                 onComplete: internal.researchWorkflow.onComplete,

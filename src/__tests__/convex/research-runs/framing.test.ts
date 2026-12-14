@@ -225,7 +225,6 @@ test("an incomplete framing draft can be saved without authorizing research", as
 });
 
 test("research cannot start on a corpus-approval fallback when Sources is not activated", async () => {
-    vi.stubEnv("SOURCES_MISSION_ENABLED", "false");
     try {
         const t = convexTest(schema, modules);
 
@@ -450,7 +449,6 @@ test("Start availability reports an inactive documentary preparation before any 
 
 test("new Sources research pins its protocol while repeated Start consumes no second analysis", async () => {
     activateSourcesMission();
-    vi.stubEnv("SOURCES_MISSION_ENABLED", "true");
     vi.stubEnv(
         "SOURCES_MISSION_ENVELOPE",
         JSON.stringify({

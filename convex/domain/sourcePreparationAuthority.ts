@@ -1,12 +1,13 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
 import { isAdmitted } from "@convex/domain/visitorAdmission";
-import { preparationModelLimits } from "@convex/resourceLimits";
 import {
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_SEC_ATTEMPTS,
     nodeActionGenerationDeadline,
     PREPARATION_RECOVERY_COOLDOWN_MS,
     RESOURCE_POLICY_VERSION,
+    SOURCE_PREPARATION_INCIDENT_LIMIT,
+    SOURCE_PREPARATION_WORK_LIMIT,
 } from "@convex/resourcePolicy";
 import type { GenericDatabaseReader } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
@@ -180,16 +181,16 @@ export function preparationBudgetBlock(
     return undefined;
 }
 
-/** Active executions retain their snapshot; a new explicit execution reads current configuration. */
+/** Active executions retain their snapshot; a new explicit execution reads the constant limits. */
 export function readPreparationLimits(
     preparation?: Doc<"sourceSelectionProposalRebuilds">,
 ) {
-    if (preparation?.modelLimits) return preparation.modelLimits;
-    try {
-        return preparationModelLimits();
-    } catch {
-        throw sourcePreparationError("preparation_configuration_invalid");
-    }
+    return (
+        preparation?.modelLimits ?? {
+            work: SOURCE_PREPARATION_WORK_LIMIT,
+            incidents: SOURCE_PREPARATION_INCIDENT_LIMIT,
+        }
+    );
 }
 
 export function isTransientProviderHttpStatus(status: number | undefined) {

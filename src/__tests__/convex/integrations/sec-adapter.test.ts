@@ -7,7 +7,7 @@ import {
 import { PREPARATION_RECOVERY_COOLDOWN_MS } from "@convex/resourcePolicy";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 const issuerSubmission = {
     cik: "0001818201",
@@ -228,10 +228,6 @@ describe("parseSubmissionsFile", () => {
 describe("createSecCompanyResolver", () => {
     const filingUrl =
         "https://www.sec.gov/Archives/edgar/data/1818201/000181820124000010/annual.htm";
-
-    beforeEach(() => {
-        process.env.COMPANY_SEARCH_RESULT_LIMIT = "40";
-    });
 
     test("shares one company list across independently configured fetch functions", async () => {
         const dependencies = {

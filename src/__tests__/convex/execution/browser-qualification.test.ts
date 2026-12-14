@@ -28,7 +28,6 @@ import {
 restoreTestGlobalsAfterEach();
 async function fixture(capabilities: Parameters<typeof installModel>[3] = {}) {
     const f = await seedWorkbench(true);
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const { admin, catalogId } = await installModel(
         f.t,
         WORKBENCH_MODEL_ROUTE,
@@ -1017,8 +1016,6 @@ test.each([
     quota,
 }) => {
     const f = await seedWorkbench(true);
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
-    vi.stubEnv("SOURCES_MISSION_ENABLED", "false");
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, { reservationKey: "browser:qualification" }),
     );
@@ -1210,7 +1207,6 @@ test.each([
             controls: 8,
         },
     });
-    expect(process.env.SOURCES_MISSION_ENABLED).not.toBe("true");
 }, 30_000);
 
 test("a fresh Sources qualification fixture contains its real company but no seeded documentary material", async () => {

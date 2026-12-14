@@ -326,7 +326,6 @@ export async function startSourcesOperation(
 
 /** Ordinary starts require explicit Sources activation; tests that start research opt in here. Pair with `vi.unstubAllEnvs()`. */
 export function activateSourcesMission(envelope = sourcesTestEnvelope) {
-    vi.stubEnv("SOURCES_MISSION_ENABLED", "true");
     vi.stubEnv("SOURCES_MISSION_ENVELOPE", JSON.stringify(envelope));
     vi.stubEnv(
         "SOURCES_PREPARATION_WINDOW_MINUTES",

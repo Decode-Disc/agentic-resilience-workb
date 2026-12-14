@@ -1081,7 +1081,7 @@ async function executeCampaign(
         });
         if (failures[0]) throw new QualificationFailure(failures[0]);
     }
-    const flagNames = ["E2E_FIXTURES_ENABLED", "WORKBENCH_AGENT_ENABLED"];
+    const flagNames = ["E2E_FIXTURES_ENABLED"];
     // Intent survives process death; never replace a retained flag snapshot during recovery.
     const flagsPath = join(root, "flags.json");
     const flags: Array<{ name: string; previous: string | null }> =

@@ -85,7 +85,6 @@ async function seedInstruction(
 
 test("closed instruction treatment reaches Workbench and its review without reopening preparation", async () => {
     vi.useFakeTimers();
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const source = await seedCapturedSources();
     await source.t.run(async (ctx) => {
         const preparation = await ctx.db.get(source.preparationId);

@@ -9,11 +9,12 @@ import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { sourcePreparationWindowMs } from "@convex/resourceLimits";
 import {
     RESOURCE_POLICY_VERSION,
+    SOURCE_RETRIEVAL_MODE,
     STRUCTURED_OUTPUT_POLICY,
 } from "@convex/resourcePolicy";
 import { readCampaignResearchDeadline } from "@convex/runWorkspace";
 import { v } from "convex/values";
-import { env, internalMutation, internalQuery } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 import {
     assertPreparationExecutionFence,
     readPreparationBudget,
@@ -74,7 +75,7 @@ export const claimForDiscovery = internalMutation({
                 ? previous.qualificationVersion
                 : undefined,
         );
-        const operationKey = `run:${run._id}:corpus:${revision._id}:generation:${run.executionGeneration}:preparation:${qualificationVersion}:comparison:${SOURCE_COMPARISON_VERSION}${env.SOURCE_RETRIEVAL_MODE ? `:retrieval:${SOURCE_RETRIEVAL_VERSION}:${env.SOURCE_RETRIEVAL_MODE}` : ""}`;
+        const operationKey = `run:${run._id}:corpus:${revision._id}:generation:${run.executionGeneration}:preparation:${qualificationVersion}:comparison:${SOURCE_COMPARISON_VERSION}:retrieval:${SOURCE_RETRIEVAL_VERSION}:${SOURCE_RETRIEVAL_MODE}`;
         const existing = await ctx.db
             .query("sourceSelectionProposalRebuilds")
             .withIndex("by_operation_key", (q) =>
@@ -111,23 +112,19 @@ export const claimForDiscovery = internalMutation({
                         ? previous.modelRevisionId
                         : undefined,
                 comparisonVersion: SOURCE_COMPARISON_VERSION,
-                ...(env.SOURCE_RETRIEVAL_MODE
-                    ? {
-                          retrievalVersion: SOURCE_RETRIEVAL_VERSION,
-                          ...(previous?.kind === "preparation"
-                              ? previous.retrievalRankingPolicy
-                                  ? {
-                                        retrievalRankingPolicy:
-                                            previous.retrievalRankingPolicy,
-                                    }
-                                  : {}
-                              : {
-                                    retrievalRankingPolicy:
-                                        SOURCE_RETRIEVAL_RANKING_POLICY,
-                                }),
-                          retrievalMode: env.SOURCE_RETRIEVAL_MODE,
-                      }
-                    : {}),
+                retrievalVersion: SOURCE_RETRIEVAL_VERSION,
+                ...(previous?.kind === "preparation"
+                    ? previous.retrievalRankingPolicy
+                        ? {
+                              retrievalRankingPolicy:
+                                  previous.retrievalRankingPolicy,
+                          }
+                        : {}
+                    : {
+                          retrievalRankingPolicy:
+                              SOURCE_RETRIEVAL_RANKING_POLICY,
+                      }),
+                retrievalMode: SOURCE_RETRIEVAL_MODE,
                 operationKey,
                 status: "started",
                 progress: { phase: "reading", updatedAt: now },

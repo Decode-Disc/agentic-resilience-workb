@@ -5,8 +5,11 @@ import { v } from "convex/values";
 
 import { api, internal } from "./_generated/api";
 import { action } from "./_generated/server";
-import { previewCacheTtlMs } from "./resourceLimits";
-import { PREVIEW_CACHE_MAX_BYTES, PREVIEW_POLICY } from "./resourcePolicy";
+import {
+    PREVIEW_CACHE_MAX_BYTES,
+    PREVIEW_CACHE_TTL_MS,
+    PREVIEW_POLICY,
+} from "./resourcePolicy";
 
 export const renderPreview = action({
     args: {
@@ -147,7 +150,7 @@ export const renderPreview = action({
                             visitorId,
                             dataUrl,
                             sizeBytes: buffer.byteLength,
-                            expiresAt: Date.now() + previewCacheTtlMs(),
+                            expiresAt: Date.now() + PREVIEW_CACHE_TTL_MS,
                         },
                     );
                     if (!stored)

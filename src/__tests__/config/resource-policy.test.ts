@@ -2,14 +2,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-    configuredPositiveInteger,
+    ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS,
     CONVEX_NODE_ACTION_TIMEOUT_MS,
     MODEL_SETTLEMENT_GRACE_MS,
     nodeActionGenerationDeadline,
     resolveGenerationAuthority,
     RESOURCE_POLICY_VERSION,
-    resolvePreparationModelLimits,
-    resolvePreviewCacheTtlMs,
     resolveSourceRecommendedTarget,
 } from "@convex/resourcePolicy";
 import { syncResourcePolicy } from "@scripts/sync-resource-policy";
@@ -85,33 +83,13 @@ test("Node runtime capacity tightens dispatch without renewing its immutable gra
     });
 });
 
-test("pure configuration resolves the same defaults without a Convex environment", () => {
-    expect(resolvePreviewCacheTtlMs(undefined)).toBe(3_600_000);
-    expect(resolvePreparationModelLimits()).toEqual({
-        work: 120,
-        incidents: 40,
-    });
-    expect(configuredPositiveInteger(undefined, 48, "Candidates")).toBe(48);
-});
-
-test("explicit configuration remains scoped to its unit and consumer", () => {
-    expect(resolvePreviewCacheTtlMs("2500")).toBe(2500);
-    expect(resolvePreparationModelLimits("23", "7")).toEqual({
-        work: 23,
-        incidents: 7,
-    });
-    expect(configuredPositiveInteger("17", 48, "Candidates")).toBe(17);
-    expect(() => resolvePreviewCacheTtlMs("999")).toThrow("integer >= 1000");
-    expect(() => configuredPositiveInteger("201", 48, "Candidates")).toThrow(
-        "between 1 and 200",
-    );
-});
-
 test("preparation recommendation capacity is distinct from initial discovery", () => {
-    expect(resolveSourceRecommendedTarget(49, undefined)).toBe(25);
-    expect(resolveSourceRecommendedTarget(60, undefined, true)).toBe(24);
-    expect(resolveSourceRecommendedTarget(60, "19", true)).toBe(19);
-    expect(() => resolveSourceRecommendedTarget(10, "11")).toThrow(
-        "must not exceed source candidate limit",
-    );
+    expect(resolveSourceRecommendedTarget(48)).toBe(24);
+    expect(resolveSourceRecommendedTarget(49)).toBe(25);
+    expect(resolveSourceRecommendedTarget(60, true)).toBe(24);
+    expect(resolveSourceRecommendedTarget(10, true)).toBe(10);
+});
+
+test("the artifact cleanup safety interval is a fixed day", () => {
+    expect(ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS).toBe(24 * 60 * 60 * 1000);
 });

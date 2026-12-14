@@ -15,7 +15,6 @@ const modules = import.meta.glob("/convex/**/*.ts");
 const persistCandidates = internal.sourceDiscovery.persistCandidates;
 const discoverForRun = internal.sourceDiscoveryActions.discoverForRun;
 const originalExaApiKey = process.env.EXA_API_KEY;
-const originalSourceCandidateLimit = process.env.SOURCE_CANDIDATE_LIMIT;
 
 function insertFilingFetch(t: TestConvex<typeof schema>, cik: string) {
     return t.run(({ db }) =>
@@ -34,11 +33,6 @@ afterEach(() => {
         delete process.env.EXA_API_KEY;
     } else {
         process.env.EXA_API_KEY = originalExaApiKey;
-    }
-    if (originalSourceCandidateLimit === undefined) {
-        delete process.env.SOURCE_CANDIDATE_LIMIT;
-    } else {
-        process.env.SOURCE_CANDIDATE_LIMIT = originalSourceCandidateLimit;
     }
     vi.unstubAllEnvs();
 });
@@ -361,7 +355,6 @@ test("rejects SEC rows without the identity of the fetch that supplied them", as
 });
 
 test("atomically truncates new discovery candidates to the remaining dossier capacity", async () => {
-    process.env.SOURCE_CANDIDATE_LIMIT = "2";
     const t = convexTest(schema, modules);
     const { runId, corpusRevisionId } = await t.run(async (ctx) => {
         const runId = await ctx.db.insert("researchRuns", {
@@ -380,6 +373,16 @@ test("atomically truncates new discovery candidates to the remaining dossier cap
             createdAt: 1,
         });
         await ctx.db.patch(runId, { activeCorpusRevisionId: corpusRevisionId });
+        for (let index = 0; index < 47; index += 1)
+            await ctx.db.insert("sources", {
+                dateEvidence: [],
+                runId,
+                canonicalUrl: `https://example.com/seeded-${index}`,
+                title: `Seeded ${index}`,
+                origin: "exa",
+                category: "analysis",
+                createdAt: 1,
+            });
         return { runId, corpusRevisionId };
     });
 
@@ -398,7 +401,7 @@ test("atomically truncates new discovery candidates to the remaining dossier cap
                 },
             ],
         }),
-    ).resolves.toEqual({ inserted: 1, total: 1 });
+    ).resolves.toEqual({ inserted: 1, total: 48 });
     await expect(
         t.mutation(persistCandidates, {
             runId,
@@ -420,10 +423,10 @@ test("atomically truncates new discovery candidates to the remaining dossier cap
                 },
             ],
         }),
-    ).resolves.toEqual({ inserted: 1, total: 2 });
+    ).resolves.toEqual({ inserted: 0, total: 48 });
     await expect(
         t.run((ctx) => ctx.db.query("sources").collect()),
-    ).resolves.toHaveLength(2);
+    ).resolves.toHaveLength(48);
     const publishedDate = {
         kind: "publication",
         precision: "day",
@@ -456,7 +459,7 @@ test("atomically truncates new discovery candidates to the remaining dossier cap
                 },
             ],
         }),
-    ).resolves.toEqual({ inserted: 0, total: 2 });
+    ).resolves.toEqual({ inserted: 0, total: 48 });
     expect(
         await t.run((ctx) =>
             ctx.db
@@ -534,7 +537,6 @@ test("persists an actionable failure when Exa is not configured", async () => {
 
 test("stops discovery before the next provider call when the dossier is full", async () => {
     process.env.EXA_API_KEY = "must-not-be-used";
-    process.env.SOURCE_CANDIDATE_LIMIT = "1";
     const t = convexTest(schema, modules);
     const { runId, corpusRevisionId } = await t.run(async (ctx) => {
         const companyId = await ctx.db.insert("companies", {
@@ -576,6 +578,16 @@ test("stops discovery before the next provider call when the dossier is full", a
             ],
             createdAt: 1,
         });
+        for (let index = 0; index < 48; index += 1)
+            await ctx.db.insert("sources", {
+                dateEvidence: [],
+                runId,
+                canonicalUrl: `https://example.com/full-${index}`,
+                title: `Seeded ${index}`,
+                origin: "exa",
+                category: "analysis",
+                createdAt: 1,
+            });
         return { runId, corpusRevisionId };
     });
     await t.mutation(persistCandidates, {
@@ -599,7 +611,7 @@ test("stops discovery before the next provider call when the dossier is full", a
             cik: "1818201",
             filings: [],
         }),
-    ).resolves.toEqual({ total: 1 });
+    ).resolves.toEqual({ total: 48 });
     await expect(
         t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).resolves.toHaveLength(0);

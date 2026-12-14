@@ -236,7 +236,6 @@ export async function liveQualificationFixture(
     expect(
         await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).toEqual([]);
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const missions = new Map<
         Id<"researchRuns">,
         import("@convex/_generated/dataModel").Doc<"agentMissions">

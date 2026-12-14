@@ -11,8 +11,8 @@ import {
     providerRetryAfterAt,
 } from "@convex/domain/sourcePreparationAuthority";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
-import { companySearchResultLimit } from "@convex/resourceLimits";
 import {
+    COMPANY_SEARCH_RESULT_LIMIT,
     DEFAULT_SEC_TIMEOUT_MS,
     MAX_APPROVED_SOURCE_BYTES,
     MAX_SEC_ATTEMPTS,
@@ -627,7 +627,7 @@ async function readSecBody(
 export function createSecCompanyResolver(
     dependencies: SecCompanyResolverDependencies,
 ): SecCompanyEvidenceResolver {
-    const resultLimit = companySearchResultLimit();
+    const resultLimit = COMPANY_SEARCH_RESULT_LIMIT;
     const maxAttempts = dependencies.maxAttempts ?? MAX_SEC_ATTEMPTS;
     async function request<T>(
         operation: ProviderAttempt["operation"],

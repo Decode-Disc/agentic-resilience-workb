@@ -8,7 +8,7 @@ import {
 } from "@convex/domain/sourceUsage";
 import {
     ARTIFACT_CLEANUP_PAGE_SIZE,
-    ARTIFACT_CLEANUP_SAFETY_INTERVAL_DEFAULT_MS,
+    ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS,
 } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import { doc } from "convex-helpers/validators";
@@ -959,23 +959,6 @@ export const listSourcePassages = internalQuery({
     },
 });
 
-function artifactCleanupSafetyIntervalMs(): number {
-    const raw =
-        typeof process !== "undefined"
-            ? process.env?.ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS
-            : undefined;
-    if (raw === undefined || raw.trim().length === 0) {
-        return ARTIFACT_CLEANUP_SAFETY_INTERVAL_DEFAULT_MS;
-    }
-    const parsed = Number(raw);
-    if (!Number.isInteger(parsed) || parsed < 0) {
-        throw new Error(
-            "ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS must be a non-negative integer",
-        );
-    }
-    return parsed;
-}
-
 function forceStorageDeleteFailure(): boolean {
     if (env.E2E_FIXTURES_ENABLED !== "true") {
         // Test-only seam: forcing delete failures outside a fixture-enabled
@@ -1043,7 +1026,7 @@ async function ensureStorageObjectAbsent(
         await hasRetainedArtifactReference(
             ctx,
             storageId,
-            Date.now() - artifactCleanupSafetyIntervalMs(),
+            Date.now() - ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS,
         )
     )
         return false;
@@ -1116,7 +1099,7 @@ async function reconcileArtifactStorageCore(
             ARTIFACT_CLEANUP_PAGE_SIZE,
         ),
     );
-    const cutoff = Date.now() - artifactCleanupSafetyIntervalMs();
+    const cutoff = Date.now() - ARTIFACT_CLEANUP_SAFETY_INTERVAL_MS;
     const now = Date.now();
 
     let processedLeaseCount = 0;

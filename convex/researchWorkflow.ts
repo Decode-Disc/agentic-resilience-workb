@@ -53,7 +53,6 @@ export const run = workflow
         args: {
             runId: v.id("researchRuns"),
             executionGeneration: v.number(),
-            prepareSources: v.optional(v.boolean()),
             sourcesEnvelope: v.optional(sourcesEnvelopeValidator),
             controlled: v.optional(v.boolean()),
             reattachSources: v.optional(

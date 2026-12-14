@@ -1669,7 +1669,6 @@ test("a fresh native turn preserves the real stop over a historical time-limit e
     );
     const { readResearchState } = await import("@convex/domain/researchState");
     vi.stubEnv("OPENROUTER_API_KEY", "offline-research-state-fixture");
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const requests: Array<{
         messages: Array<{ role: string; content: unknown }>;
     }> = [];

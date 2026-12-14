@@ -101,7 +101,6 @@ export async function seedWorkbench(
         );
     }
     if (route) {
-        vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
         await installModel(t, route);
     }
     return { t, client, runId };
@@ -224,7 +223,6 @@ export async function startWorkbenchTurn(
 /** Starts and pauses a real modern research run before testing its conversation boundary. */
 export async function seedPausedWorkbench(contextWindow?: number) {
     activateSourcesMission();
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const f = await seedWorkbench(
         false,
         undefined,

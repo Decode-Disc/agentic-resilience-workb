@@ -8,7 +8,7 @@ import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
 afterEach(() => vi.unstubAllEnvs());
 
-async function activePreparation() {
+async function activePreparation(modelLimits = { work: 120, incidents: 40 }) {
     const fixture = await seedSourcePreparation({ models: true });
     const { t, runId, corpusRevisionId, sourceId } = fixture;
     const preparationId = await t.mutation(
@@ -23,6 +23,7 @@ async function activePreparation() {
         preparationId,
         expectedGeneration: 3,
     });
+    await t.run((ctx) => ctx.db.patch(preparationId, { modelLimits }));
     const preparation = await t.run((ctx) => ctx.db.get(preparationId));
     if (!preparation) throw new Error("Missing preparation");
     const attempt = (label: string, number = 1) => {
@@ -233,9 +234,10 @@ test("a preparation never repeats a read another one left unanswered", async () 
 });
 
 test("settlement is idempotent and technical failures do not consume work", async () => {
-    vi.stubEnv("SOURCE_PREPARATION_WORK_LIMIT", "1");
-    vi.stubEnv("SOURCE_PREPARATION_INCIDENT_LIMIT", "2");
-    const { t, runId, preparation, attempt } = await activePreparation();
+    const { t, runId, preparation, attempt } = await activePreparation({
+        work: 1,
+        incidents: 2,
+    });
     const first = attempt("first");
     const started = await t.mutation(internal.providerCalls.recordAttempt, {
         ...first,
@@ -288,8 +290,10 @@ test("settlement is idempotent and technical failures do not consume work", asyn
 });
 
 test("a pending or unknown call retains capacity and cannot be replayed", async () => {
-    vi.stubEnv("SOURCE_PREPARATION_WORK_LIMIT", "1");
-    const { t, runId, attempt } = await activePreparation();
+    const { t, runId, attempt } = await activePreparation({
+        work: 1,
+        incidents: 40,
+    });
     const input = attempt("unknown");
     await t.mutation(internal.providerCalls.recordAttempt, {
         ...input,
@@ -324,8 +328,10 @@ test("a pending or unknown call retains capacity and cannot be replayed", async 
 });
 
 test("two concurrent reservations cannot spend the same final unit", async () => {
-    vi.stubEnv("SOURCE_PREPARATION_WORK_LIMIT", "1");
-    const { t, runId, attempt } = await activePreparation();
+    const { t, runId, attempt } = await activePreparation({
+        work: 1,
+        incidents: 40,
+    });
     const results = await Promise.allSettled(
         ["left", "right"].map((label) =>
             t.mutation(internal.providerCalls.recordAttempt, {
@@ -346,8 +352,10 @@ test("two concurrent reservations cannot spend the same final unit", async () =>
 });
 
 test("received invalid output exhausts only the technical allowance", async () => {
-    vi.stubEnv("SOURCE_PREPARATION_INCIDENT_LIMIT", "1");
-    const { t, runId, attempt } = await activePreparation();
+    const { t, runId, attempt } = await activePreparation({
+        work: 120,
+        incidents: 1,
+    });
     const input = attempt("invalid");
     await t.mutation(internal.providerCalls.recordAttempt, {
         ...input,
@@ -377,10 +385,10 @@ test("received invalid output exhausts only the technical allowance", async () =
 });
 
 test("proved non-dispatch releases capacity and configuration is frozen per execution", async () => {
-    vi.stubEnv("SOURCE_PREPARATION_WORK_LIMIT", "1");
-    vi.stubEnv("SOURCE_PREPARATION_INCIDENT_LIMIT", "1");
-    const { t, runId, attempt } = await activePreparation();
-    vi.stubEnv("SOURCE_PREPARATION_WORK_LIMIT", "10");
+    const { t, runId, attempt } = await activePreparation({
+        work: 1,
+        incidents: 1,
+    });
     const input = attempt("not-sent");
     await t.mutation(internal.providerCalls.recordAttempt, {
         ...input,
@@ -415,19 +423,6 @@ test("proved non-dispatch releases capacity and configuration is frozen per exec
             status: "started",
         }),
     ).rejects.toThrow("work_budget_exhausted");
-});
-
-test.each([
-    "0",
-    "-1",
-    "1.2",
-    "broken",
-    "9007199254740992",
-])("invalid limit %s prevents claiming an execution", async (value) => {
-    vi.stubEnv("SOURCE_PREPARATION_WORK_LIMIT", value);
-    await expect(activePreparation()).rejects.toThrow(
-        "preparation_configuration_invalid",
-    );
 });
 
 test("retains rejected-output diagnostics without settling an incident twice", async () => {

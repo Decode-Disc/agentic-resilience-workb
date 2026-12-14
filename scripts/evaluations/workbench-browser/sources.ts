@@ -139,13 +139,10 @@ export async function sourcesQualificationPhase(
                     return [line.slice(0, at), line.slice(at + 1)] as const;
                 }),
         );
-        assert(
-            initialEnv.get("SOURCES_MISSION_ENABLED") !== "true",
-            "Sources must remain globally disabled",
-        );
-        const flags = ["E2E_FIXTURES_ENABLED", "WORKBENCH_AGENT_ENABLED"].map(
-            (name) => ({ name, previous: initialEnv.get(name) ?? null }),
-        );
+        const flags = ["E2E_FIXTURES_ENABLED"].map((name) => ({
+            name,
+            previous: initialEnv.get(name) ?? null,
+        }));
         save(root, "temporary-flags", flags);
         try {
             for (const flag of flags)

@@ -281,7 +281,6 @@ test("an interpreted request creates a pending approval instead of acting", asyn
 });
 
 test("asking about a pending system decision shows the same request again", async () => {
-    vi.stubEnv("WORKBENCH_AGENT_ENABLED", "true");
     const f = await seedExpiredPreparation();
     await installModel(f.t, nativePiFixtureRoute);
     await seedTimeLimitConversation(f);

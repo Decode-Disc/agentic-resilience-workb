@@ -295,7 +295,6 @@ describe("SEC HTML Provenance Tracer", () => {
     });
     beforeEach(() => {
         vi.useFakeTimers();
-        vi.stubEnv("COMPANY_SEARCH_RESULT_LIMIT", "40");
         vi.stubEnv("SEC_USER_AGENT", "Evidence Workbench test@example.com");
     });
 

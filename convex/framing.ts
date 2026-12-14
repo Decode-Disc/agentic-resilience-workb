@@ -19,7 +19,6 @@ import {
 } from "@convex/domain/framingCore";
 import { researchStartBlock } from "@convex/domain/framingEditAuthority";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
 import { activatedSourcesEnvelope } from "@convex/domain/sources";
 import { SOURCES_COVERAGE_VERSION } from "@convex/domain/sourcesContracts";
 import { coveragePresetValidator } from "@convex/domain/validators";
@@ -33,7 +32,6 @@ import { executionError } from "@convex/execution/errors";
 import { advisoryValidator } from "@convex/execution/operationContracts";
 import { recordResearchObservation } from "@convex/execution/researchControlCore";
 import { initialModelSelection } from "@convex/modelConfigurationSchema";
-import { sourcePreparationEnabled } from "@convex/resourceLimits";
 import { requireWorkspaceRun } from "@convex/runWorkspace";
 import schema from "@convex/schema";
 import { sourcesQualificationEnvelope } from "@convex/sourcesSimulation";
@@ -290,16 +288,12 @@ export const startResearch = mutation({
             qualifiedEnvelope ?? activatedSourcesEnvelope();
         if (!sourcesMissionEnvelope)
             throw executionError("sources_configuration_unavailable");
-        // Invalid preparation limits must fail before the workflow starts or the reservation below is consumed.
-        readPreparationLimits();
-        const prepareSources = sourcePreparationEnabled();
         const workflowId = await workflow.start(
             ctx,
             internal.researchWorkflow.run,
             {
                 runId: run._id,
                 executionGeneration: run.executionGeneration,
-                prepareSources,
                 sourcesEnvelope: sourcesMissionEnvelope,
                 controlled: true,
             },
