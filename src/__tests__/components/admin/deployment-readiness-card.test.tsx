@@ -1,6 +1,5 @@
-import { api } from "@convex/_generated/api";
 import { render, screen } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 
 vi.mock("convex/react", async () => {
     const { convexReactHarness } = await import(
@@ -9,7 +8,6 @@ vi.mock("convex/react", async () => {
     return convexReactHarness.module;
 });
 
-import { convexReactHarness } from "@/__tests__/helpers/convex-react-harness";
 import { ConfigurationStateCard } from "@/components/admin/admin-overview";
 
 type Entry = {
@@ -41,36 +39,39 @@ function entry(partial: Partial<Entry> & Pick<Entry, "capability">): Entry {
     };
 }
 
-beforeEach(() => {
-    convexReactHarness.reset();
-    convexReactHarness.query(api.deploymentReadiness.admin).returns([
-        entry({ capability: "workbench_agent" }),
-        entry({
-            capability: "public_context_search",
-            status: "blocked",
-            cause: "missing_search_key",
-            variables: ["EXA_API_KEY", "SEC_USER_AGENT"],
-            missingVariables: ["EXA_API_KEY"],
-        }),
-        entry({
-            capability: "sources_mission",
-            status: "blocked",
-            cause: "paid_work_off",
-            variables: ["OPENROUTER_API_KEY"],
-        }),
-        entry({ capability: "documentary_qualification" }),
-        entry({
-            capability: "source_previews",
-            status: "blocked",
-            cause: "missing_preview_service",
-            variables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
-            missingVariables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
-        }),
-    ]);
-});
+const readinessEntries: Array<Entry> = [
+    entry({ capability: "workbench_agent", variables: ["OPENROUTER_API_KEY"] }),
+    entry({
+        capability: "public_context_search",
+        status: "blocked",
+        cause: "missing_search_key",
+        variables: ["EXA_API_KEY"],
+        missingVariables: ["EXA_API_KEY"],
+    }),
+    entry({
+        capability: "sources_mission",
+        status: "blocked",
+        cause: "paid_work_off",
+        variables: ["OPENROUTER_API_KEY"],
+    }),
+    entry({
+        capability: "documentary_qualification",
+        status: "blocked",
+        cause: "missing_model_key",
+        variables: ["OPENROUTER_API_KEY"],
+        missingVariables: ["OPENROUTER_API_KEY"],
+    }),
+    entry({
+        capability: "source_previews",
+        status: "blocked",
+        cause: "missing_preview_service",
+        variables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
+        missingVariables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
+    }),
+];
 
 test("leads with readable status, plain cause and next action, variables secondary", () => {
-    render(<ConfigurationStateCard />);
+    render(<ConfigurationStateCard readiness={readinessEntries} />);
     expect(screen.getByText("Configuration state")).toBeTruthy();
     expect(screen.getByText("Workbench agent")).toBeTruthy();
     expect(screen.getAllByText("Ready").length).toBeGreaterThan(0);
@@ -82,8 +83,11 @@ test("leads with readable status, plain cause and next action, variables seconda
     expect(
         screen.getByText(/Turn paid work on in the Paid work card/i),
     ).toBeTruthy();
+    expect(screen.getByText("Documentary qualification")).toBeTruthy();
+    expect(screen.getByText(/model provider key is missing/i)).toBeTruthy();
     // Internal cause codes stay out of the readable copy.
     expect(screen.queryByText(/missing_search_key/)).toBeNull();
     expect(screen.queryByText(/paid_work_off/)).toBeNull();
     expect(screen.queryByText(/missing_preview_service/)).toBeNull();
+    expect(screen.queryByText(/missing_model_key/)).toBeNull();
 });

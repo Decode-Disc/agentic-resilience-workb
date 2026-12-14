@@ -247,6 +247,26 @@ describe("StartResearchPage", () => {
         consoleError.mockRestore();
     });
 
+    it("keeps the draft when the readiness query fails", async () => {
+        const consoleError = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => undefined);
+        convexReactHarness
+            .query(api.deploymentReadiness.analyst)
+            .throws(new Error("Readiness query failed"));
+
+        renderWithInvitationAccess(<StartResearchPage />);
+
+        await typeInResearchRequest("Draft survives a readiness failure.");
+        expect(
+            screen.getByText("Workspace capabilities unavailable"),
+        ).toBeTruthy();
+        expect(researchRequest().textContent).toBe(
+            "Draft survives a readiness failure.",
+        );
+        consoleError.mockRestore();
+    });
+
     it("keeps the composer open until the user continues after selection", async () => {
         searchCompanies.mockResolvedValue(companyCandidates);
         preflight.mockResolvedValue(resolvedCompany);

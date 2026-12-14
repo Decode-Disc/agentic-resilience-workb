@@ -940,14 +940,19 @@ function StartWorkspaceContent({
                     </ConversationBodyRetryProvider>
                 </ConversationApprovalProvider>
             )}
-            <DeploymentReadinessWarning
-                needed={[
-                    "workbench_agent",
-                    "public_context_search",
-                    "sources_mission",
-                    "source_previews",
-                ]}
-            />
+            <LoadErrorBoundary
+                variant="compact"
+                title="Workspace capabilities unavailable"
+                description="We couldn't check which capabilities are available. Your dossier and messages are saved; try again.">
+                <DeploymentReadinessWarning
+                    needed={[
+                        "workbench_agent",
+                        "public_context_search",
+                        "sources_mission",
+                        "source_previews",
+                    ]}
+                />
+            </LoadErrorBoundary>
             {state?.execution?.status === "blocked" && (
                 <LoadErrorAlert
                     variant="inline"

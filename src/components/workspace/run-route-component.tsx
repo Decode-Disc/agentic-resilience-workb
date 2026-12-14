@@ -8,6 +8,7 @@ import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { CompanyFaviconAvatar } from "@/components/company-favicon-avatar";
+import { LoadErrorBoundary } from "@/components/load-error-boundary";
 import {
     Empty,
     EmptyDescription,
@@ -201,15 +202,20 @@ export function RunRouteComponent({
                     </h1>
                 </div>
             </header>
-            <DeploymentReadinessWarning
-                needed={[
-                    "workbench_agent",
-                    "public_context_search",
-                    "sources_mission",
-                    "source_previews",
-                ]}
-                className="mb-5"
-            />
+            <LoadErrorBoundary
+                variant="compact"
+                title="Workspace capabilities unavailable"
+                description="We couldn't check which capabilities are available. Your dossier is saved; try again.">
+                <DeploymentReadinessWarning
+                    needed={[
+                        "workbench_agent",
+                        "public_context_search",
+                        "sources_mission",
+                        "source_previews",
+                    ]}
+                    className="mb-5"
+                />
+            </LoadErrorBoundary>
             <div className="min-w-0">
                 {section === "overview" ? (
                     <RunProgress

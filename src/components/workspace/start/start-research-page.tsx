@@ -218,15 +218,20 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
         <section
             className="@container/research-composer w-full overflow-visible"
             aria-label="Research launch">
-            <DeploymentReadinessWarning
-                enabled={isSessionReady}
-                needed={[
-                    "workbench_agent",
-                    "public_context_search",
-                    "sources_mission",
-                ]}
-                className="mb-4"
-            />
+            <LoadErrorBoundary
+                variant="compact"
+                title="Workspace capabilities unavailable"
+                description="We couldn't check which capabilities are available. Your research draft is kept; try again.">
+                <DeploymentReadinessWarning
+                    enabled={isSessionReady}
+                    needed={[
+                        "workbench_agent",
+                        "public_context_search",
+                        "sources_mission",
+                    ]}
+                    className="mb-4"
+                />
+            </LoadErrorBoundary>
             <AnimatePresence initial={false} mode="wait">
                 {view === "compose" ? (
                     <motion.div

@@ -1,7 +1,10 @@
 import { api } from "@convex/_generated/api";
 import { useQuery } from "convex/react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { analystReadinessWarning } from "@/lib/presentation/workbench";
+import {
+    type AnalystCapability,
+    analystReadinessWarning,
+} from "@/lib/presentation/workbench";
 
 /** Calm warning shown only when a capability this surface needs is blocked. */
 export function DeploymentReadinessWarning({
@@ -10,7 +13,7 @@ export function DeploymentReadinessWarning({
     className,
 }: {
     /** Capability keys this surface depends on. */
-    needed: ReadonlyArray<string>;
+    needed: ReadonlyArray<AnalystCapability>;
     enabled?: boolean;
     className?: string;
 }) {

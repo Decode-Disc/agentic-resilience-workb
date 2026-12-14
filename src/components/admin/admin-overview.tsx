@@ -13,12 +13,13 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AdminModelStatusBadge } from "@/components/admin/admin-model-status-badge";
 import { AdminReasonDialog } from "@/components/admin/admin-reason-dialog";
 import { AdminMarkBadge } from "@/components/admin/admin-status-badge";
 import Icon from "@/components/icon";
+import { LoadErrorBoundary } from "@/components/load-error-boundary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -61,6 +62,9 @@ import {
 } from "@/lib/workspace/use-refresh-model-profiles";
 
 type Operations = FunctionReturnType<typeof api.adminOperations.get>;
+type ReadinessEntries = FunctionReturnType<
+    typeof api.deploymentReadiness.admin
+>;
 
 /** The administration home: what blocks analysts first, then the deployment's standing state. */
 export function AdminOverview({
@@ -89,8 +93,13 @@ export function AdminOverview({
         { initialNumItems: CLIENT_PAGE_SIZE.adminReservations },
     );
     const [paidWorkTarget, setPaidWorkTarget] = useState<boolean | null>(null);
+    const [readiness, setReadiness] = useState<ReadinessEntries | undefined>(
+        undefined,
+    );
+    const [readinessFailed, setReadinessFailed] = useState(false);
     const loading =
         !config ||
+        (!readiness && !readinessFailed) ||
         recentRuns.status === "LoadingFirstPage" ||
         restorable.status === "LoadingFirstPage";
     const items = loading
@@ -102,6 +111,7 @@ export function AdminOverview({
               agents: config.agents,
               restorableCount: restorable.results.length,
               recentRuns: recentRuns.results,
+              readiness: readinessFailed ? undefined : readiness,
           });
     return (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_23rem]">
@@ -223,7 +233,18 @@ export function AdminOverview({
                     enabled={operations.paidWork.enabled}
                     onChange={setPaidWorkTarget}
                 />
-                <ConfigurationStateCard />
+                <LoadErrorBoundary
+                    variant="compact"
+                    title="Configuration state unavailable"
+                    description="Capability readiness could not be checked. Paid work and the models above remain available."
+                    onError={() => setReadinessFailed(true)}>
+                    <ConfigurationStateCardWithQuery
+                        onEntries={(entries) => {
+                            setReadinessFailed(false);
+                            setReadiness(entries);
+                        }}
+                    />
+                </LoadErrorBoundary>
                 <AgentModelsCard config={config} onOpenModels={onOpenModels} />
                 <RecentSpendCard
                     providerCalls={operations.providerCalls}
@@ -244,6 +265,7 @@ const ATTENTION_MARKS: Record<AdminAttentionItem["kind"], string> = {
     dossier: "bg-destructive",
     model: "bg-(--review)",
     reservations: "bg-(--brand-purple)",
+    configuration: "bg-(--review)",
 };
 
 function AttentionList({
@@ -321,6 +343,20 @@ function AttentionList({
                         Review reservations
                     </Button>
                 );
+            case "review_configuration":
+                return (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                            document
+                                .getElementById("configuration-state-card")
+                                ?.scrollIntoView({ block: "start" })
+                        }>
+                        <Icon iconNode={Settings02Icon} />
+                        Review configuration
+                    </Button>
+                );
         }
     };
     return (
@@ -385,11 +421,27 @@ function PaidWorkCard({
     );
 }
 
-/** Per-capability configuration state; variable names appear only as secondary detail. */
-export function ConfigurationStateCard() {
+/** Query-owning wrapper; lives inside its own LoadErrorBoundary in the aside. */
+function ConfigurationStateCardWithQuery({
+    onEntries,
+}: {
+    onEntries: (entries: ReadinessEntries) => void;
+}) {
     const readiness = useQuery(api.deploymentReadiness.admin, {});
+    useEffect(() => {
+        if (readiness) onEntries(readiness);
+    }, [readiness, onEntries]);
+    return <ConfigurationStateCard readiness={readiness} />;
+}
+
+/** Per-capability configuration state; variable names appear only as secondary detail. */
+export function ConfigurationStateCard({
+    readiness,
+}: {
+    readiness: ReadinessEntries | undefined;
+}) {
     return (
-        <Card size="sm">
+        <Card size="sm" id="configuration-state-card">
             <CardHeader>
                 <CardTitle>
                     <h3>Configuration state</h3>

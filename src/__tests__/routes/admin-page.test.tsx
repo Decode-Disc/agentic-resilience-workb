@@ -206,6 +206,43 @@ beforeEach(() => {
     refreshProfiles.mockReset();
     refreshProfiles.mockResolvedValue({ isDone: true, continueCursor: null });
     convexReactHarness.query(api.visitors.current).returns(adminVisitor);
+    convexReactHarness.query(api.deploymentReadiness.admin).returns([
+        {
+            capability: "workbench_agent",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "public_context_search",
+            status: "ready",
+            cause: null,
+            variables: ["EXA_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "sources_mission",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY", "EXA_API_KEY", "SEC_USER_AGENT"],
+            missingVariables: [],
+        },
+        {
+            capability: "documentary_qualification",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "source_previews",
+            status: "ready",
+            cause: null,
+            variables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
+            missingVariables: [],
+        },
+    ]);
     convexReactHarness
         .query(api.modelConfiguration.list)
         .returns(healthyModels as never);
@@ -1018,4 +1055,66 @@ test("a dossier opened under the wrong list moves the view to its own purpose", 
             dossier: "run-evaluation",
         }),
     );
+});
+
+test("a blocked capability appears in Needs attention instead of the ready empty state", async () => {
+    convexReactHarness.query(api.deploymentReadiness.admin).returns([
+        {
+            capability: "workbench_agent",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "public_context_search",
+            status: "blocked",
+            cause: "missing_search_key",
+            variables: ["EXA_API_KEY"],
+            missingVariables: ["EXA_API_KEY"],
+        },
+        {
+            capability: "sources_mission",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY", "EXA_API_KEY", "SEC_USER_AGENT"],
+            missingVariables: [],
+        },
+        {
+            capability: "documentary_qualification",
+            status: "ready",
+            cause: null,
+            variables: ["OPENROUTER_API_KEY"],
+            missingVariables: [],
+        },
+        {
+            capability: "source_previews",
+            status: "ready",
+            cause: null,
+            variables: ["PREVIEW_SERVICE_URL", "PREVIEW_SERVICE_SECRET"],
+            missingVariables: [],
+        },
+    ]);
+    render(<AdminPage />);
+    expect(
+        await screen.findByText("Public context search is blocked"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Nothing needs attention")).toBeNull();
+    expect(
+        screen.getByRole("button", { name: "Review configuration" }),
+    ).toBeTruthy();
+});
+
+test("a failing readiness query keeps the paid-work card rendered", async () => {
+    const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => undefined);
+    convexReactHarness
+        .query(api.deploymentReadiness.admin)
+        .throws(new Error("Readiness query failed"));
+    render(<AdminPage />);
+    expect(await screen.findByText("Paid work")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Paid work" })).toBeTruthy();
+    expect(screen.getByText("Configuration state unavailable")).toBeTruthy();
+    consoleError.mockRestore();
 });
