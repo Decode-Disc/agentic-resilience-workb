@@ -9,6 +9,7 @@ import { makeFunctionReference } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
+import { setDeploymentSettings } from "@/__tests__/setup/deployment-settings";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 import {
     activateSourcesMission,
@@ -327,6 +328,45 @@ test("a program left over capacity by a configuration change stays repairable an
         lifecycleState: "framing",
         executionStatus: "idle",
     });
+    expect(
+        await t.run((ctx) => ctx.db.query("visitors").first()),
+    ).toMatchObject({ analysesReserved: 0 });
+});
+
+test("Start reports unavailable documentary preparation when the configured envelope admits no questions", async () => {
+    const { t, analyst, runId, save } = await framingDossier("zero-capacity");
+    expect(await save(1, "one-question", ["a"])).toBe(2);
+    await setDeploymentSettings(t, {
+        sourcesEnvelope: { ...sourcesTestEnvelope, maxNeeds: 1 },
+    });
+    expect(
+        await analyst.query(api.workbench.snapshot, { runId }),
+    ).toMatchObject({
+        researchStart: {
+            block: "sources_configuration_unavailable",
+            questionCapacity: null,
+        },
+    });
+    const summary = await researchSummary(t, runId);
+    expect(summary).toContain(
+        "Documentary preparation is not available in this workspace, so research cannot start yet.",
+    );
+    expect(summary).not.toMatch(/Start research when ready/);
+    expect(summary).not.toMatch(/sources_configuration_unavailable/);
+    await expect(
+        analyst.mutation(api.framing.startResearch, {
+            runId,
+            expectedRevision: 2,
+            requestKey: "zero-capacity-start",
+        }),
+    ).rejects.toThrow("sources_configuration_unavailable");
+    const run = await t.run((ctx) => ctx.db.get(runId));
+    expect(run).toMatchObject({
+        lifecycleState: "framing",
+        executionStatus: "idle",
+    });
+    expect(run?.workflowId).toBeUndefined();
+    expect(run?.researchStartedAt).toBeUndefined();
     expect(
         await t.run((ctx) => ctx.db.query("visitors").first()),
     ).toMatchObject({ analysesReserved: 0 });

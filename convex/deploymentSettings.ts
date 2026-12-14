@@ -14,7 +14,6 @@ import {
     readDeploymentSettingsRow,
     readEffectiveDeploymentSettings,
     type DeploymentSettingsPatch,
-    type EffectiveDeploymentSettings,
 } from "./deploymentSettingsEffective";
 import { executionError } from "./execution/errors";
 import {
@@ -22,6 +21,17 @@ import {
     MIN_AUDIT_REASON_CHARS,
 } from "./resourcePolicy";
 import { v } from "convex/values";
+
+/** Settings fields a patch actually carries, in schema order. Absent fields stay absent on the row so they keep resolving to the code default. */
+function changedSettingFields(settings: DeploymentSettingsPatch): string[] {
+    const fields: string[] = [];
+    if (settings.publicContextBudget !== undefined)
+        fields.push("publicContextBudget");
+    if (settings.sourcesEnvelope !== undefined) fields.push("sourcesEnvelope");
+    if (settings.sourcesPreparationWindowMinutes !== undefined)
+        fields.push("sourcesPreparationWindowMinutes");
+    return fields;
+}
 
 async function writeSettings(
     ctx: MutationCtx,
@@ -31,31 +41,45 @@ async function writeSettings(
         reason?: string;
     },
 ) {
+    if (changedSettingFields(args.settings).length === 0)
+        throw new Error(
+            "Deployment settings changes must include at least one setting",
+        );
     const invalid = invalidDeploymentSettingsReason(args.settings);
     if (invalid) throw new Error(`Invalid deployment settings: ${invalid}`);
-    const current = await readEffectiveDeploymentSettings(ctx);
-    const merged: EffectiveDeploymentSettings = {
-        publicContextBudget:
-            args.settings.publicContextBudget ?? current.publicContextBudget,
-        sourcesEnvelope:
-            args.settings.sourcesEnvelope ?? current.sourcesEnvelope,
-        sourcesPreparationWindowMinutes:
-            args.settings.sourcesPreparationWindowMinutes ??
-            current.sourcesPreparationWindowMinutes,
-    };
     const row = await readDeploymentSettingsRow(ctx);
-    const revision = current.revision + 1;
+    const revision = (row?.revision ?? 0) + 1;
     const value = {
         key: "global" as const,
-        ...merged,
+        ...(args.settings.publicContextBudget
+            ? { publicContextBudget: args.settings.publicContextBudget }
+            : {}),
+        ...(args.settings.sourcesEnvelope
+            ? { sourcesEnvelope: args.settings.sourcesEnvelope }
+            : {}),
+        ...(args.settings.sourcesPreparationWindowMinutes !== undefined
+            ? {
+                  sourcesPreparationWindowMinutes:
+                      args.settings.sourcesPreparationWindowMinutes,
+              }
+            : {}),
         revision,
-        updatedByVisitorId: args.updatedByVisitorId,
-        reason: args.reason,
+        ...(args.updatedByVisitorId
+            ? { updatedByVisitorId: args.updatedByVisitorId }
+            : {}),
+        ...(args.reason ? { reason: args.reason } : {}),
         updatedAt: Date.now(),
     };
     if (row) await ctx.db.patch(row._id, value);
     else await ctx.db.insert("deploymentSettings", value);
-    return { revision, ...merged };
+    const effective = await readEffectiveDeploymentSettings(ctx);
+    return {
+        revision: effective.revision,
+        publicContextBudget: effective.publicContextBudget,
+        sourcesEnvelope: effective.sourcesEnvelope,
+        sourcesPreparationWindowMinutes:
+            effective.sourcesPreparationWindowMinutes,
+    };
 }
 
 const effectiveViewValidator = v.object({
@@ -125,7 +149,7 @@ export const update = mutation({
             action: "deployment_settings_changed",
             targetType: "deployment_settings",
             targetId: "global",
-            reason,
+            reason: `${reason} (changed: ${changedSettingFields(args.settings).join(", ")})`,
             occurredAt: Date.now(),
         });
         return written;
