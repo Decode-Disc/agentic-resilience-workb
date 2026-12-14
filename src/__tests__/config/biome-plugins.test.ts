@@ -90,12 +90,13 @@ test("reports the same assertion chains as errors in application code and warnin
 const definitionVersions = `declare function getAgentDefinition(id: string, version?: number): { version: number };
 declare function expect(value: unknown): Record<string, (expected: unknown) => void>;
 declare const currentVersions: Record<string, number>;
+declare const version: number;
 expect(getAgentDefinition("workbench_v1").version).toBe(21);
 expect(getAgentDefinition("sources_v1")).toMatchObject({ version: 10 });
 const current = getAgentDefinition("workbench_v1");
 expect(current.version).toEqual(21);
 for (const id of ["sources_v1"]) { const resolved = getAgentDefinition(id); expect(resolved.version).toStrictEqual(11); }
-expect(getAgentDefinition("workbench_v1", 21).version).toBe(21);
+expect(getAgentDefinition("workbench_v1", version).version).toBe(21);
 const pinned = getAgentDefinition("sources_v1", 10);
 expect(pinned).toMatchObject({ version: 10 });
 expect(getAgentDefinition("workbench_v1").version).toBe(currentVersions.workbench_v1);
@@ -104,7 +105,7 @@ const mission = { definitionVersion: 5, version: 5 };
 expect(mission.version).toBe(5);
 `;
 
-test("tests cannot assert the current agent definition version as a literal but may pin or read the registry", () => {
+test("tests cannot assert or pin the current agent definition version as a literal; stored-record stamps may read the registry", () => {
     const result = lintFixture("src/__tests__", definitionVersions);
     expect(result.status).toBe(1);
     expect(
@@ -112,7 +113,7 @@ test("tests cannot assert the current agent definition version as a literal but 
             item.location.start.line,
             item.severity,
         ]),
-    ).toEqual([4, 5, 7, 8].map((line) => [line, "error"]));
+    ).toEqual([5, 6, 8, 9, 10, 11].map((line) => [line, "error"]));
 });
 
 const visitorLookups = `declare const db: { query(table: string): { withIndex(name: string, range?: unknown): unknown } };

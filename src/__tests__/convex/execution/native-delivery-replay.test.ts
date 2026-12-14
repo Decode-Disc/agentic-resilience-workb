@@ -425,10 +425,7 @@ test("a reopened current worker completes a retained read with its admitted mode
         assert(model);
         const context = await buildMissionContext(ctx, mission._id, 1);
         assert(context.kind === "ready");
-        const definition = getAgentDefinition(
-            "workbench_v1",
-            currentVersions.workbench_v1,
-        );
+        const definition = getAgentDefinition("workbench_v1");
         const admittedKeys = new Set<string>();
         for (const scope of ["", "claims coordination"]) {
             const snapshot = JSON.parse(context.inputJson);

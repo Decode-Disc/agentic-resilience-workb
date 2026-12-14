@@ -89,10 +89,7 @@ test("scheduled effects require one valid server-owned action target", () => {
 });
 
 test("a scheduled operation settles the result its process may lose", () => {
-    const { operations } = getAgentDefinition(
-        "sources_v1",
-        currentVersions.sources_v1,
-    );
+    const { operations } = getAgentDefinition("sources_v1");
     for (const name of [
         "submit_documentary_qualification",
         "discover_sources_for_need",

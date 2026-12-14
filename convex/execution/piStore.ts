@@ -106,10 +106,7 @@ export const claim = internalMutation({
                   ? 1
                   : 0)
             : 1;
-        const definition = getAgentAuthority(
-            mission.definitionId,
-            mission.definitionVersion,
-        );
+        const definition = getAgentAuthority(mission.definitionId);
         const fields = {
             missionId: args.missionId,
             ...(definition.nativeConversation ||

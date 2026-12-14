@@ -368,8 +368,7 @@ test("native completion corrects a missing call, malformed wire JSON and schema 
     );
     expect(state.invocations[3]?.blockCode).toBeUndefined();
     expect(
-        getAgentDefinition("saved_material_inspection_v1", 5)
-            .completionTransport,
+        getAgentDefinition("saved_material_inspection_v1").completionTransport,
     ).toBe("native_tool");
 }, 30000);
 

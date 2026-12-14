@@ -149,10 +149,7 @@ async function requireMissionAccess(
 ) {
     const mission = await ctx.db.get(missionId);
     if (!mission) throw executionError("mission_unavailable");
-    const definition = getAgentAuthority(
-        mission.definitionId,
-        mission.definitionVersion,
-    );
+    const definition = getAgentAuthority(mission.definitionId);
     const scopeKind = definition.executionScope;
     if (mission.executionScope && mission.executionScope !== scopeKind)
         throw executionError("mission_contract_invalid");

@@ -90,11 +90,8 @@ test("Sources declares incomplete reading coverage when its bounded context wind
 });
 
 test("new definitions keep stable instructions at the root independently of conversational transport", async () => {
-    for (const [id, version] of [
-        ["sources_v1", currentVersions.sources_v1],
-        ["workbench_v1", currentVersions.workbench_v1],
-    ] as const) {
-        const definition = getAgentDefinition(id, version);
+    for (const id of ["sources_v1", "workbench_v1"] as const) {
+        const definition = getAgentDefinition(id);
         expect(definition.contextRendering).toBe("separated_v1");
         const messages = piMissionMessages(
             definition.instructions,
@@ -115,7 +112,7 @@ test("new definitions keep stable instructions at the root independently of conv
             instructions: definition.instructions,
             prompt: "",
             operations: {},
-            definitionVersion: version,
+            definitionVersion: definition.version,
         };
         expect(
             await piInputProfileKey({
@@ -471,10 +468,11 @@ test("all maximum-need accounting defects fit one correction without omitting af
 
 test("directed framing selects the current method and refuses retired definitions", () => {
     const directed = getAgentDefinition("workbench_v1");
-    expect(directed.version).toBe(currentVersions.workbench_v1);
     expect(directed.operations).toHaveProperty("search_public_context");
     expect(directed.operations).not.toHaveProperty("verify_public_context");
-    expect(() => getAgentDefinition("workbench_v1", 4)).toThrow();
+    expect(() =>
+        getAgentDefinition("workbench_v1", currentVersions.workbench_v1 + 1),
+    ).toThrow("definition_version_conflict");
 });
 
 test.each([

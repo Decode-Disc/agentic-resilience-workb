@@ -1,8 +1,8 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v21 renders phase-clean framing and post-Start contracts with frozen modern tools > correction without tools 1`] = `[]`;
+exports[`renders phase-clean framing and post-Start contracts with frozen modern tools > correction without tools 1`] = `[]`;
 
-exports[`v21 renders phase-clean framing and post-Start contracts with frozen modern tools > framing 1`] = `
+exports[`renders phase-clean framing and post-Start contracts with frozen modern tools > framing 1`] = `
 {
   "domain": {
     "analystDocumentReferences": [],
@@ -106,7 +106,7 @@ Copy the unresolved event phrase verbatim without surrounding quotation marks. I
 }
 `;
 
-exports[`v21 renders phase-clean framing and post-Start contracts with frozen modern tools > post-Start 1`] = `
+exports[`renders phase-clean framing and post-Start contracts with frozen modern tools > post-Start 1`] = `
 {
   "domain": {
     "analystDocumentReferences": [],
@@ -246,7 +246,7 @@ Use retained Sources outcome and executionStop as current authority. Preparation
 }
 `;
 
-exports[`v21 renders phase-clean framing and post-Start contracts with frozen modern tools > post-Start tools 1`] = `
+exports[`renders phase-clean framing and post-Start contracts with frozen modern tools > post-Start tools 1`] = `
 [
   {
     "function": {

@@ -262,10 +262,7 @@ export async function readTurnInstructions(
     const native = mission
         ? mission.executionRuntime === "pi-durable"
         : conversation.definitionId
-          ? getAgentAuthority(
-                conversation.definitionId,
-                conversation.definitionVersion ?? 1,
-            ).nativeConversation
+          ? getAgentAuthority(conversation.definitionId).nativeConversation
           : false;
     let bytes = new TextEncoder().encode(JSON.stringify(result)).length;
     const batch: Doc<"agentMessageDeliveries">[] = [];

@@ -138,10 +138,7 @@ export function registeredAuthorityKeys() {
  * Read paths resolve authority by definition so stored pins stay readable.
  * Execution admission resolves the exact definition version separately.
  */
-export function getAgentAuthority(
-    id: Doc<"agentMissions">["definitionId"],
-    _version?: number,
-) {
+export function getAgentAuthority(id: Doc<"agentMissions">["definitionId"]) {
     const authority = authorities[id];
     if (!authority) throw executionError("definition_version_conflict");
     return { id, ...authority };

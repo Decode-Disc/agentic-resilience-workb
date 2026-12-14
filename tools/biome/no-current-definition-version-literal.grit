@@ -1,10 +1,10 @@
 engine biome(1.0)
 language js(typescript, jsx)
 
-// A version bump must not edit unrelated tests: pin the version under test or compare with currentVersions.
-// Static blind spots: versions read from stored records, table-driven expectations and exports aliasing the latest definition.
+// Resolve the active definition with getAgentDefinition(id); use currentVersions only to compare stored-record stamps or derive a deliberately non-current version to test refusal.
+// Static blind spots: versions read from stored records, table-driven expectations and assertions on domain-export `<name>Definition.version` (or aliases thereof).
 pattern current_definition() {
-    `getAgentDefinition($_)` as $call where { $call <: not `getAgentDefinition($_, $_)` }
+    or { `getAgentDefinition($_)`, `getAgentDefinition($_, $_)` }
 }
 
 pattern equality() {
@@ -28,11 +28,12 @@ or {
         $subject <: current_definition(),
         $matcher <: or { equality(), `toMatchObject` },
         $expected <: contains `version: $n` where { $n <: r"^\d+$" }
-    }
+    },
+    `getAgentDefinition($_, $v)` where { $v <: r"^\d+$" }
 } as $assertion where {
     register_diagnostic(
         span = $assertion,
-        message = "Do not assert the current agent definition version as a literal; pin the version under test or read currentVersions.",
+        message = "Do not assert or pin the current agent definition version as a literal; resolve the active definition with getAgentDefinition(id) and use currentVersions only to compare stored-record stamps or derive a deliberately non-current version to test refusal.",
         severity = "error"
     )
 }

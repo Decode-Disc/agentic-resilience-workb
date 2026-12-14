@@ -38,8 +38,8 @@ export function tracksNativeSettlement(
     if (mission.definitionVersion !== currentVersions[mission.definitionId])
         return false;
     return (
-        getAgentAuthority(mission.definitionId, mission.definitionVersion)
-            .completionTransport === "native_tool"
+        getAgentAuthority(mission.definitionId).completionTransport ===
+        "native_tool"
     );
 }
 

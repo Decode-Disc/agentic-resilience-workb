@@ -56,14 +56,11 @@ async function renderedContractFixture() {
     return { f, active };
 }
 
-test("v21 renders phase-clean framing and post-Start contracts with frozen modern tools", async () => {
+test("renders phase-clean framing and post-Start contracts with frozen modern tools", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-06T12:00:00Z"));
     const { f, active } = await renderedContractFixture();
-    const definition = getAgentDefinition(
-        "workbench_v1",
-        currentVersions.workbench_v1,
-    );
+    const definition = getAgentDefinition("workbench_v1");
     const read = () =>
         f.t.run((ctx) => buildMissionContext(ctx, active.missionId, 1));
     const framing = await read();
@@ -233,7 +230,7 @@ test.each([
     "completed",
     "failed",
     "cancelled",
-] as const)("v21 generation and response review share the versioned research facts (%s)", async (status) => {
+] as const)("generation and response review share the versioned research facts (%s)", async (status) => {
     const { f, active } = await renderedContractFixture();
     const { readResponseFacts } = await import("@convex/responseControlCore");
     const { readPreparedTurnWording, conversationInstructions } = await import(
@@ -274,10 +271,11 @@ test.each([
             undefined,
             wording,
         );
-        const generated = await getAgentDefinition(
-            "workbench_v1",
-            currentVersions.workbench_v1,
-        ).context(ctx, mission, run);
+        const generated = await getAgentDefinition("workbench_v1").context(
+            ctx,
+            mission,
+            run,
+        );
         assert(
             facts.kind === "ready" &&
                 review.kind === "ready" &&
@@ -318,7 +316,7 @@ test.each([
     });
 });
 
-test("the v21 native worker persists modern post-Start admission and adopts a source request", async () => {
+test("the native worker persists modern post-Start admission and adopts a source request", async () => {
     const { nativeToolReply, nativeTextReply } = await import(
         "@/__tests__/setup/pi-native"
     );

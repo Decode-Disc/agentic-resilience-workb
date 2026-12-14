@@ -83,8 +83,8 @@ test("current bindings expose only their native mission catalogue", () => {
 });
 
 test("the current framing method leaves launch readiness to the research status", () => {
-    const method = (version?: number) => {
-        const definition = getAgentDefinition("workbench_v1", version);
+    const method = () => {
+        const definition = getAgentDefinition("workbench_v1");
         const binding = definition.skills;
         assert(binding);
         const { pkg } = skillPackage(binding);
@@ -489,8 +489,6 @@ test("native framing method and receipt remain pinned to the current Workbench d
     const version = currentVersions.workbench_v1;
     const packageId = "research-methods-v13";
     const candidate = true;
-    const definition = getAgentDefinition("workbench_v1", version);
-    expect(definition.version).toBe(version);
     const activity = "Investigate authorization in industrial ordering.";
     const f = await seedWorkbench(
         false,
