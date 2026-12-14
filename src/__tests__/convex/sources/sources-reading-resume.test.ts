@@ -28,6 +28,7 @@ import {
 } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
+    rejectFixtureSource,
     seedSecFilingAcquisition,
     seedSourcesAcquisition,
 } from "@/__tests__/setup/sources-mission";
@@ -781,13 +782,7 @@ test("a source the analyst rejected during the pause is not read again", async (
 
     expect(
         await f.pauseAndResume(undefined, () =>
-            f.analyst.mutation(api.sources.decide, {
-                runId: f.runId,
-                corpusRevisionId: f.corpusRevisionId,
-                sourceId: f.sourceId,
-                decision: "rejected",
-                decisionKey: "reject-while-paused",
-            }),
+            rejectFixtureSource(f, "reject-while-paused"),
         ),
     ).toEqual([]);
 });

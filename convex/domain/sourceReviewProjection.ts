@@ -3,9 +3,7 @@ import type { MutationCtx } from "@convex/_generated/server";
 
 export type SourceReviewDecision = "accepted" | "rejected" | "pending";
 
-export function sourceReviewDecisionRank(
-    decision: SourceReviewDecision,
-): number {
+function sourceReviewDecisionRank(decision: SourceReviewDecision): number {
     if (decision === "pending") {
         return 0;
     }

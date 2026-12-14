@@ -3,6 +3,7 @@ import { afterEach, assert, expect, test, vi } from "vitest";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import {
+    saveUsableFramingProgram,
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
@@ -135,6 +136,7 @@ test.each([
     ],
 ] as const)("closed %s/%s status grammar requests one correction and preserves final model wording", async (lifecycleState, executionStatus, pauseReason, text, expected, conflict) => {
     const { t, client, runId } = await seedWorkbench(true);
+    await saveUsableFramingProgram({ client, runId });
     await t.run((ctx) =>
         ctx.db.patch(runId, {
             lifecycleState,

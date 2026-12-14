@@ -14,17 +14,19 @@ import {
 } from "./executionValidationContracts";
 import { validationOperations } from "./executionValidationOperations";
 
-export const executionValidationV2Definition: AgentDefinition & {
+/** The single active execution-validation binding. */
+export const executionValidationDefinition: AgentDefinition & {
     id: "execution_validation_v1";
 } = {
     id: "execution_validation_v1",
     identity: "workbench",
-    version: 2,
+    version: 3,
+    completionTransport: "native_tool",
     contextRendering: "separated_v1",
     executionScope: "research",
     authority: "local_fixture_validation_only",
     instructions:
-        "Simulation only. Check each supplied fixture value, then report their total.",
+        "Simulation only. Check each supplied fixture value, then call submit_completion alone with their total.",
     scopeValidator: validationScopeValidator,
     stateValidator: validationStateValidator,
     resultValidator: validationResultValidator,
@@ -46,7 +48,7 @@ export const executionValidationV2Definition: AgentDefinition & {
             obligations: ["check_all_values"],
         };
     },
-    requireAuthority: getAgentAuthority("execution_validation_v1", 2)
+    requireAuthority: getAgentAuthority("execution_validation_v1")
         .requireAuthority,
     async context(_ctx, mission) {
         const scope = missionScope(mission);
@@ -145,15 +147,3 @@ export const executionValidationV2Definition: AgentDefinition & {
         };
     },
 };
-
-export const executionValidationV3Definition: AgentDefinition & {
-    id: "execution_validation_v1";
-} = {
-    ...executionValidationV2Definition,
-    version: 3,
-    completionTransport: "native_tool",
-    instructions:
-        "Simulation only. Check each supplied fixture value, then call submit_completion alone with their total.",
-};
-
-export const executionValidationDefinition = executionValidationV3Definition;

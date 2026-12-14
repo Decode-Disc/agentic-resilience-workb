@@ -161,8 +161,7 @@ const captureIndexArgs = v.object({
     maxReadBytes: v.optional(v.number()),
 });
 
-/** Shares Node preparation work without another action invocation. */
-export async function ensureSourceCaptureIndex(
+async function ensureSourceCaptureIndex(
     ctx: ActionCtx,
     args: Infer<typeof captureIndexArgs>,
 ): Promise<{
@@ -573,14 +572,10 @@ const approvedMaterialReadRequest = v.union(
         kind: v.literal("search"),
         query: v.string(),
         cursor: v.optional(v.string()),
-        expectedCaptureId: v.optional(v.id("sourceCaptures")),
-        expectedContentHash: v.optional(v.string()),
     }),
     v.object({
         kind: v.literal("context"),
         passageOrder: v.number(),
-        expectedCaptureId: v.optional(v.id("sourceCaptures")),
-        expectedContentHash: v.optional(v.string()),
         range: v.optional(
             v.object({ startOffset: v.number(), endOffset: v.number() }),
         ),
@@ -1032,18 +1027,6 @@ export const readApprovedMaterialForMission = internalAction({
         );
         if (allowed.status !== "available")
             return { status: "unavailable", reason: allowed.reason };
-        if (
-            args.request.kind !== "contexts" &&
-            ((args.request.expectedCaptureId &&
-                args.request.expectedCaptureId !== allowed.capture._id) ||
-                (args.request.expectedContentHash &&
-                    args.request.expectedContentHash !==
-                        allowed.capture.contentHash))
-        )
-            return {
-                status: "unavailable",
-                reason: "material_continuation_unavailable",
-            };
         const stored = await readVerifiedCaptureText(ctx, allowed.capture);
         if (stored.status !== "available") return stored;
         const index: ApprovedIndexResult = await ensureMissionApprovedIndex(

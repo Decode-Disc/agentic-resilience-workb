@@ -19,20 +19,20 @@ import {
 } from "@convex/domain/documentDates";
 import { readResearchState } from "@convex/domain/researchState";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { readSourcesMission } from "@convex/domain/sources";
 import { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
 import { requireInstructionVersion } from "@convex/execution/conversationCore";
 import { pauseResearchAtBoundary } from "@convex/execution/researchControlCore";
 import {
     CONVEX_NODE_ACTION_TIMEOUT_MS,
     DOSSIER_PURGE_PARENT_SCAN_BYTES,
-    EXECUTION_WINDOW_MS,
     MAX_OPERATION_RESULT_BYTES,
 } from "@convex/resourcePolicy";
 import { workflow } from "@convex/workflow";
 import type { EventId, WorkflowId } from "@convex-dev/workflow";
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
-import { getAgentDefinition, getNativeOperation } from "./agentCatalog";
+import { getAgentDefinition } from "./agentCatalog";
 import type { AgentProgress } from "./agentDefinition";
 import {
     agentDefinitionIdValidator,
@@ -43,7 +43,6 @@ import {
     executionFailureCode,
     readOperationCause,
     recordMissionEvent,
-    requireDossierAuthority,
     requireMissionAuthority,
     requireRunAuthority,
 } from "./authority";
@@ -51,6 +50,7 @@ import {
     buildOperationRefusal,
     classifyDispatchFailure,
     executionFailureIssues,
+    operationPinRefusalError,
     protectedDiagnostic,
     refusalIssues,
 } from "./errors";
@@ -77,17 +77,13 @@ import {
     operationEventObservation,
     retainExecutionEventPayload,
 } from "./journal";
+import { missionObjectiveKey, operationIdentityScope } from "./missionData";
 import {
-    domainDataPatch,
-    operationIdentityScope,
-    retainedOperationPin,
-} from "./missionData";
-import {
-    currentRunStateResultValidator,
     dispatchFailureValidator,
     historyReadReceiptValidator,
     historySourceFor,
     isCommonConsultation,
+    runStateResultValidator,
 } from "./operationContracts";
 import { validateOperationValue } from "./operationResults";
 import { schedulePiMission } from "./piControl";
@@ -203,12 +199,7 @@ export async function registerOperationWaitEvent(
 ): Promise<EventId | null> {
     const request = await ctx.db.get(args.requestId);
     if (!request) throw executionError("operation_unavailable");
-    const runId =
-        request.runId ??
-        (request.missionId
-            ? (await ctx.db.get(request.missionId))?.runId
-            : undefined);
-    if (!runId) throw executionError("operation_scope_invalid");
+    const runId = request.runId;
     const { run } = await requireRunAuthority(
         ctx,
         runId,
@@ -229,16 +220,14 @@ export async function registerOperationWaitEvent(
     return eventId;
 }
 
-function declaredOperation(input: Input, mission?: Doc<"agentMissions">) {
+function declaredOperation(input: Input, mission: Doc<"agentMissions">) {
     return input.kind === "invalid"
         ? undefined
-        : mission
-          ? getAgentDefinition(mission.definitionId, mission.definitionVersion)
-                .operations[input.kind]
-          : getNativeOperation(input.kind);
+        : getAgentDefinition(mission.definitionId, mission.definitionVersion)
+              .operations[input.kind];
 }
 
-function operationFor(input: Input, mission?: Doc<"agentMissions">) {
+function operationFor(input: Input, mission: Doc<"agentMissions">) {
     const operation = declaredOperation(input, mission);
     if (!operation) throw executionError("operation_not_allowed");
     return operation;
@@ -271,26 +260,16 @@ async function recordEvent(
                 ? { type: "agent" as const, missionId: request.missionId }
                 : { type: "system" as const },
     };
-    const mission = request.missionId
-        ? await ctx.db.get(request.missionId)
-        : null;
+    const mission = await ctx.db.get(request.missionId);
+    if (!mission) throw executionError("mission_unavailable");
     const historySource =
         !isCommonConsultation(request.input.kind) &&
         (kind === "operation_effect_applied" ||
             options?.historySource === true);
-    let eventId: Id<"agentExecutionEvents">;
-    if (mission)
-        eventId = await recordMissionEvent(ctx, mission, {
-            ...event,
-            historySource: historySource ? "material" : undefined,
-        });
-    else if (request.runId)
-        eventId = await ctx.db.insert("agentExecutionEvents", {
-            ...event,
-            runId: request.runId,
-            occurredAt: Date.now(),
-        });
-    else throw executionError("request_unavailable");
+    const eventId = await recordMissionEvent(ctx, mission, {
+        ...event,
+        historySource: historySource ? "material" : undefined,
+    });
     const observation = operationEventObservation(
         request,
         kind,
@@ -328,20 +307,16 @@ async function authority(
     ctx: QueryCtx,
     request: Doc<"agentOperationRequests">,
     expectedGeneration: number,
+    options?: { skipPin?: boolean },
 ) {
     const admittedRequest = await requestAtAdmission(ctx, request);
-    const mission = request.missionId
-        ? (
-              await requireMissionAuthority(
-                  ctx,
-                  request.missionId,
-                  expectedGeneration,
-              )
-          ).mission
-        : undefined;
+    const { mission } = await requireMissionAuthority(
+        ctx,
+        request.missionId,
+        expectedGeneration,
+    );
     // Invalid inputs have a terminal admission receipt, not an executable operation.
     if (request.input.kind === "invalid") {
-        if (!mission) throw executionError("not_authorized");
         await requireInstructionVersion(
             ctx,
             mission,
@@ -365,29 +340,12 @@ async function authority(
     const operation = operationFor(request.input, mission);
     if (operation.systemOnly && request.actor !== "system")
         throw executionError("operation_not_allowed");
-    const runId = mission?.runId ?? request.runId;
-    if (!runId) throw executionError("not_authorized");
-    if (!mission) {
-        if (request.actor !== "system" || !operation.nativeAuthority)
-            throw executionError("operation_not_allowed");
-        const state =
-            operation?.nativeAuthority === "research"
-                ? await requireRunAuthority(ctx, runId, expectedGeneration)
-                : await requireDossierAuthority(ctx, runId);
-        if (state.run.executionGeneration !== expectedGeneration)
-            throw executionError("stale_execution");
-        if (
-            request.status !== "completed" &&
-            request.deadlineAt !== undefined &&
-            request.deadlineAt <= Date.now()
-        )
-            throw executionError("execution_deadline");
-    } else
-        await requireInstructionVersion(
-            ctx,
-            mission,
-            admittedRequest.instructionVersion,
-        );
+    const runId = mission.runId;
+    await requireInstructionVersion(
+        ctx,
+        mission,
+        admittedRequest.instructionVersion,
+    );
     const retiredDocumentaryOperation =
         request.operationVersion === 2 &&
         operation.version === 3 &&
@@ -413,19 +371,28 @@ async function authority(
                 ? "operation_version_conflict"
                 : "stale_execution",
         );
-    const expectedPin = request.effect?.pin ?? retainedOperationPin(request);
-    const pin = await operation.pin(
-        ctx,
-        mission,
-        request.input,
-        runId,
-        isCommonConsultation(request.input.kind)
-            ? request.pin
-            : request.effect?.pin,
-    );
-    if (pin.kind !== "available") throw executionError(pin.code);
+    // Incident settlement must not re-run the pin whose uncoded failure caused it; every other authority check above still applies.
+    if (options?.skipPin) return { mission, operation, runId, admittedRequest };
+    const expectedPin = request.effect?.pin ?? request.pin;
+    let pin: Awaited<ReturnType<typeof operation.pin>>;
+    try {
+        pin = await operation.pin(
+            ctx,
+            mission,
+            request.input,
+            runId,
+            isCommonConsultation(request.input.kind)
+                ? request.pin
+                : request.effect?.pin,
+        );
+    } catch (error) {
+        const code = executionFailureCode(error);
+        if (!code) throw error;
+        throw operationPinRefusalError(code);
+    }
+    if (pin.kind !== "available") throw operationPinRefusalError(pin.code);
     if (stableStringify(pin.pin) !== stableStringify(expectedPin))
-        throw executionError("version_conflict");
+        throw operationPinRefusalError("version_conflict");
     return { mission, operation, runId, admittedRequest };
 }
 
@@ -436,12 +403,9 @@ export async function prepareOperationEffect(
     value: unknown,
     advisories?: import("./operationContracts").OperationAdvisory[],
 ) {
-    const operation = operationFor(
-        request.input,
-        request.missionId
-            ? ((await ctx.db.get(request.missionId)) ?? undefined)
-            : undefined,
-    );
+    const mission = await ctx.db.get(request.missionId);
+    if (!mission) throw executionError("mission_unavailable");
+    const operation = operationFor(request.input, mission);
     const valueJson = JSON.stringify(
         validateOperationValue(operation.resultValidator, value, ctx.db),
     );
@@ -499,10 +463,8 @@ const UNAVAILABLE_RESULT_RETRY = "unavailable_result_retry";
 /** One retained logical request drives both system calls and deferred model tools. */
 export async function persistOperationRequest(
     ctx: MutationCtx,
-    mission: Doc<"agentMissions"> | undefined,
+    mission: Doc<"agentMissions">,
     args: {
-        runId?: Id<"researchRuns">;
-        expectedGeneration?: number;
         invocationId?: Id<"agentInvocations">;
         actor: "system" | "agent";
         cause: string;
@@ -515,14 +477,13 @@ export async function persistOperationRequest(
 ) {
     if (!args.cause || args.cause.length > 160)
         throw executionError("invalid_operation_cause");
-    const runId = mission?.runId ?? args.runId;
-    if (!runId) throw executionError("not_authorized");
+    const runId = mission.runId;
     if (args.sourceMessageId) {
         const message = await ctx.db.get(args.sourceMessageId);
         if (
             message?.runId !== runId ||
             message.role !== "user" ||
-            (mission?.conversationTurnId &&
+            (mission.conversationTurnId &&
                 message.turnId !== mission.conversationTurnId)
         )
             throw executionError("instruction_correlation_invalid");
@@ -544,10 +505,7 @@ export async function persistOperationRequest(
         operation = operationFor(args.input, mission);
         if (operation.systemOnly && args.actor !== "system")
             throw executionError("operation_not_allowed");
-        if (!mission && !operation.nativeAuthority)
-            throw executionError("operation_not_allowed");
         const pinMission =
-            mission &&
             args.input.kind === "consult_mission_state" &&
             args.input.cursor === undefined
                 ? await prepareMissionHistorySnapshot(ctx, mission)
@@ -585,41 +543,29 @@ export async function persistOperationRequest(
               input: identityInput,
               pin,
           })
-        : mission
-          ? {
-                objective: mission.objectiveKey,
-                version,
-                ...operationIdentityScope(mission, pin),
-                input: identityInput,
-            }
-          : { runId, version, input: identityInput };
+        : {
+              objective: mission.objectiveKey,
+              version,
+              ...operationIdentityScope(mission, pin),
+              input: identityInput,
+          };
     let logicalKey = sha256Hex(stableStringify(identity));
-    const turn = mission?.conversationTurnId
+    const turn = mission.conversationTurnId
         ? await ctx.db.get(mission.conversationTurnId)
         : null;
     if (turn && !turn.hasOperations)
         await ctx.db.patch(turn._id, { hasOperations: true });
-    const expectedGeneration = mission?.generation ?? args.expectedGeneration;
-    if (expectedGeneration === undefined)
-        throw executionError("stale_execution");
+    const expectedGeneration = mission.generation;
     const requestByKey = (key: string) =>
-        mission
-            ? ctx.db
-                  .query("agentOperationRequests")
-                  .withIndex("by_mission_and_logical_key", (q) =>
-                      q.eq("missionId", mission._id).eq("logicalKey", key),
-                  )
-                  .unique()
-            : ctx.db
-                  .query("agentOperationRequests")
-                  .withIndex("by_run_and_logical_key", (q) =>
-                      q.eq("runId", runId).eq("logicalKey", key),
-                  )
-                  .unique();
+        ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_mission_and_logical_key", (q) =>
+                q.eq("missionId", mission._id).eq("logicalKey", key),
+            )
+            .unique();
     let previous = await requestByKey(logicalKey);
     // Earlier observations stay immutable: asking again issues a new request instead of reopening them.
     while (
-        mission &&
         !outcome &&
         operation?.retryUnavailable &&
         previous?.status === "completed" &&
@@ -697,9 +643,9 @@ export async function persistOperationRequest(
     }
     const requestId = await ctx.db.insert("agentOperationRequests", {
         runId,
-        missionId: mission?._id,
+        missionId: mission._id,
         protocolVersion: 3,
-        deadlineAt: mission?.deadlineAt ?? Date.now() + EXECUTION_WINDOW_MS,
+        deadlineAt: mission.deadlineAt,
         instructionVersion: turn?.instructionVersion,
         sourceMessageId: args.sourceMessageId,
         interpretedNeed: args.interpretedNeed,
@@ -801,35 +747,10 @@ export const enqueue = internalMutation({
             args.expectedGeneration,
         );
         return persistOperationRequest(ctx, mission, {
-            ...args,
-            actor: "system",
-        });
-    },
-});
-export const enqueueNative = internalMutation({
-    args: {
-        runId: v.id("researchRuns"),
-        expectedGeneration: v.number(),
-        cause: v.string(),
-        input: operationInputValidator,
-        sourceMessageId: v.optional(v.id("agentMessageDeliveries")),
-        interpretedNeed: v.optional(v.string()),
-    },
-    returns: v.id("agentOperationRequests"),
-    handler: async (ctx, args) => {
-        const operation = getNativeOperation(args.input.kind);
-        const { run } =
-            operation?.nativeAuthority === "research"
-                ? await requireRunAuthority(
-                      ctx,
-                      args.runId,
-                      args.expectedGeneration,
-                  )
-                : await requireDossierAuthority(ctx, args.runId);
-        if (run.executionGeneration !== args.expectedGeneration)
-            throw executionError("stale_execution");
-        return persistOperationRequest(ctx, undefined, {
-            ...args,
+            cause: args.cause,
+            input: args.input,
+            sourceMessageId: args.sourceMessageId,
+            interpretedNeed: args.interpretedNeed,
             actor: "system",
         });
     },
@@ -838,23 +759,16 @@ export const readRunState = internalQuery({
     args: {
         runId: v.id("researchRuns"),
         expectedGeneration: v.number(),
-        missionId: v.optional(v.id("agentMissions")),
+        missionId: v.id("agentMissions"),
     },
-    returns: currentRunStateResultValidator,
+    returns: runStateResultValidator,
     handler: async (ctx, args) => {
-        const { run } = args.missionId
-            ? await requireMissionAuthority(
-                  ctx,
-                  args.missionId,
-                  args.expectedGeneration,
-              )
-            : await requireDossierAuthority(ctx, args.runId);
+        const { run } = await requireMissionAuthority(
+            ctx,
+            args.missionId,
+            args.expectedGeneration,
+        );
         if (run._id !== args.runId) throw executionError("not_authorized");
-        if (
-            !args.missionId &&
-            run.executionGeneration !== args.expectedGeneration
-        )
-            throw executionError("stale_execution");
         return {
             lifecycleState: run.lifecycleState,
             executionStatus: run.executionStatus,
@@ -877,17 +791,15 @@ async function claimOperationInTx(
 ) {
     const request = await ctx.db.get(args.requestId);
     if (!request) throw executionError("request_unavailable");
-    const retainedMission = request.missionId
-        ? await ctx.db.get(request.missionId)
-        : null;
+    const retainedMission = await ctx.db.get(request.missionId);
+    if (!retainedMission) throw executionError("mission_unavailable");
     if (
         (request.status !== "completed" &&
             (request.adoptionGeneration ?? request.expectedGeneration) !==
                 args.expectedGeneration) ||
-        (retainedMission &&
-            retainedMission.generation !== args.expectedGeneration)
+        retainedMission.generation !== args.expectedGeneration
     ) {
-        if (retainedMission?.executionRuntime !== "pi-durable")
+        if (retainedMission.executionRuntime !== "pi-durable")
             await recordEvent(
                 ctx,
                 request,
@@ -899,13 +811,12 @@ async function claimOperationInTx(
             outcome: { kind: "refused" as const, code: "stale_execution" },
         };
     }
-    if (retainedMission)
-        await requirePiDispatchLease(
-            ctx,
-            retainedMission,
-            args.expectedGeneration,
-            args.piLease,
-        );
+    await requirePiDispatchLease(
+        ctx,
+        retainedMission,
+        args.expectedGeneration,
+        args.piLease,
+    );
     let state: Awaited<ReturnType<typeof authority>>;
     try {
         state = await authority(ctx, request, args.expectedGeneration);
@@ -992,10 +903,7 @@ async function claimOperationInTx(
             },
         };
     }
-    if (
-        (state.mission || state.operation?.nativeAuthority === "research") &&
-        (await pauseResearchAtBoundary(ctx, state.runId, state.mission))
-    )
+    if (await pauseResearchAtBoundary(ctx, state.runId, state.mission))
         return {
             kind: "outcome" as const,
             outcome: {
@@ -1003,7 +911,7 @@ async function claimOperationInTx(
                 code: "research_paused",
             },
         };
-    if (state.mission && state.operation?.effectKind !== "read") {
+    if (state.operation?.effectKind !== "read") {
         const missionId = state.mission._id;
         for (const status of ["running", "waiting"] as const) {
             const active = await ctx.db
@@ -1026,27 +934,23 @@ async function claimOperationInTx(
         throw executionError("operation_not_allowed");
     const waitEventId =
         request.waitEventId ??
-        (!atomicLocal &&
-        state.mission?.workflowId &&
-        "protocolVersion" in state.mission &&
-        state.mission.protocolVersion === 3
+        (!atomicLocal && state.mission.workflowId
             ? await workflow.createEvent(ctx, {
                   name: `operation:${request._id}`,
                   workflowId: state.mission.workflowId as WorkflowId,
               })
             : undefined);
-    const deadlineAt = state.mission?.deadlineAt ?? request.deadlineAt;
-    const expiryJobId =
-        atomicLocal || deadlineAt === undefined
-            ? undefined
-            : await ctx.scheduler.runAt(
-                  deadlineAt,
-                  internal.execution.operations.expire,
-                  {
-                      requestId: request._id,
-                      expectedGeneration: request.expectedGeneration,
-                  },
-              );
+    const deadlineAt = state.mission.deadlineAt;
+    const expiryJobId = atomicLocal
+        ? undefined
+        : await ctx.scheduler.runAt(
+              deadlineAt,
+              internal.execution.operations.expire,
+              {
+                  requestId: request._id,
+                  expectedGeneration: request.expectedGeneration,
+              },
+          );
     const scheduledJobId = state.operation?.scheduledAction
         ? await ctx.scheduler.runAfter(0, state.operation.scheduledAction, {
               requestId: args.requestId,
@@ -1083,7 +987,7 @@ async function claimOperationInTx(
         throw executionError("invalid_operation_input");
     return {
         kind: "execute" as const,
-        missionId: state.mission?._id,
+        missionId: state.mission._id,
         runId: state.runId,
         input: request.input,
     };
@@ -1163,7 +1067,7 @@ async function deferStructuredExecution(
         firstInvocationId: execution.firstInvocationId ?? call.invocationId,
     };
     await ctx.db.patch(request._id, { scheduledExecution });
-    if (request.runId) await pauseResearchAtBoundary(ctx, request.runId);
+    await pauseResearchAtBoundary(ctx, request.runId);
     return scheduledExecution;
 }
 
@@ -1200,16 +1104,14 @@ export const wakeStructuredExecution = internalMutation({
     handler: async (ctx, args): Promise<null> => {
         const request = await ctx.db.get(args.requestId);
         if (
-            !request?.runId ||
-            request.status !== "waiting" ||
+            request?.status !== "waiting" ||
             request.outcome ||
             !ownsScheduledEpoch(request, args.expectedGeneration, args.epoch)
         )
             return null;
-        const mission = request.missionId
-            ? await ctx.db.get(request.missionId)
-            : null;
-        const operation = operationFor(request.input, mission ?? undefined);
+        const mission = await ctx.db.get(request.missionId);
+        if (!mission) throw executionError("mission_unavailable");
+        const operation = operationFor(request.input, mission);
         if (
             operation.effectKind !== "durable_effect" ||
             !operation.scheduledAction ||
@@ -1241,7 +1143,7 @@ export const wakeStructuredExecution = internalMutation({
         if (!preparation) return null;
         const deadlineAt = Math.min(
             request.deadlineAt ?? Infinity,
-            mission?.deadlineAt ?? Infinity,
+            mission.deadlineAt,
             preparation.deadlineAt ?? Infinity,
         );
         if (call.status === "started" && call.providerObservation?.termination)
@@ -1378,7 +1280,6 @@ export const beginScheduledExecution = internalMutation({
             return false;
         if (
             scheduled.firstInvocationId &&
-            request.runId &&
             (await ctx.db.get(request.runId))?.researchPauseRequested
         ) {
             const prior = await ctx.db
@@ -1446,10 +1347,10 @@ const recordResultInTxArgs = v.object({
 async function notifyPiOperationResult(
     ctx: MutationCtx,
     request: Doc<"agentOperationRequests">,
-    mission: Doc<"agentMissions"> | null,
+    mission: Doc<"agentMissions">,
 ) {
     if (
-        mission?.executionRuntime !== "pi-durable" ||
+        mission.executionRuntime !== "pi-durable" ||
         request.status !== "waiting" ||
         request.outcome
     )
@@ -1472,6 +1373,7 @@ async function notifyPiOperationResult(
 async function recordResultInTx(
     ctx: MutationCtx,
     args: Infer<typeof recordResultInTxArgs>,
+    authorityOptions?: { skipPin?: boolean },
 ): Promise<Outcome> {
     const request = await ctx.db.get(args.requestId);
     if (
@@ -1481,18 +1383,22 @@ async function recordResultInTx(
             request.adoptionGeneration !== args.expectedGeneration)
     )
         throw executionError("request_unavailable");
-    const mission = request.missionId
-        ? await ctx.db.get(request.missionId)
-        : null;
+    const mission = await ctx.db.get(request.missionId);
+    if (!mission) throw executionError("mission_unavailable");
     if (
         request.status === "unknown" &&
         request.scheduledExecution &&
-        mission?.executionScope === "research" &&
+        mission.executionScope === "research" &&
         request.deadlineAt !== undefined &&
         request.deadlineAt <= Date.now()
     ) {
         try {
-            await authority(ctx, request, args.expectedGeneration);
+            await authority(
+                ctx,
+                request,
+                args.expectedGeneration,
+                authorityOptions,
+            );
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
@@ -1523,7 +1429,12 @@ async function recordResultInTx(
         throw executionError("operation_result_conflict");
     if (request.status === "completed") {
         try {
-            await authority(ctx, request, args.expectedGeneration);
+            await authority(
+                ctx,
+                request,
+                args.expectedGeneration,
+                authorityOptions,
+            );
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
@@ -1535,7 +1446,7 @@ async function recordResultInTx(
             return { kind: "refused", code: request.adoptionRefusalCode };
         return request.outcome;
     }
-    const operation = operationFor(request.input, mission ?? undefined);
+    const operation = operationFor(request.input, mission);
     if (
         request.effect &&
         stableStringify(request.effect.outcome) !==
@@ -1671,148 +1582,125 @@ async function recordResultInTx(
         }
     }
     try {
-        await authority(ctx, request, args.expectedGeneration);
+        await authority(
+            ctx,
+            request,
+            args.expectedGeneration,
+            authorityOptions,
+        );
     } catch (error) {
         const code = executionFailureCode(error);
         if (!code) throw error;
-        if (mission) {
-            let missionCode: string | undefined;
-            try {
-                await requireMissionAuthority(
-                    ctx,
-                    mission._id,
-                    args.expectedGeneration,
-                );
-            } catch (missionError) {
-                missionCode = executionFailureCode(missionError);
-                if (!missionCode) throw missionError;
-            }
-            if (!missionCode)
-                await ctx.db.patch(request._id, {
-                    status: "completed",
-                    adoptionRefusalCode: code,
-                });
-            // This result cancelled the operation's expiry, so a mission whose window has ended must still be woken to settle it.
-            if (!missionCode || missionCode === "execution_deadline")
-                await notifyPiOperationResult(ctx, request, mission);
+        let missionCode: string | undefined;
+        try {
+            await requireMissionAuthority(
+                ctx,
+                mission._id,
+                args.expectedGeneration,
+            );
+        } catch (missionError) {
+            missionCode = executionFailureCode(missionError);
+            if (!missionCode) throw missionError;
         }
+        if (!missionCode)
+            await ctx.db.patch(request._id, {
+                status: "completed",
+                adoptionRefusalCode: code,
+            });
+        // This result cancelled the operation's expiry, so a mission whose window has ended must still be woken to settle it.
+        if (!missionCode || missionCode === "execution_deadline")
+            await notifyPiOperationResult(ctx, request, mission);
         await recordEvent(ctx, request, "late_operation_result_refused", code);
         return { kind: "refused", code };
     }
     await notifyPiOperationResult(ctx, request, mission);
     let advancedDomainProgress = false;
-    if (mission) {
-        const definition = getAgentDefinition(
-            mission.definitionId,
-            mission.definitionVersion,
-        );
-        let progress: AgentProgress = {};
-        let accounting: ReturnType<typeof adoptProgress> = {
-            kind: "ready",
-            keys: mission.progressKeys,
-            added: 0,
-        };
-        if (!adoptionRefusalCode && !missingEffectReceipt) {
-            try {
-                const {
-                    progressKeys: _keys,
-                    noProgressTurns: _turns,
-                    lastSettledInvocationId: _settled,
-                    recoveryRead: _recoveryRead,
-                    ...domainMission
-                } = mission;
-                progress =
-                    outcome.kind === "success" &&
-                    !isCommonConsultation(request.input.kind)
-                        ? definition.progress(domainMission, outcome)
-                        : {};
-                if (
-                    !validate(agentProgressValidator, progress, {
+    const definition = getAgentDefinition(
+        mission.definitionId,
+        mission.definitionVersion,
+    );
+    let progress: AgentProgress = {};
+    let accounting: ReturnType<typeof adoptProgress> = {
+        kind: "ready",
+        keys: mission.progressKeys,
+        added: 0,
+    };
+    if (!adoptionRefusalCode && !missingEffectReceipt) {
+        try {
+            const {
+                progressKeys: _keys,
+                noProgressTurns: _turns,
+                lastSettledInvocationId: _settled,
+                recoveryRead: _recoveryRead,
+                ...domainMission
+            } = mission;
+            progress =
+                outcome.kind === "success" &&
+                !isCommonConsultation(request.input.kind)
+                    ? definition.progress(domainMission, outcome)
+                    : {};
+            if (
+                !validate(agentProgressValidator, progress, {
+                    db: ctx.db,
+                }) ||
+                (progress.state &&
+                    !validate(definition.stateValidator, progress.state, {
                         db: ctx.db,
-                    }) ||
-                    (progress.state &&
-                        !validate(definition.stateValidator, progress.state, {
-                            db: ctx.db,
-                        }))
-                )
-                    throw executionError("mission_state_invalid");
-                accounting = adoptProgress(
-                    mission.progressKeys,
-                    outcome.kind === "success"
-                        ? [
-                              ...(progress.facts ?? []),
-                              ...(historyRead?.restorable === false
-                                  ? []
-                                  : (historyRead?.fragmentIds ?? [])),
-                          ]
-                        : [],
-                );
-            } catch (error) {
-                adoptionRefusalCode = "operation_adoption_failed";
-                diagnostic = protectedDiagnostic(error, "reduce_progress");
-            }
-        }
-        const code = missingEffectReceipt
-            ? "operation_effect_receipt_missing"
-            : (adoptionRefusalCode ??
-              (accounting.kind === "blocked"
-                  ? accounting.code
-                  : progress.blockCode));
-        if (code) {
-            await ctx.db.patch(mission._id, {
-                status: "blocked",
-                blockCode: code,
-            });
-            await ctx.db.patch(request._id, {
-                status: "completed",
-                adoptionRefusalCode: code,
-            });
-            await recordEvent(
-                ctx,
-                { ...request, outcome },
-                "operation_adoption_failed",
-                code,
-                undefined,
-                { diagnostic },
+                    }))
+            )
+                throw executionError("mission_state_invalid");
+            accounting = adoptProgress(
+                mission.progressKeys,
+                outcome.kind === "success"
+                    ? [
+                          ...(progress.facts ?? []),
+                          ...(historyRead?.restorable === false
+                              ? []
+                              : (historyRead?.fragmentIds ?? [])),
+                      ]
+                    : [],
             );
-            return adoptionRefusalCode || missingEffectReceipt
-                ? { kind: "refused", code }
-                : outcome;
-        }
-        if (accounting.kind !== "ready")
-            throw executionError("progress_contract_invalid");
-        advancedDomainProgress =
-            !isCommonConsultation(request.input.kind) && accounting.added > 0;
-        await ctx.db.patch(mission._id, {
-            ...domainDataPatch(
-                mission,
-                progress.state ? { state: progress.state } : {},
-            ),
-            progressKeys: accounting.keys,
-            ...(progress.obligations
-                ? { obligations: progress.obligations }
-                : {}),
-        });
-    } else {
-        const code = missingEffectReceipt
-            ? "operation_effect_receipt_missing"
-            : adoptionRefusalCode;
-        if (code) {
-            await ctx.db.patch(request._id, {
-                status: "completed",
-                adoptionRefusalCode: code,
-            });
-            await recordEvent(
-                ctx,
-                { ...request, outcome },
-                "operation_adoption_failed",
-                code,
-                undefined,
-                { diagnostic },
-            );
-            return { kind: "refused", code };
+        } catch (error) {
+            adoptionRefusalCode = "operation_adoption_failed";
+            diagnostic = protectedDiagnostic(error, "reduce_progress");
         }
     }
+    const code = missingEffectReceipt
+        ? "operation_effect_receipt_missing"
+        : (adoptionRefusalCode ??
+          (accounting.kind === "blocked"
+              ? accounting.code
+              : progress.blockCode));
+    if (code) {
+        await ctx.db.patch(mission._id, {
+            status: "blocked",
+            blockCode: code,
+        });
+        await ctx.db.patch(request._id, {
+            status: "completed",
+            adoptionRefusalCode: code,
+        });
+        await recordEvent(
+            ctx,
+            { ...request, outcome },
+            "operation_adoption_failed",
+            code,
+            undefined,
+            { diagnostic },
+        );
+        return adoptionRefusalCode || missingEffectReceipt
+            ? { kind: "refused", code }
+            : outcome;
+    }
+    if (accounting.kind !== "ready")
+        throw executionError("progress_contract_invalid");
+    advancedDomainProgress =
+        !isCommonConsultation(request.input.kind) && accounting.added > 0;
+    await ctx.db.patch(mission._id, {
+        ...(progress.state ? { state: progress.state } : {}),
+        progressKeys: accounting.keys,
+        ...(progress.obligations ? { obligations: progress.obligations } : {}),
+    });
     await ctx.db.patch(request._id, {
         status: "completed",
         adoptedAt: Date.now(),
@@ -1830,9 +1718,7 @@ async function recordResultInTx(
         undefined,
         { historySource: advancedDomainProgress ? true : undefined },
     );
-    const runId = mission?.runId ?? request.runId;
-    if (runId && (mission || operation.nativeAuthority === "research"))
-        await pauseResearchAtBoundary(ctx, runId, mission ?? undefined);
+    await pauseResearchAtBoundary(ctx, mission.runId, mission);
     return outcome;
 }
 
@@ -1866,16 +1752,14 @@ export const dispatch = internalAction({
             | import("./operationContracts").HistoryReadReceipt
             | undefined;
         try {
-            const mission = claimed.missionId
-                ? await ctx.runQuery(
-                      internal.execution.operations.missionForDispatch,
-                      {
-                          missionId: claimed.missionId,
-                          expectedGeneration: args.expectedGeneration,
-                      },
-                  )
-                : undefined;
-            const operation = operationFor(claimed.input, mission ?? undefined);
+            const mission = await ctx.runQuery(
+                internal.execution.operations.missionForDispatch,
+                {
+                    missionId: claimed.missionId,
+                    expectedGeneration: args.expectedGeneration,
+                },
+            );
+            const operation = operationFor(claimed.input, mission);
             if (!operation.execute)
                 throw executionError("operation_not_dispatched");
             const executeArgs = {
@@ -1929,10 +1813,10 @@ function unknownObservationOutcome(operation?: AgentOperationDefinition) {
 /** Expired uncertainty must notify the research owner; uncertainty inside the window keeps its existing disposition. */
 async function blockUncertainOperation(
     ctx: MutationCtx,
-    mission: Doc<"agentMissions"> | null | undefined,
+    mission: Doc<"agentMissions">,
     blockCode: "operation_outcome_unknown" | "execution_deadline",
 ) {
-    if (!mission || ["cancelled", "completed"].includes(mission.status)) return;
+    if (["cancelled", "completed"].includes(mission.status)) return;
     await ctx.db.patch(mission._id, { status: "blocked", blockCode });
     if (
         mission.deadlineAt <= Date.now() &&
@@ -1947,11 +1831,10 @@ async function markOperationUnknown(
     ctx: MutationCtx,
     request: Doc<"agentOperationRequests">,
 ) {
-    const mission = request.missionId
-        ? await ctx.db.get(request.missionId)
-        : null;
+    const mission = await ctx.db.get(request.missionId);
+    if (!mission) throw executionError("mission_unavailable");
     const unavailable = unknownObservationOutcome(
-        declaredOperation(request.input, mission ?? undefined),
+        declaredOperation(request.input, mission),
     );
     if (request.status === "unknown" && !unavailable) {
         await blockUncertainOperation(
@@ -1971,7 +1854,7 @@ async function markOperationUnknown(
               }
             : { status: "unknown" },
     );
-    if (unavailable && mission && request.status === "waiting") {
+    if (unavailable && request.status === "waiting") {
         // Keep the factual non-retryable outcome even if permission to resume has ended.
         let active: Doc<"agentMissions"> | null = null;
         try {
@@ -1985,12 +1868,11 @@ async function markOperationUnknown(
         } catch (error) {
             if (!executionFailureCode(error)) throw error;
         }
-        await notifyPiOperationResult(ctx, request, active);
+        if (active) await notifyPiOperationResult(ctx, request, active);
     }
     if (
         !unavailable ||
-        (mission &&
-            mission.deadlineAt <= Date.now() &&
+        (mission.deadlineAt <= Date.now() &&
             (mission.parentRequestId || mission.completionEventId))
     )
         await blockUncertainOperation(
@@ -2032,7 +1914,7 @@ async function settleInterruptedExecution(
     )
         return null;
     await markOperationUnknown(ctx, request);
-    if (mission && request.cause !== UNAVAILABLE_RESULT_RETRY)
+    if (request.cause !== UNAVAILABLE_RESULT_RETRY)
         await askAgain(ctx, mission, request);
     return unavailable;
 }
@@ -2097,16 +1979,15 @@ async function settleDispatchFailureInTx(
     if (!["running", "waiting"].includes(request.status))
         throw executionError("operation_not_dispatched");
     if (args.failure.category === "uncertain_effect") {
-        const mission = request.missionId
-            ? await ctx.db.get(request.missionId)
-            : null;
-        const operation = operationFor(request.input, mission ?? undefined);
+        const mission = await ctx.db.get(request.missionId);
+        if (!mission) throw executionError("mission_unavailable");
+        const operation = operationFor(request.input, mission);
         if (
             operation.effectKind === "durable_effect" &&
             operation.scheduledAction &&
             operation.scheduledRecovery === "structured_model_v1"
         ) {
-            const run = request.runId ? await ctx.db.get(request.runId) : null;
+            const run = await ctx.db.get(request.runId);
             const recovered = run?.researchPauseRequested
                 ? null
                 : await operation.recoverScheduledResult?.(
@@ -2146,18 +2027,23 @@ async function settleDispatchFailureInTx(
             "operation_execution_incident",
             "operation_execution_failed",
         );
-    return recordResultInTx(ctx, {
-        requestId: args.requestId,
-        expectedGeneration: args.expectedGeneration,
-        epoch: args.epoch,
-        outcome:
-            args.failure.category === "authority"
-                ? { kind: "refused", code: args.failure.code }
-                : {
-                      kind: "unavailable",
-                      code: "operation_execution_failed",
-                  },
-    });
+    return recordResultInTx(
+        ctx,
+        {
+            requestId: args.requestId,
+            expectedGeneration: args.expectedGeneration,
+            epoch: args.epoch,
+            outcome:
+                args.failure.category === "authority"
+                    ? { kind: "refused", code: args.failure.code }
+                    : {
+                          kind: "unavailable",
+                          code: "operation_execution_failed",
+                      },
+        },
+        // Only the incident outcome settles without re-running the pin; refusals, retained and recovered outcomes keep the full recheck.
+        args.failure.category === "incident" ? { skipPin: true } : undefined,
+    );
 }
 
 export const settleDispatchFailure = internalMutation({
@@ -2179,10 +2065,9 @@ export const executeLocal = internalMutation({
                 ...scope,
                 outcome: claimed.outcome,
             });
-        const mission = claimed.missionId
-            ? await ctx.db.get(claimed.missionId)
-            : null;
-        const operation = operationFor(claimed.input, mission ?? undefined);
+        const mission = await ctx.db.get(claimed.missionId);
+        if (!mission) throw executionError("mission_unavailable");
+        const operation = operationFor(claimed.input, mission);
         const input = { ...scope, ...claimed };
         const validateResult = (result: OperationExecutionResult) =>
             validateOperationExecutionResult(
@@ -2279,11 +2164,9 @@ export const expire = internalMutation({
             !["running", "waiting", "unknown"].includes(request.status)
         )
             return null;
-        const mission = request.missionId
-            ? await ctx.db.get(request.missionId)
-            : null;
-        const deadlineAt = mission?.deadlineAt ?? request.deadlineAt;
-        if (deadlineAt === undefined || deadlineAt > Date.now()) return null;
+        const mission = await ctx.db.get(request.missionId);
+        if (!mission) throw executionError("mission_unavailable");
+        if (mission.deadlineAt > Date.now()) return null;
         if (request.effect) {
             await ctx.db.patch(request._id, { expiryJobId: undefined });
             await blockUncertainOperation(ctx, mission, "execution_deadline");
@@ -2352,14 +2235,10 @@ export const readScheduledInput = internalQuery({
         return {
             input: request.input,
             pin: request.pin,
-            ...(admitted.mission
-                ? {
-                      binding: {
-                          id: admitted.mission.definitionId,
-                          version: admitted.mission.definitionVersion,
-                      },
-                  }
-                : {}),
+            binding: {
+                id: admitted.mission.definitionId,
+                version: admitted.mission.definitionVersion,
+            },
         };
     },
 });
@@ -2391,8 +2270,39 @@ export const seedFixtureReceipt = internalMutation({
         }
         if (!validate(documentarySubmissionValue, value, { db: ctx.db }))
             throw new Error("Invalid retained receipt payload");
+        let mission = await readSourcesMission(ctx, run);
+        if (!mission) {
+            const capture = await ctx.db.get(args.captureId);
+            const preparationId = capture?.preparationId;
+            if (preparationId) {
+                mission = await ctx.db
+                    .query("agentMissions")
+                    .withIndex("by_run_and_objective_key", (q) =>
+                        q.eq("runId", args.runId).eq(
+                            "objectiveKey",
+                            missionObjectiveKey({
+                                kind: "sources_v1",
+                                preparationId,
+                            }),
+                        ),
+                    )
+                    .order("desc")
+                    .first();
+                if (
+                    mission &&
+                    (!("scope" in mission) ||
+                        mission.scope.kind !== "sources_v1" ||
+                        mission.scope.preparationId !== preparationId)
+                )
+                    mission = null;
+            }
+        }
+        if (!mission)
+            throw new Error("Fixture run has no owning sources mission");
         return ctx.db.insert("agentOperationRequests", {
+            missionId: mission._id,
             runId: args.runId,
+            protocolVersion: 3,
             actor: "system",
             cause: "e2e-retained-documentary-receipt",
             logicalKey: args.logicalKey,

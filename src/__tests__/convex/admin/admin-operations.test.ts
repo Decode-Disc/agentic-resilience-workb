@@ -250,10 +250,11 @@ test("admin can inspect preparation configuration and dispatch evidence without 
         preparationId,
         expectedGeneration: 3,
     });
-    await t.mutation(internal.sourcePreparation.recordConfigurationCheck, {
-        preparationId,
-        available: false,
-    });
+    await t.run((ctx) =>
+        ctx.db.patch(preparationId, {
+            configurationCheck: { available: false, checkedAt: Date.now() },
+        }),
+    );
     await t.run((ctx) =>
         ctx.db.patch(preparationId, {
             executionPlanVersion: "source_actions_v3",
@@ -284,16 +285,19 @@ test("admin can inspect preparation configuration and dispatch evidence without 
         dispatchOutcome: "response_received",
         httpStatus: 503,
     });
-    await t.mutation(internal.sourcePreparation.recordResult, {
-        preparationId,
-        outcome: {
-            sourceId,
-            result: {
-                status: "unavailable",
-                reasonCode: "transport_unavailable",
-            },
-        },
-    });
+    await t.run((ctx) =>
+        ctx.db.patch(preparationId, {
+            sourceOutcomes: [
+                {
+                    sourceId,
+                    result: {
+                        status: "unavailable",
+                        reasonCode: "transport_unavailable",
+                    },
+                },
+            ],
+        }),
+    );
     const operations = await t
         .withIdentity({ subject: adminUserId })
         .query(getOperations, {});

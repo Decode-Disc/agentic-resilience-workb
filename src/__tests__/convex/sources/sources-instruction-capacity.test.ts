@@ -3,6 +3,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { completeSources } from "@convex/domain/sources";
 import type { SourcesOperation } from "@convex/domain/sourcesContracts";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { executionFailureCode } from "@convex/execution/errors";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { MAX_OPERATION_RESULT_BYTES } from "@convex/resourcePolicy";
@@ -17,7 +18,7 @@ import {
     dispatchSourcesOperation,
     prepareSourcesResult,
     recordDocumentaryRead,
-    seedObservedSources,
+    seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 
@@ -32,7 +33,7 @@ afterEach(() => {
 });
 
 async function seedInstructionPreparation() {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     const framingId = await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         assert(preparation?.sourcesMission);
@@ -82,6 +83,8 @@ async function registerInstructions(
         const ids = [];
         for (const [i, interpretedNeed] of information.entries()) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
+                missionId: f.missionId,
                 runId: f.runId,
                 actor: "agent",
                 cause: `${prefix}-${i}`,
@@ -226,6 +229,7 @@ test.each([
         const readRequestId = await f.t.run((ctx) =>
             recordDocumentaryRead(ctx, {
                 runId: f.runId,
+                missionId: f.missionId,
                 captureId: document.captureId,
                 evidence: [
                     {
@@ -236,9 +240,9 @@ test.each([
             }),
         );
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `qualify-${document.sourceId}`,
                 input: {
@@ -280,7 +284,9 @@ test.each([
     }
     if (needCount === 80) {
         await f.t.run((ctx) =>
-            ctx.db.patch(f.missionId, { definitionVersion: 9 }),
+            ctx.db.patch(f.missionId, {
+                definitionVersion: currentVersions.sources_v1,
+            }),
         );
         const requestId = await f.t.mutation(
             internal.execution.operations.enqueue,
@@ -478,9 +484,9 @@ test("unavailable controls and later requests retain explicit outcomes within co
     const requestIds: Id<"agentOperationRequests">[] = [];
     for (let i = 0; i < 140; i++) {
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `unavailable-${i}`,
                 input: {
@@ -499,7 +505,7 @@ test("unavailable controls and later requests retain explicit outcomes within co
                                 kind: "context",
                                 evidence: [
                                     {
-                                        readRequestId: f.nativeReadRequestId,
+                                        readRequestId: f.readRequestId,
                                         passageOrder: f.passage.order,
                                     },
                                 ],
@@ -608,7 +614,7 @@ test.each([
     assert(instructionId);
     const evidence = [
         {
-            readRequestId: f.nativeReadRequestId,
+            readRequestId: f.readRequestId,
             passageOrder: f.passage.order,
         },
     ];
@@ -641,9 +647,9 @@ test.each([
                   evidence,
               };
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "engaged-control",
             input,

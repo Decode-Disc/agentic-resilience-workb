@@ -70,7 +70,13 @@ test("new analysis mandates require independent finite allowances and leave old 
         ...base,
         version: 3,
         configurations: [
-            { id: "main", purpose: "quality", models: base.models },
+            {
+                id: "main",
+                purpose: "quality",
+                models: {
+                    workbench: { model: "fixture", reasoning: "recommended" },
+                },
+            },
         ],
         scenarios: [
             {
@@ -250,7 +256,8 @@ for (const fault of [
                 "../../../scripts/evaluations/workbench-browser/campaign.ts"
             );
         const base = makeManifest();
-        const { models, ...shared } = base;
+        const models = base.configurations[0].models;
+        const { configurations: _c, scenarios: _s, ...shared } = base;
         const manifest = campaignManifestSchema.parse({
             ...shared,
             version: 3,
@@ -701,28 +708,14 @@ for (const fault of [
             }
             if (["unqualified", "auth-oauth", "auth-missing"].includes(fault))
                 boundaries.reviewTransport = undefined;
-            const run = () =>
-                runCampaign(
-                    "run",
-                    root,
-                    {},
-                    async () => assert.fail("no scenario replay"),
-                    boundaries,
-                );
+            const run = () => runCampaign("run", root, {}, boundaries);
             if (
                 [
                     "retained-close-assessment-retry",
                     "retained-reconcile-only",
                 ].includes(fault)
             ) {
-                const close = () =>
-                    runCampaign(
-                        "close",
-                        root,
-                        {},
-                        async () => assert.fail("no scenario replay"),
-                        boundaries,
-                    );
+                const close = () => runCampaign("close", root, {}, boundaries);
                 if (fault === "retained-reconcile-only") {
                     await close();
                     assert.equal(process.exitCode, 2);
@@ -998,13 +991,7 @@ for (const fault of [
                 delete stale.verdict;
                 writeFileSync(reportPath, JSON.stringify(stale));
                 const action = fault.endsWith("status") ? "status" : "close";
-                await runCampaign(
-                    action,
-                    root,
-                    {},
-                    async () => assert.fail("no scenario replay"),
-                    boundaries,
-                );
+                await runCampaign(action, root, {}, boundaries);
                 const restored = JSON.parse(readFileSync(reportPath, "utf8"));
                 assert.equal(
                     restored.assessment,
@@ -1303,13 +1290,7 @@ for (const fault of [
                         : null,
                 }),
             );
-            await runCampaign(
-                "close",
-                root,
-                {},
-                async () => assert.fail("no scenario replay"),
-                boundaries,
-            );
+            await runCampaign("close", root, {}, boundaries);
             assert.equal(
                 operations.filter((name) => name.endsWith(":assess")).length,
                 fault === "assess-ack" ? 2 : 1,

@@ -37,7 +37,7 @@ const executeHistoryRead: Extract<
 };
 
 /** Read policies and execution are the same for native callers and generated tools. */
-export const consultMissionStateOperation: Extract<
+const consultMissionStateOperation: Extract<
     AgentOperationDefinition,
     { effectKind: "read" }
 > = {
@@ -64,7 +64,7 @@ export const consultMissionStateOperation: Extract<
     identity(context) {
         return {
             ...operationReuseIdentity(context),
-            stateVersion: context.mission?.nextEventSequence,
+            stateVersion: context.mission.nextEventSequence,
         };
     },
     pin: pinHistoryRead,
@@ -93,21 +93,19 @@ const executeRunStateRead: Extract<
     };
 };
 
-export const consultRunStateOperation: Extract<
+const consultRunStateOperation: Extract<
     AgentOperationDefinition,
     { effectKind: "read" }
 > = {
     effectKind: "read",
-    nativeAuthority: "dossier",
     version: 3,
     description:
         "Consult the authorized dossier's persisted research progress, stops and available actions without starting work.",
     inputValidator: consultRunStateInputValidator,
     resultValidator: operationResultValidator(runStateResultValidator),
     identity: operationReuseIdentity,
-    async pin(ctx, mission, _input, runId) {
-        const id = mission?.runId ?? runId;
-        const run = id ? await ctx.db.get(id) : null;
+    async pin(ctx, mission, _input) {
+        const run = await ctx.db.get(mission.runId);
         return run
             ? {
                   kind: "available",

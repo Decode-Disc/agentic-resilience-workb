@@ -1,11 +1,11 @@
 import { api, internal } from "@convex/_generated/api";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
 } from "@convex/execution/agentCatalog";
 import { pauseResearchAtBoundary } from "@convex/execution/researchControl";
-import { retainedMethodVersion } from "@convex/qualificationAgentMethods";
 import schema from "@convex/schema";
 import { convexTest } from "convex-test";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
@@ -14,8 +14,10 @@ import {
     claimFixtureOperation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
-import { admitMethodComparison } from "@/__tests__/setup/qualification-method-comparison";
-import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
+import {
+    confirmCompanyAndSaveFraming,
+    createAdmittedPreflight,
+} from "@/__tests__/setup/research-launch";
 import {
     activateSourcesMission,
     sourcesTestEnvelope,
@@ -32,7 +34,7 @@ afterEach(() => {
     vi.unstubAllEnvs();
 });
 test.each([
-    1, 2,
+    1, 3,
 ])("dispatches persisted framing operation version %i only when supported", async (version) => {
     const { t, client, runId } = await seedWorkbench(
         false,
@@ -40,7 +42,7 @@ test.each([
         undefined,
         undefined,
         undefined,
-        10,
+        currentVersions.workbench_v1,
     );
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
@@ -71,10 +73,11 @@ test.each([
                     },
                 ],
             },
+            eventBasis: { kind: "none" },
         },
     });
     expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
-        operationVersion: 2,
+        operationVersion: 3,
     });
     const before = await client.query(api.framing.get, { runId });
     if (version === 1)
@@ -268,16 +271,11 @@ test("a superseded research-control request cannot resume a newer analyst pause"
 
     workflowTest.register(t);
     const { userId, preflightId } = await createAdmittedPreflight(t);
-    const client = t.withIdentity({ subject: userId });
-    const { runId } = await client.mutation(api.framing.confirmCompany, {
+    const { analyst: client, runId } = await confirmCompanyAndSaveFraming(t, {
+        userId,
         preflightId,
-        idempotencyKey: "review-pin",
-        coveragePreset: "balanced",
-    });
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "program",
+        confirmationKey: "review-pin",
+        saveRequestKey: "program",
         content: {
             scope: "Claims",
             questions: [
@@ -364,14 +362,14 @@ test("a superseded research-control request cannot resume a newer analyst pause"
     });
 });
 
-test("a historical framing caller can acknowledge and replay a saved adjustment", async () => {
+test("a framing caller can acknowledge and replay a saved adjustment", async () => {
     const { t, client, runId } = await seedWorkbench(
         false,
         undefined,
         undefined,
         undefined,
         undefined,
-        10,
+        currentVersions.workbench_v1,
     );
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
@@ -386,35 +384,44 @@ test("a historical framing caller can acknowledge and replay a saved adjustment"
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
         expectedGeneration: 1,
-        cause: "historical-framing-rpc",
+        cause: "framing-rpc",
         input: {
             kind: "adjust_framing",
             messageId: await activeMessage(t, active.turnId),
             expectedRevision: 1,
             content: { scope: "Claims", questions: [] },
+            eventBasis: { kind: "none" },
         },
     });
     const args = { requestId, expectedGeneration: 1 };
     await claimFixtureOperation(t, args);
 
-    // The historical worker encodes the numeric RPC result as the revision.
-    const revision = await t.mutation(
-        internal.framing.applyFromWorkbench,
-        args,
-    );
+    // The worker receives the retained framing receipt as its RPC result.
+    const receipt = await t.mutation(internal.framing.applyFromWorkbench, args);
+    assert(typeof receipt === "string");
+    const expectedReceipt = {
+        revision: 2,
+        eventBasis: "none",
+        publicCitations: { event: [], conditions: [] },
+    };
+    expect(JSON.parse(receipt)).toEqual(expectedReceipt);
     expect(await t.mutation(internal.framing.applyFromWorkbench, args)).toBe(
-        revision,
+        receipt,
     );
     const outcome = {
         kind: "success" as const,
-        valueJson: JSON.stringify({ revision }),
+        valueJson: receipt,
     };
-    expect(
-        await t.mutation(internal.execution.operations.recordResult, {
+    const recorded = await t.mutation(
+        internal.execution.operations.recordResult,
+        {
             ...args,
             outcome,
-        }),
-    ).toEqual({ kind: "success", valueJson: '{"revision":2}' });
+        },
+    );
+    expect(recorded).toEqual(outcome);
+    assert(recorded.kind === "success" && "valueJson" in recorded);
+    expect(JSON.parse(recorded.valueJson)).toEqual(expectedReceipt);
     expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({
         status: "completed",
         adoptedAt: expect.any(Number),
@@ -483,33 +490,15 @@ test("an applied framing receipt is adopted after dispatch is interrupted withou
     });
 });
 
-async function framedTurn(
-    key: string,
-    launch = false,
-    retainedControl = false,
-) {
+async function framedTurn(_key: string, launch = false) {
     const { t, client, runId } = await seedWorkbench(
-        retainedControl,
+        false,
         undefined,
         undefined,
         undefined,
         undefined,
         null,
     );
-    if (retainedControl) {
-        const fixtureKey = key.replaceAll("_", "-");
-        const { scenarioId } = await admitMethodComparison(t, runId);
-        await t.run((ctx) =>
-            ctx.db.patch(runId, { reservationKey: `browser:${fixtureKey}` }),
-        );
-        await t.mutation(internal.execution.fixtures.bindCampaignScenarios, {
-            dossiers: [{ runId, fixtureKey, scenarioId }],
-        });
-        await t.mutation(internal.execution.fixtures.activateWorkbench, {
-            runId,
-            fixtureKey,
-        });
-    }
     if (launch) {
         await client.mutation(api.framing.save, {
             runId,
@@ -539,7 +528,7 @@ async function framedTurn(
             runId,
             definitionId: "workbench_v1",
             scope: { kind: "workbench_v1" },
-            simulation: retainedControl,
+            simulation: false,
         },
     );
     if (!active) throw Error("Expected turn");
@@ -994,26 +983,15 @@ test.each(
     name,
     operation,
 }) => {
-    const retainedControl =
-        definition.version === retainedMethodVersion("workbench_v1");
     const { t, client, runId, active } = await framedTurn(
         `receipt-${definition.version}-${name}`,
         name !== "adjust_framing",
-        retainedControl,
     );
-    if (retainedControl) {
-        expect(
-            await t.run((ctx) => ctx.db.get(active.missionId)),
-        ).toMatchObject({
+    await t.run((ctx) =>
+        ctx.db.patch(active.missionId, {
             definitionVersion: definition.version,
-        });
-    } else {
-        await t.run((ctx) =>
-            ctx.db.patch(active.missionId, {
-                definitionVersion: definition.version,
-            }),
-        );
-    }
+        }),
+    );
     const messageId = await client.mutation(
         api.execution.conversations.submit,
         {

@@ -12,6 +12,7 @@ import {
     simulateSec,
 } from "@/__tests__/setup/framing-publisher";
 import {
+    confirmCompanyAndSaveFraming,
     createAdmittedPreflight,
     seedHistoricalResearch,
 } from "@/__tests__/setup/research-launch";
@@ -70,27 +71,24 @@ test("confirmation refuses a reservation key belonging to a historical dossier",
     expect(await snapshot()).toEqual(before);
 });
 
-test("invalid preparation concurrency rejects explicit research start before reserving quota or calling providers", async () => {
+test("invalid preparation limits reject explicit research start before reserving quota or calling providers", async () => {
     activateSourcesMission();
-    vi.stubEnv("SOURCE_QUALIFICATION_ENABLED", "true");
-    vi.stubEnv("SOURCE_PREPARATION_MAX_CONCURRENCY", "0");
+    vi.stubEnv("SOURCE_PREPARATION_WORK_LIMIT", "0");
     try {
         const t = convexTest(schema, modules);
         workflowTest.register(t);
         const { userId, preflightId } = await createAdmittedPreflight(t);
 
-        const analyst = t.withIdentity({ subject: userId });
-        const { runId } = await analyst.mutation(api.framing.confirmCompany, {
-            preflightId,
-            idempotencyKey: "invalid-concurrency",
-            coveragePreset: "balanced",
-        });
-        const revision = await analyst.mutation(api.framing.save, {
-            runId,
-            expectedRevision: 1,
-            requestKey: "prepare-start",
-            content: researchProgram,
-        });
+        const { analyst, runId, revision } = await confirmCompanyAndSaveFraming(
+            t,
+            {
+                userId,
+                preflightId,
+                confirmationKey: "invalid-preparation-limits",
+                saveRequestKey: "prepare-start",
+                content: researchProgram,
+            },
+        );
         const before = await t.run((ctx) => ctx.db.get(runId));
         const request = vi.fn<typeof fetch>(async () => {
             throw new Error("Unexpected provider call");
@@ -100,7 +98,7 @@ test("invalid preparation concurrency rejects explicit research start before res
             analyst.mutation(api.framing.startResearch, {
                 runId,
                 expectedRevision: revision,
-                requestKey: "start-invalid-concurrency",
+                requestKey: "start-invalid-preparation-limits",
             }),
         ).rejects.toThrow("preparation_configuration_invalid");
         expect(await t.run((ctx) => ctx.db.get(runId))).toEqual(before);

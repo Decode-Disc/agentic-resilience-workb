@@ -27,7 +27,7 @@ export const commonOperationSuccessValidator = v.object({
     valueJson: v.string(),
 });
 
-export const historyFrontierValidator = v.union(
+const historyFrontierValidator = v.union(
     v.object({ source: v.literal("mission"), sequence: v.number() }),
     v.object({
         source: v.literal("conversation"),
@@ -78,7 +78,7 @@ const fragmentFields = {
     totalCharacters: v.number(),
     content: v.string(),
 };
-export const missionHistoryEntryValidator = v.object({
+const missionHistoryEntryValidator = v.object({
     sequence: v.number(),
     ...fragmentFields,
 });
@@ -206,17 +206,14 @@ export function visibleCompletionFeedback({
     return { code, issues };
 }
 
-const legacyRunStateResultValidator = v.object({
+const runStateBaseValidator = v.object({
     lifecycleState: researchRunLifecycleValidator,
     executionStatus: executionStatusValidator,
     executionGeneration: v.number(),
 });
-export const currentRunStateResultValidator =
-    legacyRunStateResultValidator.extend({ research: researchStateValidator });
-export const runStateResultValidator = v.union(
-    currentRunStateResultValidator,
-    legacyRunStateResultValidator,
-);
+export const runStateResultValidator = runStateBaseValidator.extend({
+    research: researchStateValidator,
+});
 type FeedbackSchema = Validator<unknown, "required" | "optional", string>;
 type FeedbackFailure = { path: string; expected: string; depth: number };
 

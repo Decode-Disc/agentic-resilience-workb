@@ -56,9 +56,100 @@ export function qualificationReviewApiAnalysis(
     };
 }
 
+/**
+ * Pi 1.6.1 catalogue snapshot for gpt-5.6-luna under opencode-go, not a live tariff recommendation.
+ * The tier threshold exercises tiered reconciliation above 272k input tokens.
+ */
+export function qualificationReviewOpenCodeGoAnalysis() {
+    return {
+        scope: "evidence_review" as const,
+        accounting: "api_cost" as const,
+        settlementPolicy: "verified_usage_v1" as const,
+        routes: [{ provider: "opencode-go", model: "gpt-5.6-luna" }],
+        perLot: { requests: 4, costMicros: 4000000 },
+        total: { requests: 4, costMicros: 4000000 },
+        maxRequestCostMicros: 1000000,
+        timeoutMs: 10000,
+        pricing: {
+            provider: "opencode-go",
+            model: "gpt-5.6-luna",
+            api: "openai-responses",
+            contextWindow: 1050000,
+            maxTokens: 128000,
+            cost: {
+                input: 0.2,
+                output: 1.2,
+                cacheRead: 0.02,
+                cacheWrite: 0.25,
+                tiers: [
+                    {
+                        inputTokensAbove: 272000,
+                        input: 0.4,
+                        output: 1.8,
+                        cacheRead: 0.04,
+                        cacheWrite: 0.5,
+                    },
+                ],
+            },
+            sourceUrl: "https://opencode.ai/docs/console/go/",
+            verifiedAt: Date.now(),
+        },
+    };
+}
+
+/**
+ * Pi 1.6.1 catalogue snapshots for opencode-go models on non-Responses wire shapes,
+ * not live tariff recommendations.
+ */
+export function qualificationReviewShapeAnalysis(shape: {
+    model: string;
+    api: string;
+    contextWindow: number;
+    maxTokens: number;
+    cost: {
+        input: number;
+        output: number;
+        cacheRead: number;
+        cacheWrite: number;
+        tiers?: {
+            inputTokensAbove: number;
+            input?: number;
+            output?: number;
+            cacheRead?: number;
+            cacheWrite?: number;
+        }[];
+    };
+    requests?: number;
+    costMicros?: number;
+    maxRequestCostMicros?: number;
+}) {
+    const requests = shape.requests ?? 4;
+    const costMicros = shape.costMicros ?? 8000000;
+    return {
+        scope: "evidence_review" as const,
+        accounting: "api_cost" as const,
+        settlementPolicy: "verified_usage_v1" as const,
+        routes: [{ provider: "opencode-go", model: shape.model }],
+        perLot: { requests, costMicros },
+        total: { requests, costMicros },
+        maxRequestCostMicros: shape.maxRequestCostMicros ?? 4000000,
+        timeoutMs: 10000,
+        pricing: {
+            provider: "opencode-go",
+            model: shape.model,
+            api: shape.api,
+            contextWindow: shape.contextWindow,
+            maxTokens: shape.maxTokens,
+            cost: shape.cost,
+            sourceUrl: "https://opencode.ai/docs/console/go/",
+            verifiedAt: Date.now(),
+        },
+    };
+}
+
 /** Test-only native runtime with synthetic credentials and no user configuration or model-network access. */
 export async function qualificationReviewRuntime(
-    provider: "openai" | "openai-codex" | "both" = "openai",
+    provider: "openai" | "openai-codex" | "both" | "opencode-go" = "openai",
     storedApiKey?: string,
 ) {
     const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
@@ -79,11 +170,71 @@ export async function qualificationReviewRuntime(
         allowModelNetwork: false,
         refreshOnCreate: false,
     });
-    if (provider !== "openai-codex")
+    if (provider === "opencode-go")
+        await runtime.setRuntimeApiKey(
+            "opencode-go",
+            "sk-synthetic-opencode-go-qualification-key",
+        );
+    else if (provider !== "openai-codex")
         await runtime.setRuntimeApiKey(
             "openai",
             "sk-synthetic-offline-qualification-key",
         );
+    return runtime;
+}
+
+/**
+ * Synthetic Pi 1.6.1-era `models.json` entry for opencode-go/hy4-flash, absent from the installed
+ * catalogue. Not a live tariff recommendation.
+ */
+export const qualificationReviewDefaultModel = {
+    id: "hy4-flash",
+    name: "HY4 Flash (fixture)",
+    api: "openai-completions",
+    reasoning: true,
+    input: ["text"],
+    cost: {
+        input: 0.2,
+        output: 1.2,
+        cacheRead: 0.02,
+        cacheWrite: 0.25,
+        tiers: [
+            {
+                inputTokensAbove: 272000,
+                input: 0.4,
+                output: 1.8,
+                cacheRead: 0.04,
+                cacheWrite: 0.5,
+            },
+        ],
+    },
+    contextWindow: 1000000,
+    maxTokens: 128000,
+};
+
+/** Runtime with hy4-flash registered through a Pi models.json file beside the real catalogue. */
+export async function qualificationReviewDefaultModelRuntime() {
+    const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+    const root = mkdtempSync(join(tmpdir(), "pi-default-review-fixture-"));
+    const modelsPath = join(root, "models.json");
+    writeFileSync(
+        modelsPath,
+        JSON.stringify({
+            providers: {
+                "opencode-go": { models: [qualificationReviewDefaultModel] },
+            },
+        }),
+    );
+    const runtime = await ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath,
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+    await runtime.setRuntimeApiKey(
+        "opencode-go",
+        "sk-synthetic-opencode-go-qualification-key",
+    );
     return runtime;
 }
 
@@ -96,6 +247,25 @@ export async function qualificationReviewPayload(init?: RequestInit) {
             ? zstdDecompressSync(bytes).toString("utf8")
             : bytes.toString("utf8");
     return JSON.parse(text) as Record<string, unknown>;
+}
+
+/** Passing synthetic assessment for a campaign review template. */
+export function qualificationReviewFromTemplate(template: {
+    cases: readonly { checks: Record<string, string> }[];
+    [key: string]: unknown;
+}) {
+    return {
+        ...template,
+        cases: template.cases.map((item) => ({
+            ...item,
+            checks: Object.fromEntries(
+                Object.keys(item.checks).map((key) => [key, "passed"]),
+            ),
+            finding:
+                "The synthetic fixture records the expected saved framing.",
+            evidence: ["published.json"],
+        })),
+    };
 }
 
 /** Canonical synthetic investigator envelope; raw malformed-response fixtures stay explicit. */

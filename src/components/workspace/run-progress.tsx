@@ -123,12 +123,6 @@ export function RunProgress({
                             Investigation is not available yet.
                         </p>
                     )}
-                    {run.lifecycleState === "corpus_approved" ? (
-                        <p className="mt-4 text-sm text-muted-foreground">
-                            Source set approved. These sources are ready for
-                            evidence preparation.
-                        </p>
-                    ) : null}
                     {evidenceCopy ? (
                         <div className="mt-4 text-sm">
                             <p className="font-medium">{evidenceCopy.title}</p>
@@ -160,9 +154,7 @@ export function RunProgress({
                                   ? "Some research sources were unavailable. Inspect the approved set in Sources and consider any evidence gaps during review."
                                   : canAddManualSource
                                     ? "Independent web discovery is unavailable. Filing sources remain available, and you can add a public source manually."
-                                    : run.lifecycleState === "corpus_approved"
-                                      ? "Independent web discovery was unavailable. Filing sources remain available in this approved source set."
-                                      : "Independent web discovery is unavailable. Filing sources remain available for the source review checkpoint."}
+                                    : "Independent web discovery is unavailable. Filing sources remain available in Sources."}
                         </p>
                     </div>
                 ) : null}

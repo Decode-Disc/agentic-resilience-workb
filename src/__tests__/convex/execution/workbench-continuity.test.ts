@@ -211,7 +211,10 @@ test("mechanical tool arguments use the invocation snapshot and a later framing 
             },
         ],
     };
-    const original = { content: { ...content, scope: "Model scope" } };
+    const original = {
+        content: { ...content, scope: "Model scope" },
+        eventBasis: { kind: "none" },
+    };
     const finished = await t.mutation(internal.execution.invocations.finish, {
         invocationId: begun.invocationId,
         expectedGeneration: 1,

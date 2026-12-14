@@ -127,7 +127,6 @@ export async function configureCampaign(
         // A shared catalogue keeps one default; Workbench's existing per-conversation selection carries its own effort.
         const sourcesChoice = profile.models.sources;
         const preference =
-            manifest.version !== 1 &&
             role === "workbench" &&
             sourcesChoice?.model === choice.model &&
             sourcesChoice?.provider === choice.provider

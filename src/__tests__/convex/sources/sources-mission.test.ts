@@ -1,3 +1,4 @@
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import { assertSourcesCompletionCapacity } from "@convex/domain/sources";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
@@ -30,9 +31,9 @@ test("Sources is a research binding using canonical shared reading operations", 
         ]),
     );
     expect(inspection.operations.acquire_document).toBeUndefined();
-    expect(
-        getAgentDefinition("sources_v1", 5).operations.make_source_consultable,
-    ).toBeDefined();
+    expect(Object.keys(sources?.operations ?? {})).not.toContain(
+        "make_source_consultable",
+    );
 });
 
 import { internal } from "@convex/_generated/api";
@@ -107,7 +108,6 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
         scope: { kind: "sources_v1", preparationId },
         requestKey: "sources-read",
     });
-    await f.t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 5 }));
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -116,7 +116,10 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
             cause: "read",
             input: {
                 kind: "search_available_material",
-                sourceId: f.sourceId,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
                 query: "workflow",
             },
         },
@@ -126,28 +129,6 @@ test("Sources reads its prepared capture without fabricating corpus approval", a
         expectedGeneration: 4,
     });
     expect(outcome.kind).toBe("success");
-    const nativeId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
-        {
-            runId: f.runId,
-            expectedGeneration: 4,
-            cause: "native-read",
-            input: {
-                kind: "search_available_material",
-                sourceId: f.sourceId,
-                query: "workflow",
-            },
-        },
-    );
-    const native = await dispatchFixtureOperation(f.t, {
-        requestId: nativeId,
-        expectedGeneration: 4,
-    });
-    expect(native.kind).toBe("success");
-    if (native.kind === "success")
-        expect(JSON.parse(native.valueJson)).toMatchObject({
-            captureId: f.captureId,
-        });
     if (outcome.kind === "success")
         expect(JSON.parse(outcome.valueJson)).toMatchObject({
             captureId: f.captureId,
@@ -208,10 +189,17 @@ test("a need cannot be completed by a successful search that neither supplies ma
         expectedGeneration: 3,
         envelope,
     });
+    const missionId = await f.t.mutation(internal.execution.missions.start, {
+        runId: f.runId,
+        expectedGeneration: 3,
+        definitionId: "sources_v1",
+        scope: { kind: "sources_v1", preparationId },
+        requestKey: "empty-search-fixture",
+    });
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId,
             expectedGeneration: 3,
             cause: "empty-search",
             input: {
@@ -319,12 +307,19 @@ test("distinct need-bound queries retain distinct provider identities within the
         expectedGeneration: 3,
         envelope,
     });
+    const missionId = await f.t.mutation(internal.execution.missions.start, {
+        runId: f.runId,
+        expectedGeneration: 3,
+        definitionId: "sources_v1",
+        scope: { kind: "sources_v1", preparationId },
+        requestKey: "distinct-queries-fixture",
+    });
     const hashes = [];
     for (const query of ["workflow documentation", "interoperability guide"]) {
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId,
                 expectedGeneration: 3,
                 cause: "search",
                 input: {
@@ -352,6 +347,15 @@ test("distinct need-bound queries retain distinct provider identities within the
                     expectedGeneration: 3,
                 })
             ).inputHash,
+        );
+        // The mission admits one engaged operation at a time; settle this
+        // search before claiming the next query's operation.
+        await f.t.run((ctx) =>
+            ctx.db.patch(requestId, {
+                status: "completed",
+                outcome: { kind: "success", valueJson: '{"inserted":0}' },
+                completedAt: Date.now(),
+            }),
         );
     }
     expect(new Set(hashes).size).toBe(2);
@@ -388,10 +392,20 @@ test("the coverage preset orients the reserved query without adding searches", a
                 envelope,
             },
         );
-        const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+        const missionId = await f.t.mutation(
+            internal.execution.missions.start,
             {
                 runId: f.runId,
+                expectedGeneration: 3,
+                definitionId: "sources_v1",
+                scope: { kind: "sources_v1", preparationId },
+                requestKey: "coverage-preset-fixture",
+            },
+        );
+        const requestId = await f.t.mutation(
+            internal.execution.operations.enqueue,
+            {
+                missionId,
                 expectedGeneration: 3,
                 cause: "search",
                 input: {
@@ -463,6 +477,18 @@ test("Sources receives the confirmed company and fixed framing even without init
                 exchange: company.exchange,
             },
         });
+        const preparation = await ctx.db.get(f.preparationId);
+        if (preparation?.sourcesMission) {
+            await ctx.db.patch(preparation._id, {
+                sourcesMission: {
+                    ...preparation.sourcesMission,
+                    captureIds: preparation.sourcesMission.captureIds.filter(
+                        (captureId) => captureId !== f.captureId,
+                    ),
+                },
+            });
+        }
+        await ctx.db.delete(f.captureId);
         await ctx.db.delete(f.sourceId);
     });
     const assembled = await f.t.query(internal.execution.context.build, {

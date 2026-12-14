@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { insertAgentMission } from "@/__tests__/setup/agent-mission";
 import { seedWorkbenchMaterials } from "@/__tests__/setup/workbench-materials";
 
 afterEach(() => vi.useRealTimers());
@@ -50,7 +51,9 @@ test("a Workbench response lists only accepted intact captures and admits its qu
     assert(context.kind === "ready");
     const input = JSON.parse(context.inputJson);
     expect(input.domain.availableMaterials).toEqual([
-        expect.objectContaining({ title: "Material 2" }),
+        expect.objectContaining({
+            document: expect.objectContaining({ title: "Material 2" }),
+        }),
     ]);
     expect(input.conversationInstructions.messages).toHaveLength(20);
     expect(await t.run((ctx) => ctx.db.get(turn.turnId))).toMatchObject({
@@ -121,7 +124,22 @@ test("ended documentary treatment has the same current outcome in model context 
         await ctx.db.patch(capture.preparationId, { status: "complete" });
         const message = await ctx.db.query("agentMessageDeliveries").first();
         assert(message);
+        const fixtureRun = await ctx.db.get(runId);
+        assert(fixtureRun?.ownerVisitorId);
+        const missionId = await insertAgentMission(ctx, {
+            runId,
+            ownerVisitorId: fixtureRun.ownerVisitorId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            state: { kind: "workbench_v1" },
+            requestKey: "fixture-instruction-mission",
+            objectiveKey: "workbench",
+            generation: fixtureRun.executionGeneration,
+        });
+
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
+            missionId,
             runId,
             actor: "agent",
             cause: "fixture",

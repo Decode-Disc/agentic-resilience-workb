@@ -82,7 +82,7 @@ function acquisitionIdentity(
 }
 
 /** Resolves a destination recorded on a capture available to this preparation. */
-export async function sourcesObservedDestination(
+async function sourcesObservedDestination(
     ctx: QueryCtx,
     state: Awaited<ReturnType<typeof requireSourcesPreparation>>,
     captureId: Id<"sourceCaptures"> | undefined,
@@ -567,7 +567,7 @@ type CompleteTurnInstructions = NonNullable<
 >;
 
 /** Binds a conversation reading to its current draft or to the fixed material view. */
-export async function workbenchDocumentaryContext<
+async function workbenchDocumentaryContext<
     Wording extends
         | CompleteTurnInstructions
         | AnalystTurnWording = CompleteTurnInstructions,

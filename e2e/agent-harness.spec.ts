@@ -4,7 +4,7 @@ import type { internal } from "@convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { browserTestSlot, test } from "./support/browser-workspace";
 import { runConvexJson } from "./support/convex-admin";
-import { admitAnalyst } from "./support/source-review-fixture";
+import { admitAnalyst } from "./support/analyst-admission";
 
 type Snapshot = FunctionReturnType<typeof internal.execution.fixtures.inspect>;
 test("simulated saved-material continuation remains persisted after page reload", async ({

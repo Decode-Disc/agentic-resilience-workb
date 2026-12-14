@@ -106,23 +106,25 @@ export async function prepareCampaignScenarios(
     for (const scenario of manifest.scenarios) {
         const fixtureKey = `scenario-${randomUUID()}`;
         const result = await client.mutation(
-            ref(internal.e2eFixtures.seedSourceReviewScenario),
+            ref(internal.e2eFixtures.seedFramingScenario),
             {
                 slotKey: "analyst-4",
                 fixtureKey,
-                emptyDocumentaryMaterial: true,
-                recordedScenario: {
-                    companyName: scenario.company.name,
-                    companyCik: scenario.company.cik,
-                    ticker: scenario.company.ticker,
-                    websiteUrl: scenario.company.websiteUrl,
-                    researchAngle:
-                        scenario.framingRequest?.text ?? scenario.framing.scope,
-                    ...(scenario.coveragePreset
-                        ? { coveragePreset: scenario.coveragePreset }
+                company: {
+                    name: scenario.company.name,
+                    cik: scenario.company.cik,
+                    ...(scenario.company.ticker
+                        ? { ticker: scenario.company.ticker }
                         : {}),
-                    sources: [],
+                    ...(scenario.company.websiteUrl
+                        ? { websiteUrl: scenario.company.websiteUrl }
+                        : {}),
                 },
+                researchAngle:
+                    scenario.framingRequest?.text ?? scenario.framing.scope,
+                ...(scenario.coveragePreset
+                    ? { coveragePreset: scenario.coveragePreset }
+                    : {}),
             },
         );
         cases.push({ id: scenario.id, runId: result.runId, fixtureKey });
@@ -1562,7 +1564,7 @@ export async function runCampaignScenarios(
                     pending: accounting.pending,
                     unknown: accounting.unknown,
                     overruns: accounting.overruns,
-                    conflicts: accounting.conflicts ?? 0,
+                    conflicts: accounting.conflicts,
                     relay,
                     publication,
                 });

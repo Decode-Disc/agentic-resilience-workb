@@ -4,7 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import { env, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { sha256Hex } from "./domain/sourcePassages";
 import { sourceCaptureScopeKey } from "./domain/sourceRetrievalPolicy";
-import { sourcesEnvelope } from "./domain/sources";
+import { initializeSources, sourcesEnvelope } from "./domain/sources";
 import {
     type DocumentaryControlV2,
     SOURCES_PROTOCOL,
@@ -15,6 +15,7 @@ import {
     fixtureReservationKey,
 } from "./e2eFixtureSeeding";
 import { recordContextObservation } from "./execution/journal";
+import { missionObjectiveKey } from "./execution/missionData";
 import {
     requireBrowserFixtureContext,
     requireBrowserTestOwner,
@@ -32,7 +33,12 @@ export type seedDocumentaryRevisionScenarioArgsType = ObjectType<
 export async function seedDocumentaryRevision(
     ctx: MutationCtx,
     args: seedDocumentaryRevisionScenarioArgsType,
-) {
+): Promise<{
+    runId: Id<"researchRuns">;
+    sourceId: Id<"sources">;
+    captureId: Id<"sourceCaptures">;
+    qualificationIds: Id<"aiTaskResults">[];
+}> {
     if (
         env.E2E_FIXTURES_ENABLED !== "true" ||
         !["127.0.0.1", "localhost"].includes(
@@ -111,7 +117,7 @@ export async function seedDocumentaryRevision(
             websiteUrl: "https://example.com/",
         },
         sourcesProtocol: SOURCES_PROTOCOL,
-        lifecycleState: "sources_prepared",
+        lifecycleState: "discovering_sources",
         executionStatus: "running",
         executionGeneration: 1,
         nextEventSequence: 1,
@@ -137,49 +143,43 @@ export async function seedDocumentaryRevision(
     });
     const text = `${DOCUMENTARY_PASSAGE}\n\n${FINANCE_PASSAGE}`;
     const contentHash = sha256Hex(text);
-    const preparationId = await ctx.db.insert(
-        "sourceSelectionProposalRebuilds",
-        {
+    const envelope = sourcesEnvelope();
+    const preparationId: Id<"sourceSelectionProposalRebuilds"> =
+        await ctx.runMutation(internal.sourcePreparation.claimForDiscovery, {
             runId,
             corpusRevisionId,
-            operationKey: `documentary:${reservationKey}`,
-            executionGeneration: 1,
-            policyVersion: "documentary-fixture-v1",
-            status: "started",
-            leaseExpiresAt: now + 600_000,
-            createdAt: now,
-            kind: "preparation",
-            sourcesMission: {
-                restrictedContributions: [],
-                protocol: SOURCES_PROTOCOL,
-                phase: "initial",
-                needsRevision: 1,
-                needs: [
-                    {
-                        id: "common-context",
-                        version: 1,
-                        information: "Common context",
-                        questionIds: [],
-                        commonContext: true,
-                    },
-                    {
-                        id: "customer-outcomes",
-                        version: 1,
-                        information: "Independent customer outcomes",
-                        questionIds: [],
-                        commonContext: false,
-                    },
-                ],
-                envelope: sourcesEnvelope(),
-                searches: 0,
-                acquisitions: 0,
-                controls: 3,
-                captureIds: [],
-                qualifications: [],
-                work: [],
-            },
+            expectedExecutionGeneration: 1,
+        });
+    const data = await initializeSources(ctx, preparationId, envelope);
+    await ctx.db.patch(preparationId, {
+        sourcesMission: {
+            ...data,
+            controls: 3,
+            needs: [
+                {
+                    id: "common-context",
+                    version: 1,
+                    information: "Common context",
+                    questionIds: [],
+                    commonContext: true,
+                },
+                {
+                    id: "customer-outcomes",
+                    version: 1,
+                    information: "Independent customer outcomes",
+                    questionIds: [],
+                    commonContext: false,
+                },
+            ],
         },
-    );
+    });
+    await ctx.runMutation(internal.execution.missions.start, {
+        runId,
+        expectedGeneration: 1,
+        definitionId: "sources_v1",
+        scope: { kind: "sources_v1", preparationId },
+        requestKey: missionObjectiveKey({ kind: "sources_v1", preparationId }),
+    });
     const captureId = await ctx.db.insert("sourceCaptures", {
         runId,
         corpusRevisionId,
@@ -460,7 +460,7 @@ export async function seedDocumentaryRevision(
     const seededPreparation = await ctx.db.get(preparationId);
     if (!seededPreparation?.sourcesMission)
         throw new Error("Documentary fixture preparation is unavailable");
-    await ctx.db.patch(runId, { sourcePreparationId: preparationId });
+    await ctx.db.patch(runId, { lifecycleState: "sources_prepared" });
     await ctx.db.patch(preparationId, {
         sourcesMission: {
             ...seededPreparation.sourcesMission,

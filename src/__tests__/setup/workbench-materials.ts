@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import type { ModelRoute } from "@convex/integrations/modelRouting";
 import { assert, vi } from "vitest";
@@ -107,7 +108,9 @@ export async function seedWorkbenchMaterials(
                 .withIndex("by_run", (q) => q.eq("runId", runId))
                 .unique();
             if (conversation)
-                await ctx.db.patch(conversation._id, { definitionVersion: 9 });
+                await ctx.db.patch(conversation._id, {
+                    definitionVersion: currentVersions.workbench_v1,
+                });
         });
         return t.mutation(internal.execution.conversations.startTurn, {
             runId,

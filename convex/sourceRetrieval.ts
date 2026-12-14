@@ -33,6 +33,7 @@ import { internalMutation, internalQuery, query } from "./_generated/server";
 import {
     requireDossierAuthority,
     requireMissionAuthority,
+    requireMissionObservationAuthority,
 } from "./execution/authority";
 import {
     MAX_SOURCE_EMBEDDING_BATCH_TEXTS,
@@ -757,6 +758,7 @@ export const missionApprovedSourceScope = {
             contentHash: v.string(),
         }),
     ),
+    observation: v.optional(v.boolean()),
 };
 
 const missionApprovedSource = v.object(missionApprovedSourceScope);
@@ -767,14 +769,21 @@ async function missionMaterialOwner(
         missionId?: Id<"agentMissions">;
         runId?: Id<"researchRuns">;
         expectedGeneration: number;
+        observation?: boolean;
     },
 ) {
     if (args.missionId) {
-        const { mission, run } = await requireMissionAuthority(
-            ctx,
-            args.missionId,
-            args.expectedGeneration,
-        );
+        const { mission, run } = args.observation
+            ? await requireMissionObservationAuthority(
+                  ctx,
+                  args.missionId,
+                  args.expectedGeneration,
+              )
+            : await requireMissionAuthority(
+                  ctx,
+                  args.missionId,
+                  args.expectedGeneration,
+              );
         return {
             run,
             revision: await requireSavedMaterialScope(ctx, mission, run),

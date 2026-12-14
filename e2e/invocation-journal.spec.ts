@@ -17,7 +17,7 @@ import {
     test,
 } from "./support/browser-workspace";
 import { runConvexJson } from "./support/convex-admin";
-import { admitAnalyst } from "./support/source-review-fixture";
+import { admitAnalyst } from "./support/analyst-admission";
 
 type Snapshot = FunctionReturnType<typeof internal.execution.fixtures.inspect>;
 const definitions = ["inspection", "validation", "conversation"] as const;

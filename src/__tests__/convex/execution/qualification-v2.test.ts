@@ -50,7 +50,6 @@ const manifest = () =>
 test("four dossiers authorize one complete shared filing and reject changed or missing material", async () => {
     const f = await seedWorkbench(true);
     const raw = manifest();
-    assert(raw.version !== 1);
     const text = readFileSync(
         "scripts/evaluations/workbench-browser/fixtures/documentary-operations-20261121/nvidia-annual-report.txt",
         "utf8",
@@ -95,7 +94,7 @@ test("four dossiers authorize one complete shared filing and reject changed or m
             })),
         }),
     );
-    assert(compact.version !== 1 && compact.sharedFramingDocuments);
+    assert(compact.sharedFramingDocuments);
     const sharedKey = Object.keys(compact.sharedFramingDocuments)[0];
     assert(sharedKey);
     const changed = structuredClone(compact);
@@ -121,7 +120,7 @@ test("four dossiers authorize one complete shared filing and reject changed or m
         manifest: compact,
     });
     const saved = await f.t.run((ctx) => ctx.db.get(id));
-    assert(saved?.manifest.version !== 1 && saved);
+    assert(saved);
     expect(
         Object.keys(saved.manifest.sharedFramingDocuments ?? {}),
     ).toHaveLength(1);
@@ -417,7 +416,7 @@ test("new server authorization requires research duration but an existing legacy
         25 * 60_000,
     );
     const campaign = await f.t.run((ctx) => ctx.db.get(f.campaignId));
-    assert(campaign?.manifest.version !== 1 && campaign);
+    assert(campaign);
     const historical = { ...campaign.manifest };
     delete historical.researchDurationMs;
     await expect(
@@ -826,12 +825,6 @@ test("future policy settles a final known cost and retains reservations for unkn
     expect(after?.usage.model).toBe(2);
 });
 
-test("a new grant cannot silently replace an explicitly selected legacy accounting policy", async () => {
-    await expect(
-        liveQualificationFixture(23, false, "conservative_v1"),
-    ).rejects.toThrow("resource_policy_unsupported");
-}, 30_000);
-
 test.each([
     false,
     true,
@@ -919,7 +912,6 @@ test.each([
                     calls: await ctx.db.query("providerCalls").collect(),
                     usage: await ctx.db.query("qualificationUsage").collect(),
                     budget: run?.sourcePreparationBudget,
-                    attempts: run?.sourceQualificationAttemptCount,
                 };
             });
         const before = await snapshotAllowance();
@@ -1106,22 +1098,6 @@ test("the input pointer advances past proven non-dispatch but keeps an uncertain
         (await f.t.run((ctx) => ctx.db.get(a.missionId)))?.firstProviderInput
             ?.invocationId,
     ).toBe(a.invocationId);
-});
-
-test("legacy usage without conflict accounting cannot authorize another attempt", async () => {
-    const f = await liveQualificationFixture();
-    await f.t.run(async (ctx) => {
-        for (const row of await ctx.db
-            .query("qualificationUsage")
-            .withIndex("by_context_and_run", (q) =>
-                q.eq("contextId", f.contextId),
-            )
-            .collect())
-            await ctx.db.patch(row._id, { conflicts: undefined });
-    });
-    await expect(recordFixtureAttempt(f.t, await f.attempt(0))).rejects.toThrow(
-        "qualification_outcome_unresolved",
-    );
 });
 
 test.each([
@@ -1423,6 +1399,7 @@ test("a paused Sources scenario terminates on the exhausted case or lot ledger o
         await ctx.scheduler.cancel(wake);
         await ctx.db.patch(m._id, { piWakeId: undefined });
         return ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             runId: m.runId,
             missionId: m._id,
             actor: "agent",
@@ -1927,7 +1904,6 @@ test("cost-bounded configurable qualifications allow omitting the numeric model 
                 ...(modelCap !== undefined ? { model: modelCap * 2 } : {}),
             },
         });
-        assert(prepared.version !== 1);
         const campaignId = await f.t.mutation(
             internal.qualificationCampaigns.authorize,
             { manifest: prepared },

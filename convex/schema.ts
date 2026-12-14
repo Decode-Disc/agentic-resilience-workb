@@ -1,8 +1,4 @@
 import { dateEvidenceValidator } from "@convex/domain/documentDates";
-import { providerCallsTable } from "./execution/providerReceiptValidators";
-
-export { providerStreamTerminationValidator } from "./execution/providerReceiptValidators";
-
 import {
     framingCitationPolicy,
     framingContentValidator,
@@ -86,6 +82,7 @@ import {
     publicContextAllowanceValidator,
     workbenchInstructionTransmissionStatus,
 } from "./domain/workbenchContracts";
+import { providerCallsTable } from "./execution/providerReceiptValidators";
 import { executionTables } from "./execution/tableValidators";
 import {
     modelConfigurationTables,
@@ -197,7 +194,6 @@ export default defineSchema({
         key: v.string(),
         manifest: zodToConvex(campaignManifestSchema),
         manifestHash: v.string(),
-        configurationHash: v.optional(v.string()),
         configurationHashes: v.optional(
             v.array(v.object({ id: v.string(), hash: v.string() })),
         ),
@@ -214,7 +210,7 @@ export default defineSchema({
     }).index("by_owner_and_key", ["ownerVisitorId", "key"]),
     qualificationUsage: defineTable({
         projectionVersion: v.literal(2),
-        conflicts: v.optional(v.number()),
+        conflicts: v.number(),
         contextId: v.id("browserTestContexts"),
         runId: v.optional(v.id("researchRuns")),
         usage: zodToConvex(campaignLimitsSchema),
@@ -282,7 +278,6 @@ export default defineSchema({
                 v.literal("inconclusive"),
             ),
         ),
-        configurationHash: v.optional(v.string()),
     })
         .index("by_campaign_and_key", ["campaignId", "key"])
         .index("by_campaign", ["campaignId"]),
@@ -301,12 +296,7 @@ export default defineSchema({
                 relayOrigin: v.optional(v.string()),
                 maximumSearchAttempts: v.optional(v.number()),
                 maximumAcquisitions: v.optional(v.number()),
-                costAccountingPolicy: v.optional(
-                    v.union(
-                        v.literal("conservative_v1"),
-                        v.literal("known_final_v1"),
-                    ),
-                ),
+                costAccountingPolicy: v.optional(v.literal("known_final_v1")),
                 maximumRequests: v.optional(v.number()),
                 maximumCostUsd: v.number(),
                 authorizedAt: v.number(),
@@ -417,7 +407,6 @@ export default defineSchema({
         nextEventSequence: v.number(),
         workflowId: v.optional(v.string()),
         workflowVersion: v.optional(v.number()),
-        sourceQualificationAttemptCount: v.optional(v.number()),
         sourcePreparationBudget: v.optional(preparationBudgetValidator),
         executionHarnessDeadlineAt: v.optional(v.number()),
         sourceEmbeddingReservedBytes: v.optional(v.number()),
@@ -636,6 +625,7 @@ export default defineSchema({
             "updatedAt",
         ])
         .index("by_status_and_updated_at", ["status", "updatedAt"]),
+    // Corpus revision boundary for a run's source set; read by active Sources preparation and Phase 5 Evidence Matrix direct reads.
     corpusRevisions: defineTable({
         runId: v.id("researchRuns"),
         revision: v.number(),
@@ -645,6 +635,7 @@ export default defineSchema({
         sourceSelectionProposalId: v.optional(v.id("sourceSelectionProposals")),
         createdAt: v.number(),
     }).index("by_run_and_revision", ["runId", "revision"]),
+    // Phase 5 Evidence Matrix direct-read tables only; no active proposal API; scheduled for removal in Phase 8.
     sourceSelectionProposals: defineTable({
         documentaryCoverageGaps: v.optional(
             v.array(sourceCoverageRoleValidator),
@@ -683,6 +674,7 @@ export default defineSchema({
         "corpusRevisionId",
         "version",
     ]),
+    // Active Sources mission preparation table despite legacy name.
     sourceSelectionProposalRebuilds: defineTable({
         resourcePolicy: v.optional(v.string()),
         structuredOutputPolicy: v.optional(structuredOutputPolicyValidator),
@@ -693,7 +685,6 @@ export default defineSchema({
         executionPlanVersion: v.optional(
             sourcePreparationExecutionPlanValidator,
         ),
-        maxConcurrentSources: v.optional(v.number()),
         preparationStudy: v.optional(
             v.object({
                 envelope: v.optional(preparationStudyEnvelopeValidator),
@@ -748,7 +739,6 @@ export default defineSchema({
         asOfTime: v.optional(v.number()),
         manualSourceIds: v.optional(v.array(v.id("sources"))),
         documentaryNeed: v.optional(v.string()),
-        modelAttemptCount: v.optional(v.number()),
         modelLimits: v.optional(preparationModelLimitsValidator),
         sourceOutcomes: v.optional(v.array(sourcePreparationOutcomeValidator)),
         stopCode: v.optional(sourcePreparationStopCodeValidator),
@@ -774,6 +764,7 @@ export default defineSchema({
             "leaseExpiresAt",
         ])
         .index("by_revision_and_created_at", ["corpusRevisionId", "createdAt"]),
+    // Phase 5 Evidence Matrix direct-read tables only; no active proposal API; scheduled for removal in Phase 8.
     sourceSelectionProposalItems: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
@@ -836,6 +827,7 @@ export default defineSchema({
             "rank",
             "sourceId",
         ]),
+    // Append-only analyst source decisions per corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix accepted-decision checks.
     sourceDecisions: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),
@@ -854,6 +846,7 @@ export default defineSchema({
             "occurredAt",
         ])
         .index("by_run_and_decision_key", ["runId", "decisionKey"]),
+    // Projected source-review queue materialized from sourceDecisions for a corpus revision; read by active Sources preparation and Phase 5 Evidence Matrix direct reads.
     sourceReviewItems: defineTable({
         runId: v.id("researchRuns"),
         corpusRevisionId: v.id("corpusRevisions"),

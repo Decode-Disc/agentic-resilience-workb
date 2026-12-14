@@ -179,29 +179,15 @@ test("run cancellation fences first and drains mission work in bounded scheduled
         const base = await ctx.db.get(missionId);
         if (!base) throw new Error("Missing mission fixture");
         const additional = [];
+        const { _id, _creationTime, ...baseFields } = base;
         for (let index = 0; index < 16; index++) {
             additional.push(
                 await ctx.db.insert("agentMissions", {
-                    runId: base.runId,
-                    corpusRevisionId: args.corpusRevisionId,
-                    ownerVisitorId: base.ownerVisitorId,
-                    definitionId: "saved_material_inspection_v1",
-                    definitionVersion: base.definitionVersion,
+                    ...baseFields,
                     requestKey: `run-cancellation-${String(index).padStart(2, "0")}`,
                     objectiveKey: `cancellation-test-${index}`,
-                    generation: base.generation,
-                    deadlineAt: base.deadlineAt,
-                    modelLimits: base.modelLimits,
                     status: "ready",
-                    noProgressTurns: 0,
-                    progressKeys: [],
-                    inspectedCaptureIds: [],
-                    workingNotes: "",
                     obligations: ["inspect_saved_material"],
-                    completionRefs: [],
-                    nextEventSequence: 1,
-                    createdAt: Date.now(),
-                    updatedAt: Date.now(),
                 }),
             );
         }

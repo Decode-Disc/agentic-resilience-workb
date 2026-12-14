@@ -40,13 +40,13 @@ test("native documentary registration requires an explicit routing choice", () =
     expect(
         validate(operation.inputValidator, {
             interpretedNeed: "Public commercial terms.",
-            coverageRole: "official_commercial_terms",
+            target: { kind: "new_need" },
         }),
     ).toBe(true);
     expect(
         validate(operation.inputValidator, {
             interpretedNeed: "An unsupported documentary request.",
-            coverageRole: null,
+            target: { kind: "existing_need", needId: "observed-need" },
         }),
     ).toBe(true);
 });
@@ -262,6 +262,7 @@ test.each([
                                 ? { messageId: activeMessageId }
                                 : {}),
                             content,
+                            eventBasis: { kind: "none" },
                         }),
                     },
                 ],

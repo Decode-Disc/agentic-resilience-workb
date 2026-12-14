@@ -57,14 +57,12 @@ function historyCursor(
     return `${CURSOR_PREFIX}${source}:${requestId}`;
 }
 
-/** Old pages retained the issuing request ID alone. Both formats still require its adopted receipt. */
 function cursorRequest(
     source: HistoryPin["source"],
     cursor: string | undefined | null,
 ) {
     if (!cursor?.startsWith(CURSOR_PREFIX) || cursor.length > 160) return null;
     const suffix = cursor.slice(CURSOR_PREFIX.length);
-    if (!suffix.includes(":")) return suffix;
     const prefix = `${source}:`;
     return suffix.startsWith(prefix) ? suffix.slice(prefix.length) : null;
 }
@@ -111,8 +109,7 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
     retained,
 ) => {
     const source = historySourceFor(input.kind);
-    if (!mission || !source)
-        return { kind: "unavailable", code: "mission_required" };
+    if (!source) return { kind: "unavailable", code: "mission_required" };
     if (retained?.kind === "history_read") {
         if (retained.source !== source)
             throw executionError("history_receipt_invalid");
@@ -264,19 +261,13 @@ async function resolveCursorChain(
 
     const visited = new Set<Id<"agentOperationRequests">>();
     if (args.currentRequestId) visited.add(args.currentRequestId);
-    let expectedCursor: string | undefined = cursor;
-    let currentId: Id<"agentOperationRequests"> | null = immediateId;
+    const expectedCursor: string | undefined = cursor;
+    const currentId: Id<"agentOperationRequests"> | null = immediateId;
     let expectedFrontier: Frontier | undefined;
     let immediateNext: Position | undefined;
     let resolvedPin:
         | { frontier: Frontier; reference?: Id<"agentExecutionEvents"> }
         | undefined;
-    const legacySteps: {
-        request: Doc<"agentOperationRequests">;
-        receipt: HistoryReadReceipt;
-        valueJson: string;
-    }[] = [];
-
     while (currentId) {
         if (visited.has(currentId))
             throw executionError("history_receipt_invalid");
@@ -343,85 +334,11 @@ async function resolveCursorChain(
             };
             break;
         }
-        // Legacy intermediate pin omits frontier/reference; follow its predecessor cursor.
-        const prevCursor: string | undefined =
-            "cursor" in prev.input ? prev.input.cursor : undefined;
-        const ancestor = cursorRequest(source, prevCursor);
-        const ancestorId: Id<"agentOperationRequests"> | null = ancestor
-            ? ctx.db.normalizeId("agentOperationRequests", ancestor)
-            : null;
-        if (!ancestorId) throw executionError("history_receipt_invalid");
-        legacySteps.push({
-            request: prev,
-            receipt,
-            valueJson: prev.outcome.valueJson,
-        });
-        expectedCursor = prevCursor;
-        currentId = ancestorId;
+        throw executionError("history_receipt_invalid");
     }
 
     if (!resolvedPin || !immediateNext)
         throw executionError("history_receipt_invalid");
-
-    // Verify legacy intermediate targeted fragments against the resolved event to detect an already-diverged chain.
-    if (
-        legacySteps.length > 0 &&
-        source === "mission" &&
-        resolvedPin.reference &&
-        resolvedPin.frontier.source === "mission"
-    ) {
-        const targetEvent = await ctx.db.get(resolvedPin.reference);
-        if (
-            !targetEvent ||
-            (targetEvent.missionId !== mission._id &&
-                !isContextObservation(targetEvent)) ||
-            targetEvent.runId !== mission.runId ||
-            targetEvent.sequence !== resolvedPin.frontier.sequence
-        )
-            throw executionError("history_receipt_invalid");
-        for (const step of legacySteps) {
-            const parsed = JSON.parse(step.valueJson) as {
-                history: {
-                    entries: {
-                        sequence: number;
-                        offset: number;
-                        totalCharacters: number;
-                        content: string;
-                    }[];
-                };
-            };
-            if (
-                parsed.history.entries.length !==
-                step.receipt.fragmentIds.length
-            )
-                throw executionError("history_receipt_invalid");
-            for (const [idx, entry] of parsed.history.entries.entries()) {
-                if (
-                    entry.sequence !== targetEvent.sequence ||
-                    entry.content.length < 1
-                )
-                    throw executionError("history_receipt_invalid");
-                const chunk = await readMissionHistoryEventFragment(
-                    ctx,
-                    targetEvent,
-                    entry.offset,
-                    entry.content.length,
-                );
-                if (
-                    chunk.content !== entry.content ||
-                    chunk.totalCharacters !== entry.totalCharacters ||
-                    fragmentIdentity(
-                        "mission",
-                        targetEvent._id,
-                        chunk.contentHash,
-                        entry.offset,
-                        chunk.end,
-                    ) !== step.receipt.fragmentIds[idx]
-                )
-                    throw executionError("history_receipt_invalid");
-            }
-        }
-    }
 
     return {
         frontier: resolvedPin.frontier,

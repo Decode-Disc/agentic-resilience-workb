@@ -466,7 +466,7 @@ export const sourcesMatrixFilters = [
 
 export type SourcesFilterId = (typeof sourcesMatrixFilters)[number]["id"];
 export type SourcesFilterValues = Record<SourcesFilterId, string>;
-export const defaultSourcesFilters: SourcesFilterValues = {
+const defaultSourcesFilters: SourcesFilterValues = {
     kind: "all",
     reading: "any",
     use: "any",

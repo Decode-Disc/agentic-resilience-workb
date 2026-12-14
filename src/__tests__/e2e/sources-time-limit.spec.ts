@@ -4,7 +4,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { FunctionReturnType } from "convex/server";
 import { browserTestSlot, test } from "../../../e2e/support/browser-workspace";
 import { runConvexJson } from "../../../e2e/support/convex-admin";
-import { admitAnalyst } from "../../../e2e/support/source-review-fixture";
+import { admitAnalyst } from "../../../e2e/support/analyst-admission";
 
 const scratch =
     process.env.SOURCES_TIME_LIMIT_SCREENSHOTS ?? "/tmp/sources-time-limit";

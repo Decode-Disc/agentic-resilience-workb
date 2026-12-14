@@ -1,3 +1,4 @@
+import { shortRetrievalQuery } from "@convex/domain/sourceRetrievalPolicy";
 import {
     type AgentDefinition,
     domainSnapshot,
@@ -10,7 +11,8 @@ const snapshot = z.object({
         candidates: z.array(
             z.object({
                 sourceId: z.string(),
-                acquisitionReference: z.string().optional(),
+                acquisitionReference: z.string(),
+                title: z.string().optional(),
             }),
         ),
         captures: z
@@ -43,6 +45,18 @@ const snapshot = z.object({
         }),
     ),
 });
+/**
+ * Derives the one follow-up search query from the candidate document title.
+ * The snapshot carries no read text (triggering outcomes expose only kind and
+ * captureId), and the retained title is extracted from the document itself.
+ */
+function derivedSearchQuery(title: string | undefined): string | undefined {
+    if (!title) return undefined;
+    const terms = shortRetrievalQuery(title).split(" ").filter(Boolean);
+    while (terms.length > 1 && terms.join(" ").length > 512) terms.pop();
+    const query = terms.join(" ");
+    return query.length >= 3 && query.length <= 512 ? query : undefined;
+}
 /** Fixed replies drive real operations; they never assert success or fabricate evidence identities. */
 export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
     input,
@@ -78,18 +92,8 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
     if (!source)
         return { kind: "blocked", code: "simulation_material_unavailable" };
     if (latest.input.kind === "discover_sources_for_need")
-        return source.acquisitionReference
-            ? request("acquire_document", {
-                  reference: source.acquisitionReference,
-              })
-            : request("make_source_consultable", {
-                  needId,
-                  sourceId: source.sourceId,
-              });
-    if (latest.input.kind === "make_source_consultable")
-        return request("search_available_material", {
-            sourceId: source.sourceId,
-            query: "workflow",
+        return request("acquire_document", {
+            reference: source.acquisitionReference,
         });
     if (latest.input.kind === "acquire_document") {
         const capture = activeWork.captures?.find(
@@ -103,30 +107,14 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
               })
             : { kind: "blocked", code: "simulation_material_unavailable" };
     }
-    if (
-        latest.input.kind === "search_available_material" &&
-        !source.acquisitionReference
-    )
-        return request("read_in_context", {
+    const qualification = (
+        captureId: string,
+        readRequestId: string,
+        passageOrder: number,
+    ) =>
+        request("submit_documentary_qualification", {
             sourceId: source.sourceId,
-            passageOrder: 0,
-        });
-    if (
-        (latest.input.kind === "read_in_context" ||
-            (source.acquisitionReference &&
-                latest.input.kind === "search_available_material")) &&
-        latest.outcome?.captureId
-    ) {
-        const passageOrder = source.acquisitionReference
-            ? activeWork.readingReferences?.find(
-                  (read) => read.readRequestId === latest.requestId,
-              )?.passageOrders[0]
-            : 0;
-        if (passageOrder === undefined)
-            return { kind: "blocked", code: "simulation_material_unavailable" };
-        return request("submit_documentary_qualification", {
-            sourceId: source.sourceId,
-            captureId: latest.outcome.captureId,
+            captureId,
             changes: [
                 {
                     contribution: {
@@ -137,16 +125,48 @@ export const sourcesSimulation: NonNullable<AgentDefinition["simulate"]> = (
                         modality: "Illustrative description",
                         attribution: "Simulation fixture; not live",
                         kind: "context",
-                        evidence: [
-                            {
-                                readRequestId: latest.requestId,
-                                passageOrder,
-                            },
-                        ],
+                        evidence: [{ readRequestId, passageOrder }],
                     },
                 },
             ],
         });
+    if (latest.input.kind === "search_available_material") {
+        if (latest.outcome?.captureId) {
+            const passageOrder = activeWork.readingReferences?.find(
+                (read) => read.readRequestId === latest.requestId,
+            )?.passageOrders[0];
+            if (passageOrder === undefined)
+                return {
+                    kind: "blocked",
+                    code: "simulation_material_unavailable",
+                };
+            return qualification(
+                latest.outcome.captureId,
+                latest.requestId,
+                passageOrder,
+            );
+        }
+        if (requests.some((entry) => entry.input.kind === "read_in_context"))
+            return { kind: "blocked", code: "simulation_material_unavailable" };
+        const capture = activeWork.captures?.find(
+            (c) => c.sourceId === source.sourceId,
+        );
+        const reference = capture?.readingReferences[0]?.reference;
+        return reference
+            ? request("read_in_context", { reference })
+            : { kind: "blocked", code: "simulation_material_unavailable" };
+    }
+    if (latest.input.kind === "read_in_context") {
+        const captureId = latest.outcome?.captureId;
+        const query = derivedSearchQuery(source.title);
+        const capture = captureId
+            ? (activeWork.captures?.find((c) => c.captureId === captureId) ??
+              activeWork.captures?.find((c) => c.sourceId === source.sourceId))
+            : undefined;
+        const reference = capture?.readingReferences[0]?.reference;
+        return captureId && query && reference
+            ? request("search_available_material", { reference, query })
+            : { kind: "blocked", code: "simulation_material_unavailable" };
     }
     if (latest.input.kind === "submit_documentary_qualification")
         return {

@@ -10,6 +10,7 @@ import {
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { DOSSIER_PURGE_BATCH } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { insertAgentMission } from "@/__tests__/setup/agent-mission";
 import {
     recordDocumentaryRead,
     seedCapturedSources,
@@ -63,6 +64,8 @@ test("a research dossier purge removes its owned records and stored captures, re
             runId,
         });
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
+            missionId: f.missionId,
             runId,
             actor: "system",
             cause: "unrelated-observation",
@@ -168,6 +171,7 @@ test("purging a dossier removes the retained text owned by its operation request
     const { operationId, textId } = await f.t.run(async (ctx) => {
         const operationId = await recordDocumentaryRead(ctx, {
             runId: f.runId,
+            missionId: f.missionId,
             captureId: f.captureId,
             evidence: [],
         });
@@ -730,8 +734,29 @@ test("purge finishes a maximum-size retained observation within transaction limi
         "balanced",
         true,
     );
-    const operationId = await t.run((ctx) =>
-        ctx.db.insert("agentOperationRequests", {
+    const operationId = await t.run(async (ctx) => {
+        const run = await ctx.db.get(runId);
+        assert(run?.ownerVisitorId && run.activeCorpusRevisionId);
+        const corpusRevisionId = run.activeCorpusRevisionId;
+        const missionId = await insertAgentMission(ctx, {
+            runId,
+            ownerVisitorId: run.ownerVisitorId,
+            definitionId: "saved_material_inspection_v1",
+            scope: {
+                kind: "saved_material_inspection_v1",
+                corpusRevisionId,
+            },
+            state: {
+                kind: "saved_material_inspection_v1",
+                inspectedCaptureIds: [],
+            },
+            requestKey: "fixture-observation-mission",
+            objectiveKey: `saved-material:${corpusRevisionId}`,
+            generation: run.executionGeneration,
+        });
+        return ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
+            missionId,
             runId,
             actor: "system",
             cause: "old-public-observation",
@@ -741,8 +766,8 @@ test("purge finishes a maximum-size retained observation within transaction limi
             expectedGeneration: 1,
             status: "completed",
             createdAt: 1,
-        }),
-    );
+        });
+    });
     const retained = retainedTextParts(`${"界".repeat(5592405)}x`);
     expect(retained.manifest.sizeBytes).toBe(16 * 1024 * 1024);
     for (const [index, content] of retained.parts.entries())

@@ -357,11 +357,7 @@ export async function reserveModelAttempt(
     mission: Doc<"agentMissions"> | null,
     preparation: Doc<"sourceSelectionProposalRebuilds"> | null,
 ) {
-    const budget = await readPreparationBudget(
-        ctx.db,
-        run,
-        preparation ?? undefined,
-    );
+    const budget = readPreparationBudget(run);
     const blocked = preparationBudgetBlock(
         budget,
         mission?.modelLimits ?? readPreparationLimits(preparation ?? undefined),
@@ -369,11 +365,9 @@ export async function reserveModelAttempt(
     if (blocked) throw sourcePreparationError(blocked);
     if (preparation)
         await ctx.db.patch(preparation._id, {
-            modelAttemptCount: (preparation.modelAttemptCount ?? 0) + 1,
             modelLimits: readPreparationLimits(preparation),
         });
     await ctx.db.patch(run._id, {
-        sourceQualificationAttemptCount: budget.dispatches + 1,
         sourcePreparationBudget: {
             ...budget,
             reserved: budget.reserved + 1,

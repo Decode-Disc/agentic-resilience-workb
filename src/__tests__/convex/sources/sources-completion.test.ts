@@ -18,7 +18,7 @@ import {
     dispatchSourcesOperation,
     prepareSourcesResult,
     retainSourcesProposal,
-    seedObservedSources,
+    seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
 
@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 async function seedCompletion() {
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     const framingId = await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         assert(preparation?.sourcesMission);
@@ -101,6 +101,8 @@ async function queueInstructions(
         const ids: Id<"workbenchInstructions">[] = [];
         for (const [i, interpretedNeed] of texts.entries()) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
+                missionId: f.missionId,
                 runId: f.runId,
                 actor: "agent",
                 cause: `instruction-${i}`,
@@ -154,9 +156,9 @@ test.each([
     vi.useFakeTimers({ toFake: ["Date"] });
     const f = await seedCompletion();
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "claimed-before-reservation",
             input: {
@@ -166,7 +168,7 @@ test.each([
                 proposition: "Context",
                 evidence: [
                     {
-                        readRequestId: f.nativeReadRequestId,
+                        readRequestId: f.readRequestId,
                         passageOrder: f.passage.order,
                     },
                 ],
@@ -240,9 +242,9 @@ test.each([
             });
         });
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "engaged",
             input: {
@@ -252,7 +254,7 @@ test.each([
                 proposition: "Context",
                 evidence: [
                     {
-                        readRequestId: f.nativeReadRequestId,
+                        readRequestId: f.readRequestId,
                         passageOrder: f.passage.order,
                     },
                 ],
@@ -374,7 +376,7 @@ test.each([
 
 test("Sources validates the retained mission when replaying its completion event", async () => {
     vi.useFakeTimers();
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     workflowTest.register(f.t);
     const retained = await f.t.run(async (ctx) => {
         const requestKey = `sources:${f.preparationId}`;
@@ -429,7 +431,7 @@ test("Sources validates the retained mission when replaying its completion event
     expect(await snapshot()).toEqual(unsupported);
 });
 
-test("analyst settlement waits for native qualification and receives its existing operation event", async () => {
+test("analyst settlement waits for mission qualification and receives its existing operation event", async () => {
     vi.useFakeTimers();
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     const f = await seedCompletion();
@@ -488,11 +490,11 @@ test("analyst settlement waits for native qualification and receives its existin
         };
     });
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
-            cause: "native-result",
+            cause: "held-qualification",
             input: {
                 kind: "submit_documentary_qualification",
                 sourceId: f.sourceId,
@@ -509,7 +511,7 @@ test("analyst settlement waits for native qualification and receives its existin
                             kind: "context",
                             evidence: [
                                 {
-                                    readRequestId: f.nativeReadRequestId,
+                                    readRequestId: f.readRequestId,
                                     passageOrder: f.passage.order,
                                 },
                             ],
@@ -560,10 +562,16 @@ test("analyst settlement waits for native qualification and receives its existin
     expect((await f.t.run((ctx) => ctx.db.get(requestId)))?.waitNotified).toBe(
         true,
     );
+    // The mission was blocked while the examiner was held, so the engaged
+    // qualification cannot adopt on release; settlement still completes.
+    expect((await f.t.run((ctx) => ctx.db.get(requestId)))?.outcome).toEqual({
+        kind: "unavailable",
+        code: "resource_limit",
+    });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
             ?.qualifications,
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(
         await f.t.mutation(internal.sourcesMission.finish, {
             preparationId: f.preparationId,
@@ -582,7 +590,6 @@ test.each([
 ] as const)("terminal Sources settlement waits for a claimed acquisition %s", async (stage) => {
     vi.useFakeTimers();
     const f = await seedCompletion();
-    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 7 }));
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -747,9 +754,9 @@ test("reservation admission and completion allow a response beyond 64 KiB within
     let admitted = 0;
     for (let i = 0; i < 24; i++) {
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `control-${i}`,
                 input: {
@@ -768,7 +775,7 @@ test("reservation admission and completion allow a response beyond 64 KiB within
                                 kind: "context",
                                 evidence: [
                                     {
-                                        readRequestId: f.nativeReadRequestId,
+                                        readRequestId: f.readRequestId,
                                         passageOrder: f.passage.order,
                                     },
                                 ],
@@ -857,9 +864,9 @@ test("unqualified work retains storage headroom for unfinished explanations thro
         });
     for (let i = 0; i < 160; i++) {
         const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
+            internal.execution.operations.enqueue,
             {
-                runId: f.runId,
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `check-${i}`,
                 input: {
@@ -869,7 +876,7 @@ test("unqualified work retains storage headroom for unfinished explanations thro
                     proposition: `Context ${i}`,
                     evidence: [
                         {
-                            readRequestId: f.nativeReadRequestId,
+                            readRequestId: f.readRequestId,
                             passageOrder: f.passage.order,
                         },
                     ],
@@ -973,7 +980,7 @@ test("current Sources preserves restricted material, complete history and accoun
 
     vi.useFakeTimers();
     vi.stubEnv("OPENROUTER_API_KEY", "test-only-key");
-    const f = await seedObservedSources();
+    const f = await seedCapturedSources();
     await installModel(f.t, nativePiFixtureRoute, "sources");
 
     // Fresh admission must select the current binding, not inherit the fixture's retained mission.
@@ -1013,11 +1020,12 @@ test("current Sources preserves restricted material, complete history and accoun
             expectedGeneration: 4,
             cause: "combined-read",
             input: {
-                kind: "read_in_context",
+                kind: "search_available_material",
                 reference: documentaryReference({
                     issuer: "capture",
                     captureId: f.captureId,
                 }),
+                query: "workflow",
             },
         },
     );
@@ -1060,9 +1068,9 @@ test("current Sources preserves restricted material, complete history and accoun
         },
     }));
     const qualReqId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId,
             expectedGeneration: 4,
             cause: "combined-qualify",
             input: {
@@ -1082,7 +1090,7 @@ test("current Sources preserves restricted material, complete history and accoun
                             modality: "reported",
                             evidence: [
                                 {
-                                    readRequestId: f.nativeReadRequestId,
+                                    readRequestId: readReqId,
                                     passageOrder: f.passage.order,
                                 },
                             ],

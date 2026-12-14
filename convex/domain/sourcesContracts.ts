@@ -4,11 +4,7 @@ import {
     sourcesStateValidator,
 } from "./sourcesScope";
 
-export {
-    SOURCES_PROTOCOL,
-    sourcesScopeValidator,
-    sourcesStateValidator,
-} from "./sourcesScope";
+export { SOURCES_PROTOCOL } from "./sourcesScope";
 
 import { commonOperationSuccessValidator } from "@convex/execution/operationContracts";
 import { sourcesEnvelopeValidator } from "@convex/sourcesStartSettings";
@@ -18,7 +14,7 @@ import {
     coveragePresetValidator,
     documentaryEffectiveUsesValidator,
     preparedMaterialOutcomeValidator,
-    sourcesPreparationProgressValidator,
+    type sourcesPreparationProgressValidator,
 } from "./validators";
 
 export { sourcesEnvelopeValidator };
@@ -32,7 +28,7 @@ export const observedDestinationValidator = v.object({
 
 export const SOURCES_COVERAGE_VERSION = "sources_coverage_v1";
 export const sourcesCoverageVersion = v.literal(SOURCES_COVERAGE_VERSION);
-export const sourcesCoveragePolicy = v.object({
+const sourcesCoveragePolicy = v.object({
     version: sourcesCoverageVersion,
     preset: coveragePresetValidator,
 });
@@ -169,7 +165,7 @@ export const documentaryExaminationValidator = v.union(
 export type DocumentaryExaminationState = Infer<
     typeof documentaryExaminationValidator
 >;
-export const documentaryUseStatusValidator = v.union(
+const documentaryUseStatusValidator = v.union(
     v.literal("support_with_restrictions"),
     v.literal("inspection_only"),
 );
@@ -200,7 +196,7 @@ export function retainedDocumentaryControl(
         ? output.examination.control
         : null;
 }
-export const needOutcomeValidator = v.object({
+const needOutcomeValidator = v.object({
     needId: v.string(),
     gap: v.optional(v.string()),
     unfinished: v.array(v.string()),
@@ -227,7 +223,7 @@ const coverageReading = v.object({
     captureId: sourceMaterialReferenceValidator.fields.captureId,
     passageOrder: v.number(),
 });
-export const preparedNeedOutcomeValidator = v.object({
+const preparedNeedOutcomeValidator = v.object({
     ...needOutcomeValidator.fields,
     contributions: v.array(preparedContributionReferenceValidator),
     coverageReadings: v.optional(v.array(coverageReading)),
@@ -241,7 +237,7 @@ export const documentaryAssessmentAuthorValidator = v.union(
     v.object({ type: v.literal("system") }),
     v.object({ type: v.literal("unrecorded") }),
 );
-export const documentaryAssessmentValidator = v.object({
+const documentaryAssessmentValidator = v.object({
     author: documentaryAssessmentAuthorValidator,
     verification: v.literal("not_semantically_reviewed"),
 });
@@ -303,7 +299,7 @@ export const documentaryObjectionPreviewValidator = v.object({
     diagnosticPreview: v.union(v.string(), v.null()),
     diagnosticComplete: v.boolean(),
 });
-export const controlledSourcesProjectionValidator = v.object({
+const controlledSourcesProjectionValidator = v.object({
     sourceId: v.optional(v.id("sources")),
     sourceDecision: v.optional(
         v.union(
@@ -444,7 +440,7 @@ export const preparedNeedInspectionValidator = v.object({
     nextCapability: preparedMaterialInspectionValidator.fields.nextCapability,
 });
 /** Reading exposes bounded status and exact references; full snapshots stay with their owners. */
-export const retainedDocumentaryStatusValidator = v.object({
+const retainedDocumentaryStatusValidator = v.object({
     capture: v.object({
         _id: sourceMaterialReferenceValidator.fields.captureId,
         contentHash: v.string(),
@@ -555,14 +551,6 @@ export const discoverSourcesInput = v.object({
     ...needInput,
     ...authorizedDiscovery.fields,
 });
-export const consultableSourceInput = v.object({
-    ...needInput,
-    sourceId: v.optional(sourceMaterialReferenceValidator.fields.sourceId),
-    observedCaptureId: v.optional(
-        sourceMaterialReferenceValidator.fields.captureId,
-    ),
-    observedLinkIndex: v.optional(v.number()),
-});
 export const materializedQualificationInput = v.object({
     sourceId: sourceMaterialReferenceValidator.fields.sourceId,
     captureId: sourceMaterialReferenceValidator.fields.captureId,
@@ -622,10 +610,6 @@ export const sourcesOperationValidator = v.union(
         ...discoverSourcesInput.fields,
     }),
     v.object({
-        kind: v.literal("make_source_consultable"),
-        ...consultableSourceInput.fields,
-    }),
-    v.object({
         kind: v.literal("submit_documentary_qualification"),
         ...qualificationSubmissionInput.fields,
     }),
@@ -652,7 +636,7 @@ export const sourcesCompletionProposalValidator = v.object({
     ),
     workingNotes: v.optional(v.string()),
 });
-export const sourcesResultValidator = v.object({
+const sourcesResultValidator = v.object({
     kind: v.literal("sources_v1"),
     preparationId: v.id("sourceSelectionProposalRebuilds"),
     material: preparedMaterialValidator,
@@ -712,7 +696,7 @@ export const documentarySubmissionValue = v.object({
         }),
     ),
 });
-export const sourceMembershipValidator = v.union(
+const sourceMembershipValidator = v.union(
     v.literal("pending"),
     v.literal("retained"),
     v.literal("not_retained"),
@@ -739,12 +723,11 @@ export type SourceMembership = Infer<typeof sourceMembershipValidator>;
 export type DocumentaryContributionTally = Infer<
     typeof documentaryContributionTallyValidator
 >;
-export { sourcesPreparationProgressValidator };
 export type SourcesPreparationProgress = Infer<
     typeof sourcesPreparationProgressValidator
 >;
 
-export const sourceCaptureIdentityValidator = v.object({
+const sourceCaptureIdentityValidator = v.object({
     captureId: preparedDocumentValidator.fields.captureId,
     contentHash: v.union(
         preparedDocumentValidator.fields.contentHash,

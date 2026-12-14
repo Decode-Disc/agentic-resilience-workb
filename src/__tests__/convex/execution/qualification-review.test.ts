@@ -13,6 +13,9 @@ import { join } from "node:path";
 import { internal } from "@convex/_generated/api";
 import {
     type AnalysisReceipt,
+    analysisMandateSchema,
+    analysisPricingSchema,
+    analysisUsageChargeMicros,
     campaignManifestSchema,
     emptyCampaignLimits,
 } from "@convex/qualificationCampaignPolicy";
@@ -32,11 +35,19 @@ import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import {
     qualificationReviewApiAnalysis,
+    qualificationReviewDefaultModelRuntime,
+    qualificationReviewFromTemplate,
+    qualificationReviewOpenCodeGoAnalysis,
     qualificationReviewPayload,
     qualificationReviewReport,
     qualificationReviewResponse,
     qualificationReviewRuntime,
+    qualificationReviewShapeAnalysis,
 } from "@/__tests__/setup/qualification-review";
+import {
+    createDiagnosticReviewHarness,
+    runDiagnosticReviewStage,
+} from "@/__tests__/setup/qualification-review-harness";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 import { createAdmittedPreflight } from "@/__tests__/setup/research-launch";
 
@@ -613,7 +624,7 @@ for (const { subscription, compaction, fault } of [
             };
             const exitCode = process.exitCode;
             try {
-                await runCampaign("run", root, {}, undefined, boundaries);
+                await runCampaign("run", root, {}, boundaries);
                 if (httpError) throw httpError;
                 expect((await t.run((ctx) => ctx.db.get(lotId)))?.status).toBe(
                     "finished",
@@ -644,7 +655,7 @@ for (const { subscription, compaction, fault } of [
                 ).toMatchObject({ verdict: "passed" });
                 const completed = requests;
                 expect(completed).toBe(3);
-                await runCampaign("close", root, {}, undefined, boundaries);
+                await runCampaign("close", root, {}, boundaries);
                 expect(requests).toBe(completed);
                 expect(archived).toBe(1);
                 expect(
@@ -668,15 +679,24 @@ for (const { subscription, compaction, fault } of [
         }
         let stage = await runCampaignReviewStage(stageOptions);
         if (httpError && fault !== "api_unknown") throw httpError;
-        if (usageCase?.receipt) {
+        if (usageCase) {
             expect(stage.status).toBe("awaiting_reconciliation");
             expect(requests).toBe(1);
             const [attempt] = await t.run((ctx) =>
                 ctx.db.query("qualificationAnalysisAttempts").collect(),
             );
+            expect(attempt?.reservationMicros).toBeGreaterThan(0);
             expect(attempt).toMatchObject({
                 status: "settled",
-                receipt: { costBasis: "sdk_estimate", ...usageCase.receipt },
+                // Unverifiable raw usage settles at the full reservation instead
+                // of leaving the attempt reserved and blocking the campaign.
+                receipt: usageCase.receipt
+                    ? { costBasis: "sdk_estimate", ...usageCase.receipt }
+                    : {
+                          costBasis: "unverified_reservation",
+                          unverifiedReason: "usage_unverified",
+                          costMicros: attempt?.reservationMicros,
+                      },
             });
             return;
         }
@@ -891,29 +911,6 @@ for (const { subscription, compaction, fault } of [
             mission: expect.stringContaining("source-supported"),
             missionHash: expect.stringMatching(/^[a-f0-9]{64}$/),
         });
-        const missionPath = join(lotRoot, "automated-review-mission.json");
-        const pinnedMission = readFileSync(missionPath);
-        unlinkSync(missionPath);
-        const legacy = await runAccountableCampaignReview({
-            root: lotRoot,
-            evidenceRoot: join(
-                lotRoot,
-                `automated-review-evidence-${template.evidenceHash}`,
-            ),
-            template,
-            manifest,
-            campaignId,
-            lotId,
-            client,
-            modelRuntime,
-            transport,
-        });
-        expect(legacy).toMatchObject({
-            status: "pending",
-            reason: "legacy_review_protocol_unavailable",
-        });
-        expect(requests).toBe(completedRequests);
-        writeFileSync(missionPath, pinnedMission, { flag: "wx" });
         expect((await t.run((ctx) => ctx.db.get(lotId)))?.status).toBe(
             "closing",
         );
@@ -940,8 +937,8 @@ for (const { subscription, compaction, fault } of [
                     return undefined;
                 },
             };
-            await runCampaign("run", root, {}, undefined, boundaries);
-            await runCampaign("close", root, {}, undefined, boundaries);
+            await runCampaign("run", root, {}, boundaries);
+            await runCampaign("close", root, {}, boundaries);
             const lot = await t.run((ctx) => ctx.db.get(lotId));
             const campaign = await t.run((ctx) => ctx.db.get(campaignId));
             const attempts = await t.run((ctx) =>
@@ -1038,7 +1035,7 @@ for (const { subscription, compaction, fault } of [
             const logged = vi
                 .spyOn(console, "log")
                 .mockImplementation(() => {});
-            await runCampaign("status", root, {}, undefined, boundaries);
+            await runCampaign("status", root, {}, boundaries);
             const status = JSON.parse(logged.mock.calls.at(-1)?.[0] ?? "{}");
             expect(status.diagnosticReports[0]).toMatchObject({
                 lot: "lot-1",
@@ -1060,145 +1057,6 @@ for (const { subscription, compaction, fault } of [
             process.exitCode = exitCode;
         }
     }, 60000);
-
-async function createDiagnosticReviewHarness(options: {
-    timeoutMs?: number;
-    loseFirstFailureAck?: boolean;
-    beforeReservation?: () => void;
-    fetchImpl: (
-        input: Parameters<typeof fetch>[0],
-        init?: RequestInit,
-    ) => Promise<Response>;
-}) {
-    const t = convexTest(schema, import.meta.glob("/convex/**/*.ts"));
-    const { preflightId } = await createAdmittedPreflight(t);
-    await t.run(async (ctx) => {
-        const preflight = await ctx.db.get(preflightId);
-        assert(preflight?.ownerVisitorId);
-        const visitor = await ctx.db.get(preflight.ownerVisitorId);
-        assert(visitor);
-        await ctx.db.patch(visitor.invitationId, { slotKey: "analyst-4" });
-    });
-    vi.stubEnv("WORKBENCH_REVIEW_REASONING", "off");
-    vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
-    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
-    const manifest = campaignManifestSchema.parse({
-        ...configurableCampaign(),
-        version: 3,
-        mode: "deterministic",
-        batteryHash: "a".repeat(64),
-        perLot: emptyCampaignLimits(),
-        total: emptyCampaignLimits(),
-        analysis: {
-            ...qualificationReviewApiAnalysis("gpt-4o-mini"),
-            settlementPolicy: "verified_usage_v1",
-            perLot: { requests: 3, costMicros: 300000 },
-            total: { requests: 3, costMicros: 300000 },
-            timeoutMs: options.timeoutMs ?? 10000,
-        },
-    });
-    const campaignId = await t.mutation(
-        internal.qualificationCampaigns.authorize,
-        { manifest },
-    );
-    const lotId = await t.mutation(internal.qualificationCampaigns.admit, {
-        campaignId,
-        key: "lot-1",
-        candidateHash: "b".repeat(64),
-        changedPaths: [],
-    });
-    await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
-    const root = mkdtempSync(join(tmpdir(), "pi-campaign-diag-"));
-    const lotRoot = join(root, "lots", "lot-1");
-    mkdirSync(lotRoot, { recursive: true });
-    writeFileSync(
-        join(root, "campaign.json"),
-        JSON.stringify({ campaignId, manifest, fingerprints: {} }),
-    );
-    writeFileSync(
-        join(lotRoot, "campaign-lot.json"),
-        JSON.stringify({
-            manifest,
-            candidateHash: "b".repeat(64),
-            fingerprints: {},
-        }),
-    );
-    writeFileSync(
-        join(lotRoot, "campaign-result.json"),
-        JSON.stringify({ completed: true, cleanupCompleted: true }),
-    );
-    writeFileSync(
-        join(lotRoot, "published.json"),
-        "Synthetic evidence fixture: the framing was saved.",
-    );
-    const template = campaignReviewTemplate(lotRoot);
-    writeFileSync(
-        join(lotRoot, "review-template.json"),
-        JSON.stringify(template),
-    );
-    const client = new ConvexHttpClient("http://127.0.0.1:3210");
-    let lostAck = false;
-    vi.spyOn(client, "mutation").mockImplementation(async (...args) => {
-        if (
-            getFunctionName(args[0]) ===
-            getFunctionName(internal.qualificationCampaigns.reserveAnalysis)
-        )
-            options.beforeReservation?.();
-        const result = await t.mutation(
-            makeFunctionReference<"mutation", Record<string, Value>, Value>(
-                getFunctionName(args[0]),
-            ),
-            args[1] ?? {},
-        );
-        if (
-            options.loseFirstFailureAck &&
-            !lostAck &&
-            getFunctionName(args[0]) ===
-                getFunctionName(
-                    internal.qualificationCampaigns.recordAnalysisFailure,
-                )
-        ) {
-            lostAck = true;
-            throw new Error("Lost failure acknowledgement");
-        }
-        return result;
-    });
-    vi.spyOn(client, "query").mockImplementation((...args) =>
-        t.query(
-            makeFunctionReference<"query", Record<string, Value>, Value>(
-                getFunctionName(args[0]),
-            ),
-            args[1] ?? {},
-        ),
-    );
-    const modelRuntime = await qualificationReviewRuntime("openai");
-    const { runAccountableCampaignReview } = await import(
-        "@evaluations/workbench-browser/campaign-review"
-    );
-    const stageOptions = {
-        root: lotRoot,
-        evidenceHash: template.evidenceHash,
-        reconciled: false,
-        review: (evidenceRoot: string) =>
-            runAccountableCampaignReview({
-                root: lotRoot,
-                evidenceRoot,
-                template,
-                manifest,
-                campaignId,
-                lotId,
-                client,
-                modelRuntime,
-                transport: {
-                    kind: "mock-openai" as const,
-                    fetch: (input, init) => options.fetchImpl(input, init),
-                },
-            }),
-        assess: async () =>
-            assert.fail("No assessment on failed review dispatch"),
-    };
-    return { t, lotId, lotRoot, template, stageOptions };
-}
 
 test.each([
     false,
@@ -2083,3 +1941,533 @@ test.each([
         receipt: { input: 400, cacheRead: 100, output: 250 },
     });
 });
+
+test("api_cost accepts a single priced opencode-go route with Pi-consistent pricing", () => {
+    const mandate = analysisMandateSchema.parse(
+        qualificationReviewOpenCodeGoAnalysis(),
+    );
+    expect(mandate.routes).toEqual([
+        { provider: "opencode-go", model: "gpt-5.6-luna" },
+    ]);
+    expect(mandate.pricing?.provider).toBe("opencode-go");
+});
+
+test("api_cost accepts a non-OpenAI provider route priced for that provider", () => {
+    const analysis = qualificationReviewOpenCodeGoAnalysis();
+    const mandate = analysisMandateSchema.parse({
+        ...analysis,
+        routes: [{ provider: "deepseek", model: "gpt-5.6-luna" }],
+        pricing: { ...analysis.pricing, provider: "deepseek" },
+    });
+    expect(mandate.routes[0]?.provider).toBe("deepseek");
+});
+
+test("native subscription refuses opencode-go and any non-Codex provider", () => {
+    for (const provider of ["opencode-go", "deepseek", "openai"]) {
+        const result = analysisMandateSchema.safeParse({
+            scope: "evidence_review",
+            accounting: "native_subscription",
+            routes: [{ provider, model: "gpt-5.6-luna" }],
+            perLot: { requests: 2 },
+            total: { requests: 2 },
+            timeoutMs: 10000,
+        });
+        expect(result.success, provider).toBe(false);
+    }
+});
+
+test("api_cost refuses a route priced for a different provider", () => {
+    const analysis = qualificationReviewOpenCodeGoAnalysis();
+    const result = analysisMandateSchema.safeParse({
+        ...analysis,
+        routes: [{ provider: "openai", model: "gpt-5.6-luna" }],
+    });
+    expect(result.success).toBe(false);
+});
+
+test("historical OpenAI api_cost and Codex subscription mandates remain readable", () => {
+    expect(
+        analysisMandateSchema.safeParse(qualificationReviewApiAnalysis())
+            .success,
+    ).toBe(true);
+    expect(
+        analysisMandateSchema.safeParse({
+            scope: "evidence_review",
+            accounting: "native_subscription",
+            routes: [{ provider: "openai-codex", model: "gpt-6.1-sol" }],
+            perLot: { requests: 2 },
+            total: { requests: 2 },
+            timeoutMs: 10000,
+        }).success,
+    ).toBe(true);
+});
+
+async function opencodeGoManifest(
+    analysis: ReturnType<typeof qualificationReviewOpenCodeGoAnalysis>,
+) {
+    const manifest = campaignManifestSchema.parse({
+        ...configurableCampaign(),
+        version: 3,
+        mode: "deterministic",
+        batteryHash: "a".repeat(64),
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+        analysis,
+    });
+    assert(manifest.version === 3);
+    return manifest;
+}
+
+async function bareModelRuntime() {
+    const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+    const root = mkdtempSync(join(tmpdir(), "pi-prepare-fixture-"));
+    return ModelRuntime.create({
+        authPath: join(root, "auth.json"),
+        modelsPath: null,
+        allowModelNetwork: false,
+        refreshOnCreate: false,
+    });
+}
+
+async function prepareOpencodeGo(
+    analysis: ReturnType<typeof qualificationReviewOpenCodeGoAnalysis>,
+    env: Record<string, string>,
+) {
+    const { prepareCampaignReviewer } = await import(
+        "@evaluations/workbench-browser/campaign-review"
+    );
+    const runtime = await bareModelRuntime();
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    const manifest = await opencodeGoManifest(analysis);
+    return {
+        runtime,
+        prepare: () => prepareCampaignReviewer(manifest, runtime),
+    };
+}
+
+test("preparation accepts opencode-go api_cost and resolves OPENCODE_API_KEY through Pi", async () => {
+    const { runtime, prepare } = await prepareOpencodeGo(
+        qualificationReviewOpenCodeGoAnalysis(),
+        { OPENCODE_API_KEY: "sk-synthetic-opencode-go-env-key" },
+    );
+    await prepare();
+    expect(await runtime.checkAuth("opencode-go")).toMatchObject({
+        type: "api_key",
+    });
+});
+
+test("preparation refuses malformed opencode-go credentials without falling back to subscription or OpenAI", async () => {
+    const { runtime, prepare } = await prepareOpencodeGo(
+        qualificationReviewOpenCodeGoAnalysis(),
+        {
+            // Whitespace-only is present-but-empty: it must refuse in-process
+            // instead of falling through to any machine-local .env.local.
+            OPENCODE_API_KEY: "   ",
+            OPENAI_API_KEY: "sk-synthetic-openai-key-must-not-be-used",
+        },
+    );
+    await expect(prepare()).rejects.toThrow(/empty|resolve|Sign in/i);
+    expect(await runtime.checkAuth("opencode-go")).toBeUndefined();
+});
+
+test("preparation refuses a model unknown to Pi and pricing inconsistent with Pi cost metadata", async () => {
+    const env = { OPENCODE_API_KEY: "sk-synthetic-opencode-go-env-key" };
+    const unknown = qualificationReviewOpenCodeGoAnalysis();
+    await expect(
+        (
+            await prepareOpencodeGo(
+                {
+                    ...unknown,
+                    routes: [
+                        { provider: "opencode-go", model: "no-such-model" },
+                    ],
+                    pricing: { ...unknown.pricing, model: "no-such-model" },
+                },
+                env,
+            )
+        ).prepare(),
+    ).rejects.toThrow(/unavailable/i);
+    await expect(
+        (
+            await prepareOpencodeGo(
+                {
+                    ...unknown,
+                    pricing: {
+                        ...unknown.pricing,
+                        cost: { ...unknown.pricing.cost, output: 999 },
+                    },
+                    perLot: { requests: 4, costMicros: 200000000 },
+                    total: { requests: 4, costMicros: 200000000 },
+                    maxRequestCostMicros: 200000000,
+                },
+                env,
+            )
+        ).prepare(),
+    ).rejects.toThrow(/pricing/i);
+});
+
+test("runner dispatches an api_cost opencode-go review and reconciles tiered pricing", async () => {
+    let requests = 0;
+    let harness: Awaited<ReturnType<typeof createDiagnosticReviewHarness>>;
+    const tierUsage = {
+        input_tokens: 300000,
+        output_tokens: 100,
+        input_tokens_details: { cached_tokens: 0 },
+    };
+    const draft =
+        "# Findings\n\nThe saved framing matches the captured evidence; investigation can continue.";
+    harness = await createDiagnosticReviewHarness({
+        analysis: qualificationReviewOpenCodeGoAnalysis(),
+        runtimeProvider: "opencode-go",
+        fetchImpl: async (_input, _init) => {
+            void _input;
+            void _init;
+            requests++;
+            if (requests === 1)
+                return qualificationReviewResponse(
+                    "",
+                    requests,
+                    {
+                        name: "read",
+                        arguments: { path: "published.json" },
+                    },
+                    tierUsage,
+                );
+            if (requests === 2)
+                return qualificationReviewResponse(
+                    "",
+                    requests,
+                    {
+                        name: "write",
+                        arguments: {
+                            path: "automated-review-report.md",
+                            content: draft,
+                        },
+                    },
+                    tierUsage,
+                );
+            const review = qualificationReviewFromTemplate(harness.template);
+            return qualificationReviewResponse(
+                qualificationReviewReport(review),
+                requests,
+                undefined,
+                tierUsage,
+            );
+        },
+    });
+    // The harness defaults reasoning to off; gpt-5.6-luna does not offer an off level.
+    await runDiagnosticReviewStage(harness, "high");
+    expect(requests).toBeGreaterThanOrEqual(3);
+    const attempts = await harness.t.run((ctx) =>
+        ctx.db
+            .query("qualificationAnalysisAttempts")
+            .withIndex("by_lot_and_attempt", (q) =>
+                q.eq("lotId", harness.lotId),
+            )
+            .collect(),
+    );
+    expect(attempts).toHaveLength(requests);
+    // Tier rate above 272k input: 300000*$0.40/1M + 100*$1.80/1M = $0.12018.
+    // Base rates would charge only about $0.06012, so this range proves the tier applied.
+    for (const attempt of attempts) {
+        expect(attempt.status).toBe("settled");
+        expect(attempt.receipt?.accounting).toBe("api_cost");
+        expect(attempt.receipt?.costBasis).toBe("sdk_estimate");
+        expect(attempt.receipt?.costMicros).toBeGreaterThan(120000);
+        expect(attempt.receipt?.costMicros).toBeLessThanOrEqual(120181);
+        expect(attempt.costMicros).toBe(attempt.receipt?.costMicros);
+    }
+    const lot = await harness.t.run((ctx) => ctx.db.get(harness.lotId));
+    expect(lot?.analysisAllocated?.requests).toBe(requests);
+    expect(lot?.analysisAllocated?.costMicros).toBe(
+        attempts.reduce(
+            (sum, attempt) => sum + (attempt.receipt?.costMicros ?? 0),
+            0,
+        ),
+    );
+}, 60000);
+
+test("pricing serviceTier is required only for OpenAI Responses snapshots", () => {
+    const analysis = qualificationReviewShapeAnalysis({
+        model: "deepseek-v4-pro",
+        api: "openai-completions",
+        contextWindow: 1000000,
+        maxTokens: 384000,
+        cost: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 },
+    });
+    expect(analysisMandateSchema.safeParse(analysis).success).toBe(true);
+    expect(
+        analysisMandateSchema.safeParse({
+            ...analysis,
+            pricing: { ...analysis.pricing, serviceTier: "default" },
+        }).success,
+    ).toBe(false);
+    const openai = qualificationReviewApiAnalysis();
+    expect(analysisMandateSchema.safeParse(openai).success).toBe(true);
+    const { serviceTier: _dropped, ...withoutTier } = openai.pricing;
+    expect(
+        analysisMandateSchema.safeParse({
+            ...openai,
+            pricing: withoutTier,
+        }).success,
+    ).toBe(false);
+});
+
+type CompletedDefaultAnalysis = {
+    routes?: unknown;
+    pricing?: Record<string, unknown> & { verifiedAt?: number };
+    [key: string]: unknown;
+};
+
+async function completeWithoutRoutes(
+    analysis: Record<string, unknown>,
+    runtime: Awaited<ReturnType<typeof qualificationReviewDefaultModelRuntime>>,
+) {
+    const { completeDefaultReviewerAnalysis } = await import(
+        "@evaluations/workbench-browser/campaign-review"
+    );
+    return (await completeDefaultReviewerAnalysis(
+        analysis,
+        runtime,
+    )) as CompletedDefaultAnalysis;
+}
+
+const routelessApiAnalysis = () => ({
+    scope: "evidence_review",
+    accounting: "api_cost",
+    perLot: { requests: 4, costMicros: 4000000 },
+    total: { requests: 4, costMicros: 4000000 },
+    timeoutMs: 10000,
+});
+
+async function withDefaultModelUnset(run: () => Promise<void>) {
+    const previous = process.env.WORKBENCH_REVIEW_MODEL;
+    delete process.env.WORKBENCH_REVIEW_MODEL;
+    try {
+        await run();
+    } finally {
+        if (previous === undefined) delete process.env.WORKBENCH_REVIEW_MODEL;
+        else process.env.WORKBENCH_REVIEW_MODEL = previous;
+    }
+}
+
+test("preparation defaults the reviewer route and derives pricing from Pi when routes are omitted", async () => {
+    await withDefaultModelUnset(async () => {
+        const runtime = await qualificationReviewDefaultModelRuntime();
+        const before = Date.now();
+        const completed = await completeWithoutRoutes(
+            routelessApiAnalysis(),
+            runtime,
+        );
+        expect(completed.routes).toEqual([
+            { provider: "opencode-go", model: "hy4-flash" },
+        ]);
+        expect(completed.pricing).toMatchObject({
+            provider: "opencode-go",
+            model: "hy4-flash",
+            api: "openai-completions",
+            contextWindow: 1000000,
+            maxTokens: 128000,
+            pricingSource: "pi_runtime",
+        });
+        expect(completed.pricing?.cost).toMatchObject({
+            input: 0.2,
+            output: 1.2,
+        });
+        expect((completed.pricing?.cost as { tiers?: unknown })?.tiers).toEqual(
+            [expect.objectContaining({ inputTokensAbove: 272000 })],
+        );
+        expect(completed.pricing?.sourceUrl).toBeUndefined();
+        expect(completed.pricing?.verifiedAt).toBeGreaterThanOrEqual(before);
+        expect(analysisMandateSchema.safeParse(completed).success).toBe(true);
+    });
+});
+
+test("preparation resolves the default reviewer route from WORKBENCH_REVIEW_MODEL in the process environment", async () => {
+    vi.stubEnv("WORKBENCH_REVIEW_MODEL", "opencode-go/gpt-5.6-luna");
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    const completed = await completeWithoutRoutes(
+        routelessApiAnalysis(),
+        runtime,
+    );
+    expect(completed.routes).toEqual([
+        { provider: "opencode-go", model: "gpt-5.6-luna" },
+    ]);
+    expect(completed.pricing).toMatchObject({
+        provider: "opencode-go",
+        model: "gpt-5.6-luna",
+        pricingSource: "pi_runtime",
+    });
+    expect(completed.pricing?.sourceUrl).toBeUndefined();
+    expect(analysisMandateSchema.safeParse(completed).success).toBe(true);
+});
+
+test("preparation refuses a malformed WORKBENCH_REVIEW_MODEL instead of falling back", async () => {
+    vi.stubEnv("WORKBENCH_REVIEW_MODEL", "hy4-flash");
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    await expect(
+        completeWithoutRoutes(routelessApiAnalysis(), runtime),
+    ).rejects.toThrow(/WORKBENCH_REVIEW_MODEL.*provider\/model/);
+});
+
+test("preparation leaves an explicit reviewer route and pricing unchanged", async () => {
+    const analysis = qualificationReviewOpenCodeGoAnalysis();
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    const completed = await completeWithoutRoutes(analysis, runtime);
+    expect(completed.routes).toEqual(analysis.routes);
+    expect(completed.pricing).toEqual(analysis.pricing);
+});
+
+test("preparation refuses a default route incompatible with native_subscription accounting", async () => {
+    await withDefaultModelUnset(async () => {
+        const runtime = await qualificationReviewDefaultModelRuntime();
+        const analysis = {
+            ...routelessApiAnalysis(),
+            accounting: "native_subscription",
+            perLot: { requests: 2 },
+            total: { requests: 2 },
+        };
+        await expect(completeWithoutRoutes(analysis, runtime)).rejects.toThrow(
+            /incompatible.*native_subscription/,
+        );
+    });
+});
+
+test("preparation refuses a default reviewer model unknown to Pi", async () => {
+    vi.stubEnv("WORKBENCH_REVIEW_MODEL", "opencode-go/no-such-model");
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    await expect(
+        completeWithoutRoutes(routelessApiAnalysis(), runtime),
+    ).rejects.toThrow(/Reviewer model is unavailable/);
+});
+
+test("provider-reported cost is floored at the pinned-rate bound", () => {
+    const pricing = analysisPricingSchema.parse(
+        qualificationReviewApiAnalysis().pricing,
+    );
+    const charge = analysisUsageChargeMicros(pricing, {
+        input: 800,
+        output: 100,
+        cacheRead: 200,
+        cacheWrite: 0,
+        costUsd: 0.000001,
+        costMicros: 1,
+        costBasis: "provider_reported",
+        pricingHash: "a".repeat(64),
+        observationHash: "b".repeat(64),
+    });
+    // Bound at pinned rates: 800*0.15 + 100*0.6 + 200*0.075 = 195 micros.
+    expect(charge).toBe(195);
+});
+
+test("preparation never installs Pi ambient-auth markers as runtime API keys", async () => {
+    const { prepareCampaignReviewer } = await import(
+        "@evaluations/workbench-browser/campaign-review"
+    );
+    const runtime = await bareModelRuntime();
+    vi.stubEnv("AWS_PROFILE", "synthetic-profile");
+    const manifest = campaignManifestSchema.parse({
+        ...configurableCampaign(),
+        version: 3,
+        mode: "deterministic",
+        batteryHash: "a".repeat(64),
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+        analysis: {
+            scope: "evidence_review",
+            accounting: "api_cost",
+            settlementPolicy: "verified_usage_v1",
+            routes: [
+                {
+                    provider: "amazon-bedrock",
+                    model: "amazon.nova-2-lite-v1:0",
+                },
+            ],
+            perLot: { requests: 2, costMicros: 2000000 },
+            total: { requests: 2, costMicros: 2000000 },
+            maxRequestCostMicros: 1000000,
+            timeoutMs: 10000,
+            pricing: {
+                provider: "amazon-bedrock",
+                model: "amazon.nova-2-lite-v1:0",
+                api: "bedrock-converse-stream",
+                contextWindow: 1000000,
+                maxTokens: 65535,
+                cost: {
+                    input: 0.33,
+                    output: 2.75,
+                    cacheRead: 0.0825,
+                    cacheWrite: 0,
+                },
+                sourceUrl: "https://aws.amazon.com/bedrock/pricing/",
+                verifiedAt: Date.now(),
+            },
+        },
+    });
+    assert(manifest.version === 3);
+    await prepareCampaignReviewer(manifest, runtime);
+    expect(runtime.getProviderAuthStatus("amazon-bedrock").source).not.toBe(
+        "runtime",
+    );
+});
+
+test("runner settles a non-default service_tier echo as unverified reservation", async () => {
+    let requests = 0;
+    const usage = {
+        input_tokens: 100,
+        output_tokens: 100,
+        input_tokens_details: { cached_tokens: 20 },
+    };
+    const harness = await createDiagnosticReviewHarness({
+        fetchImpl: async (_input, _init) => {
+            void _input;
+            void _init;
+            requests++;
+            const tool =
+                requests === 1
+                    ? undefined
+                    : requests === 2
+                      ? {
+                            name: "write",
+                            arguments: {
+                                path: "automated-review-report.md",
+                                content: "# Findings\n\nDraft findings.",
+                            },
+                        }
+                      : null;
+            const review = qualificationReviewFromTemplate(harness.template);
+            const base = qualificationReviewResponse(
+                requests >= 3
+                    ? qualificationReviewReport(review)
+                    : "# Findings\n\nDraft findings.",
+                requests,
+                tool as never,
+                usage,
+            );
+            const body = (await base.text()).replace(
+                '"output":',
+                '"service_tier":"priority","output":',
+            );
+            return new Response(body, {
+                headers: { "content-type": "text/event-stream" },
+            });
+        },
+    });
+    await runDiagnosticReviewStage(harness, "off");
+    expect(requests).toBeGreaterThanOrEqual(3);
+    const attempts = await harness.t.run((ctx) =>
+        ctx.db
+            .query("qualificationAnalysisAttempts")
+            .withIndex("by_lot_and_attempt", (q) =>
+                q.eq("lotId", harness.lotId),
+            )
+            .collect(),
+    );
+    expect(attempts).toHaveLength(requests);
+    for (const attempt of attempts) {
+        expect(attempt.status).toBe("settled");
+        expect(attempt.receipt?.costBasis).toBe("unverified_reservation");
+        expect(attempt.receipt?.unverifiedReason).toBe("usage_unverified");
+        expect(attempt.costMicros).toBe(100000);
+    }
+}, 60000);

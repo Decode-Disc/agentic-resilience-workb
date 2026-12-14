@@ -3,7 +3,6 @@ import {
     documentDatesValidator,
 } from "@convex/domain/documentDates";
 import { framingCitationPolicy } from "@convex/domain/framingContracts";
-import { savedMaterialMissionFields } from "@convex/domain/savedMaterialOperations";
 import {
     preparationModelLimitsValidator,
     structuredOutputPolicyValidator,
@@ -363,37 +362,25 @@ export const executionTables = {
         effectiveMaxOutputTokens: v.optional(v.number()),
         createdAt: v.number(),
     }).index("by_invocation_and_part", ["invocationId", "part"]),
-    agentMissions: defineTable(
-        v.union(
+    agentMissions: defineTable({
+        ...missionFields,
+        protocolVersion: v.literal(3),
+        scope: agentScopeValidator,
+        state: agentStateValidator,
+        result: v.optional(agentResultValidator),
+        resultTextId: v.optional(v.id("retainedTexts")),
+        textualOutcome: v.optional(
             v.object({
-                ...missionFields,
-                definitionId: v.literal("saved_material_inspection_v1"),
-                corpusRevisionId: v.id("corpusRevisions"),
-                ...savedMaterialMissionFields,
-                completionRefs: v.array(v.id("sourceCaptures")),
-            }),
-            v.object({
-                ...missionFields,
-                protocolVersion: v.union(v.literal(2), v.literal(3)),
-                scope: agentScopeValidator,
-                state: agentStateValidator,
-                result: v.optional(agentResultValidator),
-                resultTextId: v.optional(v.id("retainedTexts")),
-                textualOutcome: v.optional(
-                    v.object({
-                        version: v.literal(1),
-                        ownership: v.optional(v.literal("mission")),
-                        kind: v.union(
-                            v.literal("workbench_v1"),
-                            v.literal("conversation_validation_v1"),
-                        ),
-                        textId: v.id("retainedTexts"),
-                        contentHash: v.string(),
-                    }),
+                version: v.literal(1),
+                kind: v.union(
+                    v.literal("workbench_v1"),
+                    v.literal("conversation_validation_v1"),
                 ),
+                textId: v.id("retainedTexts"),
+                contentHash: v.string(),
             }),
         ),
-    )
+    })
         .index("by_run_and_request_key", ["runId", "requestKey"])
         .index("by_run_and_objective_key", ["runId", "objectiveKey"])
         .index("by_run_and_status", ["runId", "status"])
@@ -491,9 +478,9 @@ export const executionTables = {
         historyRead: v.optional(historyReadReceiptValidator),
         admissionEventId: v.optional(v.id("agentExecutionEvents")),
         deadlineAt: v.optional(v.number()),
-        runId: v.optional(v.id("researchRuns")),
-        protocolVersion: v.optional(v.literal(3)),
-        missionId: v.optional(v.id("agentMissions")),
+        runId: v.id("researchRuns"),
+        protocolVersion: v.literal(3),
+        missionId: v.id("agentMissions"),
         instructionVersion: v.optional(v.number()),
         waitEventId: v.optional(v.string()),
         waitReference: v.optional(v.string()),
@@ -519,8 +506,6 @@ export const executionTables = {
                 outcome: operationOutcomeValidator,
             }),
         ),
-        expectedCaptureId: v.optional(v.id("sourceCaptures")),
-        expectedContentHash: v.optional(v.string()),
         operationVersion: v.number(),
         expectedGeneration: v.number(),
         logicalKey: v.string(),

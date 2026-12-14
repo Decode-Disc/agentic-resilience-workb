@@ -7,9 +7,8 @@ import {
 } from "./support/evidence-matrix-fixture";
 import {
     admitAnalyst,
-    seedSourceReview,
-    inspectSourceReview,
-} from "./support/source-review-fixture";
+    seedFraming,
+} from "./support/analyst-admission";
 
 test("workspace navigation and inventory preserve context on desktop and mobile", async ({
     page,
@@ -24,7 +23,7 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
             timeout: 90_000,
         })
         .toBe("evidence_ready");
-    const source = await seedSourceReview(`${key}-sources`);
+    const source = await seedFraming(`${key}-sources`);
     for (const width of [1440, 390]) {
         await page.setViewportSize({
             width,
@@ -110,14 +109,14 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
         await expect(page).not.toHaveURL(/inventory=1/);
         await expect(
             page.getByRole("heading", {
-                name: "Sources view unavailable for this dossier",
+                name: "Sources has not started",
             }),
         ).toBeVisible();
         await page.goto(`/workspace/${source.runId}?section=sources`);
-        // A dossier prepared by the retired corpus review explains why its sources are not shown.
+        // A dossier still in framing explains that Sources has not started yet.
         await expect(
             page.getByRole("heading", {
-                name: "Sources view unavailable for this dossier",
+                name: "Sources has not started",
             }),
         ).toBeVisible();
         for (const theme of ["light", "dark"]) {
@@ -133,8 +132,5 @@ test("workspace navigation and inventory preserve context on desktop and mobile"
         }
     }
     expect((await inspectEvidenceMatrix(seeded.runId, key)).providerCallCount).toBe(0);
-    expect(
-        (await inspectSourceReview(source.runId, `${key}-sources`)).providerCallCount,
-    ).toBe(0);
     expect(errors).toEqual([]);
 });

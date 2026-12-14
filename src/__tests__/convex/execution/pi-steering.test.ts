@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import {
     retainedTextParts,
     stageRetainedText,
@@ -28,7 +29,7 @@ test("native input snapshots reference large analyst bodies without loading them
         undefined,
         undefined,
         undefined,
-        14,
+        currentVersions.workbench_v1,
         "balanced",
         { bytesRead: 128 * 1024 },
     );

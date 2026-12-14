@@ -1,14 +1,7 @@
-import {
-    savedMaterialBinding,
-    supportsScopedDocumentaryExamination,
-} from "@convex/domain/savedMaterialOperations";
 import { sourcesDefinition } from "@convex/domain/sourcesAgent";
 import { qualificationSubmissionInput } from "@convex/domain/sourcesContracts";
 import { getAgentAuthority } from "@convex/execution/agentAuthorityCatalog";
-import {
-    getAgentDefinition,
-    getNativeOperation,
-} from "@convex/execution/agentCatalog";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { piInputProfileKey } from "@convex/integrations/modelInput";
 import {
@@ -74,22 +67,15 @@ test("the offered Sources tool states its existing contribution capacity before 
     );
 });
 
-test("Sources v11 matches acquire_document and qualification guidance to runtime acceptance while preserving v10", () => {
-    const v11 = getAgentDefinition("sources_v1", 11);
-    expect(getNativeOperation("acquire_document")).toBe(
-        v11.operations.acquire_document,
-    );
+test("Sources matches acquire_document and qualification guidance to runtime acceptance", () => {
+    const v11 = getAgentDefinition("sources_v1");
+    expect(v11.operations.acquire_document).toBeDefined();
     const v11AcquireDescription =
         agentToolSchemas(v11).acquire_document?.description;
     expect(v11AcquireDescription).toContain(
         "issued acquisition, refresh, or observed destination reference",
     );
     expect(v11AcquireDescription).not.toContain(
-        "exact URL from the active analyst",
-    );
-
-    const v10 = getAgentDefinition("sources_v1", 10);
-    expect(agentToolSchemas(v10).acquire_document?.description).toContain(
         "exact URL from the active analyst",
     );
 
@@ -141,21 +127,12 @@ test("Sources v11 matches acquire_document and qualification guidance to runtime
         v11.operationDiagnostic?.("qualification_version_conflict"),
     ).not.toContain("do not supply bookkeeping fields");
 
-    expect(v10.instructions).toContain(
-        "The harness binds qualification and contribution versions",
-    );
-    expect(
-        v10.operationDiagnostic?.("qualification_version_conflict"),
-    ).toContain("do not supply bookkeeping fields");
-
-    expect(savedMaterialBinding("sources_v1", 11)).toBe("referenced");
-    expect(supportsScopedDocumentaryExamination("sources_v1", 11)).toBe(true);
-    expect(getAgentAuthority("sources_v1", 11).completionTransport).toBe(
+    expect(getAgentAuthority("sources_v1").completionTransport).toBe(
         "native_tool",
     );
 });
 
-test("prepareNativeProfiles covers both observed_v1 and unmarked Sources qualification variants for v10 and v11", async () => {
+test("prepareNativeProfiles covers both observed_v1 and unmarked Sources qualification variants", async () => {
     vi.stubGlobal("fetch", () => {
         throw new Error("Profile preparation forbids network access");
     });
@@ -171,23 +148,21 @@ test("prepareNativeProfiles covers both observed_v1 and unmarked Sources qualifi
         reasoningEffort: recommendedReasoningEffort(fixtureModelDescriptor),
     };
 
-    for (const version of [10, 11] as const) {
-        const definition = getAgentDefinition("sources_v1", version);
-        for (const snapshot of [
-            { activeWork: { qualificationInputVersion: "observed_v1" } },
-            { activeWork: {} },
-        ]) {
-            const key = await piInputProfileKey({
-                instructions: definition.instructions,
-                operations: agentToolSchemas(definition, snapshot),
-                prompt: "",
-                definitionVersion: definition.version,
-                nativeConversation: definition.nativeConversation,
-                contextRendering: definition.contextRendering,
-                completionTransport: definition.completionTransport,
-                nativeRoute,
-            });
-            expect(keySet.has(key), `sources_v1 v${version}`).toBe(true);
-        }
+    const definition = getAgentDefinition("sources_v1");
+    for (const snapshot of [
+        { activeWork: { qualificationInputVersion: "observed_v1" } },
+        { activeWork: {} },
+    ]) {
+        const key = await piInputProfileKey({
+            instructions: definition.instructions,
+            operations: agentToolSchemas(definition, snapshot),
+            prompt: "",
+            definitionVersion: definition.version,
+            nativeConversation: definition.nativeConversation,
+            contextRendering: definition.contextRendering,
+            completionTransport: definition.completionTransport,
+            nativeRoute,
+        });
+        expect(keySet.has(key), "current sources_v1").toBe(true);
     }
 }, 120000);

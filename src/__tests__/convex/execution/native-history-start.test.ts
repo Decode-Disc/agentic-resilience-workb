@@ -1,6 +1,6 @@
 import { internal } from "@convex/_generated/api";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import { program } from "@/__tests__/setup/native-state-observations";
 import {
     beginFixtureInvocation,
     dispatchFixtureOperation,
@@ -8,7 +8,11 @@ import {
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
 test.each([
@@ -52,6 +56,7 @@ test.each([
         false,
         nativePiFixtureRoute,
     );
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
     const requests = await t.run((ctx) =>
         ctx.db.query("agentOperationRequests").collect(),

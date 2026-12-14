@@ -208,7 +208,6 @@ export function createQualificationRelay(
     if (
         (maximumRequests !== undefined &&
             (!Number.isSafeInteger(maximumRequests) || maximumRequests < 1)) ||
-        (maximumRequests === undefined && protocol.manifest?.version === 1) ||
         !Number.isFinite(maximumCostUsd) ||
         maximumCostUsd <= 0
     )

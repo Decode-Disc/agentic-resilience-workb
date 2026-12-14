@@ -642,13 +642,12 @@ export async function addManualUrlWithInspector(
     }
     const requestDigest = createHash("sha256").update(requestKey).digest("hex");
     const urlDigest = createHash("sha256").update(url).digest("hex");
-    const legacyRequestSuffix = `:request:${requestDigest}:url_metadata:${urlDigest}`;
-    const providerReference = `run:${args.runId}:corpus:${args.corpusRevisionId}:manual-source${legacyRequestSuffix}`;
+    const requestSuffix = `:request:${requestDigest}:url_metadata:${urlDigest}`;
+    const providerReference = `run:${args.runId}:corpus:${args.corpusRevisionId}:manual-source${requestSuffix}`;
     const lookup = {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
         providerReference,
-        legacyRequestSuffix,
     };
     const existing: {
         sourceId: Id<"sources">;
@@ -663,7 +662,7 @@ export async function addManualUrlWithInspector(
         internal.sources.authorizeManualCandidate,
         { runId: args.runId, corpusRevisionId: args.corpusRevisionId },
     );
-    const operationKey = `run:${args.runId}:workflow:${authorization.workflowVersion}:generation:${authorization.executionGeneration}:corpus:${args.corpusRevisionId}:step:${authorization.stepKey}${legacyRequestSuffix}`;
+    const operationKey = `run:${args.runId}:workflow:${authorization.workflowVersion}:generation:${authorization.executionGeneration}:corpus:${args.corpusRevisionId}:step:${authorization.stepKey}${requestSuffix}`;
     if (!authorization.hasCapacity) {
         throw manualSourceIntakeError("candidate_limit");
     }

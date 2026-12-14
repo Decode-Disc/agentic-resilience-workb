@@ -53,12 +53,10 @@ export const readSkillOperation: AgentOperationDefinition = {
             context.pin?.kind !== "agent_skill"
         )
             return operationReuseIdentity(context);
-        const binding =
-            context.mission &&
-            getAgentDefinition(
-                context.mission.definitionId,
-                context.mission.definitionVersion,
-            ).skills;
+        const binding = getAgentDefinition(
+            context.mission.definitionId,
+            context.mission.definitionVersion,
+        ).skills;
         const count = binding
             ? skillResource(binding, context.pin.path).resource.content.split(
                   "\n",
@@ -83,7 +81,7 @@ export const readSkillOperation: AgentOperationDefinition = {
     unknownOutcome: { kind: "unavailable", code: "operation_outcome_unknown" },
     scheduledAction: internal.integrations.agentSkillReader.execute,
     async pin(ctx, mission, input) {
-        if (!mission || input.kind !== "read")
+        if (input.kind !== "read")
             return { kind: "unavailable", code: "mission_required" };
         if (mission.definitionId === "workbench_v1") {
             const run = await ctx.db.get(mission.runId);

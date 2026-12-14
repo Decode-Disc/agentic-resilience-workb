@@ -1,11 +1,7 @@
 import type { DataModel, Doc, Id } from "@convex/_generated/dataModel";
 import { isAdmitted } from "@convex/domain/visitorAdmission";
+import { preparationModelLimits } from "@convex/resourceLimits";
 import {
-    preparationMaxConcurrency,
-    preparationModelLimits,
-} from "@convex/resourceLimits";
-import {
-    LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT,
     MAX_HISTORICAL_SOURCE_CANDIDATES,
     MAX_SEC_ATTEMPTS,
     nodeActionGenerationDeadline,
@@ -46,12 +42,12 @@ export function hasSourcesLibrary(
 }
 
 /** Preparation journal protocol identity, not a resource allowance. */
-export const SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION = "source_actions_v4";
+const SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION = "source_actions_v4";
 export const SOURCE_PREPARATION_EXECUTION_PLAN_VERSION =
     SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION;
 
 /** The preparation model operations that own a one-shot visible output stream. */
-export const ONE_SHOT_PREPARATION_OPERATIONS = [
+const ONE_SHOT_PREPARATION_OPERATIONS = [
     "source_qualification",
     "source_comparison",
     "source_documentary_control",
@@ -79,15 +75,7 @@ export const sourcePreparationExecutionPlanValidator = v.union(
     v.literal(SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION),
 );
 
-/** Both versions retain the same source-action workflow; v4 changes structured model contracts. */
-export function usesSourceActions(version: string | undefined): boolean {
-    return (
-        version === "source_actions_v3" ||
-        version === SOURCE_PREPARATION_SOURCE_ACTIONS_VERSION
-    );
-}
-
-export const sourcePreparationPhaseValidator = v.union(
+const sourcePreparationPhaseValidator = v.union(
     v.literal("reading"),
     v.literal("comparison"),
     v.literal("proposal"),
@@ -163,59 +151,19 @@ export function preparationBudgetOutcome(
     return "incidents";
 }
 
-/** Legacy receipts are bounded by their original envelope; unexplained consumption stays reserved. */
-export async function readPreparationBudget(
-    db: GenericDatabaseReader<DataModel>,
+/** The stored budget is patched together with every attempt; a run without one has consumed none. */
+export function readPreparationBudget(
     run: Doc<"researchRuns">,
-    preparation?: Doc<"sourceSelectionProposalRebuilds">,
-): Promise<PreparationBudget> {
-    if (run.sourcePreparationBudget) return run.sourcePreparationBudget;
-    const histories = await Promise.all(
-        (["source_qualification", "source_comparison"] as const).map(
-            (operation) =>
-                db
-                    .query("providerCalls")
-                    .withIndex("by_run_operation_input_and_attempt", (q) =>
-                        q.eq("runId", run._id).eq("operation", operation),
-                    )
-                    .take(LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT + 1),
-        ),
+): PreparationBudget {
+    return (
+        run.sourcePreparationBudget ?? {
+            version: PREPARATION_BUDGET_VERSION,
+            work: 0,
+            incidents: 0,
+            reserved: 0,
+            dispatches: 0,
+        }
     );
-    const budget: PreparationBudget = {
-        version: PREPARATION_BUDGET_VERSION,
-        work: 0,
-        incidents: 0,
-        reserved: 0,
-        dispatches: 0,
-    };
-    for (const call of histories.flat()) {
-        const outcome = preparationBudgetOutcome(call);
-        if (outcome === "released") continue;
-        budget.dispatches++;
-        budget[
-            call.inputHash && /^[a-f0-9]{64}$/.test(call.inputHash)
-                ? outcome
-                : "reserved"
-        ]++;
-    }
-    const unexplained = Math.max(
-        0,
-        Math.max(
-            run.sourceQualificationAttemptCount ?? 0,
-            preparation?.modelAttemptCount ?? 0,
-            // Without the cumulative counter, a clipped read can conceal the entire legacy envelope.
-            run.sourceQualificationAttemptCount === undefined &&
-                histories.some(
-                    (calls) =>
-                        calls.length > LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT,
-                )
-                ? LEGACY_PREPARATION_MODEL_ATTEMPT_LIMIT
-                : 0,
-        ) - budget.dispatches,
-    );
-    budget.reserved += unexplained;
-    budget.dispatches += unexplained;
-    return budget;
 }
 
 /** Both review and dispatch admission use the same conservative remaining capacity. */
@@ -239,18 +187,6 @@ export function readPreparationLimits(
     if (preparation?.modelLimits) return preparation.modelLimits;
     try {
         return preparationModelLimits();
-    } catch {
-        throw sourcePreparationError("preparation_configuration_invalid");
-    }
-}
-
-/** Historical journals retain two; only a new explicit execution adopts configuration. */
-export function readPreparationConcurrency(
-    preparation?: Doc<"sourceSelectionProposalRebuilds">,
-) {
-    if (preparation) return preparation.maxConcurrentSources ?? 2;
-    try {
-        return preparationMaxConcurrency();
     } catch {
         throw sourcePreparationError("preparation_configuration_invalid");
     }
@@ -721,38 +657,6 @@ export async function readPreparationSourceDecision(
     return decision?.decision ?? "pending";
 }
 
-/** Resolves the bounded preparation scope and current exclusions for both batching and completion. */
-export async function readEligiblePreparationSourceIds(
-    db: GenericDatabaseReader<DataModel>,
-    preparation: Doc<"sourceSelectionProposalRebuilds">,
-): Promise<Id<"sources">[]> {
-    const readingScope = preparation.manualSourceIds;
-    const candidates = readingScope
-        ? await Promise.all(readingScope.map((id) => db.get(id)))
-        : await db
-              .query("sources")
-              .withIndex("by_run_and_url", (q) =>
-                  q.eq("runId", preparation.runId),
-              )
-              .take(MAX_HISTORICAL_SOURCE_CANDIDATES + 1);
-    if (candidates.length > MAX_HISTORICAL_SOURCE_CANDIDATES)
-        throw sourcePreparationError("preparation_scope_invalid");
-    const eligible: Id<"sources">[] = [];
-    for (const source of candidates) {
-        if (!source || source.runId !== preparation.runId)
-            throw sourcePreparationError("source_not_owned");
-        if (
-            (await readPreparationSourceDecision(db, {
-                runId: preparation.runId,
-                corpusRevisionId: preparation.corpusRevisionId,
-                sourceId: source._id,
-            })) !== "rejected"
-        )
-            eligible.push(source._id);
-    }
-    return eligible;
-}
-
 /** An engaged operation may retain its observation during the analyst pause; this grants no I/O or progression. */
 export async function assertPreparationObservationFence(
     db: GenericDatabaseReader<DataModel>,
@@ -822,13 +726,6 @@ export async function assertPreparationComparisonFence(
     )
         throw sourcePreparationError("source_rejected");
     return state;
-}
-
-export async function assertPreparationCompletionFence(
-    db: GenericDatabaseReader<DataModel>,
-    args: { preparationId: Id<"sourceSelectionProposalRebuilds"> },
-) {
-    return readCurrentPreparation(db, args);
 }
 
 export const sourcePreparationOutcomeValidator = v.object({

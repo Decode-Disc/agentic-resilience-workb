@@ -28,7 +28,6 @@ import { secFiling, secSubmissions } from "@/__tests__/setup/framing-publisher";
 import {
     claimFixtureOperation,
     claimFixturePiLease,
-    dispatchFixtureOperation,
     recordFixtureAttempt,
 } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
@@ -1417,11 +1416,7 @@ test("Task5 defect 1: terminal telemetry unchanged after decision revocation", a
     expect(callAfter?.errorCode).toBeUndefined();
 });
 
-test.each([
-    "verify_public_context",
-    "search_public_context",
-    "read_public_context",
-] as const)("%s with a settled receipt and lost acknowledgement does not repeat dispatch", async (kind) => {
+test("search_public_context with a settled receipt and lost acknowledgement does not repeat dispatch", async () => {
     vi.stubEnv("EXA_API_KEY", "fixture-only");
     vi.stubEnv(
         "WORKBENCH_PUBLIC_CONTEXT_ALLOWANCE",
@@ -1446,8 +1441,6 @@ test.each([
         nativePiFixtureRoute,
         60000,
         "Read the public announcement.",
-        undefined,
-        kind === "verify_public_context" ? 4 : 5,
     );
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
@@ -1466,37 +1459,11 @@ test.each([
             .first(),
     );
     assert(message);
-    let searchId: Id<"agentOperationRequests"> | undefined;
-    if (kind === "read_public_context") {
-        searchId = await t.mutation(internal.execution.operations.enqueue, {
-            missionId: active.missionId,
-            expectedGeneration: 1,
-            cause: "lead-for-ack-test",
-            input: {
-                kind: "search_public_context",
-                messageId: message._id,
-                query: "public event",
-            },
-        });
-        expect(
-            await dispatchFixtureOperation(t, {
-                requestId: searchId,
-                expectedGeneration: 1,
-            }),
-        ).toMatchObject({ kind: "success" });
-        paidFetch.mockClear();
-    }
-    const input = (() => {
-        if (kind === "read_public_context") {
-            assert(searchId);
-            return {
-                kind,
-                messageId: message._id,
-                target: { kind: "candidate" as const, searchId, index: 0 },
-            };
-        }
-        return { kind, messageId: message._id, query: "public event" };
-    })();
+    const input = {
+        kind: "search_public_context" as const,
+        messageId: message._id,
+        query: "public event",
+    };
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId: active.missionId,
         expectedGeneration: 1,
@@ -1554,10 +1521,7 @@ test.each([
     ).toEqual([
         expect.objectContaining({
             status: "succeeded",
-            operation:
-                kind === "read_public_context"
-                    ? "framing_context_read"
-                    : "framing_context_search",
+            operation: "framing_context_search",
             reportedCost: 0.01,
             operationRequestId: requestId,
         }),
@@ -1580,10 +1544,9 @@ test.each([
 });
 
 test.each([
-    ["exa", "sec_submissions"],
     ["sec", "unrecognized"],
 ] as const)("SEC filing read admission refuses %s / %s", async (service, stepKey) => {
-    const f = await enqueueLookup(secFiling);
+    const f = await enqueueLookup(secFiling, 1, "search_public_context");
     await f.t.run((ctx) => ctx.db.patch(f.requestId, { status: "running" }));
     const authority = await f.t.query(
         internal.workbenchPublicContext.forExecution,
@@ -1819,8 +1782,18 @@ test.each([
     ).toEqual([]);
 });
 
-test("a framing miss can settle under its mission and cannot take a second SEC attempt", async () => {
-    const f = await enqueueLookup(secFiling, 2, "read_public_context");
+test("an acquisition miss can settle under its mission and cannot take a second SEC attempt", async () => {
+    const seed = await enqueueLookup(secFiling, 2, "search_public_context");
+    const acquireId = await seed.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: seed.missionId,
+            expectedGeneration: 1,
+            cause: "acquire-sec-filing",
+            input: { kind: "acquire_document", reference: secFiling },
+        },
+    );
+    const f = { ...seed, requestId: acquireId };
     await f.t.run((ctx) => ctx.db.patch(f.requestId, { status: "running" }));
     const piLease = await claimFixturePiLease(f.t, f.missionId, 1);
     const authority = await f.t.query(

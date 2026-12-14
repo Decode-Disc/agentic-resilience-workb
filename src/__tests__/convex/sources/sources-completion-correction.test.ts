@@ -212,8 +212,10 @@ test.each([
     });
     expect(mission.blockCode).toBeUndefined();
     expect(invocations).toHaveLength(refusalCount + 1);
-    assert(invocations[0]);
-    expect(invocations[0].outputJson).toContain('"needs":[]');
+    assert(invocations[0]?.outputJson);
+    const firstOutput = JSON.parse(invocations[0].outputJson);
+    const firstSubmission = JSON.parse(firstOutput.call.inputJson);
+    expect(firstSubmission).toMatchObject({ kind: "complete", needs: [] });
     const correctiveInputs = await f.t.run(async (ctx) =>
         Promise.all(
             invocations.slice(1).map(async (invocation, index) => {
@@ -284,7 +286,7 @@ test.each([
     expect(network).not.toHaveBeenCalled();
 });
 
-test("Sources v8 native_tool completion allows >3 refused proposals within authority, handles mission_context_changed, and settles cleanly", async () => {
+test("Sources native_tool completion allows >3 refused proposals within authority, handles mission_context_changed, and settles cleanly", async () => {
     vi.useFakeTimers();
     vi.stubEnv("OPENROUTER_API_KEY", "test-only-key");
     const { installModel } = await import(
@@ -295,7 +297,6 @@ test("Sources v8 native_tool completion allows >3 refused proposals within autho
     );
     const f = await seedCapturedSources();
     await installModel(f.t, nativePiFixtureRoute, "sources");
-    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 9 }));
     const initialContext = await f.t.query(internal.execution.context.build, {
         missionId: f.missionId,
         expectedGeneration: 4,
@@ -317,7 +318,7 @@ test("Sources v8 native_tool completion allows >3 refused proposals within autho
             return new Response(
                 [
                     `data: ${JSON.stringify({
-                        id: `src-v8-refuse-${turn}`,
+                        id: `src-current-refuse-${turn}`,
                         choices: [
                             {
                                 index: 0,
@@ -343,7 +344,7 @@ test("Sources v8 native_tool completion allows >3 refused proposals within autho
                         ],
                     })}`,
                     `data: ${JSON.stringify({
-                        id: `src-v8-refuse-${turn}`,
+                        id: `src-current-refuse-${turn}`,
                         choices: [
                             {
                                 index: 0,
@@ -374,7 +375,7 @@ test("Sources v8 native_tool completion allows >3 refused proposals within autho
         return new Response(
             [
                 `data: ${JSON.stringify({
-                    id: `src-v8-valid-${turn}`,
+                    id: `src-current-valid-${turn}`,
                     choices: [
                         {
                             index: 0,
@@ -405,7 +406,7 @@ test("Sources v8 native_tool completion allows >3 refused proposals within autho
                     ],
                 })}`,
                 `data: ${JSON.stringify({
-                    id: `src-v8-valid-${turn}`,
+                    id: `src-current-valid-${turn}`,
                     choices: [
                         { index: 0, delta: {}, finish_reason: "tool_calls" },
                     ],
@@ -424,7 +425,7 @@ test("Sources v8 native_tool completion allows >3 refused proposals within autho
         simulation: false,
     });
     await f.t.finishAllScheduledFunctions(
-        () => vi.advanceTimersByTime(100),
+        () => vi.advanceTimersByTime(10),
         1000,
     );
     // The consultation does not prevent the valid completion from being adopted.
@@ -496,7 +497,6 @@ test("native completion refuses feedback that only fits before its tool wrapper"
                 },
             },
         });
-        await ctx.db.patch(f.missionId, { definitionVersion: 9 });
     });
     const needs = Array.from({ length: count }, () => ({
         needId: "",

@@ -37,9 +37,8 @@ export {
     operationInputValidator,
 } from "./agentSchemas";
 
-/** Stored authority remains readable when historical policy metadata is absent. */
 export const generationAuthorityValidator = v.object({
-    resourcePolicy: v.optional(v.string()),
+    resourcePolicy: v.string(),
     deadlineAt: v.number(),
 });
 
@@ -56,16 +55,15 @@ type AgentOperationContract = {
     /** A newly admitted successful context page can inform the next action without claiming domain progress. Replayed pages do not defer repetition settlement. */
     contextRead?: true;
     identity(context: {
-        mission?: Doc<"agentMissions">;
+        mission: Doc<"agentMissions">;
         runId: Id<"researchRuns">;
         version: number;
         input: Infer<typeof requestInputValidator>;
         pin?: import("./agentDefinition").OperationPin;
     }): unknown;
-    nativeAuthority?: "dossier" | "research";
     pin(
         ctx: QueryCtx,
-        mission: Doc<"agentMissions"> | undefined,
+        mission: Doc<"agentMissions">,
         input: Infer<typeof requestInputValidator>,
         runId?: Id<"researchRuns">,
         effectPin?: import("./agentDefinition").OperationPin,
@@ -111,7 +109,7 @@ export type OperationExecutionResult = {
 };
 export type OperationExecuteArgs = {
     piLease?: import("./piSession").PiDispatchLease;
-    missionId?: Id<"agentMissions">;
+    missionId: Id<"agentMissions">;
     runId?: Id<"researchRuns">;
     requestId?: Id<"agentOperationRequests">;
     expectedGeneration: number;
@@ -278,10 +276,6 @@ export type AgentBackendIdentity = Infer<typeof agentBackendValidator>;
 export const AI_SDK_BACKEND: AgentBackendIdentity = {
     id: "ai-sdk",
     version: 1,
-};
-export const HISTORICAL_AGENT_BACKEND: AgentBackendIdentity = {
-    id: "convex-agent",
-    version: 2,
 };
 export const DEFAULT_AGENT_BACKEND: AgentBackendIdentity = {
     id: "pi-durable",
@@ -564,7 +558,7 @@ export const historyReadResultValidator = v.object({
     historyRead: v.optional(historyReadReceiptValidator),
 });
 
-export const operationExecutionResultValidator = v.object({
+const operationExecutionResultValidator = v.object({
     outcome: operationOutcomeValidator,
     historyRead: v.optional(historyReadReceiptValidator),
 });

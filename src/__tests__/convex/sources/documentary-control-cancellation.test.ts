@@ -205,7 +205,6 @@ test.each([
             },
         }),
     ]);
-    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 9 }));
     const readingRequestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {

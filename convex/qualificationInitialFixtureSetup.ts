@@ -2,8 +2,6 @@ import { textDateEvidence } from "@convex/domain/documentDates";
 import {
     documentaryReference,
     referencedSavedMaterialOperation,
-    savedMaterialBinding,
-    savedMaterialOperationValidator,
 } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
@@ -56,10 +54,7 @@ const fixtureState = v.object({
     generation: v.number(),
     normalizerVersion: v.string(),
     sourceId: v.id("sources"),
-    readingInput: v.union(
-        referencedSavedMaterialOperation,
-        savedMaterialOperationValidator,
-    ),
+    readingInput: referencedSavedMaterialOperation,
 });
 type FixtureState = Infer<typeof fixtureState>;
 
@@ -74,10 +69,7 @@ async function requireInitialFixture(
     if (!context?.campaignLotId)
         throw executionError("initial_fixture_not_authorized");
     const { campaign } = await requireCampaignLot(ctx, context.campaignLotId);
-    if (
-        campaign.manifest.version === 1 ||
-        campaign.manifest.capability !== "sources"
-    )
+    if (campaign.manifest.capability !== "sources")
         throw executionError("initial_fixture_not_authorized");
     const scenario = campaign.manifest.scenarios.find(
         (entry) => entry.id === args.scenarioId,
@@ -207,8 +199,6 @@ export const seed = internalMutation({
                 }),
             },
         );
-        const mission = await ctx.db.get(missionId);
-        if (!mission) throw executionError("mission_unavailable");
         return {
             preparationId,
             missionId,
@@ -219,17 +209,10 @@ export const seed = internalMutation({
             readingInput: {
                 kind: "search_available_material",
                 query: "documentary workflow",
-                ...(savedMaterialBinding(
-                    mission.definitionId,
-                    mission.definitionVersion,
-                ) === "referenced"
-                    ? {
-                          reference: documentaryReference({
-                              issuer: "capture",
-                              captureId: reserved.capture._id,
-                          }),
-                      }
-                    : { sourceId }),
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: reserved.capture._id,
+                }),
             },
         };
     },

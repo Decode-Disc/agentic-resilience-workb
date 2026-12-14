@@ -36,7 +36,7 @@ export const RESPONSE_CONTROL_LIMITS = {
     responseBytes: RESPONSE_CONTROL_MAX_RESPONSE_BYTES,
     vocabularyVersion: 1,
 } as const;
-export const coherenceScores = v.object({
+const coherenceScores = v.object({
     supported: v.number(),
     contradicted: v.number(),
     insufficient_information: v.number(),

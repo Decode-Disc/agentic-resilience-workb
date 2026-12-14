@@ -3,14 +3,10 @@ import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
 import { savedMaterialWireContract } from "@convex/domain/savedMaterialOperationResults";
 import {
-    consultableSourceResult,
     discoveryResult,
     documentarySubmissionResult,
 } from "@convex/domain/sourcesOperationResults";
-import {
-    getAgentAuthority,
-    retainedMethodVersion,
-} from "@convex/execution/agentAuthorityCatalog";
+import { getAgentAuthority } from "@convex/execution/agentAuthorityCatalog";
 import {
     type AgentDefinition,
     domainSnapshot,
@@ -46,21 +42,13 @@ import {
     acquireDocumentOperation,
     savedMaterialOperations,
 } from "./savedMaterialAgentOperations";
-import {
-    documentaryReference,
-    FRAMING_PROJECTION_SOURCES_VERSION,
-    REFERENCED_SOURCES_VERSION,
-    SCOPED_DOCUMENTARY_SOURCES_VERSION,
-    SOURCES_TOOL_GUIDANCE_VERSION,
-    savedMaterialBinding,
-    supportsScopedDocumentaryExamination,
-} from "./savedMaterialOperations";
+import { documentaryReference } from "./savedMaterialOperations";
+import { SOURCES_TOOL_GUIDANCE_VERSION } from "./savedMaterialScope";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import { preparationFailureCode } from "./sourcePreparationAuthority";
 import {
     documentMetadata,
     modelSourceDocumentMetadata,
-    sourceMaterialReferenceValidator,
 } from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";
 import {
@@ -76,7 +64,6 @@ import {
     sourcesTaskObservations,
 } from "./sources";
 import {
-    consultableSourceInput,
     discoverSourcesInput,
     documentaryCheckInput,
     qualificationObservations,
@@ -141,27 +128,11 @@ const operation = (
 ): AgentOperationDefinition => ({
     version: 1,
     effectKind: "durable_effect",
-    nativeAuthority: "research",
     description,
     inputValidator,
     resultValidator,
     identity: operationReuseIdentity,
-    validateOutcome(request, outcome, ctx) {
-        if (
-            outcome.kind === "success" &&
-            request.input.kind === "make_source_consultable"
-        ) {
-            const value: unknown = JSON.parse(outcome.valueJson);
-            if (
-                !validate(sourceMaterialReferenceValidator, value, {
-                    db: ctx.db,
-                    allowUnknownFields: true,
-                }) ||
-                (request.input.sourceId &&
-                    value.sourceId !== request.input.sourceId)
-            )
-                return { kind: "refused", code: "capture_identity_conflict" };
-        }
+    validateOutcome(_request, outcome) {
         return outcome;
     },
     async pin(ctx, mission, _input, runId) {
@@ -226,10 +197,6 @@ const operation = (
           }),
     scheduledAction: internal.sourcesMissionActions.execute,
 });
-const retainedSourcesPreparationMethod =
-    "Prepare each shared need by selecting relevant sources, reading their captures and submitting useful contributions for documentary control. Acquisition or reading alone does not create a usable contribution. Preserve attribution, scope, limitations and counter-evidence; do not infer economic conclusions. When further useful work cannot be performed, record an honest partial outcome rather than declaring the need finished.";
-const sourcesCompletionContract =
-    "When done, return JSON conforming to constraints.completion.schema with the current need identities. Select readRequestIds only when a saved-material search or contextual reading actually examined that need and helps justify its gap; do not list discovery, acquisition or control requests there. Recover missing observations through the supplied history references. Declare unfinished work explicitly whenever a need lacks controlled material or a substantiated gap. An exhausted or refused search is unfinished work, not evidence of absence.";
 const sourcesNativeCompletionContract =
     "When done, call submit_completion alone with the current need identities. Select readRequestIds only when a saved-material search or contextual reading actually examined that need and helps justify its gap; do not list discovery, acquisition or control requests there. Recover missing observations through the supplied history references. Declare unfinished work explicitly whenever a need lacks controlled material or a substantiated gap. An exhausted or refused search is unfinished work, not evidence of absence.";
 const sourcesAuthorityInstructions = [
@@ -241,12 +208,6 @@ const sourcesAuthorityInstructions = [
     "Use consult_mission_state for retained history. Required state and current documentary requests are in activeWork. Complete with one semantic outcome for every need, preserving unfinished work explicitly. The system supplies the admitted revision and mandatory work accounting.",
     "Your gap and unfinished-work explanations are documentary assessments, not verified execution facts. Use activeWork.allowance and recorded operation outcomes for technical limits. The searches allowance applies to discover_sources_for_need, not saved-material reading. Distinguish an operation's success from the effective permitted uses of its contributions; inspection-only material cannot support another proposition.",
 ];
-const sourcesInstructions = [
-    ...sourcesAuthorityInstructions,
-    retainedSourcesPreparationMethod,
-    sourcesCompletionContract,
-].join("\n");
-
 const modelQualificationInput = qualificationSubmissionInput
     .omit("expectedTaskId")
     .extend({
@@ -367,14 +328,24 @@ async function readSourcesCompletionCandidate(
     };
 }
 
-export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
+/** The only admitted Sources definition: documentary method and tool guidance are compiled in. */
+export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
     id: "sources_v1",
     identity: "sources",
-    version: 4,
+    version: SOURCES_TOOL_GUIDANCE_VERSION,
     contextRendering: "separated_v1",
     executionScope: "research",
     authority: "prepare_shared_documentary_material",
-    instructions: sourcesInstructions,
+    completionTransport: "native_tool",
+    instructions: [
+        ...sourcesAuthorityInstructions.map((line, index) =>
+            index === 4
+                ? "Select a contribution to correct by its observed identity and follow the version-field contract exposed by submit_documentary_qualification. Omit contributionId for a new contribution. Preserve independent useful material. Do not claim that technical failure establishes a documentary gap."
+                : line,
+        ),
+        sourcesNativeCompletionContract,
+    ].join("\n"),
+    skills: sourcesDocumentaryMethod,
     simulate: sourcesSimulation,
     compactionInstructions:
         "Preserve exact contribution/capture versions, observed read request IDs and passage orders, restrictions, outstanding documentary needs, and unfinished checks. Select evidence from retained reads rather than transcribing quotations from a summary.",
@@ -389,14 +360,6 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
             discoverSourcesInput,
             discoveryResult,
         ),
-        make_source_consultable: {
-            ...operation(
-                "Acquire an authorized candidate's own immutable capture and make it readable.",
-                consultableSourceInput,
-                consultableSourceResult,
-            ),
-            version: 2,
-        },
         submit_documentary_qualification: {
             ...operation(
                 `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful search/read result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. Omit contributionId for a new contribution; select its observed identity to correct it. The harness binds versions from the invocation's observed qualification. Mandatory documentary control governs use.`,
@@ -415,6 +378,7 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
             ),
             version: 3,
         },
+        acquire_document: acquireDocumentOperation,
     },
     nativeToolSets(operations) {
         return [
@@ -435,18 +399,24 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
         );
     },
     modelOperation(name, operation, snapshot) {
-        const wire = savedMaterialWireContract(
-            name,
-            savedMaterialBinding(this.id, this.version),
-            supportsScopedDocumentaryExamination(this.id, this.version),
-        );
-        if (wire) return { description: operation.description, ...wire };
+        const wire = savedMaterialWireContract(name, true);
+        if (wire) return wire;
+        if (name === "submit_documentary_qualification") {
+            const inputValidator = qualificationModelInput(snapshot);
+            return {
+                description:
+                    inputValidator === modelQualificationInput
+                        ? observedQualificationDescription
+                        : unmarkedQualificationDescription,
+                inputValidator,
+            };
+        }
         return {
-            description: operation.description,
-            inputValidator:
-                name === "submit_documentary_qualification"
-                    ? qualificationModelInput(snapshot)
-                    : operation.inputValidator,
+            description:
+                name === "acquire_document"
+                    ? sourcesAcquireDocumentDescription
+                    : operation.description,
+            inputValidator: operation.inputValidator,
             ...(operation.inputZodSchema
                 ? { inputZodSchema: operation.inputZodSchema }
                 : {}),
@@ -486,6 +456,8 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
         };
     },
     operationDiagnostic(code) {
+        if (code === "qualification_version_conflict")
+            return "No correction was adopted. Continue with fresh qualification observations in a new invocation, selecting the contribution by its observed identity and following the version-field contract exposed by submit_documentary_qualification. Preserve independent contributions.";
         if (code === "sources_discovery_limit")
             return "The external discovery allowance for this phase is exhausted. Saved-material search and contextual reading do not consume that allowance and remain subject to their own authority and overall execution limits.";
         if (code === "sources_acquisition_limit")
@@ -502,8 +474,6 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
             return "No contribution was adopted. Select readRequestId and passageOrder from a successful adopted search or contextual-read result in this scope. Only passages actually returned in that result are eligible; search or read again to obtain missing evidence.";
         if (code === "qualification_observation_unavailable")
             return "No qualification was adopted because the observed qualification state for this capture is unavailable or ambiguous. Inspect current activeWork observations or wait for fresh context before resubmitting.";
-        if (code === "qualification_version_conflict")
-            return "No correction was adopted. Continue with fresh qualification observations in a new invocation, selecting the contribution by its observed identity. The harness binds task and contribution versions; do not supply bookkeeping fields. Preserve independent contributions.";
         if (code === "retrieval_query_invalid")
             return "No search was performed. Supply a nonblank query within the tool limits; this refusal cannot establish a documentary gap.";
         return undefined;
@@ -526,10 +496,10 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
         return (
             !!run &&
             !!preparation &&
-            sourcesContinuationAvailable(ctx, run, preparation)
+            sourcesContinuationAvailable(run, preparation)
         );
     },
-    requireAuthority: getAgentAuthority("sources_v1", 4).requireAuthority,
+    requireAuthority: getAgentAuthority("sources_v1").requireAuthority,
     async context(ctx, mission, run) {
         if (!("scope" in mission) || mission.scope.kind !== "sources_v1")
             return { kind: "blocked", code: "sources_scope_invalid" };
@@ -537,17 +507,11 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
             ctx,
             mission.scope.preparationId,
         );
-        const candidateQuery = ctx.db
-            .query("sources")
-            .withIndex("by_run_and_url", (q) => q.eq("runId", run._id));
-        const referenced =
-            savedMaterialBinding(this.id, this.version) === "referenced";
         const candidates: Doc<"sources">[] = [];
-        if (referenced) {
-            for await (const source of candidateQuery) candidates.push(source);
-        } else {
-            candidates.push(...(await candidateQuery.take(61)));
-        }
+        for await (const source of ctx.db
+            .query("sources")
+            .withIndex("by_run_and_url", (q) => q.eq("runId", run._id)))
+            candidates.push(source);
         const requests = await readWorkbenchInstructions(ctx, run._id);
         const research = await readResearchContext(ctx, run);
         const basis = research.framing?.eventBasis;
@@ -630,15 +594,10 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                                                 question,
                                             )[0]
                                           : undefined;
-                                  const { rationale, ...fields } = question;
+                                  const { rationale: _rationale, ...fields } =
+                                      question;
                                   return {
                                       ...fields,
-                                      ...(mission.definitionVersion ===
-                                          FRAMING_PROJECTION_SOURCES_VERSION ||
-                                      mission.definitionVersion ===
-                                          SOURCES_TOOL_GUIDANCE_VERSION
-                                          ? {}
-                                          : { rationale }),
                                       ...(condition
                                           ? { condition: condition.hypothesis }
                                           : {}),
@@ -664,17 +623,8 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                     needs: state.data.needs,
                     work: state.data.work,
                     captureIds: state.data.captureIds,
-                    ...(referenced
-                        ? {
-                              captures: (
-                                  await documentaryInventory(
-                                      ctx,
-                                      mission,
-                                      reads,
-                                  )
-                              ).materials,
-                          }
-                        : {}),
+                    captures: (await documentaryInventory(ctx, mission, reads))
+                        .materials,
                     qualificationReferences: state.data.qualifications,
                     ...observations,
                     ...readingReferences,
@@ -688,14 +638,10 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
                         canonicalUrl: candidate.canonicalUrl,
                         family: candidate.origin,
                         category: candidate.category,
-                        ...(referenced
-                            ? {
-                                  acquisitionReference: documentaryReference({
-                                      issuer: "source",
-                                      sourceId: candidate._id,
-                                  }),
-                              }
-                            : {}),
+                        acquisitionReference: documentaryReference({
+                            issuer: "source",
+                            sourceId: candidate._id,
+                        }),
                     })),
                 },
             },
@@ -875,116 +821,8 @@ export const sourcesV4Definition: AgentDefinition & { id: "sources_v1" } = {
     },
 };
 
-/** Documentary method is loaded on demand; authority and tool contracts remain with the binding. */
-export const sourcesV5Definition: AgentDefinition & { id: "sources_v1" } = {
-    ...sourcesV4Definition,
-    version: 5,
-    skills: {
-        packageId: "research-methods-v1",
-        skillName: "source-preparation",
-    },
-    instructions: [
-        ...sourcesAuthorityInstructions,
-        sourcesCompletionContract,
-    ].join("\n"),
-};
-
-export const sourcesV7Definition: AgentDefinition & { id: "sources_v1" } = {
-    ...sourcesV5Definition,
-    version: REFERENCED_SOURCES_VERSION,
-    skills: sourcesDocumentaryMethod,
-    operations: {
-        ...Object.fromEntries(
-            Object.entries(sourcesV5Definition.operations).filter(
-                ([name]) => name !== "make_source_consultable",
-            ),
-        ),
-        acquire_document: acquireDocumentOperation,
-    },
-};
-
-/** Current Sources binding for callers that do not pin a historical definition. */
-export const sourcesV9Definition: AgentDefinition & { id: "sources_v1" } = {
-    ...sourcesV7Definition,
-    version: SCOPED_DOCUMENTARY_SOURCES_VERSION,
-    completionTransport: "native_tool",
-    instructions: [
-        ...sourcesAuthorityInstructions,
-        sourcesNativeCompletionContract,
-    ].join("\n"),
-};
-
-export const sourcesV10Definition: AgentDefinition & { id: "sources_v1" } = {
-    ...sourcesV9Definition,
-    version: FRAMING_PROJECTION_SOURCES_VERSION,
-};
-
 const observedQualificationDescription = `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful search/read result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. Omit contributionId for a new contribution; select its observed identity to correct it. Omit expectedTaskId and expectedVersion; the harness binds versions from this invocation's observed qualification. Mandatory documentary control governs use.`;
 const unmarkedQualificationDescription = `Submit 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} new contributions or corrections for one primary capture, keeping at most ${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contributions in the resulting qualification. Select each evidence passage using readRequestId and passageOrder from a successful search/read result in this scope; the system supplies its exact text. Each contribution must include the primary capture; submit contributions supported only by another capture separately. Omit contributionId for a new contribution; select its observed identity to correct it. Supply expectedTaskId as the observed task ID or null for the first qualification; supply the observed expectedVersion when correcting a contribution and omit it when adding one. Mandatory documentary control governs use.`;
 
 const sourcesAcquireDocumentDescription =
     "Acquire one observed public document. Use an issued acquisition, refresh, or observed destination reference that this mission can acquire. Returns document metadata and a reading reference.";
-
-export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
-    ...sourcesV10Definition,
-    version: SOURCES_TOOL_GUIDANCE_VERSION,
-    instructions: [
-        ...sourcesAuthorityInstructions.map((line, index) =>
-            index === 4
-                ? "Select a contribution to correct by its observed identity and follow the version-field contract exposed by submit_documentary_qualification. Omit contributionId for a new contribution. Preserve independent useful material. Do not claim that technical failure establishes a documentary gap."
-                : line,
-        ),
-        sourcesNativeCompletionContract,
-    ].join("\n"),
-    modelOperation(name, operation, snapshot) {
-        const wire = savedMaterialWireContract(
-            name,
-            savedMaterialBinding(this.id, this.version),
-            supportsScopedDocumentaryExamination(this.id, this.version),
-        );
-        if (wire) return { description: operation.description, ...wire };
-        if (name === "submit_documentary_qualification") {
-            const inputValidator = qualificationModelInput(snapshot);
-            return {
-                description:
-                    inputValidator === modelQualificationInput
-                        ? observedQualificationDescription
-                        : unmarkedQualificationDescription,
-                inputValidator,
-            };
-        }
-        return {
-            description:
-                name === "acquire_document"
-                    ? sourcesAcquireDocumentDescription
-                    : operation.description,
-            inputValidator: operation.inputValidator,
-            ...(operation.inputZodSchema
-                ? { inputZodSchema: operation.inputZodSchema }
-                : {}),
-        };
-    },
-    operationDiagnostic(code) {
-        if (code === "qualification_version_conflict")
-            return "No correction was adopted. Continue with fresh qualification observations in a new invocation, selecting the contribution by its observed identity and following the version-field contract exposed by submit_documentary_qualification. Preserve independent contributions.";
-        return sourcesV10Definition.operationDiagnostic?.(code);
-    },
-};
-
-/** Qualification-only control retains the inline method with current operations and completion. */
-export const sourcesMethodControlDefinition: AgentDefinition & {
-    id: "sources_v1";
-} = {
-    ...sourcesV5Definition,
-    version: retainedMethodVersion("sources_v1"),
-    skills: {
-        packageId: "research-methods-v1",
-        skillName: "source-preparation",
-        catalogue: false,
-    },
-    instructions: sourcesV4Definition.instructions,
-    requireAuthority: getAgentAuthority(
-        "sources_v1",
-        retainedMethodVersion("sources_v1"),
-    ).requireAuthority,
-};

@@ -12,25 +12,16 @@ import {
     type QueryCtx,
     query,
 } from "@convex/_generated/server";
-import {
-    requireSourcesAcquisitionRequest,
-    sourcesObservedDestination,
-} from "@convex/domain/documentaryAccess";
+import { requireSourcesAcquisitionRequest } from "@convex/domain/documentaryAccess";
 import {
     controlledDocumentaryUses,
     documentaryControlIssue,
 } from "@convex/domain/documentaryUsePolicy";
 import { requireDocumentaryMaterialRequest } from "@convex/domain/savedMaterial";
-import {
-    acquireDocumentRequest,
-    supportsScopedDocumentaryExamination,
-} from "@convex/domain/savedMaterialOperations";
+import { acquireDocumentRequest } from "@convex/domain/savedMaterialOperations";
 import { readSourceCandidateCapacity } from "@convex/domain/sourceCandidateCapacity";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import {
-    readPreparationConcurrency,
-    readPreparationSourceDecision,
-} from "@convex/domain/sourcePreparationAuthority";
+import { readPreparationSourceDecision } from "@convex/domain/sourcePreparationAuthority";
 import { SourceReviewReads } from "@convex/domain/sourceReviewReads";
 import {
     assertSourcesCompletionCapacity,
@@ -78,10 +69,7 @@ import {
     hasWaitingWorkbenchInstructions,
     processWorkbenchInstructions,
 } from "@convex/domain/workbenchInstructions";
-import {
-    getAgentDefinition,
-    getNativeOperation,
-} from "@convex/execution/agentCatalog";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import {
     requireDossierAuthority,
     requireMissionObservationAuthority,
@@ -288,15 +276,8 @@ export const reserve = internalMutation({
         ctx,
         args,
     ): Promise<import("convex/values").Infer<typeof proposalReturn>> => {
-        const {
-            preparation,
-            run,
-            revision,
-            data,
-            input,
-            request,
-            acquisition,
-        } = await workContext(ctx, args);
+        const { preparation, run, data, input, request, acquisition } =
+            await workContext(ctx, args);
         if (data.result) throw executionError("preparation_completed");
         const reads = new SourceReviewReads(
             ctx.db,
@@ -342,32 +323,10 @@ export const reserve = internalMutation({
             )
                 throw executionError("documentary_control_in_progress");
         }
-        const acquires =
-            input.kind === "make_source_consultable" ||
-            input.kind === "acquire_document";
-        if (acquires) {
-            const acquisitions = await Promise.all(
-                data.work
-                    .filter(
-                        (w) =>
-                            w.kind === "make_source_consultable" ||
-                            w.kind === "acquire_document",
-                    )
-                    .map((w) => ctx.db.get(w.requestId)),
-            );
-            if (
-                acquisitions.filter(
-                    (r) =>
-                        r &&
-                        ["running", "waiting", "unknown"].includes(r.status),
-                ).length >= readPreparationConcurrency(preparation)
-            )
-                throw executionError("preparation_concurrency_limit");
-        }
         const field =
             input.kind === "discover_sources_for_need"
                 ? "searches"
-                : acquires
+                : input.kind === "acquire_document"
                   ? "acquisitions"
                   : "controls";
         const resources = sourcesResourceStatus(data);
@@ -395,22 +354,7 @@ export const reserve = internalMutation({
         let sourceId =
             acquisition?.source?._id ??
             ("sourceId" in input ? input.sourceId : undefined);
-        let observed = acquisition?.observed;
-        if (input.kind === "make_source_consultable") {
-            if (
-                input.sourceId &&
-                (input.observedCaptureId !== undefined ||
-                    input.observedLinkIndex !== undefined)
-            )
-                throw executionError("acquisition_target_invalid");
-            if (!input.sourceId)
-                observed = await sourcesObservedDestination(
-                    ctx,
-                    { run, revision, preparation, data },
-                    input.observedCaptureId,
-                    input.observedLinkIndex,
-                );
-        }
+        const observed = acquisition?.observed;
         if (!sourceId && observed) {
             const { url, providerReference } = observed;
             await ctx.runMutation(internal.sourceDiscovery.persistCandidates, {
@@ -621,10 +565,7 @@ export const reserve = internalMutation({
                     protocol: data.protocol,
                     preparationId: preparation._id,
                     purpose: input.kind,
-                    ...([
-                        "discover_sources_for_need",
-                        "make_source_consultable",
-                    ].includes(input.kind)
+                    ...(input.kind === "discover_sources_for_need"
                         ? { input }
                         : {}),
                     ...(discovery?.focus ? { discovery } : {}),
@@ -657,18 +598,13 @@ export const reserve = internalMutation({
             originalExaminationJson = original.inputJson;
         } else
             await ctx.db.patch(preparation._id, { sourcesMission: nextData });
-        const mission = request.missionId
-            ? await ctx.db.get(request.missionId)
-            : null;
-        const definition = mission
-            ? getAgentDefinition(
-                  mission.definitionId,
-                  mission.definitionVersion,
-              )
-            : null;
-        const operation =
-            definition?.operations[input.kind] ??
-            getNativeOperation(input.kind);
+        const mission = await ctx.db.get(request.missionId);
+        if (!mission) throw executionError("mission_unavailable");
+        const definition = getAgentDefinition(
+            mission.definitionId,
+            mission.definitionVersion,
+        );
+        const operation = definition.operations[input.kind];
         return {
             preparation,
             originalExaminationJson,
@@ -1135,8 +1071,7 @@ export const recoverScheduledControl = internalMutation({
     > => {
         const request = await ctx.db.get(args.requestId);
         if (
-            !request?.runId ||
-            request.pin?.kind !== "sources_v1" ||
+            request?.pin?.kind !== "sources_v1" ||
             (request.input.kind !== "submit_documentary_qualification" &&
                 request.input.kind !== "request_documentary_check")
         )
@@ -1315,8 +1250,7 @@ export const retainCapture = internalMutation({
         const capture = await ctx.db.get(args.captureId);
         if (
             !capture ||
-            (input.kind !== "make_source_consultable" &&
-                input.kind !== "acquire_document") ||
+            input.kind !== "acquire_document" ||
             capture.sourceId !==
                 data.work.find((w) => w.requestId === args.requestId)
                     ?.sourceId ||
@@ -1545,7 +1479,7 @@ export const finish = internalMutation({
                 preparation.deadlineAt <= Date.now()
             ) &&
             preparation.settlementRequestedAt === undefined &&
-            (await sourcesContinuationAvailable(ctx, run, preparation))
+            sourcesContinuationAvailable(run, preparation)
         ) {
             if (await suspendInterruptedResearch(ctx, mission))
                 return { kind: "waiting" };
@@ -1555,7 +1489,7 @@ export const finish = internalMutation({
         // Settlement cannot wait for instructions when no authorized continuation remains.
         if (
             preparation.settlementRequestedAt === undefined &&
-            (await sourcesContinuationAvailable(ctx, run, preparation)) &&
+            sourcesContinuationAvailable(run, preparation) &&
             (await hasWaitingWorkbenchInstructions(ctx, run._id))
         )
             return { kind: "waiting" };
@@ -1569,11 +1503,7 @@ export const finish = internalMutation({
             ? null
             : current.preparation.settlementRequestedAt !== undefined
               ? "decision"
-              : !(await sourcesContinuationAvailable(
-                      ctx,
-                      current.run,
-                      current.preparation,
-                  ))
+              : !sourcesContinuationAvailable(current.run, current.preparation)
                 ? "allowance_exhausted"
                 : mission.blockCode === "operation_outcome_unknown"
                   ? "outcome_unknown"
@@ -1759,15 +1689,7 @@ export const inspectCaptureExamination = internalQuery({
         import("convex/values").Infer<typeof captureExaminationValidator> | null
     > => {
         const admitted = await requireDocumentaryMaterialRequest(ctx, args);
-        if (
-            !admitted.mission ||
-            !supportsScopedDocumentaryExamination(
-                admitted.mission.definitionId,
-                admitted.mission.definitionVersion,
-            ) ||
-            !admitted.capture
-        )
-            return null;
+        if (!admitted.mission || !admitted.capture) return null;
         const { run } = await requireDossierAuthority(
             ctx,
             admitted.capture.runId,
@@ -1805,9 +1727,10 @@ export const materialStatus = internalQuery({
         if (!runId) throw executionError("not_authorized");
         const { run } = await requireDossierAuthority(ctx, runId);
         if (run.sourcesProtocol !== "sources_mission_v1") return null;
+        const acquisitionAvailable = !mission;
         const allowed = await ctx.runQuery(
             internal.sourceRetrieval.approvedCaptureForMission,
-            args,
+            { ...args, observation: true },
         );
         if (allowed.status !== "available")
             throw executionError("capture_unavailable");
@@ -1823,12 +1746,6 @@ export const materialStatus = internalQuery({
             capture._id,
             preparation,
         );
-        const acquisitionAvailable =
-            !mission ||
-            !!getAgentDefinition(
-                mission.definitionId,
-                mission.definitionVersion,
-            ).operations.make_source_consultable;
         return {
             capture: {
                 _id: capture._id,
@@ -1936,25 +1853,17 @@ export const inspectPreparedNeed = internalQuery({
         const request = await ctx.db.get(args.requestId);
         if (
             request?.status !== "running" ||
-            !request.runId ||
             request.expectedGeneration !== args.expectedGeneration ||
             request.input.kind !== "consult_prepared_material" ||
             request.pin?.kind !== "prepared_material"
         )
             throw executionError("operation_not_dispatched");
-        const { run } = request.missionId
-            ? await requireMissionObservationAuthority(
-                  ctx,
-                  request.missionId,
-                  args.expectedGeneration,
-              )
-            : await requireDossierAuthority(ctx, request.runId);
-        if (
-            run._id !== request.runId ||
-            (!request.missionId &&
-                run.executionGeneration !== args.expectedGeneration)
-        )
-            throw executionError("stale_execution");
+        const { run } = await requireMissionObservationAuthority(
+            ctx,
+            request.missionId,
+            args.expectedGeneration,
+        );
+        if (run._id !== request.runId) throw executionError("stale_execution");
         const result = await readPreparedNeed(ctx, run, request.input.needId);
         if (result.kind === "unavailable") return result;
         if (

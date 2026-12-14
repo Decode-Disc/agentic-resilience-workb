@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { controlledDocumentaryUse } from "@convex/domain/documentaryUsePolicy";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { completeSources } from "@convex/domain/sources";
 import { retainedDocumentaryControl } from "@convex/domain/sourcesContracts";
 import { afterEach, assert, expect, test, vi } from "vitest";
@@ -668,15 +669,17 @@ test.each([
         ),
     ).toBe("documentary");
     const readRequestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "read-restricted-contribution",
             input: {
-                kind: "search_available_material",
-                sourceId: f.sourceId,
-                query: "workflow",
+                kind: "read_in_context",
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
             },
         },
     );
@@ -685,16 +688,19 @@ test.each([
         expectedGeneration: 4,
     });
     assert(reading.kind === "success");
-    expect(
-        JSON.parse(reading.valueJson).documentaryStatus.examination
-            .qualification.contributions,
-    ).toContainEqual(
-        expect.objectContaining({
-            id: contribution.id,
-            version: contribution.version,
-            needs: { "common-context": narrowerUse },
-        }),
+    const examination = JSON.parse(reading.valueJson).examination;
+    assert(examination?.state === "examined");
+    const examined = examination.qualification.contributions.find(
+        (item: { id: string; version: number }) =>
+            item.id === contribution.id &&
+            item.version === contribution.version,
     );
+    assert(examined);
+    const needIndex =
+        examination.qualification.needOrder.indexOf("common-context");
+    expect(
+        examination.qualification.useOrder[examined.usesByNeed[needIndex]],
+    ).toBe(narrowerUse);
     const result = await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
@@ -1028,15 +1034,17 @@ test("a control already dispatched when the analyst pauses retains its controlle
 test("need outcomes can reference canonical shared readings without duplicating their work records", async () => {
     const f = await seedCapturedSources();
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "need-reading",
             input: {
                 kind: "read_in_context",
-                sourceId: f.sourceId,
-                passageOrder: f.passage.order,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
             },
         },
     );

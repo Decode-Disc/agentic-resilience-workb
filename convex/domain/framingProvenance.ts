@@ -15,7 +15,6 @@ import {
     isCandidateOpenEvent,
     isUnresolvedEvent,
     questionCandidateIds,
-    supportsUnresolvedEventContract,
     uncertaintySentence,
 } from "./framingCondition";
 import type {
@@ -40,7 +39,6 @@ import {
     framingObservationRefusal,
     observedPublicContext,
     observedPublicRead,
-    supportsDirectedFraming,
 } from "./workbenchContracts";
 
 /** Public references belong to the saved basis, outside analyst-facing framing text. */
@@ -254,10 +252,6 @@ async function requireFreshDocumentaryReferences(
                 ]);
             associations.push(documentaryAssociation(reference, passage));
         } catch (error) {
-            if (
-                !supportsUnresolvedEventContract(args.mission.definitionVersion)
-            )
-                throw error;
             const feedback = executionFailureIssues(error);
             if (!feedback) throw error;
             code ??= executionFailureCode(error);
@@ -397,7 +391,7 @@ export async function validateFramingPublicBasis(
     ctx: QueryCtx,
     args: FramingWriteAuthority & { basis: PublicBasis; scope: string },
 ) {
-    const { basis, current, scope, mission } = args;
+    const { basis, current, scope } = args;
     const inherited =
         current.content.scope === scope &&
         stableStringify(current.eventBasis) === stableStringify(basis);
@@ -408,11 +402,7 @@ export async function validateFramingPublicBasis(
             path: "eventBasis.label",
             expected: "Supply a nonblank event label.",
         };
-        if (
-            invalidLabel &&
-            !supportsUnresolvedEventContract(mission.definitionVersion)
-        )
-            throw executionError("framing_event_basis_invalid", [labelIssue]);
+
         let associations: Awaited<
             ReturnType<typeof requireFreshDocumentaryReferences>
         >;
@@ -458,12 +448,7 @@ export async function validateFramingPublicBasis(
             },
         ]);
     const directed = "readIds" in basis;
-    if (directed && !supportsDirectedFraming(mission.definitionVersion))
-        throw framingBasisRefusal(
-            `eventBasis`,
-            "Supply the observed lookup request and passage indexes.",
-        );
-    if (!directed && supportsDirectedFraming(mission.definitionVersion))
+    if (!directed)
         throw framingBasisRefusal(
             `eventBasis.readIds`,
             "Supply adopted reading IDs for this event.",
@@ -484,50 +469,15 @@ export async function validateFramingPublicBasis(
                       Number.isFinite(Date.parse(date)),
             ),
     );
-    if (!dated) {
-        if (directed)
-            throw executionError("framing_public_reference_undated", [
-                {
-                    path: "eventBasis.readIds",
-                    expected:
-                        "Include an applicable dated reading, or leave the event open unless the analyst identified it in the active message.",
-                },
-            ]);
-        const result = observedPublicContext(readings.requests[0] ?? null);
-        const datedIndexes =
-            result?.references.flatMap((reference, index) =>
-                reference.excerpt.trim() &&
-                (reference.eventAt !== undefined ||
-                    reference.publishedAt !== undefined)
-                    ? [index]
-                    : [],
-            ) ?? [];
+    if (!dated)
         throw executionError("framing_public_reference_undated", [
             {
-                path: "eventBasis.referenceIndexes",
-                expected: datedIndexes.length
-                    ? `Keep lookupRequestId ${basis.lookupRequestId}. Include an applicable dated reference from indexes [${datedIndexes.join(", ")}].`
-                    : `Lookup ${basis.lookupRequestId} has no dated reading. Leave the event open unless the analyst identified it in the active message.`,
+                path: "eventBasis.readIds",
+                expected:
+                    "Include an applicable dated reading, or leave the event open unless the analyst identified it in the active message.",
             },
         ]);
-    }
     return basis;
-}
-
-/** Safe company-level inquiry while no narrower analyst activity has been established. */
-export function companyProvisionalProgram(company: string) {
-    return {
-        scope: `Investigate the resilience of ${company} in its core operating workflows while the event is being clarified.`,
-        questions: [
-            {
-                id: "resilience-baseline",
-                shortLabel: "Operating resilience",
-                text: "Which dependencies and alternatives determine how the company can sustain operations and retain value through a disruption?",
-                rationale:
-                    "Identify where the company controls the workflow and where customer, supplier or operating constraints could make a disruption material.",
-            },
-        ],
-    };
 }
 
 /** The exact text of the analyst message that authorizes this framing proposal. */

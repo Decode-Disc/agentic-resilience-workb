@@ -6,7 +6,7 @@ import { defineTable } from "convex/server";
 import { v } from "convex/values";
 import { protectedDiagnosticValidator } from "./operationContracts";
 import { piDispatchLeaseValidator } from "./piSession";
-export const providerStreamTerminationValidator = v.object({
+const providerStreamTerminationValidator = v.object({
     kind: v.literal("finished"),
     source: v.literal("stream"),
     rawFinishReason: v.string(),
@@ -19,9 +19,7 @@ export const providerCallsTable = defineTable({
     operationRequestId: v.optional(v.id("agentOperationRequests")),
     operationEpoch: v.optional(v.number()),
     qualificationReservationUsd: v.optional(v.number()),
-    costAccountingPolicy: v.optional(
-        v.union(v.literal("conservative_v1"), v.literal("known_final_v1")),
-    ),
+    costAccountingPolicy: v.optional(v.literal("known_final_v1")),
     reportedCostFinal: v.optional(v.boolean()),
     qualificationContextId: v.optional(v.id("browserTestContexts")),
     missionId: v.optional(v.id("agentMissions")),

@@ -1,6 +1,10 @@
 import { api, internal } from "@convex/_generated/api";
+import { initializeSources } from "@convex/domain/sources";
 import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
+import {
+    currentVersions,
+    registeredAuthorityKeys,
+} from "@convex/execution/agentAuthorityCatalog";
 import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
@@ -9,6 +13,59 @@ import { seedWorkbench } from "@/__tests__/setup/workbench";
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
+});
+
+test("the registry binds exactly one version per definition", () => {
+    expect(registeredAuthorityKeys().size).toBe(
+        Object.keys(currentVersions).length,
+    );
+});
+
+test("material status stays readable for a retired Sources mission pin", async () => {
+    const { t, args, captureId } = await seedInspectedEvidence();
+    const preparationId = await t.run(async (ctx) => {
+        const run = await ctx.db.get(args.runId);
+        assert(run?.sourcePreparationId);
+        assert(run.activeCorpusRevisionId);
+        await ctx.db.patch(args.runId, {
+            sourcesProtocol: "sources_mission_v1",
+            lifecycleState: "discovering_sources",
+        });
+        await ctx.db.patch(run.activeCorpusRevisionId, { status: "draft" });
+        await ctx.db.patch(run.sourcePreparationId, {
+            status: "started",
+            executionGeneration: 4,
+            deadlineAt: Date.now() + 60_000,
+            leaseExpiresAt: Date.now() + 60_000,
+        });
+        const data = await initializeSources(ctx, run.sourcePreparationId, {
+            version: 1,
+            maxNeeds: 12,
+            initialSearches: 4,
+            complementSearches: 3,
+            acquisitions: 10,
+            controls: 20,
+        });
+        await ctx.db.patch(run.sourcePreparationId, {
+            sourcesMission: { ...data, captureIds: [captureId] },
+        });
+        return run.sourcePreparationId;
+    });
+    const missionId = await t.mutation(internal.execution.missions.start, {
+        runId: args.runId,
+        expectedGeneration: 4,
+        definitionId: "sources_v1",
+        scope: { kind: "sources_v1", preparationId },
+        requestKey: "retired-material-status",
+    });
+    await t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 5 }));
+    const status = await t.query(internal.sourcesMission.materialStatus, {
+        missionId,
+        expectedGeneration: 4,
+        sourceId: args.sourceId,
+    });
+    expect(status).not.toBeNull();
+    expect(status).not.toHaveProperty("observedDestinations");
 });
 
 test("confirmation and the first turn use the named current Workbench binding", async () => {
@@ -73,7 +130,7 @@ test.each([
             runId: args.runId,
             ownerVisitorId: visitorId,
             definitionId: input.definitionId,
-            definitionVersion: 3,
+            definitionVersion: currentVersions.saved_material_inspection_v1,
             protocolVersion: 3,
             executionScope: "research",
             executionRuntime: "pi-durable",
@@ -113,7 +170,7 @@ test.each([
     expect(before.missions).toEqual([
         expect.objectContaining({
             _id: missionId,
-            definitionVersion: 3,
+            definitionVersion: currentVersions.saved_material_inspection_v1,
             status: "completed",
         }),
     ]);
@@ -134,7 +191,7 @@ test.each([
     {
         defect: "mismatched",
         definitionId: "conversation_validation_v1",
-        definitionVersion: 3,
+        definitionVersion: currentVersions.saved_material_inspection_v1,
     },
     { defect: "unknown", definitionId: "workbench_v1", definitionVersion: 999 },
 ] as const)("a $defect Workbench pin refuses both direct and queued turn admission", async (pin) => {

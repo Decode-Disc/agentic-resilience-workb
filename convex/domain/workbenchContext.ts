@@ -1,12 +1,10 @@
-import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import type { AnalystTurnWording } from "@convex/domain/preparedAnalystWording";
 import type { AgentDefinition } from "@convex/execution/agentDefinition";
-import { executionError, executionFailureCode } from "@convex/execution/errors";
+import { executionError } from "@convex/execution/errors";
 import { turnFramingCitationPolicy } from "@convex/framingCitationPolicyCore";
 import { SOURCES_HANDOFF_READ_CAPACITY } from "@convex/resourcePolicy";
-import { requireSavedMaterialScope } from "./documentaryAccess";
 import { isUnresolvedEvent } from "./framingCondition";
 import { researchQuestionCapacity } from "./framingEditAuthority";
 import {
@@ -16,7 +14,6 @@ import {
 } from "./framingProvenance";
 import { formatResearchSummary, readResearchState } from "./researchState";
 import { documentaryInventory as documentaryInventoryForMission } from "./savedMaterial";
-import { savedMaterialBinding } from "./savedMaterialOperations";
 import { sha256Hex, stableStringify } from "./sourcePassages";
 import {
     documentMetadata,
@@ -30,7 +27,6 @@ import {
     readSourcesCoverage,
     summarizeSourcesPreparation,
 } from "./sources";
-import { supportsFramingWriteReceipt } from "./workbenchContracts";
 import {
     projectWorkbenchInstructions,
     readWorkbenchInstructions,
@@ -60,20 +56,15 @@ export async function readWorkbenchFacts(
     const reads = preparation?.sourcesMission
         ? new SourceReviewReads(ctx.db, run._id, SOURCES_HANDOFF_READ_CAPACITY)
         : undefined;
-    const documentaryInventory =
-        mission &&
-        savedMaterialBinding(
-            mission.definitionId,
-            mission.definitionVersion,
-        ) === "referenced"
-            ? await documentaryInventoryForMission(
-                  ctx,
-                  mission,
-                  reads,
-                  instructionTexts,
-                  preparedWording,
-              )
-            : null;
+    const documentaryInventory = mission
+        ? await documentaryInventoryForMission(
+              ctx,
+              mission,
+              reads,
+              instructionTexts,
+              preparedWording,
+          )
+        : null;
     const framingCitationPolicy = mission
         ? await turnFramingCitationPolicy(ctx, mission)
         : undefined;
@@ -85,41 +76,11 @@ export async function readWorkbenchFacts(
               .take(61);
     if (sources.length > 60)
         return { kind: "blocked", code: "context_capacity" };
-    let availableMaterials = sources.map((s) => ({
+    const availableMaterials = sources.map((s) => ({
         sourceId: s._id,
         ...modelSourceDocumentMetadata(documentMetadata(s)),
         url: s.canonicalUrl,
     }));
-    let captureMetadata: Awaited<
-        ReturnType<
-            typeof ctx.runQuery<
-                typeof internal.sourceRetrieval.availableCaptureMetadataForMission
-            >
-        >
-    > = [];
-    if (mission && !documentaryInventory) {
-        try {
-            await requireSavedMaterialScope(ctx, mission, run);
-            captureMetadata = await ctx.runQuery(
-                internal.sourceRetrieval.availableCaptureMetadataForMission,
-                {
-                    missionId: mission._id,
-                    expectedGeneration: mission.generation,
-                    sourceIds: availableMaterials.map((m) => m.sourceId),
-                },
-            );
-            const available = new Set(
-                captureMetadata.map((capture) => capture.sourceId),
-            );
-            availableMaterials = availableMaterials.filter((m) =>
-                available.has(m.sourceId),
-            );
-        } catch (error) {
-            if (executionFailureCode(error) !== "corpus_not_approved")
-                throw error;
-            availableMaterials = [];
-        }
-    }
     const instructions = await readWorkbenchInstructions(ctx, run._id);
     const controlled =
         preparation?.sourcesMission && reads
@@ -176,19 +137,11 @@ export async function readWorkbenchFacts(
         coveragePreset: run.coveragePreset ?? null,
         coverageGuidance: coveragePresetGuidance(run.coveragePreset),
         ...(framingCitationPolicy ? { framingCitationPolicy } : {}),
-        ...(options?.phaseCleanModelResearch
-            ? {}
-            : { modernSources: run.sourcesProtocol === "sources_mission_v1" }),
         framing: framing
             ? {
                   revision: framing.revision,
                   ...framing.content,
-                  ...(supportsFramingWriteReceipt(mission?.definitionVersion)
-                      ? {
-                            publicCitations:
-                                savedFramingReceipt(framing).publicCitations,
-                        }
-                      : {}),
+                  publicCitations: savedFramingReceipt(framing).publicCitations,
                   ...(eventBasis ? { eventBasis } : {}),
                   ...(framing?.eventChoice
                       ? { identifiedEvent: framing.eventChoice.label }
@@ -235,25 +188,11 @@ export async function readWorkbenchFacts(
                           })
                         : null,
             })) ??
-            availableMaterials.map((material) => {
-                const capture =
-                    captureMetadata.find(
-                        (item) => item.sourceId === material.sourceId,
-                    ) ?? null;
-                return {
-                    ...material,
-                    capture,
-                    documentaryState: documentaryState(
-                        material.sourceId,
-                        capture
-                            ? {
-                                  captureId: capture.captureId,
-                                  contentHash: capture.contentHash ?? null,
-                              }
-                            : null,
-                    ),
-                };
-            }),
+            availableMaterials.map((material) => ({
+                ...material,
+                capture: null,
+                documentaryState: documentaryState(material.sourceId, null),
+            })),
         analystRequests: await projectWorkbenchInstructions(
             ctx,
             instructions,
@@ -305,8 +244,6 @@ export async function readWorkbenchFacts(
         ...(options?.phaseCleanModelResearch
             ? {
                   admissionFacts: {
-                      modernSources:
-                          run.sourcesProtocol === "sources_mission_v1",
                       research: { controlAvailable: research.controlAvailable },
                   },
               }

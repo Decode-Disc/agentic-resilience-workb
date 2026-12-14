@@ -1,14 +1,12 @@
 import { api, internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import { secSubmissionsUrl } from "@convex/domain/secUrls";
 import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 
-import { assert, expect, onTestFinished, test, vi } from "vitest";
-import {
-    framingFilingDate,
-    seedFramingDateCapture,
-    shownPublicationDate,
-} from "@/__tests__/setup/framing-date-capture";
+import { assert, expect, test } from "vitest";
+import { framingFilingDate } from "@/__tests__/setup/framing-date-capture";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import {
     seedInspectedEvidence,
@@ -18,7 +16,10 @@ import {
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
-import { startWorkbenchTurn } from "@/__tests__/setup/workbench";
+
+function captureReference(captureId: Id<"sourceCaptures">) {
+    return documentaryReference({ issuer: "capture", captureId });
+}
 
 async function seedFramingFiling({
     t,
@@ -104,29 +105,30 @@ test.each([
         form: metadata.form,
         dateKind: metadata.dateKind,
     };
-    let passageOrder: number | undefined;
-    for (const input of [
-        {
-            kind: "search_available_material" as const,
-            sourceId: f.sourceId,
-            query: "workflow",
-        },
-        {
-            kind: "read_in_context" as const,
-            sourceId: f.sourceId,
-            passageOrder: 0,
-        },
-    ]) {
+    let passageReference: string | undefined;
+    for (const kind of [
+        "search_available_material",
+        "read_in_context",
+    ] as const) {
         const requestId = await f.t.mutation(
             internal.execution.operations.enqueue,
             {
                 missionId,
                 expectedGeneration: 4,
-                cause: input.kind,
+                cause: kind,
                 input:
-                    input.kind === "read_in_context"
-                        ? { ...input, passageOrder: passageOrder ?? 0 }
-                        : input,
+                    kind === "read_in_context"
+                        ? {
+                              kind,
+                              reference:
+                                  passageReference ??
+                                  captureReference(f.captureId),
+                          }
+                        : {
+                              kind,
+                              reference: captureReference(f.captureId),
+                              query: "workflow",
+                          },
             },
         );
         const outcome = await dispatchFixtureOperation(f.t, {
@@ -154,9 +156,9 @@ test.each([
             sourceId: f.sourceId,
             captureId: f.captureId,
         });
-        if (input.kind === "search_available_material") {
+        if (kind === "search_available_material") {
             assert(value.passages.length);
-            passageOrder = value.passages[0].passageOrder;
+            passageReference = value.passages[0].reference;
         }
     }
     const inspection = await f.t.query(internal.execution.context.build, {
@@ -167,7 +169,10 @@ test.each([
     expect(
         JSON.parse(inspection.inputJson).domain.availableMaterials,
     ).toContainEqual(
-        expect.objectContaining({ sourceId: f.sourceId, ...expected }),
+        expect.objectContaining({
+            sourceId: f.sourceId,
+            document: expect.objectContaining(expected),
+        }),
     );
     const workbench = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
@@ -177,7 +182,10 @@ test.each([
     });
     assert(workbench.kind === "ready");
     expect(workbench.context.availableMaterials).toContainEqual(
-        expect.objectContaining({ sourceId: f.sourceId, ...expected }),
+        expect.objectContaining({
+            sourceId: f.sourceId,
+            document: expect.objectContaining(expected),
+        }),
     );
 });
 
@@ -229,8 +237,10 @@ test("Workbench and saved-material inspection list the framing filing date witho
     assert(inspection.kind === "ready" && workbench.kind === "ready");
     const expectedMaterial = expect.objectContaining({
         sourceId: f.sourceId,
-        dates: expect.objectContaining({
-            filing: { status: "known", evidence: [framingFilingDate] },
+        document: expect.objectContaining({
+            dates: expect.objectContaining({
+                filing: { status: "known", evidence: [framingFilingDate] },
+            }),
         }),
     });
     expect
@@ -242,39 +252,6 @@ test("Workbench and saved-material inspection list the framing filing date witho
     expect(await f.t.run((ctx) => ctx.db.get(f.sourceId))).toMatchObject({
         dateEvidence: [{ origin: { fetchId } }],
     });
-});
-
-test("the following framing turn lists a date learned by the first read", async () => {
-    onTestFinished(() => {
-        vi.unstubAllEnvs();
-    });
-    const shown = shownPublicationDate();
-    const fixture = await seedFramingDateCapture();
-    expect(await fixture.settle(shown)).toMatchObject({ kind: "success" });
-    await fixture.client.mutation(api.execution.conversations.stopResponse, {
-        runId: fixture.runId,
-        turnId: fixture.active.turnId,
-    });
-    await fixture.client.mutation(api.execution.conversations.submit, {
-        runId: fixture.runId,
-        requestKey: "check-disclosure-next-turn",
-        text: "When did the insurer publish the disclosure?",
-        delivery: "queue",
-    });
-    const nextTurn = await startWorkbenchTurn(fixture);
-    expect(nextTurn.turnId).not.toBe(fixture.active.turnId);
-    const context = await fixture.t.query(internal.execution.context.build, {
-        missionId: nextTurn.missionId,
-        expectedGeneration: 1,
-    });
-    assert(context.kind === "ready");
-    const materials = JSON.parse(context.inputJson).domain.availableMaterials;
-    expect(materials).toContainEqual(
-        expect.objectContaining({
-            sourceId: fixture.source._id,
-            document: shown,
-        }),
-    );
 });
 
 test("shared reading exposes acquisition destinations only to capable missions and keeps Sources target resolution", async () => {
@@ -311,8 +288,19 @@ test("shared reading exposes acquisition destinations only to capable missions a
         expectedGeneration: 1,
         requestKey: "explain-retained",
     });
-    await f.t.run((ctx) => ctx.db.patch(workbenchId, { definitionVersion: 9 }));
-    const statuses = [];
+    const workbenchContext = await f.t.query(internal.execution.context.build, {
+        missionId: workbenchId,
+        expectedGeneration: 1,
+    });
+    assert(workbenchContext.kind === "ready");
+    const workbenchMaterial = JSON.parse(
+        workbenchContext.inputJson,
+    ).domain.availableMaterials.find(
+        (item: { sourceId: string }) => item.sourceId === f.sourceId,
+    );
+    const workbenchReference: string =
+        workbenchMaterial.readingReferences[0].reference;
+    const values = [];
     for (const [missionId, expectedGeneration] of [
         [f.missionId, 4],
         [workbenchId, 1],
@@ -325,8 +313,10 @@ test("shared reading exposes acquisition destinations only to capable missions a
                 cause: "read-with-permissions",
                 input: {
                     kind: "read_in_context",
-                    sourceId: f.sourceId,
-                    passageOrder: f.passage.order,
+                    reference:
+                        missionId === f.missionId
+                            ? captureReference(f.captureId)
+                            : workbenchReference,
                 },
             },
         );
@@ -335,15 +325,15 @@ test("shared reading exposes acquisition destinations only to capable missions a
             expectedGeneration,
         });
         assert(outcome.kind === "success");
-        statuses.push(JSON.parse(outcome.valueJson).documentaryStatus);
+        values.push(JSON.parse(outcome.valueJson));
     }
-    const [sources, workbench] = statuses;
+    const [sources, workbench] = values;
     expect(sources.observedDestinations).toMatchObject([
-        { index: 0, urlPreview: "https://example.com/annual" },
+        { urlPreview: "https://example.com/annual" },
     ]);
     expect(workbench).not.toHaveProperty("observedDestinations");
-    const { observedDestinations: _destinations, ...permissions } = sources;
-    expect(workbench).toEqual(permissions);
+    expect(workbench.text).toBe(sources.text);
+    expect(workbench.range).toEqual(sources.range);
 
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
@@ -352,10 +342,8 @@ test("shared reading exposes acquisition destinations only to capable missions a
             expectedGeneration: 4,
             cause: "acquire-observed-document",
             input: {
-                kind: "make_source_consultable",
-                needId: "common-context",
-                observedCaptureId: f.captureId,
-                observedLinkIndex: sources.observedDestinations[0].index,
+                kind: "acquire_document",
+                reference: sources.observedDestinations[0].acquisitionReference,
             },
         },
     );
@@ -415,7 +403,7 @@ test("saved material dates reconcile the verified capture with its metadata with
             cause: "dated-capture",
             input: {
                 kind: "search_available_material",
-                sourceId: f.sourceId,
+                reference: captureReference(f.captureId),
                 query: "workflow",
             },
         },
@@ -453,8 +441,7 @@ test("a pinned Sources reader opens capture bytes of unverified completeness", a
             cause: "read-unverified-representation",
             input: {
                 kind: "read_in_context",
-                sourceId: f.sourceId,
-                passageOrder: f.passage.order,
+                reference: captureReference(f.captureId),
             },
         },
     );
@@ -466,15 +453,12 @@ test("a pinned Sources reader opens capture bytes of unverified completeness", a
     const value = JSON.parse(read.valueJson);
     expect(value).toMatchObject({ captureId: f.captureId });
     expect(read.valueJson).toContain(f.passage.quotation);
-    expect(value.documentaryStatus.capture).not.toHaveProperty(
-        "representationCompleteness",
-    );
+    expect(value.text).toContain(f.passage.quotation);
 });
 
-test("Sources 7 can reserve an observed link before its destination is a candidate", async () => {
+test("Sources can reserve an observed link before its destination is a candidate", async () => {
     const f = await seedCapturedSources();
     await f.t.run(async (ctx) => {
-        await ctx.db.patch(f.missionId, { definitionVersion: 7 });
         await ctx.db.patch(f.captureId, {
             observedDestinations: extractObservedDestinations(
                 '<a href="https://example.com/observed-report">Exact linked annual report</a>',

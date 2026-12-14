@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
@@ -143,6 +144,7 @@ test("a confirmed framing effect survives a lost action acknowledgement without 
                 messageId: message._id,
                 expectedRevision: 1,
                 content: { scope: "Payments workflow", questions: [] },
+                eventBasis: { kind: "none" },
             },
         },
     );
@@ -172,7 +174,7 @@ test("a confirmed framing effect survives a lost action acknowledgement without 
 });
 
 test("an unconfirmed durable action is unknown immediately and is never blindly retried", async () => {
-    const { t, args, sourceId } = await seedInspectedEvidence();
+    const { t, args, captureId } = await seedInspectedEvidence();
     const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
@@ -199,7 +201,10 @@ test("an unconfirmed durable action is unknown immediately and is never blindly 
         missionId,
         expectedGeneration: 4,
         cause: "uncertain",
-        input: { kind: "read_in_context", sourceId, passageOrder: 0 },
+        input: {
+            kind: "read_in_context",
+            reference: documentaryReference({ issuer: "capture", captureId }),
+        },
     });
     expect(
         await dispatchFixtureOperation(t, {
@@ -361,6 +366,7 @@ test("expiry retains a confirmed effect after a crash instead of labelling its o
                 messageId: message._id,
                 expectedRevision: 1,
                 content: { scope: "Retained payments framing", questions: [] },
+                eventBasis: { kind: "none" },
             },
         },
     );
@@ -398,8 +404,7 @@ test("expiry retains a confirmed effect after a crash instead of labelling its o
 });
 
 test("native dispatch persists exact retained reading once and continuation receives the result", async () => {
-    const { t, args, sourceId, captureId, text } =
-        await seedInspectedEvidence();
+    const { t, args, captureId, text } = await seedInspectedEvidence();
     vi.stubGlobal(
         "fetch",
         vi.fn(() => {
@@ -416,7 +421,10 @@ test("native dispatch persists exact retained reading once and continuation rece
         missionId,
         expectedGeneration: 4,
         cause: "native-inspection",
-        input: { kind: "read_in_context" as const, sourceId, passageOrder: 0 },
+        input: {
+            kind: "read_in_context" as const,
+            reference: documentaryReference({ issuer: "capture", captureId }),
+        },
     };
     const requestId = await t.mutation(
         internal.execution.operations.enqueue,
@@ -498,7 +506,10 @@ test("a source refusal after admission is retained and prevents cached result re
         missionId,
         expectedGeneration: 4,
         cause: "inspection",
-        input: { kind: "read_in_context", sourceId, passageOrder: 0 },
+        input: {
+            kind: "read_in_context",
+            reference: documentaryReference({ issuer: "capture", captureId }),
+        },
     });
     expect(
         await dispatchFixtureOperation(t, {
@@ -524,7 +535,7 @@ test("a source refusal after admission is retained and prevents cached result re
             requestId,
             expectedGeneration: 4,
         }),
-    ).toMatchObject({ kind: "refused", code: "source_not_approved" });
+    ).toMatchObject({ kind: "refused", code: "capture_identity_conflict" });
     const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
@@ -542,7 +553,8 @@ test("a source refusal after admission is retained and prevents cached result re
 });
 
 test("every mixed batch request has a persisted outcome and later dispatch rechecks generation", async () => {
-    const { t, args, sourceId } = await seedInspectedEvidence();
+    const { t, args, sourceId, captureId } = await seedInspectedEvidence();
+    const reference = documentaryReference({ issuer: "capture", captureId });
     const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
@@ -566,7 +578,7 @@ test("every mixed batch request has a persisted outcome and later dispatch reche
                 {
                     callId: "read",
                     name: "read_in_context",
-                    inputJson: JSON.stringify({ sourceId, passageOrder: 0 }),
+                    inputJson: JSON.stringify({ reference }),
                 },
                 {
                     callId: "shadowed-discriminator",
@@ -808,7 +820,9 @@ test("a framing write and its receipt roll back together before failure settleme
     const piLease = await claimFixturePiLease(f.t, active.missionId, 1);
     const enqueue = (
         cause: string,
-        eventBasis?: { kind: "analyst"; excerpt: string },
+        eventBasis: { kind: "analyst"; excerpt: string } | { kind: "none" } = {
+            kind: "none",
+        },
     ) =>
         f.t.mutation(internal.execution.operations.enqueue, {
             missionId: active.missionId,

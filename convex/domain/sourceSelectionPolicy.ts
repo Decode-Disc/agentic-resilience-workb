@@ -2146,7 +2146,7 @@ function familyCap(
     return 4;
 }
 
-function legacyFamilyGaps(
+function familyGaps(
     roles: ReadonlyArray<SourceCoverageRole>,
 ): Array<SourceFamily> {
     return [...new Set(roles.map((role) => FAMILY_BY_ROLE[role]))];
@@ -2214,10 +2214,8 @@ export function buildSourceSelectionProposal(input: {
     researchAngle?: string;
     rejectedSourceIds?: readonly string[];
     ceiling?: number;
-    /** @deprecated v1 compatibility; use ceiling. */
-    target?: number;
 }): SourceSelectionProposalResult {
-    const ceiling = Math.max(1, Math.floor(input.ceiling ?? input.target ?? 1));
+    const ceiling = Math.max(1, Math.floor(input.ceiling ?? 1));
     const angleTokens = new Set(normalizedTokens(input.researchAngle));
     const classified = input.candidates
         .map((candidate) => classifySourceCandidate(candidate, input.company))
@@ -2473,7 +2471,7 @@ export function buildSourceSelectionProposal(input: {
     return {
         items,
         documentaryCoverageGaps,
-        gaps: legacyFamilyGaps(coverageGaps),
+        gaps: familyGaps(coverageGaps),
         coverageGaps,
         counts: {
             recommended: items.filter(

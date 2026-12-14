@@ -2,7 +2,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 
 /** Signals contention for the existing visitor execution slot without conflating authorization or checkpoint failures. */
-export class ExecutionSlotUnavailableError extends Error {
+class ExecutionSlotUnavailableError extends Error {
     constructor() {
         super("A research workflow is already running");
         this.name = "ExecutionSlotUnavailableError";

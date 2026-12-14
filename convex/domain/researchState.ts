@@ -20,8 +20,6 @@ import {
 import type { SourcesPreparationProgress } from "./sourcesContracts";
 import { supportsResearchControl } from "./transitions";
 
-export { researchStatus } from "./researchStateContracts";
-
 export type LoadedResearchStateFacts = {
     framing?: Doc<"framingRevisions"> | null;
     preparation?: Doc<"sourceSelectionProposalRebuilds"> | null;

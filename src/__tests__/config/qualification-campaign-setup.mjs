@@ -10,6 +10,7 @@ import {
 import {
     qualificationReviewApiAnalysis,
     qualificationReviewCodexCredential,
+    qualificationReviewDefaultModelRuntime,
     qualificationReviewPayload,
     qualificationReviewReport,
     qualificationReviewResponse,
@@ -43,7 +44,7 @@ import { runCampaign } from "../../../scripts/evaluations/workbench-browser/camp
 import { sha256 } from "../../../scripts/evaluations/workbench-browser/protocol.ts";
 
 const makeManifest = () => ({
-    version: 1,
+    version: 2,
     key: "prepared",
     objective: "Qualify the protected Workbench path",
     capability: "workbench",
@@ -56,7 +57,38 @@ const makeManifest = () => ({
     expectations: [
         { id: "initial-framing", checks: ["proposed-framing-is-saved"] },
     ],
-    models: { workbench: { model: "fixture", reasoning: "recommended" } },
+    configurations: [
+        {
+            id: "main",
+            purpose: "quality",
+            models: {
+                workbench: { model: "fixture", reasoning: "recommended" },
+            },
+        },
+    ],
+    scenarios: [
+        {
+            id: "initial-framing",
+            company: {
+                cik: "1",
+                name: "Fixture",
+                ticker: "FIX",
+                websiteUrl: "https://example.com",
+            },
+            framing: {
+                scope: "Fixture",
+                questions: [
+                    {
+                        id: "position",
+                        text: "What changed?",
+                        shortLabel: "Position",
+                        rationale: "Review the evidence.",
+                    },
+                ],
+            },
+            steps: [{ id: "save", action: "save_framing" }],
+        },
+    ],
     correctionPaths: ["convex/execution"],
     maximumLots: 2,
     repetitionsPerCandidate: 1,
@@ -234,6 +266,7 @@ export {
     mkdtempSync,
     qualificationReviewApiAnalysis,
     qualificationReviewCodexCredential,
+    qualificationReviewDefaultModelRuntime,
     qualificationReviewPayload,
     qualificationReviewReport,
     qualificationReviewResponse,

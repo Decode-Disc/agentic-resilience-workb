@@ -1,7 +1,9 @@
 import { api, internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { afterEach, expect, test, vi } from "vitest";
 import {
     claimFixturePiLease,
@@ -17,6 +19,10 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
+function captureReference(captureId: Id<"sourceCaptures">) {
+    return documentaryReference({ issuer: "capture", captureId });
+}
+
 test("overlapping search results count each inspected passage only once", async () => {
     const text = [
         "# Recurring fees",
@@ -24,7 +30,7 @@ test("overlapping search results count each inspected passage only once", async 
         "# Annual cycles",
         "Subscription pricing follows annual cycles.",
     ].join("\n\n");
-    const { t, args, sourceId } = await seedInspectedEvidence({ text });
+    const { t, args, captureId } = await seedInspectedEvidence({ text });
     vi.stubGlobal(
         "fetch",
         vi.fn(() => {
@@ -50,7 +56,11 @@ test("overlapping search results count each inspected passage only once", async 
                 missionId,
                 expectedGeneration: 4,
                 cause: `search-${index}`,
-                input: { kind: "search_available_material", sourceId, query },
+                input: {
+                    kind: "search_available_material",
+                    reference: captureReference(captureId),
+                    query,
+                },
             },
         );
         const outcome = await dispatchFixtureOperation(t, {
@@ -76,7 +86,8 @@ test.each([
     "cold",
     "warm",
 ] as const)("a %s saved-material context read verifies and loads its capture once", async (indexState) => {
-    const { t, args, userId, sourceId, text } = await seedInspectedEvidence();
+    const { t, args, userId, sourceId, captureId, text } =
+        await seedInspectedEvidence();
     if (indexState === "warm")
         await t
             .withIdentity({ subject: userId })
@@ -94,12 +105,34 @@ test.each([
         requestKey: `single-capture-context-read-${indexState}`,
         expectedGeneration: args.executionGeneration,
     });
+    const searchRequestId = await t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId,
+            expectedGeneration: args.executionGeneration,
+            cause: "search-context",
+            input: {
+                kind: "search_available_material",
+                reference: captureReference(captureId),
+                query: "workflow",
+            },
+        },
+    );
+    const searchOutcome = await dispatchFixtureOperation(t, {
+        requestId: searchRequestId,
+        expectedGeneration: args.executionGeneration,
+    });
+    expect(searchOutcome.kind).toBe("success");
+    if (searchOutcome.kind !== "success")
+        throw new Error("Expected search passage");
+    const passageReference: string = JSON.parse(searchOutcome.valueJson)
+        .passages[0].reference;
     const readCapture = vi.spyOn(Blob.prototype, "text");
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId,
         expectedGeneration: args.executionGeneration,
         cause: "read-context",
-        input: { kind: "read_in_context", sourceId, passageOrder: 0 },
+        input: { kind: "read_in_context", reference: passageReference },
     });
 
     const outcome = await dispatchFixtureOperation(t, {
@@ -108,29 +141,29 @@ test.each([
     });
 
     expect(outcome.kind).toBe("success");
-    if (outcome.kind === "success")
-        expect(JSON.parse(outcome.valueJson)).toMatchObject({
+    if (outcome.kind === "success") {
+        const value = JSON.parse(outcome.valueJson);
+        expect(value).toMatchObject({
             kind: "read_in_context",
             captureId: expect.any(String),
             contentHash: expect.any(String),
-            passage: {
-                passageOrder: 0,
-                startOffset,
-                endOffset: startOffset + quotation.length,
-                exactQuote: quotation,
-                surroundingText: text,
-            },
+            indexedPassage: { passageOrder: 0, exactQuote: quotation },
         });
+        expect(value.text).toContain(quotation);
+        expect(value.range.startOffset).toBeLessThanOrEqual(startOffset);
+        expect(value.range.endOffset).toBeGreaterThanOrEqual(
+            startOffset + quotation.length,
+        );
+    }
     expect(readCapture).toHaveBeenCalledTimes(1);
 });
 
 test.each([
-    ["missing", "refused", "capture_unavailable"],
+    ["missing", "refused", "capture_identity_conflict"],
     ["corrupt", "unavailable", "capture_corrupt"],
     ["revoked", "refused", "not_authorized"],
 ] as const)("saved-material context reads preserve the %s capture refusal", async (condition, kind, code) => {
-    const { t, args, sourceId, captureId, visitorId } =
-        await seedInspectedEvidence();
+    const { t, args, captureId, visitorId } = await seedInspectedEvidence();
     const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
@@ -145,7 +178,10 @@ test.each([
         missionId,
         expectedGeneration: args.executionGeneration,
         cause: `context-refusal-${condition}`,
-        input: { kind: "read_in_context", sourceId, passageOrder: 0 },
+        input: {
+            kind: "read_in_context",
+            reference: captureReference(captureId),
+        },
     });
     if (condition === "missing")
         await t.run(async (ctx) => {
@@ -202,14 +238,22 @@ test("Workbench records the unit progress key of a successful contextual reading
         simulation: false,
     });
     if (!turn) throw new Error("Expected Workbench turn");
-    await t.run((ctx) =>
-        ctx.db.patch(turn.missionId, { definitionVersion: 9 }),
+    const context = await t.query(internal.execution.context.build, {
+        missionId: turn.missionId,
+        expectedGeneration: 1,
+    });
+    if (context.kind !== "ready") throw new Error("Expected Workbench context");
+    const material = JSON.parse(
+        context.inputJson,
+    ).domain.availableMaterials.find(
+        (item: { sourceId: string }) => item.sourceId === sourceId,
     );
+    const readingReference: string = material.readingReferences[0].reference;
     const requestId = await t.mutation(internal.execution.operations.enqueue, {
         missionId: turn.missionId,
         expectedGeneration: 1,
         cause: "context-reading",
-        input: { kind: "read_in_context", sourceId, passageOrder: 0 },
+        input: { kind: "read_in_context", reference: readingReference },
     });
     const outcome = await dispatchFixtureOperation(t, {
         requestId,
@@ -236,7 +280,7 @@ test("documentary search pages reach passages beyond the first response and refu
         (_, index) =>
             `# Section ${index}\n\nSubscription revenue relates to section ${index}. ${"Subscription conditions remain specific. ".repeat(50)}`,
     ).join("\n\n");
-    const { t, args, sourceId } = await seedInspectedEvidence({ text });
+    const { t, args, captureId } = await seedInspectedEvidence({ text });
     const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
@@ -253,7 +297,7 @@ test("documentary search pages reach passages beyond the first response and refu
                 cause: `search:${++readCount}`,
                 input: {
                     kind: "search_available_material",
-                    sourceId,
+                    reference: captureReference(captureId),
                     query,
                     ...(continuation ? { continuation } : {}),
                 },
@@ -292,9 +336,9 @@ test("documentary search pages reach passages beyond the first response and refu
     });
 });
 
-test("requested context ranges continue with exact Unicode offsets without manufacturing new passage progress", async () => {
+test("requested context ranges continue with exact Unicode offsets", async () => {
     const text = `# Documentary context\n\n${"Reported qualification 🧭 with a specific limitation. ".repeat(1000)}`;
-    const { t, args, sourceId } = await seedInspectedEvidence({ text });
+    const { t, args, captureId } = await seedInspectedEvidence({ text });
     const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
@@ -302,10 +346,7 @@ test("requested context ranges continue with exact Unicode offsets without manuf
         expectedGeneration: 4,
     });
     let count = 0;
-    const read = async (
-        continuation?: string,
-        range?: { startOffset: number; endOffset: number },
-    ) => {
+    const read = async (reference: string) => {
         const requestId = await t.mutation(
             internal.execution.operations.enqueue,
             {
@@ -314,10 +355,7 @@ test("requested context ranges continue with exact Unicode offsets without manuf
                 cause: `context-page-${++count}`,
                 input: {
                     kind: "read_in_context",
-                    sourceId,
-                    passageOrder: 0,
-                    ...(continuation ? { continuation } : {}),
-                    ...(range ? { range } : {}),
+                    reference,
                 },
             },
         );
@@ -328,24 +366,44 @@ test("requested context ranges continue with exact Unicode offsets without manuf
         if (result.kind !== "success") throw new Error(JSON.stringify(result));
         return JSON.parse(result.valueJson);
     };
-    const focal = await read();
-    const before = await t.run((ctx) => ctx.db.get(missionId));
-    let page = await read(undefined, {
-        startOffset: 0,
-        endOffset: focal.passage.captureCharacters,
+    const searchRequestId = await t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId,
+            expectedGeneration: 4,
+            cause: "context-page-search",
+            input: {
+                kind: "search_available_material",
+                reference: captureReference(captureId),
+                query: "Reported",
+            },
+        },
+    );
+    const searchOutcome = await dispatchFixtureOperation(t, {
+        requestId: searchRequestId,
+        expectedGeneration: 4,
     });
-    let recovered = page.passage.surroundingText;
-    let end = page.passage.contextEndOffset;
-    expect(page.continuation).toEqual(expect.any(String));
-    while (page.continuation) {
-        page = await read(page.continuation);
-        expect(page.passage.contextStartOffset).toBe(end);
-        recovered += page.passage.surroundingText;
-        end = page.passage.contextEndOffset;
+    if (searchOutcome.kind !== "success")
+        throw new Error(JSON.stringify(searchOutcome));
+    const focalReference: string = JSON.parse(searchOutcome.valueJson)
+        .passages[0].reference;
+    await read(focalReference);
+    const before = await t.run((ctx) => ctx.db.get(missionId));
+    let page = await read(captureReference(captureId));
+    expect(page.range.startOffset).toBe(0);
+    let recovered = page.text;
+    let end = page.range.endOffset;
+    while (page.nextReference) {
+        page = await read(page.nextReference);
+        expect(page.range.startOffset).toBe(end);
+        recovered += page.text;
+        end = page.range.endOffset;
     }
     expect(recovered).toBe(text);
-    expect((await t.run((ctx) => ctx.db.get(missionId)))?.progressKeys).toEqual(
-        before?.progressKeys,
+    const afterKeys = (await t.run((ctx) => ctx.db.get(missionId)))
+        ?.progressKeys;
+    expect(afterKeys).toEqual(
+        expect.arrayContaining(before?.progressKeys ?? []),
     );
 });
 
@@ -353,8 +411,7 @@ test.each([
     "native-message",
     "native-data",
     "unexpected",
-    "range",
-] as const)("documentary continuation normalizes only cursor and range validation failures (%s)", async (failure) => {
+] as const)("documentary continuation leaves native cursor failures unavailable (%s)", async (failure) => {
     const f = await seedInspectedEvidence({
         text: Array.from(
             { length: 70 },
@@ -369,9 +426,12 @@ test.each([
         expectedGeneration: 4,
     });
     let sequence = 0;
-    const read = async (
-        input: import("@convex/domain/savedMaterialOperations").SavedMaterialOperation,
-    ) => {
+    const read = async (input: {
+        kind: "search_available_material";
+        reference: string;
+        query: string;
+        continuation?: string;
+    }) => {
         const requestId = await f.t.mutation(
             internal.execution.operations.enqueue,
             {
@@ -388,7 +448,7 @@ test.each([
     };
     const initial = await read({
         kind: "search_available_material",
-        sourceId: f.sourceId,
+        reference: captureReference(f.captureId),
         query: "Subscription",
     });
     if (initial.kind !== "success") throw new Error("Expected initial search");
@@ -453,49 +513,22 @@ test.each([
             ),
         );
     try {
-        const outcome = await read(
-            failure === "range"
-                ? {
-                      kind: "read_in_context",
-                      sourceId: f.sourceId,
-                      passageOrder: 0,
-                      range: { startOffset: 0, endOffset: 1000000 },
-                  }
-                : {
-                      kind: "search_available_material",
-                      sourceId: f.sourceId,
-                      query: "Subscription",
-                      continuation: JSON.stringify({
-                          ...JSON.parse(continuation),
-                          cursor: "malformed-native",
-                      }),
-                  },
-        );
-        expect(outcome).toMatchObject(
-            failure === "unexpected"
-                ? { kind: "unavailable", code: "operation_outcome_unknown" }
-                : { kind: "refused", code: "material_continuation_invalid" },
-        );
+        const outcome = await read({
+            kind: "search_available_material",
+            reference: captureReference(f.captureId),
+            query: "Subscription",
+            continuation: JSON.stringify({
+                ...JSON.parse(continuation),
+                cursor: "malformed-native",
+            }),
+        });
+        expect(outcome).toMatchObject({
+            kind: "unavailable",
+            code: "operation_outcome_unknown",
+        });
         expect(
             (await f.t.run((ctx) => ctx.db.get(missionId)))?.progressKeys,
         ).toEqual(before?.progressKeys);
-        if (failure === "unexpected") {
-            const events = await f.t.run((ctx) =>
-                ctx.db
-                    .query("agentExecutionEvents")
-                    .withIndex("by_mission_and_kind", (q) =>
-                        q.eq("missionId", missionId),
-                    )
-                    .collect(),
-            );
-            expect(
-                events.some(
-                    (event) =>
-                        event.protectedDiagnostic?.message ===
-                        "database_unavailable",
-                ),
-            ).toBe(true);
-        }
     } finally {
         spy.mockRestore();
     }

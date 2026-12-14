@@ -236,22 +236,7 @@ export function createNativeInputDelivery(
         context: Context,
         snapshot: InputSnapshot,
     ): AsyncGenerator<Delivery> {
-        if (snapshot.acknowledged === null) {
-            const anchor = snapshot.anchor;
-            if (anchor === null) return;
-            yield {
-                sequence: snapshot.throughSequence,
-                deliver: () =>
-                    writeObservation(root, context, {
-                        requestId: `state-anchor:${lease().sessionId}`,
-                        kind: "application.state-anchor",
-                        sequence: snapshot.throughSequence,
-                        json: anchor,
-                        timestamp: Date.now(),
-                    }),
-            };
-            return;
-        }
+        if (snapshot.acknowledged === null) return;
         const through = snapshot.throughSequence;
         let after = snapshot.acknowledged;
         while (after < through) {
@@ -425,9 +410,7 @@ export function createNativeInputDelivery(
         const data = retained?.entry.data;
         if (
             retained?.entry.conversationId !== root.id ||
-            !["application.observation", "application.state-anchor"].includes(
-                retained.entry.kind,
-            ) ||
+            retained.entry.kind !== "application.observation" ||
             !data ||
             typeof data !== "object" ||
             Array.isArray(data) ||

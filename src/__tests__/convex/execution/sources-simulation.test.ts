@@ -15,18 +15,48 @@ const enabled = makeFunctionReference<
     { runId: Id<"researchRuns"> },
     boolean
 >("sourcesSimulation:enabled");
-const manifest = () => ({
-    version: 1,
+const manifest = (runCik: string) => ({
+    version: 2,
     key: "sources-simulation",
     objective: "Qualify real Sources execution with simulated external replies",
     capability: "sources",
     mode: "deterministic",
+    researchDurationMs: 15 * 60_000,
     batteryHash: "a".repeat(64),
     expectations: [{ id: "sources", checks: ["prepared"] }],
-    models: {
-        workbench: { model: "fixture", reasoning: "recommended" },
-        sources: { model: "fixture", reasoning: "recommended" },
-    },
+    configurations: [
+        {
+            id: "main",
+            purpose: "quality",
+            models: {
+                workbench: { model: "fixture", reasoning: "recommended" },
+                sources: { model: "fixture", reasoning: "recommended" },
+            },
+        },
+    ],
+    scenarios: [
+        {
+            id: "sources",
+            company: {
+                cik: runCik,
+                name: "Fixture",
+                ticker: "FIX",
+                websiteUrl: "https://example.com",
+            },
+            framing: {
+                scope: "Simulation of a documentary workflow",
+                questions: [
+                    {
+                        id: "workflow",
+                        text: "How does the documentary workflow operate?",
+                        shortLabel: "Workflow",
+                        rationale: "Exercise documentary preparation.",
+                    },
+                ],
+            },
+            steps: [{ id: "save", action: "save_framing" }],
+        },
+    ],
     correctionPaths: ["convex"],
     maximumLots: 2,
     repetitionsPerCandidate: 2,
@@ -34,6 +64,18 @@ const manifest = () => ({
     perLot: emptyCampaignLimits(),
     total: emptyCampaignLimits(),
 });
+/** Stages the scenario binding `bindCampaignScenarios` would write for a framing-lifecycle run. */
+async function bindSimulatedScenario(
+    t: Awaited<ReturnType<typeof seedWorkbench>>["t"],
+    contextId: Id<"browserTestContexts">,
+    runId: Id<"researchRuns">,
+) {
+    await t.run((ctx) =>
+        ctx.db.patch(contextId, {
+            simulatedScenarios: [{ id: "sources", runId }],
+        }),
+    );
+}
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -41,7 +83,10 @@ afterEach(() => {
 test("a zero-provider Sources campaign enables only its active owned local fixture and revokes without live fallback", async () => {
     const f = await seedWorkbench(true);
     expect(await f.t.query(enabled, { runId: f.runId })).toBe(false);
-    const m = campaignManifestSchema.parse(manifest());
+    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
+    if (!run?.browserTestContextId || !run.companySnapshot?.cik)
+        throw new Error("Missing browser context");
+    const m = campaignManifestSchema.parse(manifest(run.companySnapshot.cik));
     const campaignId = await f.t.mutation(
         internal.qualificationCampaigns.authorize,
         { manifest: m },
@@ -52,12 +97,11 @@ test("a zero-provider Sources campaign enables only its active owned local fixtu
         candidateHash: "b".repeat(64),
         changedPaths: [],
     });
-    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
-    if (!run?.browserTestContextId) throw new Error("Missing browser context");
     await f.t.mutation(internal.qualificationCampaigns.bind, {
         lotId,
         contextId: run.browserTestContextId,
     });
+    await bindSimulatedScenario(f.t, run.browserTestContextId, f.runId);
     expect(await f.t.query(enabled, { runId: f.runId })).toBe(true);
     const framing = await f.client.query(api.framing.get, { runId: f.runId });
     if (!framing || !run.ownerVisitorId)
@@ -136,6 +180,207 @@ test("the registered Sources simulator requests actual discovery instead of manu
     });
 });
 
+test("simulation context is invalid when the candidate has no acquisition reference", () => {
+    expect(sourcesDefinition.simulate).toBeTypeOf("function");
+    const result = sourcesDefinition.simulate?.({
+        activeWork: {
+            needs: [{ id: "need", version: 1 }],
+            candidates: [{ sourceId: "source-1" }],
+            work: [],
+        },
+        triggeringRequestsAndResults: [
+            {
+                requestId: "request-1",
+                input: { kind: "discover_sources_for_need" },
+                outcome: { kind: "success" },
+            },
+        ],
+    });
+    expect(result).toEqual({
+        kind: "blocked",
+        code: "simulation_context_invalid",
+    });
+});
+
+const simulationSnapshot = (
+    latest: {
+        requestId: string;
+        input: { kind: string };
+        outcome: { kind: string; captureId?: string } | null;
+    },
+    readingReferences: {
+        readRequestId: string;
+        passageOrders: number[];
+    }[] = [],
+    captures: {
+        captureId?: string;
+        sourceId?: string;
+        readingReferences: { reference: string }[];
+    }[] = [
+        {
+            captureId: "capture-1",
+            sourceId: "source-1",
+            readingReferences: [{ reference: "reading-ref" }],
+        },
+    ],
+    title?: string,
+) => ({
+    activeWork: {
+        needs: [{ id: "need-1" }],
+        candidates: [
+            {
+                sourceId: "source-1",
+                acquisitionReference: "acquisition-ref",
+                ...(title ? { title } : {}),
+            },
+        ],
+        captures,
+        readingReferences,
+    },
+    triggeringRequestsAndResults: [latest],
+});
+
+test("zero-passage search continues into a contextual read of the captured document", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot({
+            requestId: "search-1",
+            input: { kind: "search_available_material" },
+            outcome: { kind: "success" },
+        }),
+    );
+    expect(result).toMatchObject({
+        kind: "operations",
+        requests: [{ name: "read_in_context" }],
+    });
+    if (result?.kind !== "operations") throw new Error("Expected operations");
+    expect(JSON.parse(result.requests[0]?.inputJson ?? "{}")).toEqual({
+        reference: "reading-ref",
+    });
+});
+
+test("search with passages still submits qualification directly from the search", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot(
+            {
+                requestId: "search-1",
+                input: { kind: "search_available_material" },
+                outcome: { kind: "success", captureId: "capture-1" },
+            },
+            [{ readRequestId: "search-1", passageOrders: [7] }],
+        ),
+    );
+    expect(result).toMatchObject({
+        kind: "operations",
+        requests: [{ name: "submit_documentary_qualification" }],
+    });
+    if (result?.kind !== "operations") throw new Error("Expected operations");
+    expect(JSON.parse(result.requests[0]?.inputJson ?? "{}")).toMatchObject({
+        sourceId: "source-1",
+        captureId: "capture-1",
+        changes: [
+            {
+                contribution: {
+                    evidence: [{ readRequestId: "search-1", passageOrder: 7 }],
+                },
+            },
+        ],
+    });
+});
+
+test("contextual read after an empty search issues one derived search from the candidate title", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot(
+            {
+                requestId: "read-1",
+                input: { kind: "read_in_context" },
+                outcome: { kind: "success", captureId: "capture-1" },
+            },
+            [{ readRequestId: "read-1", passageOrders: [] }],
+            undefined,
+            "Zephyr archival products",
+        ),
+    );
+    expect(result).toMatchObject({
+        kind: "operations",
+        requests: [{ name: "search_available_material" }],
+    });
+    if (result?.kind !== "operations") throw new Error("Expected operations");
+    expect(JSON.parse(result.requests[0]?.inputJson ?? "{}")).toEqual({
+        reference: "reading-ref",
+        query: "zephyr archival products",
+    });
+});
+
+test("contextual read without a usable candidate title stays typed-blocked", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot(
+            {
+                requestId: "read-1",
+                input: { kind: "read_in_context" },
+                outcome: { kind: "success", captureId: "capture-1" },
+            },
+            [{ readRequestId: "read-1", passageOrders: [] }],
+        ),
+    );
+    expect(result).toEqual({
+        kind: "blocked",
+        code: "simulation_material_unavailable",
+    });
+});
+
+test("derived search returning no passages does not read again", () => {
+    const snapshot = simulationSnapshot(
+        {
+            requestId: "search-2",
+            input: { kind: "search_available_material" },
+            outcome: { kind: "success" },
+        },
+        [],
+        undefined,
+        "Zephyr archival products",
+    );
+    snapshot.triggeringRequestsAndResults = [
+        {
+            requestId: "search-1",
+            input: { kind: "search_available_material" },
+            outcome: { kind: "success" },
+        },
+        {
+            requestId: "read-1",
+            input: { kind: "read_in_context" },
+            outcome: { kind: "success", captureId: "capture-1" },
+        },
+        {
+            requestId: "search-2",
+            input: { kind: "search_available_material" },
+            outcome: { kind: "success" },
+        },
+    ];
+    const result = sourcesDefinition.simulate?.(snapshot);
+    expect(result).toEqual({
+        kind: "blocked",
+        code: "simulation_material_unavailable",
+    });
+});
+
+test("zero-passage search without a captured reading reference stays typed-blocked", () => {
+    const result = sourcesDefinition.simulate?.(
+        simulationSnapshot(
+            {
+                requestId: "search-1",
+                input: { kind: "search_available_material" },
+                outcome: { kind: "success" },
+            },
+            [],
+            [],
+        ),
+    );
+    expect(result).toEqual({
+        kind: "blocked",
+        code: "simulation_material_unavailable",
+    });
+});
+
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
 
 test("simulated discovery, acquisition, reads and control use real operations without paid receipts", async () => {
@@ -143,12 +388,16 @@ test("simulated discovery, acquisition, reads and control use real operations wi
     const f = await seedCapturedSources();
     vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
-    await f.t.run(async (ctx) => {
+    const runCik = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
-        if (!run?.ownerVisitorId) throw new Error("Missing owner");
+        if (!run?.ownerVisitorId || !run.companyId)
+            throw new Error("Missing owner");
         const visitor = await ctx.db.get(run.ownerVisitorId);
         if (!visitor) throw new Error("Missing visitor");
         await ctx.db.patch(visitor.invitationId, { slotKey: "analyst-4" });
+        const company = await ctx.db.get(run.companyId);
+        if (!company) throw new Error("Missing company");
+        return company.cik;
     });
     const contextId = await f.t.mutation(
         internal.runWorkspace.openBrowserTestContext,
@@ -166,7 +415,7 @@ test("simulated discovery, acquisition, reads and control use real operations wi
     );
     const campaignId = await f.t.mutation(
         internal.qualificationCampaigns.authorize,
-        { manifest: campaignManifestSchema.parse(manifest()) },
+        { manifest: campaignManifestSchema.parse(manifest(runCik)) },
     );
     const lotId = await f.t.mutation(internal.qualificationCampaigns.admit, {
         campaignId,
@@ -178,6 +427,7 @@ test("simulated discovery, acquisition, reads and control use real operations wi
         lotId,
         contextId,
     });
+    await bindSimulatedScenario(f.t, contextId, f.runId);
     const prep = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     const need = prep?.sourcesMission?.needs[0];
     if (!need) throw new Error("Missing need");
@@ -339,6 +589,152 @@ test("simulated discovery, acquisition, reads and control use real operations wi
                 taskType: "documentary_qualification",
                 executionMode: "showcase",
                 fixtureId: "sources-simulation",
+            }),
+        ]),
+    );
+    expect(
+        await f.t.run((ctx) =>
+            ctx.db
+                .query("providerCalls")
+                .withIndex("by_run", (q) => q.eq("runId", f.runId))
+                .collect(),
+        ),
+    ).toEqual([]);
+});
+
+test("simulator completes through real operations when the fixed query misses the document", async () => {
+    vi.useFakeTimers();
+    const f = await seedCapturedSources({
+        text: "Zephyr archival products\n\nZephyr Analytics sells archival consultation products to insurers and archives records.",
+    });
+    vi.stubEnv("E2E_FIXTURES_ENABLED", "true");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    const runCik = await f.t.run(async (ctx) => {
+        const run = await ctx.db.get(f.runId);
+        if (!run?.ownerVisitorId || !run.companyId)
+            throw new Error("Missing owner");
+        const visitor = await ctx.db.get(run.ownerVisitorId);
+        if (!visitor) throw new Error("Missing visitor");
+        await ctx.db.patch(visitor.invitationId, { slotKey: "analyst-4" });
+        const company = await ctx.db.get(run.companyId);
+        if (!company) throw new Error("Missing company");
+        return company.cik;
+    });
+    const contextId = await f.t.mutation(
+        internal.runWorkspace.openBrowserTestContext,
+        {
+            slotKey: "analyst-4",
+            contextKey: "sources-simulation-loop",
+            durationMs: 60000,
+        },
+    );
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.runId, {
+            purpose: "browser_test",
+            browserTestContextId: contextId,
+        }),
+    );
+    const campaignId = await f.t.mutation(
+        internal.qualificationCampaigns.authorize,
+        { manifest: campaignManifestSchema.parse(manifest(runCik)) },
+    );
+    const lotId = await f.t.mutation(internal.qualificationCampaigns.admit, {
+        campaignId,
+        key: "first",
+        candidateHash: "b".repeat(64),
+        changedPaths: [],
+    });
+    await f.t.mutation(internal.qualificationCampaigns.bind, {
+        lotId,
+        contextId,
+    });
+    await bindSimulatedScenario(f.t, contextId, f.runId);
+    await f.t.run((ctx) =>
+        ctx.db.patch(f.sourceId, { title: "Zephyr archival products" }),
+    );
+    const definition = getAgentDefinition("sources_v1");
+    const execute = async (
+        input: FunctionArgs<
+            typeof internal.execution.operations.enqueue
+        >["input"],
+    ) => {
+        const id = await f.t.mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: `simulated-loop-${input.kind}-${Date.now()}`,
+            input,
+        });
+        const outcome = await dispatchSourcesOperation(f.t, {
+            requestId: id,
+            expectedGeneration: 4,
+        });
+        if (outcome.kind !== "success")
+            throw new Error(JSON.stringify(outcome));
+        return { id, outcome };
+    };
+    const driven: string[] = [];
+    for (let turn = 0; turn < 6; turn++) {
+        const built = await f.t.query(internal.execution.context.build, {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+        });
+        if (built.kind !== "ready")
+            throw new Error(`Context unavailable: ${built.code}`);
+        const result = sourcesDefinition.simulate?.(
+            JSON.parse(built.inputJson),
+        );
+        if (!result) throw new Error("Missing simulator");
+        if (result.kind === "complete") {
+            expect(driven).toEqual([
+                "read_in_context",
+                "search_available_material",
+                "submit_documentary_qualification",
+            ]);
+            break;
+        }
+        if (result.kind !== "operations")
+            throw new Error(
+                `Simulator blocked at turn ${turn}: ${JSON.stringify(result)}`,
+            );
+        const request = result.requests[0];
+        if (!request) throw new Error("Missing simulated request");
+        driven.push(request.name);
+        const parsed = JSON.parse(request.inputJson) as Record<string, unknown>;
+        if (request.name === "submit_documentary_qualification") {
+            await execute({
+                kind: "submit_documentary_qualification",
+                sourceId: parsed.sourceId as Id<"sources">,
+                captureId: parsed.captureId as Id<"sourceCaptures">,
+                expectedTaskId: null,
+                changes: parsed.changes as never,
+            });
+        } else if (request.name === "search_available_material") {
+            expect(parsed.query).toBe("zephyr archival products");
+            await execute({
+                kind: "search_available_material",
+                reference: parsed.reference as string,
+                query: parsed.query as string,
+            });
+        } else if (request.name === "read_in_context") {
+            await execute({
+                kind: "read_in_context",
+                reference: parsed.reference as string,
+            });
+        } else {
+            throw new Error(`Unexpected simulated operation ${request.name}`);
+        }
+    }
+    expect(definition.id).toBe("sources_v1");
+    const tasks = await f.t.run((ctx) =>
+        ctx.db
+            .query("aiTaskResults")
+            .withIndex("by_run", (q) => q.eq("runId", f.runId))
+            .collect(),
+    );
+    expect(tasks).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                taskType: "documentary_qualification",
             }),
         ]),
     );

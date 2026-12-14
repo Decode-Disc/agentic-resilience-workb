@@ -33,92 +33,6 @@ const role = z
         reasoning: z.enum(reasoningPreferenceValues),
     })
     .strict();
-/** An explicit mandate, shared by the local CLI and server admission. It never grants authority by itself. */
-export const legacyCampaignManifestSchema = z
-    .object({
-        version: z.literal(1),
-        costAccountingPolicy: z
-            .enum(["conservative_v1", "known_final_v1"])
-            .optional(),
-        key: z.string().regex(/^[a-z0-9-]{1,60}$/),
-        objective: z.string().min(10).max(2000),
-        capability: z.enum(["workbench", "sources"]),
-        mode: z.enum(["deterministic", "live"]),
-        batteryHash: z.string().regex(/^[a-f0-9]{64}$/),
-        expectations: z
-            .array(
-                z
-                    .object({
-                        id: z.string().min(1),
-                        checks: z.array(z.string().min(1)).min(1),
-                    })
-                    .strict(),
-            )
-            .min(1)
-            .max(40),
-        models: z
-            .object({ workbench: role, sources: role.optional() })
-            .strict(),
-        controllerModel: z.string().min(1).max(200).optional(),
-        correctionPaths: z.array(z.string().min(1).max(300)).min(1).max(100),
-        maximumLots: z.number().int().min(1).max(100),
-        repetitionsPerCandidate: z.number().int().min(1).max(100),
-        expiresAt: z.number().int().positive().safe(),
-        perLot: campaignLimitsSchema,
-        total: campaignLimitsSchema,
-    })
-    .strict()
-    .superRefine((m, ctx) => {
-        const issue = (message: string) =>
-            ctx.addIssue({ code: "custom", message });
-        if (m.capability === "sources" && !m.models.sources)
-            issue("Sources model required");
-        if (m.controllerModel && m.capability !== "sources")
-            issue("Controller qualification requires Sources");
-        if (
-            new Set(m.expectations.map((e) => e.id)).size !==
-                m.expectations.length ||
-            m.expectations.some(
-                (e) => new Set(e.checks).size !== e.checks.length,
-            )
-        )
-            issue("Duplicate expectations");
-        for (const path of m.correctionPaths)
-            if (
-                path.startsWith("/") ||
-                path.split("/").some((p) => p === ".." || p === "") ||
-                /[\\*?]/.test(path)
-            )
-                issue(
-                    "Correction paths must be explicit repository paths or directories",
-                );
-        for (const key of [
-            "model",
-            "search",
-            "acquisition",
-            "costUsd",
-        ] as const)
-            if (m.perLot[key] > m.total[key])
-                issue("Per-lot allowance exceeds campaign total");
-        if (
-            m.perLot.model > (m.capability === "sources" ? 40 : 20) ||
-            m.perLot.costUsd > (m.capability === "sources" ? 2 : 0.5) ||
-            m.perLot.search > (m.capability === "sources" ? 4 : 0) ||
-            m.perLot.acquisition > (m.capability === "sources" ? 12 : 0)
-        )
-            issue(
-                "Per-lot allowance exceeds the existing qualification boundary",
-            );
-        if (
-            m.mode === "live"
-                ? m.perLot.model < 1 || m.perLot.costUsd <= 0
-                : Object.values(m.total).some((v) => v !== 0)
-        )
-            issue(
-                "Explicit live allowance or zero simulated allowance required",
-            );
-    });
-
 export type CampaignLimits = z.infer<typeof campaignLimitsSchema>;
 export type ConfigurableCampaignLimits = z.infer<
     typeof configurableCampaignLimitsSchema
@@ -382,7 +296,6 @@ export const qualificationScenarioSchema = z
 export const qualificationConfigurationSchema = z
     .object({
         id: identity,
-        taskMethods: z.enum(["retained_control", "native_skills"]).optional(),
         purpose: z.enum(["quality", "harness_stress"]),
         models: z
             .object({ workbench: role, sources: role.optional() })
@@ -392,13 +305,17 @@ export const qualificationConfigurationSchema = z
     .strict();
 const v2 = z
     .object({
-        ...legacyCampaignManifestSchema.shape,
+        key: z.string().regex(/^[a-z0-9-]{1,60}$/),
+        objective: z.string().min(10).max(2000),
+        capability: z.enum(["workbench", "sources"]),
+        mode: z.enum(["deterministic", "live"]),
+        batteryHash: z.string().regex(/^[a-f0-9]{64}$/),
+        correctionPaths: z.array(z.string().min(1).max(300)).min(1).max(100),
+        expiresAt: z.number().int().positive().safe(),
         version: z.literal(2),
         perLot: configurableCampaignLimitsSchema,
         total: configurableCampaignLimitsSchema,
-        costAccountingPolicy: z
-            .enum(["conservative_v1", "known_final_v1"])
-            .optional(),
+        costAccountingPolicy: z.literal("known_final_v1").optional(),
         executionSurface: z.enum(["browser", "backend"]).optional(),
         researchDurationMs: z.number().int().positive().safe().optional(),
         contextDurationMs: z
@@ -428,32 +345,10 @@ const v2 = z
         maximumLots: z.number().int().positive().safe(),
         repetitionsPerCandidate: z.number().int().positive().safe(),
     })
-    .omit({ models: true, controllerModel: true })
     .strict();
 export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
     const issue = (message: string) =>
         ctx.addIssue({ code: "custom", message });
-    if (m.configurations.some((profile) => profile.taskMethods)) {
-        const arms = new Set(
-            m.configurations.map((profile) => profile.taskMethods),
-        );
-        if (
-            m.configurations.length !== 2 ||
-            !arms.has("retained_control") ||
-            !arms.has("native_skills")
-        )
-            issue(
-                "Task-method comparison requires both control and native-skills arms",
-            );
-        const settings = m.configurations.map(
-            ({ id: _id, taskMethods: _methods, ...settings }) =>
-                JSON.stringify(settings),
-        );
-        if (new Set(settings).size !== 1)
-            issue(
-                "Task-method comparison requires identical models, reasoning and control settings",
-            );
-    }
     for (const scenario of m.scenarios) {
         if (
             scenario.sourcesReplay &&
@@ -624,9 +519,9 @@ export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
 });
 export const analysisPricingSchema = z
     .object({
-        provider: z.literal("openai"),
+        provider: z.string().min(1).max(200),
         model: z.string().min(1),
-        api: z.literal("openai-responses"),
+        api: z.string().min(1).max(200),
         contextWindow: z.number().int().positive().safe(),
         maxTokens: z.number().int().positive().safe(),
         cost: z
@@ -670,22 +565,63 @@ export const analysisPricingSchema = z
                     .optional(),
             })
             .strict(),
-        serviceTier: z.literal("default"),
-        sourceUrl: z.url().refine((value) => {
-            try {
-                const url = new URL(value);
-                return (
-                    url.protocol === "https:" &&
-                    (url.hostname === "openai.com" ||
-                        url.hostname.endsWith(".openai.com"))
-                );
-            } catch {
-                return false;
-            }
-        }, "Official OpenAI pricing source required"),
+        serviceTier: z.literal("default").optional(),
+        sourceUrl: z.url().optional(),
+        pricingSource: z.literal("pi_runtime").optional(),
         verifiedAt: z.number().int().positive().safe(),
     })
-    .strict();
+    .strict()
+    .superRefine((pricing, ctx) => {
+        if (
+            (pricing.sourceUrl === undefined) ===
+            (pricing.pricingSource === undefined)
+        )
+            ctx.addIssue({
+                code: "custom",
+                path: ["pricingSource"],
+                message:
+                    "Pricing requires exactly one provenance: an official sourceUrl or pi_runtime",
+            });
+        if (pricing.sourceUrl !== undefined) {
+            let url: URL | undefined;
+            try {
+                url = new URL(pricing.sourceUrl);
+            } catch {
+                url = undefined;
+            }
+            const official =
+                url !== undefined &&
+                url.protocol === "https:" &&
+                url.username === "" &&
+                url.password === "" &&
+                (pricing.provider !== "openai" ||
+                    url.hostname === "openai.com" ||
+                    url.hostname.endsWith(".openai.com"));
+            if (!official)
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["sourceUrl"],
+                    message:
+                        pricing.provider === "openai"
+                            ? "Official OpenAI pricing source required"
+                            : "HTTPS pricing source URL required",
+                });
+        }
+        const openaiResponses =
+            pricing.provider === "openai" && pricing.api === "openai-responses";
+        if (
+            openaiResponses
+                ? pricing.serviceTier !== "default"
+                : pricing.serviceTier !== undefined
+        )
+            ctx.addIssue({
+                code: "custom",
+                path: ["serviceTier"],
+                message: openaiResponses
+                    ? "OpenAI Responses pricing requires the default service tier"
+                    : "Service tier pinning applies only to OpenAI Responses pricing",
+            });
+    });
 
 /** Canonical pricing identity and conservative native-capacity quote; USD/million tokens equals micros/token. */
 export function analysisPricingAuthority(
@@ -766,7 +702,21 @@ export const analysisReceiptSchema = z
         cacheRead: z.number().int().nonnegative().safe().optional(),
         cacheWrite: z.number().int().nonnegative().safe().optional(),
         costUsd: z.number().finite().nonnegative().optional(),
-        costBasis: z.enum(["provider_reported", "sdk_estimate"]).optional(),
+        costBasis: z
+            .enum([
+                "provider_reported",
+                "sdk_estimate",
+                "unverified_reservation",
+            ])
+            .optional(),
+        /** Why usage could not be verified; present exactly when costBasis is unverified_reservation. */
+        unverifiedReason: z
+            .enum([
+                "unobserved_transport",
+                "unknown_wire_shape",
+                "usage_unverified",
+            ])
+            .optional(),
         pricingHash: z
             .string()
             .regex(/^[a-f0-9]{64}$/)
@@ -791,13 +741,26 @@ export const analysisReceiptSchema = z
                 receipt.costUsd === undefined ||
                 receipt.costBasis === undefined ||
                 receipt.pricingHash === undefined ||
-                receipt.observationHash === undefined ||
-                receipt.costMicros !== Math.ceil(receipt.costUsd * 1_000_000))
+                (receipt.observationHash === undefined &&
+                    receipt.unverifiedReason !== "unobserved_transport") ||
+                (receipt.costBasis !== "unverified_reservation" &&
+                    receipt.costMicros !==
+                        Math.ceil(receipt.costUsd * 1_000_000)))
         )
             ctx.addIssue({
                 code: "custom",
                 message:
                     "Complete native API usage, cost provenance and pricing identity required",
+            });
+        if (
+            (receipt.costBasis === "unverified_reservation") !==
+            (receipt.unverifiedReason !== undefined)
+        )
+            ctx.addIssue({
+                code: "custom",
+                path: ["unverifiedReason"],
+                message:
+                    "Unverified reservation receipts require exactly one typed unverified reason",
             });
         if (
             receipt.accounting === "native_subscription" &&
@@ -820,7 +783,7 @@ export const analysisReceiptSchema = z
             });
     });
 
-/** Upper bound for validated OpenAI token usage at the prices pinned in the mandate. */
+/** Upper bound for validated provider token usage at the prices pinned in the mandate. */
 export function analysisUsageChargeMicros(
     pricing: z.infer<typeof analysisPricingSchema>,
     receipt: z.infer<typeof analysisReceiptSchema>,
@@ -831,14 +794,17 @@ export function analysisUsageChargeMicros(
         cacheWrite === undefined ||
         costMicros === undefined ||
         receipt.costBasis === undefined ||
-        receipt.observationHash === undefined
+        (receipt.observationHash === undefined &&
+            receipt.unverifiedReason !== "unobserved_transport")
     )
         throw new Error("Verified analysis usage required");
 
     const totalInput = input + cacheRead + cacheWrite;
     if (totalInput > pricing.contextWindow || output > pricing.maxTokens)
         throw new Error("Analysis usage exceeds the authorized capacity");
-    if (receipt.costBasis === "provider_reported") return costMicros;
+    if (receipt.costBasis === "unverified_reservation") return costMicros;
+    // provider_reported falls through to the same pinned-rate floor as
+    // sdk_estimate: a gateway's self-reported cost is not independently verified.
 
     const { tiers, ...base } = pricing.cost;
     let rates = base;
@@ -875,11 +841,8 @@ const analysisAllowanceSchema = z
         costMicros: z.number().int().positive().safe().optional(),
     })
     .strict();
-export const analysisProviderSchema = z.enum([
-    "openai",
-    "openai-codex",
-    "opencode-go",
-]);
+/** Provider identity is a Pi provider id; Pi catalogue membership is enforced at preparation. */
+export const analysisProviderSchema = z.string().min(1).max(200);
 export type AnalysisProvider = z.infer<typeof analysisProviderSchema>;
 export const analysisMandateSchema = z
     .object({
@@ -926,15 +889,6 @@ export const analysisMandateSchema = z
                 code: "custom",
                 message: "Pricing metadata requires api_cost accounting",
             });
-        if (
-            m.routes[0]?.provider === "opencode-go" ||
-            (m.routes[1] && m.routes[1].provider !== "opencode-go")
-        )
-            ctx.addIssue({
-                code: "custom",
-                message:
-                    "Analysis routes must use OpenAI first and OpenCode Go only as fallback",
-            });
         if (m.accounting === "native_subscription") {
             if (
                 m.routes.length !== 1 ||
@@ -953,7 +907,7 @@ export const analysisMandateSchema = z
             if (
                 !m.pricing ||
                 m.routes.length !== 1 ||
-                m.routes[0]?.provider !== "openai" ||
+                m.routes[0]?.provider !== m.pricing.provider ||
                 m.routes[0]?.model !== m.pricing.model ||
                 m.perLot.costMicros === undefined ||
                 m.total.costMicros === undefined ||
@@ -964,7 +918,7 @@ export const analysisMandateSchema = z
                 ctx.addIssue({
                     code: "custom",
                     message:
-                        "Native API review requires one OpenAI route, verified pricing and dollar authority without a legacy input proxy",
+                        "Native API review requires one priced provider route, verified pricing and dollar authority without a legacy input proxy",
                 });
             else {
                 try {
@@ -1075,17 +1029,15 @@ const definedCampaignManifestSchema = v2
                 });
     });
 export const campaignManifestSchema = z.union([
-    legacyCampaignManifestSchema,
     configurableCampaignManifestSchema,
     automatedCampaignManifestSchema,
     definedCampaignManifestSchema,
 ]);
-/** Fresh Sources authority is explicit; historical manifests remain readable and replayable. */
+/** Fresh Sources authority is explicit; a new Sources mandate must state its research duration. */
 export const newCampaignManifestSchema = campaignManifestSchema.superRefine(
     (manifest, ctx) => {
         if (
             manifest.capability === "sources" &&
-            manifest.version !== 1 &&
             manifest.researchDurationMs === undefined
         )
             ctx.addIssue({
@@ -1136,17 +1088,14 @@ export type ConfigurableCampaignManifest =
     | z.infer<typeof definedCampaignManifestSchema>;
 export type QualificationScenario = z.infer<typeof qualificationScenarioSchema>;
 
-/** Hydrates one scenario only; stored historical inline material keeps its original contract. */
+/** Hydrates one scenario only; inline documents keep their original contract. */
 export function resolveFramingReplay(
     manifest: CampaignManifest,
     scenario: QualificationScenario,
 ) {
     const replay = scenario.framingReplay;
     if (!replay || "documents" in replay) return replay;
-    const documents =
-        manifest.version !== 1
-            ? manifest.sharedFramingDocuments?.[replay.documentsRef]
-            : undefined;
+    const documents = manifest.sharedFramingDocuments?.[replay.documentsRef];
     if (!documents)
         throw new Error("Frozen framing documents reference is unavailable");
     return framingReplaySchema.parse({
@@ -1160,20 +1109,11 @@ export type QualificationStep = z.infer<typeof qualificationStepSchema>;
 export type QualificationConfiguration = z.infer<
     typeof qualificationConfigurationSchema
 >;
-/** Historical grants retain their original single configuration; new campaigns select a declared profile. */
+/** Every supported manifest declares its configurations explicitly. */
 export function campaignConfigurations(
     m: CampaignManifest,
 ): QualificationConfiguration[] {
-    return m.version !== 1
-        ? m.configurations
-        : [
-              {
-                  id: "legacy",
-                  purpose: "harness_stress",
-                  models: m.models,
-                  controllerModel: m.controllerModel,
-              },
-          ];
+    return m.configurations;
 }
 export function campaignConfiguration(
     m: CampaignManifest,

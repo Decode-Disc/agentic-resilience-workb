@@ -3,6 +3,7 @@ import "@/__tests__/setup/public-dns";
 import { createHash } from "node:crypto";
 import { api, internal } from "@convex/_generated/api";
 import type { ActionCtx } from "@convex/_generated/server";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { buildMissionContext } from "@convex/execution/context";
 import {
     retainedTextParts,
@@ -11,14 +12,7 @@ import {
 import { importRetainedDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import {
-    dispatchLookup,
-    enqueueLookup,
-} from "@/__tests__/setup/framing-lookup";
-import {
-    secFiling,
-    simulatePublisher,
-} from "@/__tests__/setup/framing-publisher";
+import { secFiling } from "@/__tests__/setup/framing-publisher";
 import {
     claimFixtureOperation,
     dispatchFixtureOperation,
@@ -57,7 +51,7 @@ async function seedHistoricalRead(
         60000,
         "Check a retained publication.",
         undefined,
-        10,
+        currentVersions.workbench_v1,
         "balanced",
         transactionLimits,
     );
@@ -84,6 +78,7 @@ async function seedHistoricalRead(
             .first();
         assert(run?.currentFramingRevisionId && message);
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             runId,
             missionId: active.missionId,
             actor: "agent",
@@ -290,157 +285,6 @@ test("imports adopted historical public text once without changing its bytes or 
         historical,
     );
     expect(fetch).not.toHaveBeenCalled();
-});
-
-test.each([
-    {
-        entry: "supplied",
-        knownDate: "2026-05-07",
-        knownLabel: "Exa search publishedDate",
-        status: "conflict",
-    },
-    {
-        entry: "candidate",
-        knownDate: "2026-05-07",
-        knownLabel: "Exa search publishedDate",
-        status: "conflict",
-    },
-    {
-        entry: "supplied",
-        knownDate: "2026-05-08",
-        knownLabel: "article:published_time",
-        status: "known",
-    },
-] as const)("a retained $entry reading tags its own evidence when the known date is $knownDate", async ({
-    entry,
-    knownDate,
-    knownLabel,
-    status,
-}) => {
-    const url = "https://example.com/retained-date";
-    const text = "Announcement text. ".repeat(700);
-    const pageDate = "2026-05-08";
-    const candidate = entry === "candidate";
-    const f = await enqueueLookup(
-        url,
-        1,
-        candidate ? "search_public_context" : "read_public_context",
-        undefined,
-        7,
-    );
-    const discovery = {
-        kind: "publication",
-        value: knownDate,
-        precision: "day",
-        origin: { kind: "metadata", label: knownLabel, raw: knownDate },
-    } as const;
-    if (candidate) {
-        vi.stubEnv("EXA_API_KEY", "fixture-only");
-        vi.stubGlobal(
-            "fetch",
-            vi.fn(async (endpoint: string) =>
-                Response.json({
-                    results: [
-                        String(endpoint).endsWith("/search")
-                            ? {
-                                  id: "release",
-                                  title: "Announcement",
-                                  url,
-                                  publishedDate: knownDate,
-                              }
-                            : {
-                                  id: "release",
-                                  url,
-                                  text,
-                                  publishedDate: pageDate,
-                              },
-                    ],
-                }),
-            ),
-        );
-        expect(await dispatchLookup(f)).toMatchObject({ kind: "success" });
-    } else {
-        await f.t.run((ctx) =>
-            ctx.db.insert("sources", {
-                runId: f.runId,
-                canonicalUrl: url,
-                title: "Announcement",
-                category: "analyst_supplied",
-                origin: "analyst_url",
-                dateEvidence: [discovery],
-                createdAt: 1,
-            }),
-        );
-        simulatePublisher(
-            () =>
-                new Response(
-                    `<html><head><meta property="article:published_time" content="${pageDate}"></head><body>${text}</body></html>`,
-                    { headers: { "content-type": "text/html" } },
-                ),
-        );
-    }
-    const target = candidate
-        ? { kind: "candidate" as const, searchId: f.requestId, index: 0 }
-        : { kind: "supplied" as const, url };
-    const read = async (cause: string, continuation?: typeof f.requestId) => {
-        const requestId = await f.t.mutation(
-            internal.execution.operations.enqueue,
-            {
-                missionId: f.missionId,
-                expectedGeneration: 1,
-                cause,
-                input: {
-                    kind: "read_public_context",
-                    messageId: f.messageId,
-                    target,
-                    continuation,
-                },
-            },
-        );
-        return {
-            requestId,
-            outcome: await dispatchFixtureOperation(f.t, {
-                requestId,
-                expectedGeneration: 1,
-            }),
-        };
-    };
-    const first = candidate
-        ? await read("open-candidate")
-        : { requestId: f.requestId, outcome: await dispatchLookup(f) };
-    assert(first.outcome.kind === "success", JSON.stringify(first.outcome));
-    const displayed = JSON.parse(first.outcome.valueJson);
-    expect(displayed.reference.dates.publication.status).toBe(status);
-    expect(displayed.continuation).toBe(first.requestId);
-    const imported = await read("open-retained-date", first.requestId);
-    assert(
-        imported.outcome.kind === "success",
-        JSON.stringify(imported.outcome),
-    );
-    expect(JSON.parse(imported.outcome.valueJson).reference.dates).toEqual(
-        displayed.reference.dates,
-    );
-    const capture = await f.t.run((ctx) =>
-        ctx.db.query("sourceCaptures").unique(),
-    );
-    assert(capture);
-    const source = await f.t.run((ctx) => ctx.db.get(capture.sourceId));
-    expect(capture.document).toEqual({ title: source?.title, form: null });
-    expect(source?.dateEvidence).toEqual([
-        discovery,
-        {
-            ...discovery,
-            value: pageDate,
-            origin: {
-                kind: "metadata",
-                label: candidate
-                    ? "Exa contents publishedDate"
-                    : "article:published_time",
-                raw: pageDate,
-            },
-            captureId: capture._id,
-        },
-    ]);
 });
 
 test.each([

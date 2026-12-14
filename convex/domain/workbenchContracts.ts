@@ -11,29 +11,11 @@ import { commonOperationSuccessValidator } from "@convex/execution/operationCont
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import {
-    directedFramingEventBasisInput,
-    initialDirectedFramingEventBasisInput,
-    legacyFramingEventBasisInput,
-} from "./framingBasisContracts";
-import {
-    attributedFramingEventBasisInput,
-    documentaryFramingEventBasisInput,
     framingContentValidator,
     framingEventBasisInput,
-    initialAttributedFramingEventBasisInput,
-    initialDocumentaryFramingEventBasisInput,
-    initialUncertaintyBasisInput,
     legacyFramingContentValidator,
-    supportsFramingUncertainty,
-    uncertaintyBasisInput,
     unresolvedBasisInput,
-    WORKBENCH_FRAMING_ATTRIBUTION_VERSION,
-    WORKBENCH_FRAMING_METHOD_VERSION,
-    WORKBENCH_FRAMING_RECEIPT_VERSION,
-    WORKBENCH_LAUNCH_STATUS_METHOD_VERSION,
-    WORKBENCH_SCOPED_DOCUMENTARY_VERSION,
 } from "./framingContracts";
-import { savedMaterialBinding } from "./savedMaterialOperations";
 import { sourceCoverageRoleValidator as coverageRoleValidator } from "./sourceCoverageRole";
 import { discoveryFocus } from "./sourcesContracts";
 import {
@@ -47,15 +29,6 @@ import {
 
 export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 21;
 
-export function supportsPhaseCleanWorkbenchResearch(
-    version: number | undefined,
-) {
-    return (
-        version !== undefined &&
-        version >= WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION
-    );
-}
-
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(
         v.null(),
@@ -67,11 +40,7 @@ export const workbenchOperationAdmission = v.object({
                 v.literal("established"),
             ),
             approvals: v.boolean(),
-            sourceRequest: v.union(
-                v.literal("legacy"),
-                v.literal("modern"),
-                v.null(),
-            ),
+            sourceRequest: v.union(v.literal("modern"), v.null()),
             savedMaterial: v.boolean(),
             preparedNeeds: v.boolean(),
         }),
@@ -175,41 +144,6 @@ export const unresolvedAdjustFramingInput = v.object({
 export const nativeAdjustFramingInput = adjustFramingInput.extend({
     messageId: v.id("agentMessageDeliveries"),
 });
-export const legacyNativeAdjustFramingInput = nativeAdjustFramingInput.extend({
-    eventBasis: v.optional(legacyFramingEventBasisInput),
-});
-export const directedNativeAdjustFramingInput = nativeAdjustFramingInput.extend(
-    { eventBasis: v.optional(directedFramingEventBasisInput) },
-);
-export const initialNativeAdjustFramingInput = nativeAdjustFramingInput.extend({
-    eventBasis: initialDirectedFramingEventBasisInput,
-});
-export const documentaryNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: v.optional(documentaryFramingEventBasisInput),
-    });
-export const initialDocumentaryNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: initialDocumentaryFramingEventBasisInput,
-    });
-export const attributedNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: v.optional(attributedFramingEventBasisInput),
-    });
-export const initialAttributedNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: initialAttributedFramingEventBasisInput,
-    });
-
-export const uncertainNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: v.optional(uncertaintyBasisInput),
-    });
-export const initialUncertainNativeAdjustFramingInput =
-    nativeAdjustFramingInput.extend({
-        eventBasis: initialUncertaintyBasisInput,
-    });
-
 export const controlResearchInput = v.object({
     action: v.union(v.literal("pause"), v.literal("resume")),
     messageId: v.id("agentMessageDeliveries"),
@@ -351,21 +285,20 @@ export const publicSearchResultValidator = v.object({
     searchId: v.id("agentOperationRequests"),
     candidates: v.array(publicSearchCandidate),
 });
-export const referencedPublicSearchResultValidator =
+const referencedPublicSearchResultValidator =
     publicSearchResultValidator.extend({
         candidates: v.array(
             publicSearchCandidate.extend({ reference: v.string() }),
         ),
     });
-export const datedPublicSearchResultValidator =
-    publicSearchResultValidator.extend({
-        candidates: v.array(
-            publicSearchCandidate.extend({
-                publishedAt: v.union(v.string(), v.null()),
-                reference: v.string(),
-            }),
-        ),
-    });
+const datedPublicSearchResultValidator = publicSearchResultValidator.extend({
+    candidates: v.array(
+        publicSearchCandidate.extend({
+            publishedAt: v.union(v.string(), v.null()),
+            reference: v.string(),
+        }),
+    ),
+});
 export const sourcedPublicSearchResultValidator =
     datedPublicSearchResultValidator.extend({
         candidates: v.array(
@@ -619,57 +552,3 @@ export const workbenchInstructionTransmissionStatus = v.union(
 );
 
 export const INITIAL_FRAMING_MESSAGE_KEY = "framing-intention";
-
-/** Versions with separate public search/read and provisional framing provenance. */
-export function supportsDirectedFraming(version: number): boolean {
-    return (
-        version === 5 ||
-        version === 6 ||
-        version === 7 ||
-        version === 8 ||
-        version === 9 ||
-        savedMaterialBinding("workbench_v1", version) === "referenced"
-    );
-}
-
-export { supportsFramingUncertainty };
-
-/** v14 and v15 classify every open-event question as common or public-conditioned on input. */
-export function supportsFramingAttribution(version: number): boolean {
-    return (
-        version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
-        version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION
-    );
-}
-
-/** Versions explicitly preserving the corrected framing completion and discovery contract. */
-export function supportsFramingContractCorrections(version: number): boolean {
-    return (
-        version === 6 ||
-        version === 7 ||
-        version === 8 ||
-        version === 9 ||
-        savedMaterialBinding("workbench_v1", version) === "referenced"
-    );
-}
-
-/** State-specific model schemas are introduced without changing pinned historical declarations. */
-export function supportsStatefulFramingSchema(version: number): boolean {
-    return (
-        version === 9 ||
-        savedMaterialBinding("workbench_v1", version) === "referenced"
-    );
-}
-
-export function supportsFramingWriteReceipt(
-    version: number | undefined,
-): boolean {
-    return (
-        version === WORKBENCH_FRAMING_RECEIPT_VERSION ||
-        version === WORKBENCH_FRAMING_METHOD_VERSION ||
-        version === WORKBENCH_SCOPED_DOCUMENTARY_VERSION ||
-        version === WORKBENCH_FRAMING_ATTRIBUTION_VERSION ||
-        supportsFramingUncertainty(version) ||
-        version === WORKBENCH_LAUNCH_STATUS_METHOD_VERSION
-    );
-}

@@ -555,7 +555,6 @@ test("an oversized Sources submission returns the capacity field and its correct
 
 test("Sources refresh reserves one new provider attempt and preserves the earlier captured bytes", async () => {
     const f = await seedCapturedSources();
-    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 7 }));
     vi.stubEnv("EXA_API_KEY", "offline-only");
     const source = await f.t.run((ctx) => ctx.db.get(f.sourceId));
     assert(source);
@@ -636,16 +635,15 @@ test("Sources refresh reserves one new provider attempt and preserves the earlie
     expect(provider).toHaveBeenCalledTimes(2);
 });
 
-test("Sources 7 controls the capture cited before a newer capture was registered", async () => {
+test("Sources controls the capture cited before a newer capture was registered", async () => {
     const f = await documentaryControlFixture("context");
 
-    await f.t.run((ctx) => ctx.db.patch(f.missionId, { definitionVersion: 7 }));
     const readRequestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
             missionId: f.missionId,
             expectedGeneration: 4,
-            cause: "review-v7-first-capture",
+            cause: "review-first-capture",
             input: {
                 kind: "search_available_material",
                 reference: JSON.stringify({
@@ -669,7 +667,7 @@ test("Sources 7 controls the capture cited before a newer capture was registered
         {
             missionId: f.missionId,
             expectedGeneration: 4,
-            cause: "review-v7-submit-first-capture",
+            cause: "review-submit-first-capture",
             input: {
                 ...f.input,
                 changes: f.input.changes.map(({ contribution }) => ({
@@ -1124,7 +1122,7 @@ test("terminal v2 documentary history replays unchanged and an unfinished v2 req
     ).toEqual([]);
 });
 
-test("a safe documentary wait cannot settle Pause while another research operation is live", async () => {
+test("Pause settles at the generation boundary while a safe documentary wait remains retained", async () => {
     const f = await fixture();
     await f.t.run((ctx) =>
         ctx.db.patch(f.runId, {
@@ -1133,33 +1131,6 @@ test("a safe documentary wait cannot settle Pause while another research operati
         }),
     );
     const client = f.t.withIdentity({ subject: f.userId });
-    const otherId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
-        {
-            runId: f.runId,
-            expectedGeneration: 4,
-            cause: "other-engaged-research",
-            input: {
-                kind: "discover_sources_for_need",
-                needId: "common-context",
-                query: "Workflow software",
-            },
-        },
-    );
-    await dispatchFixtureOperation(f.t, {
-        requestId: otherId,
-        expectedGeneration: 4,
-    });
-    expect(
-        await f.t.mutation(
-            internal.execution.operations.beginScheduledExecution,
-            {
-                requestId: otherId,
-                expectedGeneration: 4,
-                epoch: 1,
-            },
-        ),
-    ).toBe(true);
     mockControlReply("context_only", null, "mixed-pause-generation");
     const args = { requestId: f.requestId, expectedGeneration: 4, epoch: 1 };
     await dispatchFixtureOperation(f.t, {
@@ -1203,17 +1174,8 @@ test("a safe documentary wait cannot settle Pause while another research operati
         status: "waiting",
         scheduledExecution: { phase: "waiting_provider", epoch: 1 },
     });
-    expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
-        executionStatus: "running",
-        researchPauseRequested: true,
-        executionGeneration: 4,
-    });
-    await f.t.mutation(internal.execution.operations.recordResult, {
-        requestId: otherId,
-        expectedGeneration: 4,
-        epoch: 1,
-        outcome: { kind: "unavailable", code: "missing_configuration" },
-    });
+    // With no other engaged operation, Pause settles at the generation
+    // boundary while the documentary wait itself remains retained.
     expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
         executionStatus: "paused",
         researchPauseRequested: false,

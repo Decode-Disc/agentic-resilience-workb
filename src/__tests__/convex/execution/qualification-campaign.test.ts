@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { Id } from "@convex/_generated/dataModel";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
+    analysisMandateSchema,
     type CampaignManifest,
     campaignManifestSchema,
     campaignPreparationSchema,
@@ -16,7 +17,10 @@ import {
     type Value,
 } from "convex/values";
 import { afterEach, expect, test, vi } from "vitest";
-import { qualificationReviewApiAnalysis } from "@/__tests__/setup/qualification-review";
+import {
+    qualificationReviewApiAnalysis,
+    qualificationReviewOpenCodeGoAnalysis,
+} from "@/__tests__/setup/qualification-review";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
@@ -36,22 +40,68 @@ const admit = makeFunctionReference<
     },
     Id<"qualificationLots">
 >("qualificationCampaigns:admit");
-const manifest = (): Extract<CampaignManifest, { version: 1 }> => ({
-    version: 1,
-    key: "campaign",
-    objective: "Qualify the protected Workbench path",
-    capability: "workbench",
-    mode: "deterministic",
-    batteryHash: "a".repeat(64),
-    expectations: [{ id: "framing", checks: ["saved"] }],
-    models: { workbench: { model: "fixture", reasoning: "recommended" } },
-    correctionPaths: ["convex/execution"],
-    maximumLots: 2,
-    repetitionsPerCandidate: 1,
-    expiresAt: Date.now() + 60000,
-    perLot: emptyCampaignLimits(),
-    total: emptyCampaignLimits(),
-});
+const reserveAnalysis = makeFunctionReference<
+    "mutation",
+    {
+        lotId: Id<"qualificationLots">;
+        attemptKey: string;
+        evidenceHash: string;
+        provider: string;
+        model: string;
+        reservationMicros?: number;
+    },
+    null
+>("qualificationCampaigns:reserveAnalysis");
+const manifest = (): CampaignManifest =>
+    campaignManifestSchema.parse({
+        version: 2,
+        key: "campaign",
+        objective: "Qualify the protected Workbench path",
+        capability: "workbench",
+        mode: "deterministic",
+        batteryHash: "a".repeat(64),
+        costAccountingPolicy: "known_final_v1",
+        expectations: [{ id: "framing", checks: ["saved"] }],
+        configurations: [
+            {
+                id: "current",
+                purpose: "harness_stress",
+                models: {
+                    workbench: { model: "fixture", reasoning: "recommended" },
+                },
+            },
+        ],
+        scenarios: [
+            {
+                id: "framing",
+                company: {
+                    cik: "1818201",
+                    name: "Simulation company",
+                    ticker: "FIX",
+                    websiteUrl: "https://example.com",
+                },
+                framing: {
+                    scope: "Simulation documentary workflow",
+                    questions: [
+                        {
+                            id: "position",
+                            text: "Which participants control this workflow?",
+                            shortLabel: "Control",
+                            rationale:
+                                "Inspect documentary evidence before drawing conclusions.",
+                        },
+                    ],
+                },
+                steps: [{ id: "frame", action: "save_framing" }],
+            },
+        ],
+        correctionPaths: ["convex/execution"],
+        maximumLots: 2,
+        repetitionsPerCandidate: 1,
+        expiresAt: Date.now() + 60000,
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+    });
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -769,28 +819,16 @@ test("analysis does not repeat a route while its prior dispatch outcome is unkno
     ).rejects.toThrow("unknown");
 });
 
-test("analysis reservation refuses OpenCode Go without a verified subscription-only guarantee", async () => {
+async function seedAnalysisLot(analysis: Record<string, unknown>) {
     const { t } = await seedWorkbench(true);
-    const base = configurableCampaign();
     const m = campaignManifestSchema.parse({
-        ...base,
+        ...configurableCampaign(),
         version: 3,
         mode: "deterministic",
         batteryHash: "a".repeat(64),
         perLot: emptyCampaignLimits(),
         total: emptyCampaignLimits(),
-        analysis: {
-            scope: "evidence_review",
-            routes: [
-                { provider: "openai", model: "fixture" },
-                { provider: "opencode-go", model: "fallback" },
-            ],
-            perLot: { requests: 2, costMicros: 200 },
-            total: { requests: 2, costMicros: 200 },
-            maxInputTokens: 1000,
-            maxOutputTokens: 100,
-            timeoutMs: 10000,
-        },
+        analysis,
     });
     const campaignId = await t.mutation(authorize, { manifest: m });
     const lotId = await t.mutation(admit, {
@@ -800,28 +838,113 @@ test("analysis reservation refuses OpenCode Go without a verified subscription-o
         changedPaths: [],
     });
     await t.mutation(internal.qualificationCampaigns.beginCleanup, { lotId });
-    const reserve = makeFunctionReference<
-        "mutation",
-        {
-            lotId: Id<"qualificationLots">;
-            attemptKey: string;
-            evidenceHash: string;
-            provider: "opencode-go";
-            model: string;
-            reservationMicros: number;
-        },
-        null
-    >("qualificationCampaigns:reserveAnalysis");
+    return { t, lotId, manifest: m };
+}
+
+test("analysis settlement refuses an unverified reservation below the reserved charge", async () => {
+    const { t, lotId, manifest } = await seedAnalysisLot(
+        qualificationReviewApiAnalysis() as never,
+    );
+    assert(
+        manifest.version === 3 &&
+            "analysis" in manifest &&
+            manifest.analysis.pricing,
+    );
+    await t.mutation(internal.qualificationCampaigns.reserveAnalysis, {
+        lotId,
+        attemptKey: "first",
+        evidenceHash: "c".repeat(64),
+        provider: "openai",
+        model: "gpt-4o-mini",
+        reservationMicros: 100000,
+    });
+    const receipt = {
+        accounting: "api_cost" as const,
+        input: 100,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costBasis: "unverified_reservation" as const,
+        unverifiedReason: "usage_unverified" as const,
+        costUsd: 0.099999,
+        costMicros: 99999,
+        pricingHash: sha256Hex(JSON.stringify(manifest.analysis.pricing)),
+        observationHash: "d".repeat(64),
+    };
     await expect(
-        t.mutation(reserve, {
+        t.mutation(internal.qualificationCampaigns.settleAnalysis, {
+            lotId,
+            attemptKey: "first",
+            receipt,
+        }),
+    ).rejects.toThrow(/reservation/);
+    await t.mutation(internal.qualificationCampaigns.settleAnalysis, {
+        lotId,
+        attemptKey: "first",
+        receipt: { ...receipt, costUsd: 0.1, costMicros: 100000 },
+    });
+    const [attempt] = await t.run((ctx) =>
+        ctx.db.query("qualificationAnalysisAttempts").collect(),
+    );
+    expect(attempt).toMatchObject({ status: "settled", costMicros: 100000 });
+});
+
+test("analysis reservation admits a priced opencode-go route and refuses non-Codex subscription dispatch", async () => {
+    const { t, lotId } = await seedAnalysisLot({
+        scope: "evidence_review",
+        routes: [
+            { provider: "openai", model: "fixture" },
+            { provider: "opencode-go", model: "fallback" },
+        ],
+        perLot: { requests: 2, costMicros: 200 },
+        total: { requests: 2, costMicros: 200 },
+        maxInputTokens: 1000,
+        maxOutputTokens: 100,
+        timeoutMs: 10000,
+    });
+    await t.mutation(reserveAnalysis, {
+        lotId,
+        attemptKey: "fallback",
+        evidenceHash: "c".repeat(64),
+        provider: "opencode-go",
+        model: "fallback",
+        reservationMicros: 200,
+    });
+});
+
+test("analysis pricing requires exactly one of sourceUrl or Pi runtime provenance", () => {
+    const analysis = qualificationReviewOpenCodeGoAnalysis();
+    const { sourceUrl: _dropped, ...withoutSource } = analysis.pricing;
+    const cases = [
+        [analysis.pricing, true],
+        [{ ...withoutSource, pricingSource: "pi_runtime" }, true],
+        [{ ...analysis.pricing, pricingSource: "pi_runtime" }, false],
+        [withoutSource, false],
+    ] as const;
+    for (const [pricing, valid] of cases)
+        expect(
+            analysisMandateSchema.safeParse({ ...analysis, pricing }).success,
+        ).toBe(valid);
+});
+
+test("analysis reservation refuses a non-Codex provider under subscription accounting", async () => {
+    const { t, lotId } = await seedAnalysisLot({
+        scope: "evidence_review",
+        accounting: "native_subscription",
+        routes: [{ provider: "openai-codex", model: "fixture" }],
+        perLot: { requests: 2 },
+        total: { requests: 2 },
+        timeoutMs: 10000,
+    });
+    await expect(
+        t.mutation(reserveAnalysis, {
             lotId,
             attemptKey: "fallback",
             evidenceHash: "c".repeat(64),
             provider: "opencode-go",
             model: "fallback",
-            reservationMicros: 100,
         }),
-    ).rejects.toThrow("subscription-only");
+    ).rejects.toThrow("subscription guarantee");
 });
 
 test("one immutable authorization admits a lot idempotently and refuses a concurrent second lot", async () => {
@@ -885,12 +1008,18 @@ test("closing the campaign revokes an otherwise valid paid grant before further 
         manifest: {
             ...manifest(),
             mode: "live",
-            models: {
-                workbench: {
-                    model: WORKBENCH_MODEL_ROUTE.model,
-                    reasoning: "recommended",
+            configurations: [
+                {
+                    id: "current",
+                    purpose: "harness_stress",
+                    models: {
+                        workbench: {
+                            model: WORKBENCH_MODEL_ROUTE.model,
+                            reasoning: "recommended",
+                        },
+                    },
                 },
-            },
+            ],
             perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
             total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
         },
@@ -908,7 +1037,17 @@ test("closing the campaign revokes an otherwise valid paid grant before further 
     await f.t.mutation(bind, { lotId, contextId });
     await f.t.mutation(
         internal.execution.fixtures.authorizeWorkbenchQualification,
-        { runId: f.runId, fixtureKey: "qualification" },
+        {
+            runId: f.runId,
+            fixtureKey: "qualification",
+            dossiers: [
+                {
+                    runId: f.runId,
+                    fixtureKey: "qualification",
+                    scenarioId: "framing",
+                },
+            ],
+        },
     );
     expect(
         await f.t.run(async (ctx) => readWorkbenchQualification(ctx, run)),
@@ -970,7 +1109,7 @@ test("reconciliation and a bound review allow two corrected candidates without a
         t.mutation(admit, {
             campaignId,
             key: "third",
-            candidateHash: "f".repeat(64),
+            candidateHash: "d".repeat(64),
             changedPaths: [],
         }),
     ).rejects.toThrow("satisfied");
@@ -983,12 +1122,18 @@ test("known receipts retain conservative consumption and prevent a second alloca
         manifest: {
             ...manifest(),
             mode: "live",
-            models: {
-                workbench: {
-                    model: WORKBENCH_MODEL_ROUTE.model,
-                    reasoning: "recommended",
+            configurations: [
+                {
+                    id: "current",
+                    purpose: "harness_stress",
+                    models: {
+                        workbench: {
+                            model: WORKBENCH_MODEL_ROUTE.model,
+                            reasoning: "recommended",
+                        },
+                    },
                 },
-            },
+            ],
             perLot: { model: 2, search: 0, acquisition: 0, costUsd: 0.5 },
             total: { model: 3, search: 0, acquisition: 0, costUsd: 0.8 },
         },
@@ -1118,12 +1263,18 @@ test.each([
         manifest: {
             ...manifest(),
             mode: "live",
-            models: {
-                workbench: {
-                    model: WORKBENCH_MODEL_ROUTE.model,
-                    reasoning: "recommended",
+            configurations: [
+                {
+                    id: "current",
+                    purpose: "harness_stress",
+                    models: {
+                        workbench: {
+                            model: WORKBENCH_MODEL_ROUTE.model,
+                            reasoning: "recommended",
+                        },
+                    },
                 },
-            },
+            ],
             perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
             total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
         },
@@ -1200,9 +1351,18 @@ test("temporary reasoning changes restore through the real configuration owner a
     const root = mkdtempSync(join(tmpdir(), "campaign-config-"));
     const m = {
         ...manifest(),
-        models: {
-            workbench: { model: "test/campaign", reasoning: "medium" as const },
-        },
+        configurations: [
+            {
+                id: "current",
+                purpose: "harness_stress" as const,
+                models: {
+                    workbench: {
+                        model: "test/campaign",
+                        reasoning: "medium" as const,
+                    },
+                },
+            },
+        ],
     };
     const client = new ConvexHttpClient("http://127.0.0.1:3210", {
         fetch: async (url, init) => {
@@ -1287,12 +1447,18 @@ test("route pricing cannot change between campaign authorization and its first l
         manifest: {
             ...manifest(),
             mode: "live",
-            models: {
-                workbench: {
-                    model: WORKBENCH_MODEL_ROUTE.model,
-                    reasoning: "recommended",
+            configurations: [
+                {
+                    id: "current",
+                    purpose: "harness_stress",
+                    models: {
+                        workbench: {
+                            model: WORKBENCH_MODEL_ROUTE.model,
+                            reasoning: "recommended",
+                        },
+                    },
                 },
-            },
+            ],
             perLot: { model: 20, search: 0, acquisition: 0, costUsd: 0.5 },
             total: { model: 40, search: 0, acquisition: 0, costUsd: 1 },
         },
@@ -1322,7 +1488,17 @@ test("route pricing cannot change between campaign authorization and its first l
     await expect(
         f.t.mutation(
             internal.execution.fixtures.authorizeWorkbenchQualification,
-            { runId: f.runId, fixtureKey: "qualification" },
+            {
+                runId: f.runId,
+                fixtureKey: "qualification",
+                dossiers: [
+                    {
+                        runId: f.runId,
+                        fixtureKey: "qualification",
+                        scenarioId: "framing",
+                    },
+                ],
+            },
         ),
     ).rejects.toThrow("price drift");
 });

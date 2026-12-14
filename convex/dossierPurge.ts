@@ -408,7 +408,6 @@ const steps: Record<
                 : null;
             if (
                 mission &&
-                "protocolVersion" in mission &&
                 mission.textualOutcome?.textId === delivery.bodyTextId
             ) {
                 await ctx.db.delete(delivery._id);
@@ -449,7 +448,7 @@ const steps: Record<
                 .first();
             if (session) return dropSession(ctx, session._id);
 
-            if ("protocolVersion" in mission && mission.textualOutcome) {
+            if (mission.textualOutcome) {
                 const textId = mission.textualOutcome.textId;
                 const delivery = await ctx.db
                     .query("agentMessageDeliveries")
@@ -470,7 +469,6 @@ const steps: Record<
                 await ctx.db.patch(mission._id, { textualOutcome: undefined });
                 return true;
             }
-            if (!("protocolVersion" in mission)) continue;
             const resultText = mission.resultTextId
                 ? await ctx.db.get(mission.resultTextId)
                 : await ctx.db

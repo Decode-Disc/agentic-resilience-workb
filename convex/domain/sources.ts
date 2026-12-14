@@ -92,12 +92,24 @@ export function activatedSourcesEnvelope() {
     }
 }
 
-export const SOURCES_RESOURCE_LIMIT_CODES = {
+const SOURCES_RESOURCE_LIMIT_CODES = {
     searches: "sources_discovery_limit",
     acquisitions: "sources_acquisition_limit",
     controls: "sources_control_limit",
     work: "sources_work_limit",
 } as const;
+
+/** These codes are deterministic domain refusals — an exhausted allowance or capacity, an analyst-rejected source, or a handed-over preparation — so a reserve caller reports them as a typed refusal. In acquireDocument they come from a rolled-back reserve; on executeSourcesOperation, source_rejected may follow already-consumed work, which only changes the outcome label. */
+export function isSourcesDomainRefusalCode(code: string): boolean {
+    return (
+        code === "source_candidate_limit" ||
+        code === "source_rejected" ||
+        code === "preparation_completed" ||
+        Object.values(SOURCES_RESOURCE_LIMIT_CODES).some(
+            (limitCode) => limitCode === code,
+        )
+    );
+}
 
 /** The same preparation counters govern reservation and explain current capacity. */
 export function sourcesResourceStatus(data: SourcesPreparation) {
@@ -128,7 +140,7 @@ export function sourcesResourceStatus(data: SourcesPreparation) {
                 data.acquisitions,
                 data.envelope.acquisitions,
             ),
-            operation: "make_source_consultable" as const,
+            operation: "acquire_document" as const,
         },
         controls: {
             ...capacity("controls", data.controls, data.envelope.controls),
@@ -262,8 +274,7 @@ export function sourcesPreparationPhase(
 }
 
 /** A time-limited preparation is worth another window only while its envelope, registered work and model budget still admit work and no settlement was requested. */
-export async function sourcesContinuationAvailable(
-    ctx: Pick<QueryCtx, "db">,
+export function sourcesContinuationAvailable(
     run: Doc<"researchRuns">,
     preparation: Doc<"sourceSelectionProposalRebuilds">,
 ) {
@@ -285,13 +296,13 @@ export async function sourcesContinuationAvailable(
     )
         return false;
     return !preparationBudgetBlock(
-        await readPreparationBudget(ctx.db, run, preparation),
+        readPreparationBudget(run),
         readPreparationLimits(preparation),
     );
 }
 
 /** One need for common context and one per framed question; Start checks the same list against the envelope. */
-export function initialDocumentaryNeeds(
+function initialDocumentaryNeeds(
     scope: string | undefined,
     questions: readonly { id: string; text: string }[],
     eventBasis?: Doc<"framingRevisions">["eventBasis"],
@@ -1078,7 +1089,7 @@ export async function controlledSourcesContributions(
     );
 }
 
-export const SOURCES_READING_REFERENCE_LIMIT = 32;
+const SOURCES_READING_REFERENCE_LIMIT = 32;
 
 /** Reads the bounded admitted reading window once for both detailed handles and compact counts. */
 export async function sourcesReadingReferenceWindow(
@@ -1474,7 +1485,7 @@ export async function prepareSourcesMaterial(
     else {
         await requireRunAuthority(ctx, run._id, run.executionGeneration);
         const blocked = preparationBudgetBlock(
-            await readPreparationBudget(ctx.db, run, preparation),
+            readPreparationBudget(run),
             readPreparationLimits(preparation),
         );
         if (blocked) throw executionError(blocked);
@@ -1635,14 +1646,11 @@ export async function prepareSourcesMaterial(
             if (!work.some((w) => w.requestId === requestId)) {
                 const pin = request?.pin;
                 const readingBelongsToPreparation =
-                    pin?.kind === "saved_material_inspection_v1"
-                        ? !!pin.expectedCaptureId &&
-                          data.captureIds.includes(pin.expectedCaptureId)
-                        : pin?.kind === "documentary_v1" &&
-                          pin.scope.kind === "sources" &&
-                          pin.scope.preparationId === preparationId &&
-                          !!request?.missionId &&
-                          !!admittedDocumentaryReading(request, request, data);
+                    pin?.kind === "documentary_v1" &&
+                    pin.scope.kind === "sources" &&
+                    pin.scope.preparationId === preparationId &&
+                    !!request?.missionId &&
+                    !!admittedDocumentaryReading(request, request, data);
                 if (
                     !request ||
                     !["search_available_material", "read_in_context"].includes(

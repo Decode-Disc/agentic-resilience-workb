@@ -3,20 +3,22 @@ import { api, internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import { readResearchState } from "@convex/domain/researchState";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
+import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { commonOperations } from "@convex/execution/commonOperations";
 import { operationReuseIdentity } from "@convex/execution/missionData";
-import { currentRunStateResultValidator } from "@convex/execution/operationContracts";
+import { runStateResultValidator } from "@convex/execution/operationContracts";
 import type { FunctionReturnType } from "convex/server";
 import { getDocumentSize, type Value } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { seedResearchStateScenario } from "@/__tests__/setup/research-state";
 import { readRetainedBody } from "@/__tests__/setup/retained-history";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 const scenario = (blockCode: string | undefined = "invalid_output") =>
     seedResearchStateScenario({
@@ -335,13 +337,13 @@ test("registered consultation agrees with automatic research facts", async () =>
 test("completed version-one read replays its original receipt", async () => {
     const f = await scenario();
     const { requestId } = await dispatchState(f);
-    const legacy = {
+    const original = {
         kind: "success" as const,
         valueJson:
-            '{"lifecycleState":"sources_prepared","executionStatus":"idle","executionGeneration":4}',
+            '{"lifecycleState":"sources_prepared","executionStatus":"idle","executionGeneration":999999,"research":{"phase":"sources_prepared","status":"idle","executionGeneration":999999,"started":true,"controlAvailable":false,"pauseReason":null,"pauseRequested":false,"approvals":{"pending":[],"grants":[]},"actions":{"start":{"actor":"analyst_only","applicable":false,"reason":null},"pause":{"actor":"analyst_only","applicable":false,"reason":null},"resume":{"actor":"analyst_only","applicable":false,"reason":null},"continuePreparation":{"actor":"analyst_only","applicable":false,"reason":null},"usePrepared":{"actor":"analyst_only","applicable":false,"reason":null}},"sources":null,"nextCapability":null}}',
     };
     await f.t.run((ctx) =>
-        ctx.db.patch(requestId, { operationVersion: 1, outcome: legacy }),
+        ctx.db.patch(requestId, { operationVersion: 1, outcome: original }),
     );
     const before = await f.t.run((ctx) => ctx.db.get(requestId));
     const business = await businessSnapshot(f);
@@ -350,7 +352,7 @@ test("completed version-one read replays its original receipt", async () => {
             requestId,
             expectedGeneration: 1,
         }),
-    ).toEqual(legacy);
+    ).toEqual(original);
     expect(await f.t.run((ctx) => ctx.db.get(requestId))).toEqual(before);
     expect(await businessSnapshot(f)).toEqual(business);
 });
@@ -441,6 +443,7 @@ test("dossier consultation rejects foreign and stale authority", async () => {
     await expect(
         f.t.query(internal.execution.operations.readRunState, {
             runId: f.runId,
+            missionId: f.workbenchMissionId,
             expectedGeneration: 3,
         }),
     ).rejects.toMatchObject({ data: { code: "stale_execution" } });
@@ -471,7 +474,8 @@ test("foreign retained document metadata is rejected while missing metadata stay
     await expect(
         f.t.query(internal.execution.operations.readRunState, {
             runId: f.runId,
-            expectedGeneration: 4,
+            missionId: f.workbenchMissionId,
+            expectedGeneration: 1,
         }),
     ).rejects.toMatchObject({ data: { code: "not_authorized" } });
 });
@@ -930,12 +934,25 @@ test("an analyst exclusion keeps an unqualified capture visible only to the work
     const f = await scenario();
     const sourceId = f.sourceIds[4];
     assert(sourceId);
-    await f.t.withIdentity({ subject: f.userId }).mutation(api.sources.decide, {
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        sourceId,
-        decision: "rejected",
-        decisionKey: "exclude-unqualified",
+    await f.t.run(async (ctx) => {
+        const decisionId = await ctx.db.insert("sourceDecisions", {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId,
+            decision: "rejected",
+            decisionKey: "exclude-unqualified",
+            occurredAt: Date.now(),
+        });
+        const row = await ctx.db.get(sourceId);
+        await upsertSourceReviewItem(ctx, {
+            runId: f.runId,
+            corpusRevisionId: f.corpusRevisionId,
+            sourceId,
+            decision: "rejected",
+            sourceCreatedAt: row?.createdAt ?? 1,
+            latestDecisionId: decisionId,
+            decisionOccurredAt: Date.now(),
+        });
     });
     const rows = await f.t
         .withIdentity({ subject: f.userId })
@@ -1453,6 +1470,10 @@ test("running preparation exposes compact progress across Sources, Workbench and
         });
 
         // Insert 33 admitted search_available_material readings to exercise incomplete window (> 32)
+        const readWindowPreparation = await ctx.db.get(f.preparationId);
+        const readWindowNeedsRevision =
+            readWindowPreparation?.sourcesMission?.needsRevision ?? 1;
+        const readWindowSource = await ctx.db.get(capFull.sourceId);
         const dummyWorkRequestIds: Id<"agentOperationRequests">[] = [];
         for (const sourceId of [
             capturingSourceId,
@@ -1460,6 +1481,7 @@ test("running preparation exposes compact progress across Sources, Workbench and
             notCapturedSourceId,
         ]) {
             const reqId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
                 runId: f.runId,
                 missionId: f.missionId,
                 logicalKey: `work-${sourceId}`,
@@ -1468,9 +1490,11 @@ test("running preparation exposes compact progress across Sources, Workbench and
                 cause: "acquire",
                 expectedGeneration: 1,
                 input: {
-                    kind: "make_source_consultable",
-                    needId: "common-context",
-                    sourceId,
+                    kind: "acquire_document",
+                    reference: documentaryReference({
+                        issuer: "source",
+                        sourceId,
+                    }),
                 },
                 status: "running",
                 createdAt: 1,
@@ -1478,26 +1502,46 @@ test("running preparation exposes compact progress across Sources, Workbench and
             dummyWorkRequestIds.push(reqId);
         }
         for (let i = 0; i < 33; i++) {
-            await ctx.db.insert("agentOperationRequests", {
-                runId: f.runId,
-                missionId: f.missionId,
-                logicalKey: `read-window-${i}`,
-                operationVersion: 1,
-                actor: "agent",
-                cause: `read-${i}`,
-                expectedGeneration: 1,
-                pin: {
-                    kind: "saved_material_inspection_v1",
-                    expectedCaptureId: capFullId,
-                    expectedContentHash: capFull.contentHash ?? "",
+            const readRequestId = await ctx.db.insert(
+                "agentOperationRequests",
+                {
+                    protocolVersion: 3,
+                    runId: f.runId,
+                    missionId: f.missionId,
+                    logicalKey: `read-window-${i}`,
+                    operationVersion: 1,
+                    actor: "agent",
+                    cause: `read-${i}`,
+                    expectedGeneration: 1,
+                    pin: {
+                        kind: "documentary_v1",
+                        scope: {
+                            kind: "sources",
+                            preparationId: f.preparationId,
+                            needsRevision: readWindowNeedsRevision,
+                        },
+                        target: {
+                            kind: "capture",
+                            sourceId: capFull.sourceId,
+                            captureId: capFullId,
+                            contentHash: capFull.contentHash ?? "",
+                        },
+                    },
+                    input: {
+                        kind: "search_available_material",
+                        reference: documentaryReference({
+                            issuer: "capture",
+                            captureId: capFullId,
+                        }),
+                        query: `q-${i}`,
+                    },
+                    status: "completed",
+                    adoptedAt: 10 + i,
+                    createdAt: 10 + i,
+                    completedAt: 10 + i,
                 },
-                input: {
-                    kind: "search_available_material",
-                    sourceId: capFull.sourceId,
-                    query: `q-${i}`,
-                },
-                status: "completed",
-                adoptedAt: 10 + i,
+            );
+            await ctx.db.patch(readRequestId, {
                 outcome: {
                     kind: "success",
                     valueJson: JSON.stringify({
@@ -1507,19 +1551,42 @@ test("running preparation exposes compact progress across Sources, Workbench and
                         contentHash: capFull.contentHash ?? "",
                         canonicalUrl: "https://example.com/workflow/1",
                         retrievedAt: 1,
+                        document: {
+                            title: readWindowSource?.title ?? "Workflow",
+                            form: null,
+                            publishedAt: null,
+                            date: null,
+                            dateKind: null,
+                            dates: {
+                                publication: {
+                                    status: "unknown",
+                                    evidence: [],
+                                },
+                                filing: { status: "unknown", evidence: [] },
+                                event: { status: "unknown", evidence: [] },
+                            },
+                        },
+                        representationCompleteness: "complete",
                         passages: [
                             {
+                                reference: documentaryReference({
+                                    issuer: "operation",
+                                    operationId: readRequestId,
+                                    item: "passage",
+                                    index: 0,
+                                }),
                                 passageOrder: i,
                                 exactQuote: `Match ${i}`,
                                 headingPath: [],
+                                range: {
+                                    startOffset: 0,
+                                    endOffset: `Match ${i}`.length,
+                                },
                             },
                         ],
-                        omittedPassageCount: 0,
                         limitReached: false,
                     }),
                 },
-                createdAt: 10 + i,
-                completedAt: 10 + i,
             });
         }
 
@@ -1539,19 +1606,19 @@ test("running preparation exposes compact progress across Sources, Workbench and
                     {
                         requestId: capturingWorkId,
                         sourceId: capturingSourceId,
-                        kind: "make_source_consultable",
+                        kind: "acquire_document",
                         needIds: ["common-context"],
                     },
                     {
                         requestId: unavailableWorkId,
                         sourceId: unavailableSourceId,
-                        kind: "make_source_consultable",
+                        kind: "acquire_document",
                         needIds: ["common-context"],
                     },
                     {
                         requestId: notCapturedWorkId,
                         sourceId: notCapturedSourceId,
-                        kind: "make_source_consultable",
+                        kind: "acquire_document",
                         needIds: ["common-context"],
                     },
                 ],
@@ -1747,7 +1814,7 @@ test("completed version-two consultation replays byte-identically, pending versi
     // Historical result without progress still satisfies current validator without fabricating zero work
     expect(
         validate(
-            currentRunStateResultValidator,
+            runStateResultValidator,
             JSON.parse(legacyV2Outcome.valueJson),
             { db: undefined },
         ),

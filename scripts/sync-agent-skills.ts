@@ -27,6 +27,8 @@ const output = resolve(
 );
 const id = argument("--package-id", "research-methods-v13");
 if (!/^[a-z0-9-]+$/.test(id)) throw new Error("Invalid package identity");
+/** Only packages bound by an active definition survive a sync. */
+const retainedPackageIds = new Set(["research-methods-v2", id]);
 const virtualRoot = `/agent-skills/${id}/`;
 const digest = (text: string) =>
     createHash("sha256").update(text).digest("hex");
@@ -123,8 +125,10 @@ const existing = existsSync(output)
     ? JSON.parse(readFileSync(output, "utf8"))
     : { formatVersion: 1, packages: [] };
 if (existing.formatVersion !== 1) throw new Error("Unsupported package format");
-const packages = existing.packages;
-const retained = packages.find((item: { id: string }) => item.id === id);
+const packages: { id: string }[] = existing.packages.filter(
+    (item: { id: string }) => retainedPackageIds.has(item.id),
+);
+const retained = packages.find((item) => item.id === id);
 if (retained && JSON.stringify(retained) !== JSON.stringify(pkg))
     throw new Error("Immutable package changed; select a new package ID");
 const result = `${JSON.stringify(

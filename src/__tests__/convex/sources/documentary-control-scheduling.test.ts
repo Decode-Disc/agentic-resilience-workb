@@ -7,6 +7,7 @@ import {
 } from "@/__tests__/setup/documentary-control";
 
 import { internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import type { documentarySubmissionValue } from "@convex/domain/sourcesContracts";
 import { runPiMission } from "@convex/integrations/piMission";
 import {
@@ -20,6 +21,7 @@ import {
     documentaryReply,
     providerFixtureResponse,
 } from "@/__tests__/setup/model-stream";
+import { nativeToolReply } from "@/__tests__/setup/pi-native";
 import {
     beginFixtureInvocation,
     claimFixturePiLease,
@@ -381,9 +383,11 @@ test.each([
               }
             : family === "acquisition"
               ? {
-                    kind: "make_source_consultable" as const,
-                    needId: "common-context",
-                    sourceId: f.sourceId,
+                    kind: "acquire_document" as const,
+                    reference: documentaryReference({
+                        issuer: "source",
+                        sourceId: f.sourceId,
+                    }),
                 }
               : {
                     kind: "request_documentary_check" as const,
@@ -410,16 +414,27 @@ test.each([
     expect(await dispatchFixtureOperation(f.t, args)).toMatchObject({
         kind: "waiting",
     });
-    const outcome = await f.t.action(internal.sourcesMissionActions.execute, {
-        ...args,
-        epoch: 1,
-    });
+    const outcome =
+        family === "acquisition"
+            ? await f.t.action(internal.sourceCaptureActions.acquireDocument, {
+                  ...args,
+                  epoch: 1,
+              })
+            : await f.t.action(internal.sourcesMissionActions.execute, {
+                  ...args,
+                  epoch: 1,
+              });
     expect(outcome).toMatchObject({ kind: "success" });
     expect(
-        await f.t.action(internal.sourcesMissionActions.execute, {
-            ...args,
-            epoch: 1,
-        }),
+        await (family === "acquisition"
+            ? f.t.action(internal.sourceCaptureActions.acquireDocument, {
+                  ...args,
+                  epoch: 1,
+              })
+            : f.t.action(internal.sourcesMissionActions.execute, {
+                  ...args,
+                  epoch: 1,
+              })),
     ).toBeNull();
     expect(await dispatchFixtureOperation(f.t, args)).toMatchObject({
         kind: "success",
@@ -1153,8 +1168,8 @@ test("the native Sources continuation actually receives the unfinished examinati
                 expect(JSON.stringify(wire.messages)).toContain(
                     "schema_invalid",
                 );
-                const content = JSON.stringify({
-                    kind: "complete",
+                const completion = {
+                    kind: "complete" as const,
                     needs: [
                         {
                             needId: "common-context",
@@ -1163,11 +1178,8 @@ test("the native Sources continuation actually receives the unfinished examinati
                             ],
                         },
                     ],
-                });
-                return new Response(
-                    `data: ${JSON.stringify({ id: "offline-native", choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20, cost: 0.00001 } })}\n\ndata: [DONE]\n\n`,
-                    { headers: { "content-type": "text/event-stream" } },
-                );
+                };
+                return nativeToolReply("submit_completion", completion);
             }
             return providerFixtureResponse({
                 id: "offline-invalid",

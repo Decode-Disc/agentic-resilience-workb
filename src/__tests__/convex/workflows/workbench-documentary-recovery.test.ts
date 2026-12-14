@@ -1,6 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { afterEach, expect, test, vi } from "vitest";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
+import { insertAgentMission } from "@/__tests__/setup/agent-mission";
 import { seedSourcePreparation } from "@/__tests__/setup/source-preparation";
 
 afterEach(() => {
@@ -13,10 +14,6 @@ test("historical instructions settle without starting retired preparation", asyn
     const { t, runId, userId } = f;
 
     workflowTest.register(t);
-    await t.mutation(internal.sourceSelectionProposals.generateForRun, {
-        runId,
-        expectedExecutionGeneration: 3,
-    });
     const client = t.withIdentity({ subject: userId });
     const messageId = await client.mutation(
         api.execution.conversations.submit,
@@ -28,6 +25,19 @@ test("historical instructions settle without starting retired preparation", asyn
         },
     );
     const ids = await t.run(async (ctx) => {
+        const run = await ctx.db.get(runId);
+        if (!run?.ownerVisitorId) throw new Error("Expected fixture run owner");
+        const missionId = await insertAgentMission(ctx, {
+            runId,
+            ownerVisitorId: run.ownerVisitorId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            state: { kind: "workbench_v1" },
+            requestKey: "fixture-instruction-mission",
+            objectiveKey: "workbench",
+            generation: run.executionGeneration,
+        });
+
         const framingId = await ctx.db.insert("framingRevisions", {
             runId,
             revision: 1,
@@ -49,6 +59,8 @@ test("historical instructions settle without starting retired preparation", asyn
         const ids = [];
         for (const key of ["one", "two"]) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
+                missionId,
                 runId,
                 actor: "agent",
                 cause: "fixture",

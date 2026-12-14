@@ -22,7 +22,7 @@ const permittedUse =
         .permittedUse;
 
 /** An earlier use is a comparison only when the retained records establish its effective state. */
-export const earlierUseBasisValidator = v.union(
+const earlierUseBasisValidator = v.union(
     v.literal("effective"),
     v.literal("reported"),
     v.literal("unavailable"),

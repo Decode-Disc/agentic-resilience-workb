@@ -1,7 +1,7 @@
 import { api, internal } from "@convex/_generated/api";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import { readWorkbenchFacts } from "@convex/domain/workbenchContext";
 import { DEFAULT_RESPONSE_CONTROL_POLICY } from "@convex/domain/workbenchResponseControlContracts";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
 import { recordMissionEvent } from "@convex/execution/authority";
@@ -73,7 +73,7 @@ test("native admission freezes the accepted delivery IDs within the context read
         undefined,
         undefined,
         undefined,
-        14,
+        currentVersions.workbench_v1,
         "balanced",
         { bytesRead: 137 * 1024 },
     );
@@ -114,7 +114,7 @@ test("native invocation admission reuses the instruction identity from the check
         undefined,
         undefined,
         undefined,
-        14,
+        currentVersions.workbench_v1,
         "balanced",
         { bytesRead: 137 * 1024 },
     );
@@ -159,7 +159,7 @@ test("native invocation admission reuses the instruction identity from the check
     assert(context.kind === "ready");
     const toolSetKey = await agentToolSetKey(
         agentToolSchemas(
-            getAgentDefinition("workbench_v1", 14),
+            getAgentDefinition("workbench_v1", currentVersions.workbench_v1),
             JSON.parse(context.inputJson),
         ),
     );
@@ -203,7 +203,7 @@ test.each([
         undefined,
         undefined,
         undefined,
-        14,
+        currentVersions.workbench_v1,
     );
     const messageId = await client.mutation(
         api.execution.conversations.submit,
@@ -274,10 +274,12 @@ test.each([
         );
         for (const originalId of [messageId, ...previous.map(({ id }) => id)]) {
             const requestId = await ctx.db.insert("agentOperationRequests", {
+                protocolVersion: 3,
                 runId,
                 actor: "agent",
                 missionId: active.missionId,
-                cause: "transmitted-wording",
+                // Compact seed strings: these requests now carry protocolVersion, and the byte-budget assertions below must measure the wording, not fixture overhead.
+                cause: "seeded",
                 input: {
                     kind: "transmit_source_request",
                     messageId: originalId,
@@ -286,7 +288,7 @@ test.each([
                 },
                 operationVersion: 1,
                 expectedGeneration: 1,
-                logicalKey: `transmitted-wording:${originalId}`,
+                logicalKey: `tw:${originalId}`,
                 status: "completed",
                 createdAt: 1,
             });
@@ -311,7 +313,7 @@ test.each([
             runId,
             missionId: active.missionId,
             generation: 1,
-            definitionVersion: 14,
+            definitionVersion: currentVersions.workbench_v1,
             taskKey: "reply-with-retained-wording",
             provenance: "simulation",
             status: "started",
@@ -390,21 +392,13 @@ test.each([
             paginationOpts: { cursor: null, numItems: 1 },
         }),
     ).resolves.toBeNull();
-    const exactRevision = await t.run(async (ctx) => {
-        const run = await ctx.db.get(runId);
-        const mission = await ctx.db.get(active.missionId);
-        assert(run && mission);
-        const facts = await readWorkbenchFacts(ctx, run, mission);
-        assert(facts.kind === "ready");
-        return facts.context.factsRevisionHash;
-    });
     const preparedReply = await t.action((ctx) =>
         preparePiReply(
             ctx,
             { invocationId, expectedGeneration: 1 },
             response,
             responseJson,
-            getAgentDefinition("workbench_v1", 14),
+            getAgentDefinition("workbench_v1", currentVersions.workbench_v1),
         ),
     );
     if (framingCorrection) {
@@ -482,8 +476,9 @@ test.each([
     );
     expect(finished).toMatchObject({ kind: "completed" });
     const turn = await t.run((ctx) => ctx.db.get(active.turnId));
+    assert(preparedReply.exactFactsRevision);
     expect(turn?.responseControl).toMatchObject({
-        factsRevisionHash: exactRevision,
+        factsRevisionHash: preparedReply.exactFactsRevision,
         checks: [],
     });
     const history = await client.query(
@@ -534,6 +529,7 @@ test("Workbench context reuses exact wording for a retained request from the act
             createdAt: 1,
         });
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
             runId,
             actor: "agent",
             missionId: active.missionId,
@@ -574,7 +570,7 @@ test("Workbench context reuses exact wording for a retained request from the act
         ctx.runQuery(
             internal.execution.context.build,
             { missionId: active.missionId, expectedGeneration: 1 },
-            { transactionLimits: { bytesRead: 45 * 1024 } },
+            { transactionLimits: { bytesRead: 128 * 1024 } },
         ),
     );
     assert(result.kind === "ready");

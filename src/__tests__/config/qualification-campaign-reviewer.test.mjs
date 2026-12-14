@@ -9,6 +9,7 @@ import {
     mkdirSync,
     mkdtempSync,
     qualificationReviewApiAnalysis,
+    qualificationReviewDefaultModelRuntime,
     qualificationReviewReport,
     qualificationReviewResponse,
     qualificationReviewRuntime,
@@ -21,7 +22,7 @@ import {
     writeFileSync,
 } from "./qualification-campaign-setup.mjs";
 
-test("fresh preparation refuses a subscription draft when a shared API key is configured", async (t) => {
+test("fresh preparation keeps a declared subscription route when a shared API key is configured", async (t) => {
     const previous = process.env.OPENAI_API_KEY;
     delete process.env.OPENAI_API_KEY;
     t.after(() => {
@@ -55,13 +56,21 @@ test("fresh preparation refuses a subscription draft when a shared API key is co
                     },
                 }),
             );
-            await assert.rejects(
-                runCampaign("prepare", root, { manifest: input }, undefined, {
+            // The declared accounting selects the route; a configured API key
+            // neither overrides a subscription draft nor gets loaded by it.
+            await runCampaign(
+                "prepare",
+                root,
+                { manifest: input },
+                {
                     modelRuntime: runtime,
-                }),
-                /OpenAI API.*preferred/,
+                },
             );
-            assert.equal(existsSync(join(root, "campaign.json")), false);
+            const recorded = readFileSync(join(root, "campaign.json"), "utf8");
+            const saved = JSON.parse(recorded).manifest;
+            assert.equal(saved.analysis.routes[0].provider, "openai-codex");
+            assert.equal(saved.analysis.accounting, "native_subscription");
+            assert.equal(recorded.includes("sk-synthetic"), false);
             assert.equal(process.env.OPENAI_API_KEY, undefined);
         },
         {
@@ -195,25 +204,21 @@ for (const condition of [
                         "prepare",
                         root,
                         { manifest: input },
-                        undefined,
-                        { modelRuntime: runtime },
+                        {
+                            modelRuntime: runtime,
+                        },
                     );
+                // Subscription drafts ignore OpenAI API key state (empty,
+                // unreadable, malformed or unusable stored/runtime keys): the
+                // declared accounting selects the route, never a fallback.
                 const error = {
-                    empty: /API key is empty/,
-                    unreadable: /Cannot read shared reviewer/,
-                    malformed: /Malformed.*OPENAI_API_KEY/,
-                    "legacy-accounting": /explicit api_cost/,
+                    "legacy-accounting":
+                        /explicit native_subscription or api_cost accounting/,
                     "pricing-drift": /pricing.*changed/i,
                     "unknown-model": /model is unavailable/,
                     "future-pricing": /pricing.*future/i,
                     "native-auth-error":
                         /Cannot configure Pi reviewer API credentials/,
-                    "native-stored-empty":
-                        /Configured native OpenAI API credentials cannot be resolved/,
-                    "native-stored-unresolved":
-                        /Configured native OpenAI API credentials cannot be resolved/,
-                    "native-runtime-empty":
-                        /Configured native OpenAI API credentials cannot be resolved/,
                 }[condition];
                 if (error) {
                     await assert.rejects(prepare, (failure) => {
@@ -483,7 +488,7 @@ test("reviewer reasoning reports shared configuration I/O failure without dispat
         await assert.rejects(runPiCampaignReview(fixture.options), (error) => {
             assert.match(
                 error.message,
-                /Cannot read shared reviewer reasoning configuration/,
+                /Cannot read shared reviewer configuration/,
             );
             assert.equal(error.cause?.code, "EISDIR");
             return true;
@@ -822,13 +827,6 @@ test("automated reviewer context carries each scenario's declared checks", async
             checks: ["other-check"],
         },
     ]);
-    const legacy = {
-        version: 1,
-        expectations: [
-            { id: "initial-framing", checks: ["proposed-framing-is-saved"] },
-        ],
-    };
-    assert.equal(reviewerScenarioContext(legacy), legacy.expectations);
 });
 
 for (const version of [3, 4])
@@ -856,9 +854,14 @@ for (const version of [3, 4])
         writeFileSync(draftPath, JSON.stringify(input));
         const runtime = await qualificationReviewRuntime("openai-codex");
         await withReviewerReasoningProject(() =>
-            runCampaign("prepare", root, { manifest: draftPath }, undefined, {
-                modelRuntime: runtime,
-            }),
+            runCampaign(
+                "prepare",
+                root,
+                { manifest: draftPath },
+                {
+                    modelRuntime: runtime,
+                },
+            ),
         );
         const prepared = JSON.parse(
             readFileSync(join(root, "campaign.json"), "utf8"),
@@ -1120,4 +1123,101 @@ test("a transient reviewer dispatch is charged separately before retrying the sa
     assert.deepEqual(fixture.reservations, [1, 2, 3]);
     assert.deepEqual(fixture.settlements, [2, 3]);
     assert.equal(failures[0].diagnostic.disposition, "transient");
+});
+
+async function prepareDefaultReviewerCampaign(t, sharedModel) {
+    const previousModel = process.env.WORKBENCH_REVIEW_MODEL;
+    const previousKey = process.env.OPENCODE_API_KEY;
+    delete process.env.WORKBENCH_REVIEW_MODEL;
+    delete process.env.OPENCODE_API_KEY;
+    t.after(() => {
+        if (previousModel === undefined)
+            delete process.env.WORKBENCH_REVIEW_MODEL;
+        else process.env.WORKBENCH_REVIEW_MODEL = previousModel;
+        if (previousKey === undefined) delete process.env.OPENCODE_API_KEY;
+        else process.env.OPENCODE_API_KEY = previousKey;
+    });
+    const { configurableCampaign } = await import(
+        "../setup/qualification-v2.ts"
+    );
+    const runtime = await qualificationReviewDefaultModelRuntime();
+    let saved;
+    await withReviewerReasoningProject(
+        async (project) => {
+            writeFileSync(
+                join(project, ".env.local"),
+                `${sharedModel ? `WORKBENCH_REVIEW_MODEL=${sharedModel}\n` : ""}OPENCODE_API_KEY=sk-synthetic-opencode-go-env-key\n`,
+            );
+            const root = mkdtempSync(
+                join(tmpdir(), "default-reviewer-preparation-"),
+            );
+            const input = join(root, "input.json");
+            writeFileSync(
+                input,
+                JSON.stringify({
+                    ...configurableCampaign(),
+                    version: 3,
+                    analysis: {
+                        scope: "evidence_review",
+                        accounting: "api_cost",
+                        perLot: { requests: 4, costMicros: 4000000 },
+                        total: { requests: 4, costMicros: 4000000 },
+                        timeoutMs: 10000,
+                    },
+                }),
+            );
+            await runCampaign(
+                "prepare",
+                root,
+                { manifest: input },
+                {
+                    modelRuntime: runtime,
+                },
+            );
+            saved = JSON.parse(
+                readFileSync(join(root, "campaign.json"), "utf8"),
+            ).manifest;
+        },
+        { linked: true },
+    );
+    return saved;
+}
+
+test("fresh preparation records the default reviewer route with Pi-derived pricing when routes are omitted", async (t) => {
+    const saved = await prepareDefaultReviewerCampaign(t);
+    assert.deepEqual(saved.analysis.routes, [
+        { provider: "opencode-go", model: "hy4-flash" },
+    ]);
+    assert.equal(saved.analysis.pricing.provider, "opencode-go");
+    assert.equal(saved.analysis.pricing.model, "hy4-flash");
+    assert.equal(saved.analysis.pricing.pricingSource, "pi_runtime");
+    assert.equal(saved.analysis.pricing.sourceUrl, undefined);
+    assert.deepEqual(saved.analysis.pricing.cost, {
+        input: 0.2,
+        output: 1.2,
+        cacheRead: 0.02,
+        cacheWrite: 0.25,
+        tiers: [
+            {
+                inputTokensAbove: 272000,
+                input: 0.4,
+                output: 1.8,
+                cacheRead: 0.04,
+                cacheWrite: 0.5,
+            },
+        ],
+    });
+    assert.equal(saved.analysis.settlementPolicy, "verified_usage_v1");
+});
+
+test("fresh preparation resolves the default reviewer route from the shared .env.local", async (t) => {
+    const saved = await prepareDefaultReviewerCampaign(
+        t,
+        "opencode-go/gpt-5.6-luna",
+    );
+    assert.deepEqual(saved.analysis.routes, [
+        { provider: "opencode-go", model: "gpt-5.6-luna" },
+    ]);
+    assert.equal(saved.analysis.pricing.pricingSource, "pi_runtime");
+    assert.equal(saved.analysis.pricing.model, "gpt-5.6-luna");
 });

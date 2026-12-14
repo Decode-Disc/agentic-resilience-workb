@@ -3,10 +3,8 @@ import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx } from "@convex/_generated/server";
 import {
     attributedOpenEventInput,
-    FRAMING_RECEIPT_OPERATION_VERSION,
     type framingContentValidator,
     framingEventBasis,
-    framingRevisionResult,
     isMinimalAttributedOpenInput,
     type supportedProvisionalOpenEvent,
     unresolvedEventInput,
@@ -16,7 +14,6 @@ import {
     researchQuestionCapacity,
 } from "@convex/domain/framingEditAuthority";
 import {
-    companyProvisionalProgram,
     framingBasisAfterEdit,
     framingDocumentaryFieldIssues,
     prepareAttributedFraming,
@@ -28,12 +25,6 @@ import {
 } from "@convex/domain/framingProvenance";
 import { MAX_RESEARCH_PLAN_QUESTIONS } from "@convex/domain/researchPlan";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import {
-    supportsDirectedFraming,
-    supportsFramingAttribution,
-    supportsFramingContractCorrections,
-    supportsFramingUncertainty,
-} from "@convex/domain/workbenchContracts";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { renderedOutcomeFits } from "@convex/execution/agentDefinition";
 import {
@@ -65,7 +56,6 @@ import {
     dropPredicateForChoice,
     isCandidateOpenEvent,
     isUnresolvedEvent,
-    supportsUnresolvedEventContract,
 } from "./framingCondition";
 
 export function validateFramingRequestKey(key: string) {
@@ -322,24 +312,18 @@ export async function prepareWorkbenchFraming(
         throw executionError("operation_not_allowed");
     await requireInstructionVersion(ctx, mission, request.instructionVersion);
     const citationPolicy = await turnFramingCitationPolicy(ctx, mission);
-    const reportsCitations =
-        request.operationVersion === FRAMING_RECEIPT_OPERATION_VERSION;
     if (request.effect?.outcome.kind === "success") {
-        const { valueJson } = request.effect.outcome;
-        if (reportsCitations) {
-            const retained = request.effect.outcome;
-            return {
-                kind: "retained" as const,
-                result:
-                    "advisories" in retained && retained.advisories
-                        ? { valueJson, advisories: retained.advisories }
-                        : valueJson,
-            };
-        }
-        const retained: unknown = JSON.parse(valueJson);
-        if (!validate(framingRevisionResult, retained))
-            throw executionError("operation_result_conflict");
-        return { kind: "retained" as const, result: retained.revision };
+        const retained = request.effect.outcome;
+        return {
+            kind: "retained" as const,
+            result:
+                "advisories" in retained && retained.advisories
+                    ? {
+                          valueJson: retained.valueJson,
+                          advisories: retained.advisories,
+                      }
+                    : retained.valueJson,
+        };
     }
     const currentRevision = run.currentFramingRevisionId
         ? await ctx.db.get(run.currentFramingRevisionId)
@@ -350,10 +334,10 @@ export async function prepareWorkbenchFraming(
     )
         throw executionError("framing_version_conflict");
     const { messageId: causingMessageId } = request.input;
-    const attributed = supportsFramingAttribution(mission.definitionVersion);
+    const attributed = false;
     let content: FramingSave["content"] = request.input.content;
-    const uncertainty = supportsFramingUncertainty(mission.definitionVersion);
-    const v20 = supportsUnresolvedEventContract(mission.definitionVersion);
+    const uncertainty = true;
+    const v20 = true;
     const inputBasis = request.input.eventBasis;
     const savedBasis = currentRevision.eventBasis;
     let confirmedChoice: Doc<"framingRevisions">["eventChoice"];
@@ -474,7 +458,6 @@ export async function prepareWorkbenchFraming(
         )
             proposedBasis = currentRevision.eventBasis;
         if (
-            supportsDirectedFraming(mission.definitionVersion) &&
             proposedBasis?.kind === "open" &&
             proposedBasis.activityExcerpt === undefined &&
             proposedBasis.conditions === undefined &&
@@ -490,19 +473,6 @@ export async function prepareWorkbenchFraming(
             proposedBasis = currentRevision.eventBasis;
         }
     }
-    if (
-        proposedBasis?.kind === "open" &&
-        !supportsDirectedFraming(mission.definitionVersion) &&
-        (proposedBasis.activityExcerpt !== undefined ||
-            proposedBasis.conditions !== undefined)
-    )
-        throw executionError("framing_event_basis_invalid", [
-            {
-                path: "eventBasis",
-                expected:
-                    "This Workbench version accepts only the open event kind without activity or conditions.",
-            },
-        ]);
     if (
         !attributed &&
         proposedBasis?.kind === "open" &&
@@ -542,15 +512,7 @@ export async function prepareWorkbenchFraming(
         });
         content = prepared.content;
         proposedBasis = prepared.basis;
-    } else if (
-        !attributed &&
-        proposedBasis?.kind === "open" &&
-        supportsDirectedFraming(mission.definitionVersion) &&
-        (supportsFramingContractCorrections(mission.definitionVersion) ||
-            proposedBasis.activityExcerpt !== undefined ||
-            proposedBasis.conditions !== undefined ||
-            currentRevision.content.scope.trim())
-    ) {
+    } else if (proposedBasis?.kind === "open") {
         const prepared = await prepareProvisionalFraming(ctx, {
             basis: proposedBasis as Infer<typeof supportedProvisionalOpenEvent>,
             content,
@@ -562,23 +524,11 @@ export async function prepareWorkbenchFraming(
         });
         content = prepared.content;
         proposedBasis = prepared.basis;
-    } else if (!inheritedOpenBasis && proposedBasis?.kind === "open") {
-        if (
-            currentRevision.origin !== "initial" &&
-            (currentRevision.origin !== "workbench" ||
-                currentRevision.eventBasis?.kind !== "open")
-        )
-            throw executionError("framing_open_preserve_program");
-        // The proposed wording may already assume an answer to the clarification.
-        const company =
-            run.companySnapshot?.legalName ?? "the selected company";
-        content = companyProvisionalProgram(company);
     }
-    if (request.operationVersion === 2 || reportsCitations)
-        await requireFramingEditAuthority(ctx, mission, {
-            messageId: causingMessageId,
-            proposed: content,
-        });
+    await requireFramingEditAuthority(ctx, mission, {
+        messageId: causingMessageId,
+        proposed: content,
+    });
     if (
         !candidateInput &&
         !unresolved &&
@@ -588,9 +538,7 @@ export async function prepareWorkbenchFraming(
     )
         throw executionError("framing_event_basis_required");
     let eventBasis: Doc<"framingRevisions">["eventBasis"];
-    const fieldIssues = reportsCitations
-        ? framingDocumentaryFieldIssues(content)
-        : [];
+    const fieldIssues = framingDocumentaryFieldIssues(content);
     let contentCode = "framing_documentary_reference_in_text";
     if (v20) {
         if (!unresolved && inheritedOpenBasis?.kind !== "unresolved_event") {
@@ -775,9 +723,7 @@ export async function prepareWorkbenchFraming(
     );
     if (prepared.kind !== "ready")
         throw executionError("operation_result_conflict");
-    const value = reportsCitations
-        ? savedFramingReceipt(prepared.draft)
-        : { revision: prepared.draft.revision };
+    const value = savedFramingReceipt(prepared.draft);
     await prepareOperationEffect(ctx, request, value);
     return {
         kind: "ready" as const,
@@ -785,7 +731,6 @@ export async function prepareWorkbenchFraming(
         missionId: mission._id,
         request,
         value,
-        reportsCitations,
         definitionVersion: mission.definitionVersion,
     };
 }
@@ -793,11 +738,9 @@ export async function prepareWorkbenchFraming(
 export async function persistWorkbenchFraming(
     ctx: MutationCtx,
     state: Awaited<ReturnType<typeof prepareWorkbenchFraming>>,
-): Promise<
-    number | string | { valueJson: string; advisories: OperationAdvisory[] }
-> {
+): Promise<string | { valueJson: string; advisories: OperationAdvisory[] }> {
     if (state.kind === "retained") return state.result;
-    const { prepared, missionId, request, value, reportsCitations } = state;
+    const { prepared, missionId, request, value } = state;
     const revisionId = await persistFramingSave(ctx, prepared, "workbench", {
         type: "agent",
         missionId,
@@ -811,9 +754,7 @@ export async function persistWorkbenchFraming(
     const basis = prepared.draft.eventBasis;
     if (
         basis &&
-        (supportsUnresolvedEventContract(state.definitionVersion)
-            ? basis?.kind === "unresolved_event" || basis?.kind === "public"
-            : basis?.kind === "open") &&
+        (basis?.kind === "unresolved_event" || basis?.kind === "public") &&
         definition.advisoryMethods?.unread_competing_leads
     ) {
         try {
@@ -852,7 +793,7 @@ export async function persistWorkbenchFraming(
         diagnostic,
     );
     if (advisories) return { valueJson, advisories };
-    return reportsCitations ? valueJson : prepared.draft.revision;
+    return valueJson;
 }
 
 /** Applies a retained Workbench framing request inside the caller's transaction. */

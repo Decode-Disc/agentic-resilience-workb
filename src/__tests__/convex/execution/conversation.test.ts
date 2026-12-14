@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedConversation as fixture } from "@/__tests__/setup/agent-harness";
 import {
@@ -228,7 +229,7 @@ test("a conversational mission survives research generation changes and publishe
         if (!turn) throw new Error("Expected active turn");
         await ctx.db.patch(turn.conversationId, {
             definitionId: "conversation_validation_v1",
-            definitionVersion: 2,
+            definitionVersion: currentVersions.conversation_validation_v1,
         });
     });
     const missionId = await f.t.mutation(internal.execution.missions.start, {
@@ -298,7 +299,7 @@ test("steering between observation and adoption prevents stale publication and r
         if (!turn) throw new Error("Expected active turn");
         await ctx.db.patch(turn.conversationId, {
             definitionId: "conversation_validation_v1",
-            definitionVersion: 2,
+            definitionVersion: currentVersions.conversation_validation_v1,
         });
     });
     const missionId = await f.t.mutation(internal.execution.missions.start, {
@@ -491,7 +492,7 @@ test("steering beyond one history page preserves every instruction and completes
         if (!turn) throw new Error("Expected active turn");
         await ctx.db.patch(turn.conversationId, {
             definitionId: "conversation_validation_v1",
-            definitionVersion: 2,
+            definitionVersion: currentVersions.conversation_validation_v1,
         });
     });
     const missionId = await f.t.mutation(internal.execution.missions.start, {

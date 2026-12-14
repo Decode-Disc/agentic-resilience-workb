@@ -49,8 +49,17 @@ const receiptKeys = [
     "cacheWrite",
     "costUsd",
     "costBasis",
+    "unverifiedReason",
     "pricingHash",
 ] as const;
+/** A settled receipt carries its retained-response hash unless the call never passed through the observed transport. */
+function settlementObservable(receipt: AnalysisReceipt | undefined) {
+    return (
+        receipt !== undefined &&
+        (receipt.observationHash !== undefined ||
+            receipt.unverifiedReason === "unobserved_transport")
+    );
+}
 function sameFields<T>(left: T, right: T, keys: readonly (keyof T)[]) {
     return keys.every((key) => left[key] === right[key]);
 }
@@ -195,8 +204,8 @@ export function openQualificationJournal(
                     previous?.status !== "completed" ||
                     previous.settled ||
                     !sameFields(previous.identity, identity, identityKeys) ||
-                    !previous.receipt?.observationHash ||
-                    previous.receipt.observationHash !== entry.observationHash
+                    !settlementObservable(previous.receipt) ||
+                    previous.receipt?.observationHash !== entry.observationHash
                 )
                     throw new Error(
                         "Analysis settlement acknowledgement conflict",
@@ -303,14 +312,14 @@ export function openQualificationJournal(
             if (
                 previous?.status !== "completed" ||
                 !sameFields(previous.identity, identity, identityKeys) ||
-                !previous.receipt?.observationHash
+                !settlementObservable(previous.receipt)
             )
                 throw new Error("Analysis settlement acknowledgement conflict");
             if (previous.settled) return;
             append({
                 event: "analysis_settled",
                 identity,
-                observationHash: previous.receipt.observationHash,
+                observationHash: previous.receipt?.observationHash,
             });
         },
         leaveUnrun(scenarios: string[], reason: string) {

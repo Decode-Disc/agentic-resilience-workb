@@ -25,3 +25,5 @@ The [native assessment archive](../../scripts/evaluations/archives/20261110T0145
 ## Next qualification
 
 The separate [native OAuth smoke](2026-11-09-pi-codex-authentication-smoke.md) used one actual Codex request on an earlier candidate. It is not a live campaign result. The next gate is a separately authorized bounded campaign using the real Codex reviewer through Pi, with explicit request/time limits and no fallback. API-key authentication remains supported, but live API-paid transport still requires verified metering. OpenCode Go remains blocked by its subscription-only prerequisite. No further provider call or commit follows from this report.
+
+Superseded in part on 2026-12-13: `api_cost` analysis accounting is now provider-generic for any Pi-known provider/model with complete cost metadata, so OpenCode Go is admissible under `api_cost` only. `native_subscription` remains restricted to the single `openai-codex` route, and OpenCode Go under subscription accounting remains refused. The [campaign commands and manifests reference](../../.agents/skills/workbench-evaluation/references/campaigns.md#automated-reviewer-setup) owns the current rule.

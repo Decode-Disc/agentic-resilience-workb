@@ -1,44 +1,9 @@
 import type { Doc } from "@convex/_generated/dataModel";
-import {
-    conversationValidationV2Definition,
-    conversationValidationV3Definition,
-} from "@convex/domain/conversationValidation";
-import {
-    executionValidationV2Definition,
-    executionValidationV3Definition,
-} from "@convex/domain/executionValidationAgent";
-import {
-    documentaryInspectionDefinition,
-    documentaryInspectionV5Definition,
-    savedMaterialInspectionDefinition,
-} from "@convex/domain/savedMaterialInspection";
-import {
-    sourcesDefinition,
-    sourcesMethodControlDefinition,
-    sourcesV4Definition,
-    sourcesV5Definition,
-    sourcesV7Definition,
-    sourcesV9Definition,
-    sourcesV10Definition,
-} from "@convex/domain/sourcesAgent";
-import {
-    directedWorkbenchDefinition,
-    workbenchDefinition,
-    workbenchMethodControlDefinition,
-    workbenchV6Definition,
-    workbenchV7Definition,
-    workbenchV9Definition,
-    workbenchV10Definition,
-    workbenchV11Definition,
-    workbenchV14Definition,
-    workbenchV15Definition,
-    workbenchV16Definition,
-    workbenchV17Definition,
-    workbenchV18Definition,
-    workbenchV19Definition,
-    workbenchV20Definition,
-    workbenchV21Definition,
-} from "@convex/domain/workbenchAgent";
+import { conversationValidationDefinition } from "@convex/domain/conversationValidation";
+import { executionValidationDefinition } from "@convex/domain/executionValidationAgent";
+import { savedMaterialInspectionDefinition } from "@convex/domain/savedMaterialInspection";
+import { sourcesDefinition } from "@convex/domain/sourcesAgent";
+import { workbenchDefinition } from "@convex/domain/workbenchAgent";
 import { getFunctionName } from "convex/server";
 import {
     currentVersions,
@@ -61,12 +26,11 @@ import { operationResultSchema } from "./operationResults";
 function definitions() {
     return {
         [sourcesDefinition.id]: sourcesDefinition,
-        [workbenchV21Definition.id]: workbenchV21Definition,
-        [conversationValidationV3Definition.id]:
-            conversationValidationV3Definition,
-        [executionValidationV3Definition.id]: executionValidationV3Definition,
-        [documentaryInspectionV5Definition.id]:
-            documentaryInspectionV5Definition,
+        [workbenchDefinition.id]: workbenchDefinition,
+        [conversationValidationDefinition.id]: conversationValidationDefinition,
+        [executionValidationDefinition.id]: executionValidationDefinition,
+        [savedMaterialInspectionDefinition.id]:
+            savedMaterialInspectionDefinition,
     } satisfies Record<Doc<"agentMissions">["definitionId"], AgentDefinition>;
 }
 
@@ -186,47 +150,15 @@ export function bindAgentDefinition(
 }
 
 function supportedDefinitions(): readonly AgentDefinition[] {
-    return [
-        ...Object.values(definitions()),
-        workbenchDefinition,
-        directedWorkbenchDefinition,
-        workbenchV6Definition,
-        workbenchV7Definition,
-        workbenchV9Definition,
-        workbenchV10Definition,
-        workbenchV11Definition,
-        workbenchV14Definition,
-        workbenchV16Definition,
-        workbenchV17Definition,
-        workbenchV18Definition,
-        workbenchV19Definition,
-        workbenchV20Definition,
-        workbenchV15Definition,
-        sourcesV4Definition,
-        sourcesV5Definition,
-        sourcesV7Definition,
-        sourcesV9Definition,
-        sourcesV10Definition,
-        savedMaterialInspectionDefinition,
-        documentaryInspectionDefinition,
-        conversationValidationV2Definition,
-        executionValidationV2Definition,
-        workbenchMethodControlDefinition,
-        sourcesMethodControlDefinition,
-    ];
+    return Object.values(definitions());
 }
 
 type AgentDefinitionSelection =
-    | {
-          kind: "new";
-          definitionId: AgentDefinition["id"];
-          comparisonVersion?: number;
-      }
+    | { kind: "new"; definitionId: AgentDefinition["id"] }
     | {
           kind: "conversation";
           definitionId: AgentDefinition["id"];
           conversation: Doc<"agentConversations">;
-          comparisonVersion?: number;
       }
     | { kind: "mission"; mission: Doc<"agentMissions"> };
 
@@ -238,17 +170,14 @@ export function resolveAgentDefinition(
         const { definitionId, definitionVersion } = selection.mission;
         return getAgentDefinition(definitionId, definitionVersion);
     }
-    const { definitionId, comparisonVersion } = selection;
+    const { definitionId } = selection;
     if (selection.kind === "conversation") {
         const conversation = selection.conversation;
         if (
             conversation.definitionId === undefined &&
             conversation.definitionVersion === undefined
         ) {
-            const definition = getAgentDefinition(
-                definitionId,
-                comparisonVersion,
-            );
+            const definition = getAgentDefinition(definitionId);
             if (!definition.nativeConversation) return definition;
         }
         if (
@@ -258,7 +187,7 @@ export function resolveAgentDefinition(
             throw executionError("definition_version_conflict");
         return getAgentDefinition(definitionId, conversation.definitionVersion);
     }
-    return getAgentDefinition(definitionId, comparisonVersion);
+    return getAgentDefinition(definitionId);
 }
 
 /** Enumerates the exact versioned bindings accepted by runtime resolution. */
@@ -278,40 +207,14 @@ export function registeredAgentDefinitions(): readonly AgentDefinition[] {
     return supported.map(({ id, version }) => getAgentDefinition(id, version));
 }
 
-let nativeOperations: Map<string, AgentOperationDefinition> | undefined;
-
-function registeredNativeOperations() {
-    if (nativeOperations) return nativeOperations;
-    const entries = new Map<string, AgentOperationDefinition>();
-    const declarations = [
-        ...Object.entries(commonOperations),
-        ...supportedDefinitions().flatMap((definition) =>
-            Object.entries(definitionOperations(definition)),
-        ),
-    ];
-    for (const [name, operation] of declarations) {
-        if (!operation.nativeAuthority) continue;
-        assertOperationContract(name, operation);
-        const existing = entries.get(name);
-        if (existing && existing !== operation)
-            throw executionError("operation_definition_conflict");
-        entries.set(name, operation);
-    }
-    nativeOperations = entries;
-    return entries;
-}
-
-/** Only missionless operations use the native catalogue. Missions resolve their pinned definition. */
-export function getNativeOperation(name: string) {
-    return registeredNativeOperations().get(name);
-}
-
 /** Resolves the static domain binding; routing and execution mechanics remain separate owners. */
 export function getAgentDefinition(
     id: Doc<"agentMissions">["definitionId"],
     version?: number,
 ): AgentDefinition {
     const current = definitions();
+    if (version !== undefined && version !== current[id].version)
+        throw executionError("definition_version_conflict");
     const selectedVersion = version ?? current[id].version;
     const definition = supportedDefinitions().find(
         (definition) =>

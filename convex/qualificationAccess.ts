@@ -31,10 +31,7 @@ async function readQualificationScope(ctx: QueryCtx, run: Doc<"researchRuns">) {
         ? await ctx.db.get(context.campaignLotId)
         : null;
     const campaign = lot ? await ctx.db.get(lot.campaignId) : null;
-    const durationMs =
-        campaign && campaign.manifest.version !== 1
-            ? campaign.manifest.researchDurationMs
-            : undefined;
+    const durationMs = campaign?.manifest.researchDurationMs;
     const researchDeadlineAt =
         grant.sourcesLot && run.researchStartedAt !== undefined
             ? run.researchStartedAt +
@@ -63,7 +60,7 @@ export async function readWorkbenchQualificationDeadline(
     return (await readQualificationScope(ctx, run))?.deadlineAt;
 }
 
-/** Original explicit campaign bound, including expiry; absence preserves legacy clocks. This does not authorize I/O. */
+/** Original explicit campaign bound, including expiry. This does not authorize I/O. */
 export async function readCampaignResearchDeadline(
     ctx: QueryCtx,
     run: Doc<"researchRuns">,
@@ -94,10 +91,7 @@ export async function readWorkbenchQualification(
             run.executionStatus !== "idle")
     )
         return null;
-    if (
-        context.paidQualification?.resourcePolicy !== RESOURCE_POLICY_VERSION ||
-        context.paidQualification.costAccountingPolicy !== "known_final_v1"
-    )
+    if (context.paidQualification?.resourcePolicy !== RESOURCE_POLICY_VERSION)
         throw new ConvexError({
             area: "execution",
             code: "resource_policy_unsupported",

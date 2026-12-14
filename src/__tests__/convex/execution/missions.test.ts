@@ -158,10 +158,7 @@ test.each([
     expect(await snapshot()).toEqual(before);
 });
 
-test.each([
-    undefined,
-    "unsupported_policy",
-])("historical mission policy %s cannot admit another invocation or change accounting", async (resourcePolicy) => {
+test("an unsupported mission policy cannot admit another invocation or change accounting", async () => {
     const { t, args } = await seedInspectedEvidence();
     const missionId = await t.mutation(internal.execution.missions.start, {
         runId: args.runId,
@@ -170,7 +167,9 @@ test.each([
         requestKey: "unsupported-resource-policy",
         expectedGeneration: args.executionGeneration,
     });
-    await t.run((ctx) => ctx.db.patch(missionId, { resourcePolicy }));
+    await t.run((ctx) =>
+        ctx.db.patch(missionId, { resourcePolicy: "unsupported_policy" }),
+    );
     const before = await t.run((ctx) => ctx.db.get(missionId));
     await expect(
         t.mutation(internal.execution.invocations.begin, {

@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { afterEach, expect, test, vi } from "vitest";
 import { beginFixtureInvocation } from "@/__tests__/setup/pi-mission";
 import {
@@ -9,11 +10,8 @@ import {
 
 afterEach(() => vi.useRealTimers());
 
-test("native acquisition shares the persisted preparation concurrency limit and preserves refused allowance", async () => {
+test("acquisitions of one mission start one at a time", async () => {
     const f = await seedCapturedSources();
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.preparationId, { maxConcurrentSources: 2 }),
-    );
     const requests: Id<"agentOperationRequests">[] = [];
     for (let i = 0; i < 3; i++) {
         const sourceId = await f.t.run((ctx) =>
@@ -27,63 +25,58 @@ test("native acquisition shares the persisted preparation concurrency limit and 
                 createdAt: 1,
             }),
         );
-        const requestId = await f.t.mutation(
-            internal.execution.operations.enqueueNative,
-            {
-                runId: f.runId,
+        requests.push(
+            await f.t.mutation(internal.execution.operations.enqueue, {
+                missionId: f.missionId,
                 expectedGeneration: 4,
                 cause: `acquire-${i}`,
                 input: {
-                    kind: "make_source_consultable",
-                    sourceId,
-                    needId: "common-context",
+                    kind: "acquire_document",
+                    reference: documentaryReference({
+                        issuer: "source",
+                        sourceId,
+                    }),
                 },
-            },
-        );
-        expect(
-            await startSourcesOperation(f.t, {
-                requestId,
-                expectedGeneration: 4,
             }),
-        ).toMatchObject({ kind: "outcome", outcome: { kind: "waiting" } });
-        requests.push(requestId);
+        );
     }
-    for (const requestId of requests.slice(0, 2))
-        await f.t.mutation(internal.sourcesMission.reserve, {
-            epoch: 1,
-            requestId,
-            expectedGeneration: 4,
-        });
-    const third = requests[2];
-    if (!third) throw new Error("Missing third acquisition");
-    await expect(
-        f.t.mutation(internal.sourcesMission.reserve, {
-            epoch: 1,
-            requestId: third,
-            expectedGeneration: 4,
-        }),
-    ).rejects.toThrow("preparation_concurrency_limit");
-    expect(
-        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
-            ?.acquisitions,
-    ).toBe(2);
-    const first = requests[0];
-    if (!first) throw new Error("Missing first acquisition");
-    await f.t.run((ctx) =>
-        ctx.db.patch(first, {
-            status: "completed",
-            outcome: { kind: "success", valueJson: "{}" },
-        }),
-    );
-    await f.t.mutation(internal.sourcesMission.reserve, {
-        epoch: 1,
-        requestId: third,
-        expectedGeneration: 4,
+    const [first, second, third] = requests as [
+        Id<"agentOperationRequests">,
+        Id<"agentOperationRequests">,
+        Id<"agentOperationRequests">,
+    ];
+    const start = (requestId: Id<"agentOperationRequests">) =>
+        startSourcesOperation(f.t, { requestId, expectedGeneration: 4 });
+    const deferred = {
+        kind: "outcome",
+        outcome: { kind: "unavailable", code: "operation_in_progress" },
+    };
+    const statuses = () =>
+        f.t.run(async (ctx) =>
+            Promise.all(
+                requests.map(async (id) => (await ctx.db.get(id))?.status),
+            ),
+        );
+    expect(await start(first)).toMatchObject({
+        kind: "outcome",
+        outcome: { kind: "waiting" },
     });
-    expect(
-        (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
-            ?.acquisitions,
-    ).toBe(3);
+    expect(await start(second)).toMatchObject(deferred);
+    expect(await start(third)).toMatchObject(deferred);
+    expect(await statuses()).toEqual(["waiting", "pending", "pending"]);
+
+    await f.t.mutation(internal.execution.operations.recordResult, {
+        requestId: first,
+        expectedGeneration: 4,
+        epoch: 1,
+        outcome: { kind: "unavailable", code: "capture_unavailable" },
+    });
+    expect(await start(second)).toMatchObject({
+        kind: "outcome",
+        outcome: { kind: "waiting" },
+    });
+    expect(await start(third)).toMatchObject(deferred);
+    expect(await statuses()).toEqual(["completed", "waiting", "pending"]);
 });
 
 test("a framed research pause is applied before admitting Sources' next operation", async () => {
@@ -242,8 +235,8 @@ test("a requested pause refuses new native research dispatch while an engaged op
         });
     });
     const enqueue = (query: string) =>
-        f.t.mutation(internal.execution.operations.enqueueNative, {
-            runId: f.runId,
+        f.t.mutation(internal.execution.operations.enqueue, {
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: query,
             input: {

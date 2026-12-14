@@ -1,7 +1,3 @@
-import { requireFixtureScope } from "./conversationFixtureAuthority";
-
-export { requireFixtureScope } from "./conversationFixtureAuthority";
-
 import { internal } from "@convex/_generated/api";
 import { executionError } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
@@ -11,6 +7,7 @@ import {
     operationResultValidator,
 } from "@convex/execution/operationResults";
 import { v } from "convex/values";
+import { requireFixtureScope } from "./conversationFixtureAuthority";
 
 export function fixtureResult(value: number) {
     if (!Number.isSafeInteger(value) || !Number.isSafeInteger(value * 2))
@@ -77,7 +74,6 @@ export const conversationValidationOperations: Record<
     },
     wait_fixture_result: {
         effectKind: "durable_effect",
-        nativeAuthority: "dossier",
         identity: operationReuseIdentity,
         version: 1,
         description: "Local deterministic deferred fixture.",

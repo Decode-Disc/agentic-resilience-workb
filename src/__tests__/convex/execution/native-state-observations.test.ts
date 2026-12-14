@@ -3,7 +3,6 @@ import { recordContextObservation } from "@convex/execution/journal";
 import { suspendInterruptedResearch } from "@convex/execution/researchControl";
 import { workflow } from "@convex/workflow";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
-import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import {
     observations,
     program,
@@ -11,12 +10,14 @@ import {
 } from "@/__tests__/setup/native-state-observations";
 import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 import {
     activateSourcesMission,
     seedCapturedSources,
 } from "@/__tests__/setup/sources-mission";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
 beforeEach(() => activateSourcesMission());
@@ -34,12 +35,7 @@ test.each([
     "research_pause_cancelled",
 ])("public research transition records its ordered observation: %s", async (event) => {
     const { t, client, runId } = await seedWorkbench(true);
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "saved-program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram({ client, runId }, { content: program(2) });
     await client.mutation(api.framing.startResearch, {
         runId,
         expectedRevision: 2,
@@ -65,26 +61,6 @@ test.each([
             (a, b) => (a ?? 0) - (b ?? 0),
         ),
     );
-});
-
-test("a source exclusion retains the decision as an internal documentary observation", async () => {
-    vi.useFakeTimers();
-    const f = await seedCapturedSources();
-    await f.t.withIdentity({ subject: f.userId }).mutation(api.sources.decide, {
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        sourceId: f.sourceId,
-        decision: "rejected",
-        decisionKey: "exclude-from-analysis",
-    });
-    expect(
-        (await observations(f.t, f.runId)).find(
-            (row) => row.value?.decision === "rejected",
-        ),
-    ).toMatchObject({
-        contextObservation: { topic: "documentary" },
-        value: { sourceId: f.sourceId, corpusRevisionId: f.corpusRevisionId },
-    });
 });
 
 test("an incomplete Sources handoff retains its outcome and unfinished obligations as an observation", async () => {
@@ -177,6 +153,8 @@ test("a deferred request records transmission and adds the same need to current 
     );
     await f.t.run(async (ctx) => {
         const requestId = await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
+            missionId: f.missionId,
             runId: f.runId,
             actor: "agent",
             cause: "retained-transmission",
@@ -229,63 +207,9 @@ test("a deferred request records transmission and adds the same need to current 
     });
 });
 
-test("a retained conversation receives one truthful current-state anchor without fabricated historical actions", async () => {
-    const requests: Array<{
-        messages: Array<{ role: string; content: string }>;
-    }> = [];
-    vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
-    vi.stubGlobal(
-        "fetch",
-        vi.fn<typeof fetch>(async (_url, init) => {
-            requests.push(JSON.parse(String(init?.body)));
-            return response("The current scope remains a research question.");
-        }),
-    );
-    const { t, client, runId } = await seedWorkbench(
-        false,
-        nativePiFixtureRoute,
-    );
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    await t.run(async (ctx) => {
-        const session = await ctx.db.query("piSessions").first();
-        assert(session);
-        await ctx.db.patch(session._id, {
-            observationSequence: undefined,
-            observationEntry: undefined,
-        });
-    });
-    await client.mutation(api.execution.conversations.submit, {
-        runId,
-        requestKey: "after-upgrade",
-        text: "Explain what is saved now.",
-        delivery: "queue",
-    });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
-    expect(requests).toHaveLength(2);
-    const anchors = requests[1]?.messages.filter(
-        (message) =>
-            message.content.startsWith("Application observation") &&
-            message.content.includes('"topic":"current_state"'),
-    );
-    expect(anchors).toHaveLength(1);
-    expect(anchors?.[0]?.content).toContain('"historicalSequenceUnknown":true');
-    expect(anchors?.[0]?.content).toContain('"revision":2');
-});
-
 test("an analyst sufficiency decision retains its actual decision and reason", async () => {
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     await f.client.mutation(api.framing.startResearch, {
         runId: f.runId,
         expectedRevision: 2,
@@ -319,63 +243,9 @@ test("an analyst sufficiency decision retains its actual decision and reason", a
     });
 });
 
-test("corpus approval retains a decision observation and its frozen revision", async () => {
-    vi.useFakeTimers();
-    const f = await seedInspectedEvidence();
-    workflowTest.register(f.t);
-    await f.t.run(async (ctx) => {
-        await ctx.db.patch(f.corpusRevisionId, {
-            status: "draft",
-            approvedAt: undefined,
-            approvedByVisitorId: undefined,
-        });
-        const run = await ctx.db.get(f.runId);
-        assert(run?.sourcePreparationId);
-        await ctx.db.patch(run.sourcePreparationId, {
-            status: "complete",
-            completedAt: Date.now(),
-            leaseExpiresAt: 0,
-        });
-        await ctx.db.patch(f.runId, {
-            lifecycleState: "awaiting_source_review",
-            executionStatus: "paused",
-            pauseReason: "source_review",
-        });
-    });
-    const proposal = await f.t.run(async (ctx) => {
-        const rev = await ctx.db.get(f.corpusRevisionId);
-        assert(rev?.sourceSelectionProposalId);
-        return ctx.db.get(rev.sourceSelectionProposalId);
-    });
-    assert(proposal);
-    await f.t
-        .withIdentity({ subject: f.userId })
-        .mutation(api.sourceSelectionProposals.approveProposedCorpus, {
-            runId: f.runId,
-            corpusRevisionId: f.corpusRevisionId,
-            proposalId: proposal._id,
-            proposalVersion: proposal.version,
-            decisionKey: "approve-documented-corpus",
-        });
-    expect(
-        (await observations(f.t, f.runId)).find(
-            (row) => row.value?.event === "corpus_approved",
-        ),
-    ).toMatchObject({
-        actor: { type: "visitor" },
-        contextObservation: { topic: "analyst_decision" },
-        value: { corpusRevisionId: f.corpusRevisionId, decision: "approved" },
-    });
-});
-
 test("a native agent can recover an exact application observation by its immutable history reference", async () => {
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "changed-program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     const event = (await observations(f.t, f.runId)).find(
         (row) => row.contextObservation?.topic === "framing",
     );
@@ -429,6 +299,7 @@ test("a refused control is in the actual native request after the older admitted
         }),
     );
     const f = await seedWorkbench(false, nativePiFixtureRoute);
+    await saveUsableFramingProgram(f, { content: program(2) });
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
         {
@@ -484,12 +355,7 @@ test("a refused control is in the actual native request after the older admitted
 
 test("public cancellation retains a confirmed terminal observation", async () => {
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     await f.client.mutation(api.framing.startResearch, {
         runId: f.runId,
         expectedRevision: 2,
@@ -508,12 +374,7 @@ test("public cancellation retains a confirmed terminal observation", async () =>
 
 test("the retained source-review checkpoint records its analyst decision", async () => {
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     await f.client.mutation(api.framing.startResearch, {
         runId: f.runId,
         expectedRevision: 2,
@@ -586,12 +447,7 @@ test("a dossier observation reference cannot expose another dossier through miss
 test("a retained checkpoint retry records the confirmed recovery state", async () => {
     vi.spyOn(workflow, "restart").mockResolvedValue(undefined);
     const f = await seedWorkbench(true);
-    await f.client.mutation(api.framing.save, {
-        runId: f.runId,
-        expectedRevision: 1,
-        requestKey: "program",
-        content: program(2),
-    });
+    await saveUsableFramingProgram(f, { content: program(2) });
     await f.client.mutation(api.framing.startResearch, {
         runId: f.runId,
         expectedRevision: 2,

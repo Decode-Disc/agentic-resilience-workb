@@ -1,5 +1,27 @@
 import { expect, test } from "vitest";
 
+test("an operation subject leads the visible summary", async () => {
+    const { conversationOperation } = await import(
+        "@/lib/presentation/workbench"
+    );
+    const operation = conversationOperation(
+        {
+            id: "operations" as never,
+            title: "Prepare documentary contributions",
+            status: "completed",
+            succeeded: true,
+            summary: "Documentary contributions recorded.",
+            sourceId: "sources" as never,
+            subject: "CCC 2025 Form 10-K",
+            createdAt: 1,
+        },
+        "running",
+    );
+    expect(operation.summary).toBe(
+        "CCC 2025 Form 10-K · Documentary contributions recorded.",
+    );
+});
+
 test("a full conversation journal explains preservation without inviting a futile new request", async () => {
     const { workbenchFailureCopy } = await import(
         "@/lib/presentation/workbench"

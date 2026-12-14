@@ -35,7 +35,6 @@ import { companySnapshotValidator } from "@convex/domain/validators";
 import {
     approvalRequestIdFromOperation,
     explicitResearchControl,
-    supportsFramingUncertainty,
     workbenchCommand,
     workbenchCommandOutcome,
 } from "@convex/domain/workbenchContracts";
@@ -43,6 +42,7 @@ import {
     processWorkbenchInstructions,
     readWorkbenchInstructions,
 } from "@convex/domain/workbenchInstructions";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { approvalCatalog } from "@convex/execution/approvalCatalog";
 import {
@@ -435,7 +435,6 @@ const operationTitles: Partial<
     request_approval: "Request research approval",
     transmit_source_request: "Transmit an analyst instruction",
     discover_sources_for_need: "Find material for a research need",
-    make_source_consultable: "Save a source for reading",
     submit_documentary_qualification: "Prepare documentary contributions",
     request_documentary_check: "Check a documentary statement",
 };
@@ -459,8 +458,6 @@ const operationResults: Partial<
         "Instruction transmitted. Treatment is tracked separately.",
     discover_sources_for_need:
         "Discovery returned its recorded outcome; candidates are not yet supporting evidence.",
-    make_source_consultable:
-        "Source acquisition returned its recorded outcome. Reading availability remains separate from support.",
     submit_documentary_qualification:
         "Documentary contributions recorded with their permitted uses and restrictions.",
     request_documentary_check:
@@ -841,9 +838,9 @@ export const snapshot = query({
                     : [],
             company: company ?? null,
             framing,
-            questionTitles: supportsFramingUncertainty(
-                conversation?.definitionVersion ?? 0,
-            ),
+            questionTitles:
+                conversation?.definitionVersion ===
+                currentVersions.workbench_v1,
             clarifiedQuestionId,
             framingClarification:
                 framing?.eventBasis?.kind === "analyst" &&
@@ -947,13 +944,14 @@ export const history = query({
                     ? null
                     : await ctx.db.get(message.turnId);
                 if (turn) {
+                    const turnMissionId = turn.missionId;
                     const hasOperations =
                         turn.hasOperations ??
-                        (turn.missionId
+                        (turnMissionId
                             ? !!(await ctx.db
                                   .query("agentOperationRequests")
                                   .withIndex("by_mission", (q) =>
-                                      q.eq("missionId", turn.missionId),
+                                      q.eq("missionId", turnMissionId),
                                   )
                                   .first())
                             : false);
@@ -964,11 +962,11 @@ export const history = query({
                         operationsLimited: false,
                         deferred: hasOperations,
                     });
-                    if (turn.missionId) {
+                    if (turnMissionId) {
                         const ops = await ctx.db
                             .query("agentOperationRequests")
                             .withIndex("by_mission", (q) =>
-                                q.eq("missionId", turn.missionId),
+                                q.eq("missionId", turnMissionId),
                             )
                             .take(MAX_WORKBENCH_TURN_OPERATIONS);
                         const ids: Id<"approvalRequests">[] = [];

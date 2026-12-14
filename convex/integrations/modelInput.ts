@@ -473,12 +473,7 @@ export async function agentInputByteLength(
         const key = await piInputProfileKey(args);
         const overhead = args.nativeRoute.profileKey
             ? await lookupProfile?.(key)
-            : (profiles[key] ??
-              (
-                  inputProfiles.retainedProfiles as
-                      | Record<string, number>
-                      | undefined
-              )?.[key]);
+            : profiles[key];
         if (overhead === undefined)
             throw executionError("model_input_profile_unavailable");
         return (

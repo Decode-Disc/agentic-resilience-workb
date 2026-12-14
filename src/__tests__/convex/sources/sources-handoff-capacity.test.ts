@@ -6,6 +6,7 @@ import {
 import { extractObservedDestinations } from "@convex/integrations/evidenceNormalization";
 import { getDocumentSize } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";
+import { claimFixturePiLease } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
     recordDocumentaryRead,
@@ -33,6 +34,7 @@ test.each([
 }) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const f = await seedCapturedSources();
+    const piLease = await claimFixturePiLease(f.t, f.missionId, 4);
     const material = await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);
         assert(preparation?.sourcesMission);
@@ -236,6 +238,7 @@ test.each([
             const { id, version, ...content } = contribution;
             const readRequestId = await recordDocumentaryRead(ctx, {
                 runId: f.runId,
+                missionId: f.missionId,
                 captureId: f.captureId,
                 evidence: contribution.evidence,
             });
@@ -244,9 +247,9 @@ test.each([
                 passageOrder: e.passageOrder,
             }));
             const requestId = await ctx.runMutation(
-                internal.execution.operations.enqueueNative,
+                internal.execution.operations.enqueue,
                 {
-                    runId: f.runId,
+                    missionId: f.missionId,
                     expectedGeneration: 4,
                     cause: "handoff-capacity",
                     input: targeted
@@ -286,6 +289,7 @@ test.each([
             await ctx.runMutation(internal.execution.operations.claim, {
                 requestId,
                 expectedGeneration: 4,
+                piLease,
             });
             await ctx.runMutation(
                 internal.execution.operations.beginScheduledExecution,

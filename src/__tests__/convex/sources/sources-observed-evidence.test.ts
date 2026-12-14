@@ -1,4 +1,6 @@
 import { internal } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
+import type { MutationCtx } from "@convex/_generated/server";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
@@ -22,6 +24,24 @@ afterEach(() => {
     vi.unstubAllEnvs();
     examiner.mockReset();
 });
+
+/** Rebinds a request to a distinct real mission copied from its current owner. */
+async function patchToForeignMission(
+    ctx: MutationCtx,
+    requestId: Id<"agentOperationRequests">,
+) {
+    const request = await ctx.db.get(requestId);
+    assert(request);
+    const mission = await ctx.db.get(request.missionId);
+    assert(mission);
+    const { _id, _creationTime, ...fields } = mission;
+    const foreignMissionId = await ctx.db.insert("agentMissions", {
+        ...fields,
+        requestKey: `${fields.requestKey}-foreign`,
+        objectiveKey: `${fields.objectiveKey}-foreign`,
+    });
+    await ctx.db.patch(requestId, { missionId: foreignMissionId });
+}
 
 async function qualifyObservedPassage() {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
@@ -609,33 +629,9 @@ test("Sources completes from semantic need outcomes while the domain supplies th
     expect(preparation?.sourcesMission?.result?.documents).toHaveLength(1);
 });
 
-test.each([
-    "native",
-    "mission",
-] as const)("%s refuses a passage present in the index but absent from the selected read result before examiner work", async (caller) => {
+test("mission refuses a passage present in the index but absent from the selected read result before examiner work", async () => {
     const f = await seedCapturedSources();
-    const readRequestId =
-        caller === "mission"
-            ? f.readRequestId
-            : await f.t.mutation(internal.execution.operations.enqueueNative, {
-                  runId: f.runId,
-                  expectedGeneration: 4,
-                  cause: "native-observed-read",
-                  input: {
-                      kind: "search_available_material",
-                      sourceId: f.sourceId,
-                      query: "workflow",
-                  },
-              });
-    if (caller === "native")
-        expect(
-            (
-                await dispatchSourcesOperation(f.t, {
-                    requestId: readRequestId,
-                    expectedGeneration: 4,
-                })
-            ).kind,
-        ).toBe("success");
+    const readRequestId = f.readRequestId;
     await f.t.run(async (ctx) => {
         const { _id, _creationTime, ...passage } = f.passage;
         await ctx.db.insert("sourceSearchPassages", { ...passage, order: 999 });
@@ -659,20 +655,15 @@ test.each([
             },
         ],
     };
-    const requestId =
-        caller === "native"
-            ? await f.t.mutation(internal.execution.operations.enqueueNative, {
-                  runId: f.runId,
-                  expectedGeneration: 4,
-                  cause: "unobserved-passage",
-                  input,
-              })
-            : await f.t.mutation(internal.execution.operations.enqueue, {
-                  missionId: f.missionId,
-                  expectedGeneration: 4,
-                  cause: "unobserved-passage",
-                  input,
-              });
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "unobserved-passage",
+            input,
+        },
+    );
     const result = await dispatchSourcesOperation(f.t, {
         requestId,
         expectedGeneration: 4,
@@ -701,7 +692,8 @@ test.each([
     await f.t.run(async (ctx) => {
         const read = await ctx.db.get(f.readRequestId);
         assert(
-            read?.pin?.kind === "saved_material_inspection_v1" &&
+            read?.pin?.kind === "documentary_v1" &&
+                read.pin.target.kind === "capture" &&
                 read.outcome?.kind === "success",
         );
         if (variant === "foreign-run") {
@@ -714,7 +706,7 @@ test.each([
             });
             await ctx.db.patch(read._id, { runId: otherRun });
         } else if (variant === "foreign-mission") {
-            await ctx.db.patch(read._id, { missionId: undefined });
+            await patchToForeignMission(ctx, read._id);
         } else if (variant === "not-adopted") {
             await ctx.db.patch(read._id, { adoptedAt: undefined });
         } else if (variant === "adoption-refused") {
@@ -726,8 +718,15 @@ test.each([
                 outcome: { kind: "unavailable", code: "retrieval_failed" },
             });
         } else if (variant === "capture-hash") {
+            assert(read.pin.target.kind === "capture");
             await ctx.db.patch(read._id, {
-                pin: { ...read.pin, expectedContentHash: "different-content" },
+                pin: {
+                    ...read.pin,
+                    target: {
+                        ...read.pin.target,
+                        contentHash: "different-content",
+                    },
+                },
             });
         } else {
             const result = JSON.parse(read.outcome.valueJson);
@@ -850,6 +849,15 @@ test.each([
     "capture-hash",
 ] as const)("a contextual-only gap requires an admitted reading: %s", async (variant) => {
     const f = await seedCapturedSources();
+    const seedRead = await f.t.run((ctx) => ctx.db.get(f.readRequestId));
+    assert(seedRead?.outcome?.kind === "success");
+    const passageReference = JSON.parse(
+        seedRead.outcome.valueJson,
+    ).passages.find(
+        (passage: { passageOrder: number }) =>
+            passage.passageOrder === f.passage.order,
+    )?.reference;
+    assert(typeof passageReference === "string");
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {
@@ -858,8 +866,7 @@ test.each([
             cause: "examine-gap-in-context",
             input: {
                 kind: "read_in_context",
-                sourceId: f.sourceId,
-                passageOrder: f.passage.order,
+                reference: passageReference,
             },
         },
     );
@@ -885,11 +892,14 @@ test.each([
     if (variant !== "adopted") {
         await f.t.run(async (ctx) => {
             const retained = await ctx.db.get(requestId);
-            assert(retained?.pin?.kind === "saved_material_inspection_v1");
+            assert(
+                retained?.pin?.kind === "documentary_v1" &&
+                    retained.pin.target.kind === "capture",
+            );
             if (variant === "not-adopted")
                 await ctx.db.patch(requestId, { adoptedAt: undefined });
             else if (variant === "foreign-mission")
-                await ctx.db.patch(requestId, { missionId: undefined });
+                await patchToForeignMission(ctx, requestId);
             else if (variant === "failed")
                 await ctx.db.patch(requestId, {
                     outcome: { kind: "unavailable", code: "retrieval_failed" },
@@ -898,7 +908,10 @@ test.each([
                 await ctx.db.patch(requestId, {
                     pin: {
                         ...retained.pin,
-                        expectedContentHash: "different-capture",
+                        target: {
+                            ...retained.pin.target,
+                            contentHash: "different-capture",
+                        },
                     },
                 });
         });
@@ -935,7 +948,10 @@ test.each([
     } else {
         expect(outcome).toMatchObject({
             kind: "blocked",
-            code: "completion_correction_required",
+            code:
+                variant === "capture-hash"
+                    ? "documentary_quote_invalid"
+                    : "completion_correction_required",
         });
         expect(preparation?.sourcesMission?.result).toBeUndefined();
         expect(

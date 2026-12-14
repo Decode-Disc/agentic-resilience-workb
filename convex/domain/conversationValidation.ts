@@ -14,17 +14,19 @@ import {
     fixtureResult,
 } from "./conversationValidationOperations";
 
-export const conversationValidationV2Definition: AgentDefinition & {
+/** The single active conversation-validation binding. */
+export const conversationValidationDefinition: AgentDefinition & {
     id: "conversation_validation_v1";
 } = {
     id: "conversation_validation_v1",
     identity: "workbench",
-    version: 2,
+    version: 3,
+    completionTransport: "native_tool",
     contextRendering: "separated_v1",
     executionScope: "conversation",
     authority: "local_fixture_conversation_only",
     instructions:
-        "Simulation only. Reply to the explicitly supplied active messages; queued messages are excluded.",
+        "Simulation only. Reply to the explicitly supplied active messages by calling submit_completion alone; queued messages are excluded.",
     scopeValidator: schemas.scope,
     stateValidator: schemas.state,
     resultValidator: schemas.result,
@@ -36,7 +38,7 @@ export const conversationValidationV2Definition: AgentDefinition & {
             obligations: [],
         };
     },
-    requireAuthority: getAgentAuthority("conversation_validation_v1", 2)
+    requireAuthority: getAgentAuthority("conversation_validation_v1")
         .requireAuthority,
     async context() {
         return { kind: "ready", context: { activeWork: {} } };
@@ -85,19 +87,6 @@ export const conversationValidationV2Definition: AgentDefinition & {
         };
     },
 };
-
-export const conversationValidationV3Definition: AgentDefinition & {
-    id: "conversation_validation_v1";
-} = {
-    ...conversationValidationV2Definition,
-    version: 3,
-    completionTransport: "native_tool",
-    instructions:
-        "Simulation only. Reply to the explicitly supplied active messages by calling submit_completion alone; queued messages are excluded.",
-};
-
-export const conversationValidationDefinition =
-    conversationValidationV3Definition;
 
 export const completeDeferred = internalMutation({
     args: {

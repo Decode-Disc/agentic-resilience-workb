@@ -39,7 +39,7 @@ import {
 
 export const SUBMIT_COMPLETION_TOOL = "submit_completion";
 export type CompletionTransport = "native_tool";
-export const SUBMIT_COMPLETION_DESCRIPTION =
+const SUBMIT_COMPLETION_DESCRIPTION =
     "Submit the mission's final structured completion proposal once all required work is finished. Call this tool alone (never combined with other tool calls or repeated in the same turn).";
 const submitCompletionResultValidator = operationResultValidator(
     v.object({ kind: v.literal("accepted") }),
@@ -163,7 +163,6 @@ export type AgentDefinition = {
                   activeWork: Record<string, unknown>;
               };
               admissionFacts?: {
-                  modernSources: boolean;
                   research: { controlAvailable: boolean };
               };
           }

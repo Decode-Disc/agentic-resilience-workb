@@ -1,7 +1,6 @@
 import { executionFailureCode } from "@convex/execution/errors";
 import {
     companySearchResultLimit,
-    preparationMaxConcurrency,
     preparationModelLimits,
     previewCacheTtlMs,
     sourceCandidateLimit,
@@ -108,17 +107,6 @@ test("resolves preview time in milliseconds independently of collection counts",
     vi.stubEnv("PREVIEW_CACHE_TTL_MS", "999");
     expect(() => previewCacheTtlMs()).toThrow(
         "PREVIEW_CACHE_TTL_MS must be an integer >= 1000",
-    );
-});
-
-test("resolves preparation concurrency separately from collection limits", () => {
-    vi.stubEnv("SOURCE_PREPARATION_MAX_CONCURRENCY", "");
-    expect(preparationMaxConcurrency()).toBe(2);
-    vi.stubEnv("SOURCE_PREPARATION_MAX_CONCURRENCY", "201");
-    expect(preparationMaxConcurrency()).toBe(201);
-    vi.stubEnv("SOURCE_PREPARATION_MAX_CONCURRENCY", "0");
-    expect(() => preparationMaxConcurrency()).toThrow(
-        "Preparation concurrency must be an integer between 1 and 9007199254740991",
     );
 });
 

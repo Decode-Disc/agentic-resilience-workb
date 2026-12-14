@@ -12,7 +12,7 @@ import {
 import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { validate } from "convex-helpers/validators";
-import { getAgentAuthority } from "./agentAuthorityCatalog";
+import { currentVersions, getAgentAuthority } from "./agentAuthorityCatalog";
 import { executionError } from "./errors";
 import { retainExecutionEventPayload } from "./journalPayloads";
 import { missionScope, missionState } from "./missionData";
@@ -38,7 +38,7 @@ export async function readOperationCause(
         !cause ||
         cause.requestId !== request._id ||
         cause.missionId !== request.missionId ||
-        (request.runId && cause.runId !== request.runId) ||
+        cause.runId !== request.runId ||
         ![
             "operation_requested",
             "operation_reused",
@@ -59,11 +59,9 @@ export function canAdoptRetainedResponse(
         invocation.missionId === mission._id &&
         invocation.runId === mission.runId &&
         invocation.definitionVersion === mission.definitionVersion &&
-        (invocation.scopeKey === undefined
-            ? !("protocolVersion" in mission) &&
-              invocation.corpusRevisionId === mission.corpusRevisionId
-            : invocation.scopeKey ===
-              sha256Hex(stableStringify(missionScope(mission))))
+        invocation.scopeKey !== undefined &&
+        invocation.scopeKey ===
+            sha256Hex(stableStringify(missionScope(mission)))
     );
 }
 
@@ -190,6 +188,11 @@ async function requireMissionAccess(
         mission.generation !== expectedGeneration
     )
         throw executionError("stale_execution");
+    if (
+        permission === "progression" &&
+        mission.definitionVersion !== currentVersions[mission.definitionId]
+    )
+        throw executionError("definition_version_conflict");
     if (
         permission === "progression" &&
         mission.resourcePolicy !== RESOURCE_POLICY_VERSION

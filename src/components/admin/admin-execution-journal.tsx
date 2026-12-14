@@ -131,11 +131,9 @@ function Payload({
             <p className="text-sm text-muted-foreground">
                 {result.code === "not_dispatched"
                     ? "Not dispatched"
-                    : result.code === "historical_trace"
-                      ? "Historical trace · partial journal"
-                      : part === "reply"
-                        ? "Outcome not recorded · unknown"
-                        : "Request not recorded"}
+                    : part === "reply"
+                      ? "Outcome not recorded · unknown"
+                      : "Request not recorded"}
             </p>
         );
     const payload = result.payload;
@@ -243,9 +241,6 @@ function EventDetail({
                 <>
                     {invocation.provenance === "simulation" ? (
                         <AdminMarkBadge mark="simulation" />
-                    ) : null}
-                    {!invocation.journalVersion ? (
-                        <p>Historical trace · partial journal</p>
                     ) : null}
                     <p>
                         Status: {invocation.status} · Generation{" "}

@@ -5,7 +5,7 @@ import type { FunctionReturnType } from "convex/server";
 import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
 import { browserTestSlot, test } from "../../../e2e/support/browser-workspace";
 import { runConvexJson } from "../../../e2e/support/convex-admin";
-import { admitAnalyst } from "../../../e2e/support/source-review-fixture";
+import { admitAnalyst } from "../../../e2e/support/analyst-admission";
 
 for (const viewport of [
     { name: "desktop", width: 1440, height: 1000 },

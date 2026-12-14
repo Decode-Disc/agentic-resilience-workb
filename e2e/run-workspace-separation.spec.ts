@@ -18,8 +18,8 @@ import {
 } from "./support/browser-workspace";
 import {
     admitAnalyst,
-    seedSourceReview,
-} from "./support/source-review-fixture";
+    seedFraming,
+} from "./support/analyst-admission";
 
 for (const viewport of [
     { width: 1440, height: 1000 },
@@ -31,7 +31,7 @@ for (const viewport of [
         await page.setViewportSize(viewport);
         const errors = collectPageErrors(page);
         await admitAnalyst(page);
-        const fixture = await seedSourceReview(
+        const fixture = await seedFraming(
             `workspace-separation-${viewport.width}-${Date.now()}`,
         );
         await page.reload();
@@ -72,7 +72,7 @@ for (const viewport of [
     }) => {
         await page.setViewportSize(viewport);
         await admitAnalyst(page);
-        const fixture = await seedSourceReview(`header-layout-${viewport.width}`);
+        const fixture = await seedFraming(`header-layout-${viewport.width}`);
         await page.goto(`/workspace/${fixture.runId}`);
         await expect(
             page.getByRole("heading", {

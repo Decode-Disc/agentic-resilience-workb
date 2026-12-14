@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { SseDecoder } from "@earendil-works/pi-ai/utils/sse";
 import {
     createAgentSession,
@@ -68,18 +69,21 @@ import {
     type ReviewDispatchDiagnostic,
     retainedDiagnostic,
 } from "./review-dispatch-diagnostic.ts";
+import {
+    extractorForShape,
+    type RawUsageCounters,
+    type WireShapeExtractor,
+} from "./wire-shape-extractors.ts";
 
 type Template = ReturnType<typeof campaignReviewTemplate>;
 type Model = NonNullable<ReturnType<ModelRuntime["getModel"]>>;
 
 /**
- * Reviewer-facing scenarios. Historical v1 manifests already carry their
- * expectations directly; current manifests project each scenario's declared
- * checks beside its identity so the independent reviewer receives the same
- * per-scenario criteria the campaign was authorized with.
+ * Reviewer-facing scenarios project each scenario's declared checks beside
+ * its identity so the independent reviewer receives the same per-scenario
+ * criteria the campaign was authorized with.
  */
 export function reviewerScenarioContext(manifest: CampaignManifest) {
-    if (manifest.version === 1) return manifest.expectations;
     return manifest.scenarios.map(({ id, company, framing }) => ({
         id,
         company,
@@ -186,10 +190,9 @@ function readReviewJson<S extends z.ZodType>(
     }
 }
 
-function reviewerSetting(
-    name: "WORKBENCH_REVIEW_REASONING" | "OPENAI_API_KEY",
-): string | undefined {
-    if (process.env[name] !== undefined) return process.env[name];
+function reviewerLocalEnv():
+    | { values: Record<string, string>; raw: string }
+    | undefined {
     const git = spawnSync("git", ["worktree", "list", "--porcelain", "-z"], {
         encoding: "utf8",
         timeout: GIT_METADATA_TIMEOUT_MS,
@@ -219,20 +222,82 @@ function reviewerSetting(
             error.code === "ENOENT"
         )
             return undefined;
-        throw new Error(
-            `Cannot read shared reviewer ${name === "OPENAI_API_KEY" ? "API" : "reasoning"} configuration`,
-            {
-                cause: error,
-            },
-        );
+        throw new Error("Cannot read shared reviewer configuration", {
+            cause: error,
+        });
     }
-    const value = parseEnv(content)[name];
+    return {
+        values: parseEnv(content) as Record<string, string>,
+        raw: content,
+    };
+}
+
+function reviewerSetting(name: string): string | undefined {
+    if (process.env[name] !== undefined) return process.env[name];
+    const local = reviewerLocalEnv();
+    if (!local) return undefined;
+    const value = local.values[name];
     if (
         value === undefined &&
-        new RegExp(`^\\s*(?:export\\s+)?${name}(?:\\s|=|$)`, "m").test(content)
+        new RegExp(`^\\s*(?:export\\s+)?${name}(?:\\s|=|$)`, "m").test(
+            local.raw,
+        )
     )
         throw new Error(`Malformed shared reviewer setting ${name}`);
     return value;
+}
+
+const DEFAULT_REVIEWER_MODEL = "opencode-go/hy4-flash";
+
+/** Resolve the default reviewer route like WORKBENCH_REVIEW_REASONING: process env, shared `.env.local`, built-in default. */
+function defaultReviewerRoute() {
+    const raw = (
+        reviewerSetting("WORKBENCH_REVIEW_MODEL") ?? DEFAULT_REVIEWER_MODEL
+    ).trim();
+    const match = /^([^/\s]+)\/(\S+)$/.exec(raw);
+    if (!match?.[1] || !match[2])
+        throw new Error(
+            "WORKBENCH_REVIEW_MODEL must be in provider/model form",
+        );
+    return { provider: match[1], model: match[2] };
+}
+
+/**
+ * Resolve the selected provider's API key from the process environment, then the
+ * Git-reported main worktree `.env.local`, using Pi's env-var mapping. Values are
+ * never logged; malformed shared settings refuse instead of falling back.
+ * Pi's `"<authenticated>"` ambient marker (and any `<...>` placeholder) is never
+ * installed as a key: ambient auth stays with Pi's own resolution.
+ */
+async function reviewerProviderApiKey(
+    provider: string,
+): Promise<string | undefined> {
+    const usable = (value: string | undefined) =>
+        value !== undefined && !/^<[^>]+>$/.test(value) ? value : undefined;
+    // A probe env reporting every name present reveals Pi's mapped names for the provider.
+    const names =
+        findEnvKeys(
+            provider,
+            new Proxy({}, { get: () => "present" }) as Record<string, string>,
+        ) ?? [];
+    const fromProcess = usable(
+        getEnvApiKey(provider, process.env as Record<string, string>),
+    );
+    if (fromProcess !== undefined) return fromProcess;
+    const local = reviewerLocalEnv();
+    if (!local) return undefined;
+    const fromLocal = usable(getEnvApiKey(provider, local.values));
+    if (fromLocal !== undefined) return fromLocal;
+    const malformed = names.find(
+        (name) =>
+            local.values[name] === undefined &&
+            new RegExp(`^\\s*(?:export\\s+)?${name}(?:\\s|=|$)`, "m").test(
+                local.raw,
+            ),
+    );
+    if (malformed)
+        throw new Error(`Malformed shared reviewer setting ${malformed}`);
+    return undefined;
 }
 
 async function reviewerRuntime(
@@ -245,12 +310,12 @@ async function reviewerRuntime(
             allowModelNetwork: false,
             refreshOnCreate: false,
         }));
-    if (provider === undefined || provider === "openai") {
-        const key = reviewerSetting("OPENAI_API_KEY");
+    if (provider !== undefined) {
+        const key = await reviewerProviderApiKey(provider);
         if (key !== undefined) {
-            assert(key.trim(), "Configured OpenAI API key is empty");
+            assert(key.trim(), `Configured ${provider} API key is empty`);
             try {
-                await selected.setRuntimeApiKey("openai", key);
+                await selected.setRuntimeApiKey(provider, key);
             } catch {
                 throw new Error("Cannot configure Pi reviewer API credentials");
             }
@@ -259,50 +324,95 @@ async function reviewerRuntime(
     return selected;
 }
 
-/** Resolve fresh route preference before immutable authorization; existing mandates never pass here. */
+/**
+ * Complete a fresh analysis that omits `routes` with the default reviewer route. Explicit
+ * routes keep the operator-declared pricing contract unchanged. For `api_cost` without
+ * pricing, the snapshot is copied from the model as Pi's runtime resolves it and frozen
+ * into the mandate with `pi_runtime` provenance; recovery and run never re-resolve it.
+ */
+export async function completeDefaultReviewerAnalysis(
+    analysis: Record<string, unknown>,
+    runtime?: ModelRuntime,
+) {
+    if (analysis.routes !== undefined) return analysis;
+    const { provider, model: modelId } = defaultReviewerRoute();
+    if (
+        analysis.accounting === "native_subscription" &&
+        provider !== "openai-codex"
+    )
+        throw new Error(
+            `Default reviewer route ${provider}/${modelId} is incompatible with native_subscription accounting, which requires the openai-codex provider`,
+        );
+    const completed = { ...analysis, routes: [{ provider, model: modelId }] };
+    if (analysis.accounting !== "api_cost" || analysis.pricing !== undefined)
+        return completed;
+    const selected = await reviewerRuntime(runtime, provider);
+    const model = selected.getModel(provider, modelId);
+    assert(model, "Reviewer model is unavailable in the selected Pi provider");
+    return {
+        ...completed,
+        pricing: {
+            provider: model.provider,
+            model: model.id,
+            api: model.api,
+            contextWindow: model.contextWindow,
+            maxTokens: model.maxTokens,
+            cost: structuredClone(model.cost),
+            ...(model.provider === "openai" && model.api === "openai-responses"
+                ? { serviceTier: "default" as const }
+                : {}),
+            pricingSource: "pi_runtime" as const,
+            verifiedAt: Date.now(),
+        },
+    };
+}
+
+/** Validate the declared route against Pi before immutable authorization; existing mandates never pass here. */
 export async function prepareCampaignReviewer(
     manifest: Extract<CampaignManifest, { version: 3 | 4 }>,
     runtime?: ModelRuntime,
 ) {
-    const selected = await reviewerRuntime(runtime);
-    const api = await selected.checkAuth("openai");
-    if (api?.type !== "api_key") {
-        const stored = (await selected.listCredentials()).some(
-            (credential) =>
-                credential.providerId === "openai" &&
-                credential.type === "api_key",
-        );
+    const route = manifest.analysis.routes[0];
+    assert(route, "Reviewer mandate requires a route");
+    const subscription = manifest.analysis.accounting === "native_subscription";
+    const apiCost = manifest.analysis.accounting === "api_cost";
+    assert(
+        subscription || apiCost,
+        "Fresh reviewer preparation requires explicit native_subscription or api_cost accounting",
+    );
+    const selected = await reviewerRuntime(
+        runtime,
+        apiCost ? route.provider : undefined,
+    );
+    if (apiCost) {
+        const api = await selected.checkAuth(route.provider);
+        if (api?.type !== "api_key") {
+            const stored = (await selected.listCredentials()).some(
+                (credential) =>
+                    credential.providerId === route.provider &&
+                    credential.type === "api_key",
+            );
+            assert(
+                !stored &&
+                    selected.getProviderAuthStatus(route.provider).source !==
+                        "runtime",
+                `Configured native ${route.provider} API credentials cannot be resolved`,
+            );
+        }
         assert(
-            !stored &&
-                selected.getProviderAuthStatus("openai").source !== "runtime",
-            "Configured native OpenAI API credentials cannot be resolved",
+            api?.type === "api_key",
+            `Sign in through Pi with /login ${route.provider} or configure its API key before preparing this review`,
+        );
+    } else {
+        const authentication = await selected.checkAuth(route.provider);
+        assert(
+            authentication?.type === "oauth",
+            `Sign in through Pi with /login ${route.provider}`,
         );
     }
-    const preferred = api?.type === "api_key" ? "openai" : "openai-codex";
-    const route = manifest.analysis.routes[0];
-    assert(
-        route?.provider === preferred,
-        preferred === "openai"
-            ? "OpenAI API is preferred when an API key is configured; prepare an openai model and API allowance"
-            : "No OpenAI API key configured; prepare an openai-codex subscription mandate",
-    );
-    const authentication = await selected.checkAuth(preferred);
-    assert(
-        authentication &&
-            (preferred !== "openai-codex" || authentication.type === "oauth"),
-        `Sign in through Pi with /login ${preferred}`,
-    );
-    const model = selected.getModel(preferred, route.model);
+    const model = selected.getModel(route.provider, route.model);
     assert(model, "Reviewer model is unavailable in the selected Pi provider");
-    assert(
-        manifest.analysis.accounting ===
-            (preferred === "openai" ? "api_cost" : "native_subscription"),
-        preferred === "openai"
-            ? "Fresh API review requires explicit api_cost authority"
-            : "Fresh subscription review requires native_subscription accounting",
-    );
-    if (preferred === "openai")
-        verifiedPricingHash(model, manifest.analysis.pricing);
+    if (apiCost) verifiedPricingHash(model, manifest.analysis.pricing);
 }
 
 function verifiedPricingHash(
@@ -333,58 +443,6 @@ function verifiedPricingHash(
     return sha256(analysisPricingAuthority(pricing).identity);
 }
 
-const apiTokenCounter = z.number().int().nonnegative().safe();
-// Validate provider counters before Pi normalizes absent/negative values; Pi still calculates cost.
-const apiUsageEventSchema = z.object({
-    type: z.enum([
-        "response.completed",
-        "response.done",
-        "response.incomplete",
-    ]),
-    response: z.object({
-        service_tier: z.string().optional(),
-        usage: z
-            .object({
-                input_tokens: apiTokenCounter,
-                output_tokens: apiTokenCounter,
-                total_tokens: apiTokenCounter.optional(),
-                input_tokens_details: z
-                    .object({
-                        cached_tokens: apiTokenCounter.optional(),
-                        cache_write_tokens: apiTokenCounter.optional(),
-                        cache_write_tokens_details: z
-                            .object({
-                                ttl_30m_tokens: apiTokenCounter.optional(),
-                                ttl_12h_tokens: apiTokenCounter.optional(),
-                            })
-                            .nullish(),
-                    })
-                    .nullish(),
-                output_tokens_details: z
-                    .object({ reasoning_tokens: apiTokenCounter.optional() })
-                    .nullish(),
-            })
-            .superRefine((usage, ctx) => {
-                const cached =
-                    (usage.input_tokens_details?.cached_tokens ?? 0) +
-                    (usage.input_tokens_details?.cache_write_tokens ?? 0);
-                if (
-                    !Number.isSafeInteger(cached) ||
-                    cached > usage.input_tokens ||
-                    (usage.total_tokens !== undefined &&
-                        usage.total_tokens !==
-                            usage.input_tokens + usage.output_tokens) ||
-                    (usage.output_tokens_details?.reasoning_tokens ?? 0) >
-                        usage.output_tokens
-                )
-                    ctx.addIssue({
-                        code: "custom",
-                        message: "Inconsistent native API usage counters",
-                    });
-            }),
-    }),
-});
-
 const responseRecord = z
     .object({
         purpose: z.enum(analysisCallPurposes).optional(),
@@ -414,21 +472,23 @@ function readRetainedReviewerResponse(path: string) {
 
 function createSseStreamObserver(
     secrets: readonly string[],
-    requireVerifiedUsage: boolean,
+    extractor: WireShapeExtractor<unknown>,
+    verified: boolean,
 ) {
     let lastEventType: string | undefined;
     let responseId: string | undefined;
     let responseStatus: string | undefined;
-    let completedUsageSeen = false;
     let providerError:
         | { type?: string; code?: string; message?: string }
         | undefined;
     let utf8Invalid = false;
     let terminalReached = false;
     let terminalFrame = false;
+    let streamEnded = false;
     let pendingLineParts: Uint8Array[] = [];
     const acceptedLines: Uint8Array[] = [];
     const decoder = new SseDecoder();
+    const accumulator = extractor.createAccumulator();
 
     const extractError = (candidate: unknown) => {
         if (
@@ -459,10 +519,26 @@ function createSseStreamObserver(
         return true;
     };
 
+    const validTerminal = (inspected: { terminal: boolean }) =>
+        inspected.terminal &&
+        !providerError &&
+        !utf8Invalid &&
+        (!verified ||
+            !extractor.known ||
+            extractor.rawUsage(accumulator) !== null);
+
     const inspectFrame = (data: string) => {
         if (data === "[DONE]") {
             lastEventType = "DONE";
-            return false;
+            const inspected = extractor.inspect(
+                accumulator,
+                "[DONE]",
+                verified,
+            );
+            if (inspected.errorCode && !providerError)
+                extractError({ code: inspected.errorCode });
+            if (inspected.terminal && !providerError) terminalFrame = true;
+            return validTerminal(inspected);
         }
         let frame: unknown;
         try {
@@ -475,21 +551,13 @@ function createSseStreamObserver(
         const record = frame as Record<string, unknown>;
         if (typeof record.type === "string")
             lastEventType = sanitizeDiagnosticText(record.type, secrets, 80);
-        let sawError = extractError(record.error);
-        if (record.type === "error" && !sawError)
-            sawError = extractError(record);
-        const isTerminalType = apiUsageEventSchema.shape.type.safeParse(
-            record.type,
-        ).success;
-        if (requireVerifiedUsage && record.type === "response.done")
-            sawError = extractError({ code: "invalid_request_error" });
-        let hasResponseObject = false;
+        extractError(record.error);
+        if (record.type === "error") extractError(record);
         if (
             record.response &&
             typeof record.response === "object" &&
             !Array.isArray(record.response)
         ) {
-            hasResponseObject = true;
             const resp = record.response as Record<string, unknown>;
             if (typeof resp.id === "string")
                 responseId = sanitizeDiagnosticText(resp.id, secrets, 128);
@@ -499,41 +567,13 @@ function createSseStreamObserver(
                     secrets,
                     80,
                 );
-            if (isTerminalType && resp.usage && typeof resp.usage === "object")
-                completedUsageSeen = true;
-            if (extractError(resp.error)) sawError = true;
-            if (
-                !sawError &&
-                (resp.status === "failed" ||
-                    resp.status === "cancelled" ||
-                    (resp.incomplete_details &&
-                        typeof resp.incomplete_details === "object" &&
-                        "reason" in resp.incomplete_details &&
-                        resp.incomplete_details.reason !== "max_output_tokens"))
-            ) {
-                sawError = extractError({
-                    code:
-                        resp.incomplete_details &&
-                        typeof resp.incomplete_details === "object" &&
-                        "reason" in resp.incomplete_details &&
-                        resp.incomplete_details.reason === "content_filter"
-                            ? "content_filter"
-                            : "response_failed",
-                });
-            }
+            extractError(resp.error);
         }
-        if (record.type === "response.failed" && !sawError)
-            sawError = extractError({ code: "response_failed" });
-        if (isTerminalType && hasResponseObject && !sawError)
-            terminalFrame = true;
-        const isValidTerminal =
-            isTerminalType &&
-            !sawError &&
-            !utf8Invalid &&
-            (requireVerifiedUsage
-                ? apiUsageEventSchema.safeParse(frame).success
-                : hasResponseObject);
-        return isValidTerminal;
+        const inspected = extractor.inspect(accumulator, frame, verified);
+        if (inspected.errorCode && !providerError)
+            extractError({ code: inspected.errorCode });
+        if (inspected.terminal && !providerError) terminalFrame = true;
+        return validTerminal(inspected);
     };
 
     return {
@@ -541,7 +581,14 @@ function createSseStreamObserver(
             return Boolean(providerError);
         },
         get complete() {
-            return terminalFrame && !utf8Invalid && !providerError;
+            return (
+                (terminalFrame || (extractor.eofTerminal && streamEnded)) &&
+                !utf8Invalid &&
+                !providerError
+            );
+        },
+        rawUsage(): RawUsageCounters | null {
+            return extractor.rawUsage(accumulator);
         },
         pushChunk(chunk: Uint8Array, filterForSse200: boolean): Uint8Array[] {
             if (!filterForSse200) {
@@ -595,6 +642,9 @@ function createSseStreamObserver(
             }
             for (const event of decoder.end())
                 if (inspectFrame(event.data)) terminalReached = true;
+            streamEnded = true;
+            if (extractor.eofTerminal && !providerError && !utf8Invalid)
+                terminalReached = true;
             return flushed;
         },
         canRecoverPostTerminal(isSse200: boolean, aborted: boolean) {
@@ -619,6 +669,7 @@ function createSseStreamObserver(
             );
         },
         summary(): ReviewDispatchDiagnostic["sseSummary"] {
+            const completedUsageSeen = extractor.rawUsage(accumulator) !== null;
             if (
                 !lastEventType &&
                 !responseId &&
@@ -657,13 +708,20 @@ export async function runAccountableCampaignReview(options: {
             reason: "analysis_not_authorized",
         };
     const route = manifest.analysis.routes[0];
-    if (!route || route.provider === "opencode-go")
+    const subscription = manifest.analysis.accounting === "native_subscription";
+    const apiCost = manifest.analysis.accounting === "api_cost";
+    if (!route)
+        return {
+            status: "pending" as const,
+            reason: "analysis_not_authorized",
+        };
+    // Only openai-codex carries a verifiable no-charge subscription guarantee;
+    // every other provider dispatches under api_cost accounting instead.
+    if (subscription && route.provider !== "openai-codex")
         return {
             status: "pending" as const,
             reason: "subscription_guarantee_unverified",
         };
-    const subscription = manifest.analysis.accounting === "native_subscription";
-    const apiCost = manifest.analysis.accounting === "api_cost";
     const mandateHash = sha256(JSON.stringify(manifest));
     const protocolPath = join(root, "protocol.json");
     const protocol = existsSync(protocolPath)
@@ -777,24 +835,18 @@ export async function runAccountableCampaignReview(options: {
             "Analysis receipt accounting changed",
         );
         const path = responsePath(attempt);
-        assert.equal(
-            sha256(readFileSync(path)),
-            receipt.observationHash,
-            "Retained analysis observation changed",
-        );
-        readRetainedReviewerResponse(path);
+        if (receipt.observationHash !== undefined) {
+            assert.equal(
+                sha256(readFileSync(path)),
+                receipt.observationHash,
+                "Retained analysis observation changed",
+            );
+            readRetainedReviewerResponse(path);
+        }
         completed.push({ bound, receipt });
     }
     for (const entry of completed)
         await settleReceipt(entry.bound, entry.receipt);
-    if (
-        journal.analysisAttempts().length > 0 &&
-        !existsSync(join(root, "automated-review-mission.json"))
-    )
-        return {
-            status: "pending" as const,
-            reason: "legacy_review_protocol_unavailable",
-        };
     const runtime =
         options.modelRuntime ??
         (apiCost
@@ -828,12 +880,11 @@ export async function runAccountableCampaignReview(options: {
         };
     const transport = options.transport ?? { fetch: globalThis.fetch };
     const model = runtime.getModel(route.provider, route.model);
+    const extractor = model ? extractorForShape(model.api) : undefined;
     if (
-        (model?.api !== "openai-responses" &&
-            model?.api !== "openai-codex-responses") ||
-        (subscription &&
-            (route.provider !== "openai-codex" ||
-                model.api !== "openai-codex-responses")) ||
+        !model ||
+        !extractor ||
+        (subscription && model.api !== "openai-codex-responses") ||
         (manifest.analysis.maxOutputTokens ?? model.maxTokens) >
             model.maxTokens ||
         (!subscription &&
@@ -859,7 +910,7 @@ export async function runAccountableCampaignReview(options: {
         }
     }
     const configuredApiKey = apiCost
-        ? reviewerSetting("OPENAI_API_KEY")
+        ? await reviewerProviderApiKey(route.provider)
         : undefined;
     const diagnosticSecrets = configuredApiKey ? [configuredApiKey] : [];
     const reserveRef = makeFunctionReference<
@@ -869,10 +920,7 @@ export async function runAccountableCampaignReview(options: {
     >(getFunctionName(internal.qualificationCampaigns.reserveAnalysis));
     let pendingResponse: { attempt: number; persist: () => void } | undefined;
     let latestTransport: ReviewDispatchDiagnostic | undefined;
-    const usageEvidence = new Map<
-        number,
-        z.output<typeof apiUsageEventSchema> | null
-    >();
+    const rawUsageByAttempt = new Map<number, RawUsageCounters | null>();
     const result = await runPiCampaignReview({
         root: options.evidenceRoot,
         reportRoot: root,
@@ -883,31 +931,10 @@ export async function runAccountableCampaignReview(options: {
         diagnosticSecrets,
         getAttemptDiagnostic: (attempt) =>
             latestTransport?.attempt === attempt ? latestTransport : undefined,
-        ...(apiCost
-            ? {
-                  serviceTier: "default" as const,
-                  onProviderStreamEvent: (attempt: number, event: unknown) => {
-                      if (
-                          !event ||
-                          typeof event !== "object" ||
-                          !("type" in event) ||
-                          !apiUsageEventSchema.shape.type.safeParse(event.type)
-                              .success
-                      )
-                          return;
-                      const parsed = apiUsageEventSchema.safeParse(event);
-                      const observation = parsed.success ? parsed.data : null;
-                      const previous = usageEvidence.get(attempt);
-                      usageEvidence.set(
-                          attempt,
-                          previous === undefined ||
-                              JSON.stringify(previous) ===
-                                  JSON.stringify(observation)
-                              ? observation
-                              : null,
-                      );
-                  },
-              }
+        ...(apiCost &&
+        model.provider === "openai" &&
+        model.api === "openai-responses"
+            ? { serviceTier: "default" as const }
             : {}),
         transport: {
             kind: "metered-openai",
@@ -923,6 +950,7 @@ export async function runAccountableCampaignReview(options: {
                 pendingResponse = undefined;
                 const observer = createSseStreamObserver(
                     diagnosticSecrets,
+                    extractor,
                     apiCost,
                 );
                 try {
@@ -945,6 +973,12 @@ export async function runAccountableCampaignReview(options: {
                             record.body,
                         );
                         transportState.chunksRead = 1;
+                        observer.pushChunk(
+                            new TextEncoder().encode(record.body),
+                            true,
+                        );
+                        observer.flushNormalEnd();
+                        rawUsageByAttempt.set(attempt, observer.rawUsage());
                         return new Response(record.body, {
                             status: record.status,
                             headers: { "content-type": record.contentType },
@@ -1027,6 +1061,7 @@ export async function runAccountableCampaignReview(options: {
                             contentType: rawContentType,
                             body,
                         });
+                        rawUsageByAttempt.set(attempt, observer.rawUsage());
                         pendingResponse = {
                             attempt,
                             persist() {
@@ -1226,9 +1261,14 @@ export async function runAccountableCampaignReview(options: {
                     usage.output >= 0,
                 "Invalid analysis usage",
             );
+            let unverifiedReason:
+                | "unobserved_transport"
+                | "unknown_wire_shape"
+                | "usage_unverified"
+                | undefined;
+            let unverifiedReservationMicros = 0;
+            const staged = existsSync(responsePath(attempt));
             if (apiCost) {
-                const observation = usageEvidence.get(attempt);
-                assert(observation, "Native API usage incomplete or invalid");
                 assert(
                     usage.input +
                         usage.output +
@@ -1237,26 +1277,35 @@ export async function runAccountableCampaignReview(options: {
                         0,
                     "Native API usage unavailable",
                 );
-                if (
-                    manifest.analysis.settlementPolicy === "verified_usage_v1"
-                ) {
-                    const { usage: raw, service_tier: tier } =
-                        observation.response;
-                    const cache = raw.input_tokens_details;
-                    const writes = cache?.cache_write_tokens_details;
-                    assert(
-                        (tier === undefined || tier === "default") &&
-                            (writes?.ttl_12h_tokens ?? 0) === 0 &&
-                            (writes?.ttl_30m_tokens ?? 0) ===
-                                usage.cacheWrite &&
-                            usage.cacheRead === (cache?.cached_tokens ?? 0) &&
-                            usage.cacheWrite ===
-                                (cache?.cache_write_tokens ?? 0) &&
-                            usage.input + usage.cacheRead + usage.cacheWrite ===
-                                raw.input_tokens &&
-                            usage.output === raw.output_tokens,
-                        "Native API usage does not match the pinned billing terms",
+                const raw = rawUsageByAttempt.get(attempt) ?? null;
+                const mismatch =
+                    raw !== null &&
+                    manifest.analysis.settlementPolicy ===
+                        "verified_usage_v1" &&
+                    !(
+                        raw.input === usage.input &&
+                        raw.output === usage.output &&
+                        raw.cacheRead === usage.cacheRead &&
+                        raw.cacheWrite === usage.cacheWrite &&
+                        (raw.reasoning === undefined ||
+                            raw.reasoning <= usage.output) &&
+                        (raw.serviceTier === undefined ||
+                            raw.serviceTier === "default") &&
+                        (raw.longTtlCacheWrite ?? 0) === 0
                     );
+                // Pi completed the call but usage cannot be verified: settle
+                // at the full reservation instead of wedging the campaign.
+                if (!staged) unverifiedReason = "unobserved_transport";
+                else if (!extractor.known)
+                    unverifiedReason = "unknown_wire_shape";
+                else if (!raw || mismatch)
+                    unverifiedReason = "usage_unverified";
+                if (unverifiedReason) {
+                    assert(
+                        reservationMicros !== undefined,
+                        "Analysis reservation unavailable",
+                    );
+                    unverifiedReservationMicros = reservationMicros;
                 }
             }
             const bound = identity(attempt);
@@ -1267,20 +1316,40 @@ export async function runAccountableCampaignReview(options: {
                 ...(subscription
                     ? { accounting: "native_subscription" }
                     : apiCost
-                      ? {
-                            accounting: "api_cost",
-                            cacheRead: usage.cacheRead,
-                            cacheWrite: usage.cacheWrite,
-                            costUsd: usage.cost.total,
-                            costMicros: Math.ceil(usage.cost.total * 1_000_000),
-                            costBasis:
-                                usage.cost.totalFromProvider === true
-                                    ? "provider_reported"
-                                    : "sdk_estimate",
-                            pricingHash,
-                        }
+                      ? unverifiedReason
+                          ? {
+                                accounting: "api_cost",
+                                cacheRead: usage.cacheRead,
+                                cacheWrite: usage.cacheWrite,
+                                costUsd:
+                                    unverifiedReservationMicros / 1_000_000,
+                                costMicros: unverifiedReservationMicros,
+                                costBasis: "unverified_reservation" as const,
+                                unverifiedReason,
+                                pricingHash,
+                            }
+                          : {
+                                accounting: "api_cost",
+                                cacheRead: usage.cacheRead,
+                                cacheWrite: usage.cacheWrite,
+                                costUsd: usage.cost.total,
+                                costMicros: Math.ceil(
+                                    usage.cost.total * 1_000_000,
+                                ),
+                                costBasis:
+                                    usage.cost.totalFromProvider === true
+                                        ? "provider_reported"
+                                        : "sdk_estimate",
+                                pricingHash,
+                            }
                       : { costMicros: 0 }),
-                observationHash: sha256(readFileSync(responsePath(attempt))),
+                ...(staged
+                    ? {
+                          observationHash: sha256(
+                              readFileSync(responsePath(attempt)),
+                          ),
+                      }
+                    : {}),
             });
             journal.finishAnalysis(bound, receipt);
             await settleReceipt(bound, receipt);
@@ -1374,14 +1443,7 @@ export async function runPiCampaignReview(options: {
             reason: "model_bounds_unqualified",
         };
     const modelPin = snapshot.data;
-    if (
-        options.transport === "mock"
-            ? model.provider !== "faux"
-            : !["openai", "openai-codex"].includes(model.provider) ||
-              !["openai-responses", "openai-codex-responses"].includes(
-                  model.api,
-              )
-    )
+    if (options.transport === "mock" && model.provider !== "faux")
         throw new Error("Unqualified reviewer transport is blocked");
     let mission = readFileSync(
         join(
@@ -1413,34 +1475,26 @@ export async function runPiCampaignReview(options: {
         objective: captured.manifest.objective,
         capability: captured.manifest.capability,
         mode: captured.manifest.mode,
-        executionSurface:
-            captured.manifest.version === 1
-                ? "browser"
-                : (captured.manifest.executionSurface ?? "browser"),
+        executionSurface: captured.manifest.executionSurface ?? "browser",
         scenarios: reviewerScenarioContext(captured.manifest),
-        milestoneEvidence:
-            captured.manifest.version === 1
-                ? []
-                : captured.manifest.scenarios.map(({ id }) => ({
-                      scenario: id,
-                      savedFraming: existsSync(
-                          join(root, id, "agent-saved-framing.json"),
-                      )
-                          ? `${id}/agent-saved-framing.json`
-                          : null,
-                      firstSourcesInput: existsSync(
-                          join(root, id, "actual-start-input.json"),
-                      )
-                          ? `${id}/actual-start-input.json`
-                          : null,
-                      sourcesPrepared: existsSync(
-                          join(root, id, "sources-prepared-observation.json"),
-                      )
-                          ? `${id}/sources-prepared-observation.json`
-                          : null,
-                      interpretation:
-                          "Assess the saved program, confirmed dispatched input and completed preparation independently. Missing evidence is inconclusive; earlier milestones never establish completed preparation or analytical usefulness.",
-                  })),
+        milestoneEvidence: captured.manifest.scenarios.map(({ id }) => ({
+            scenario: id,
+            savedFraming: existsSync(join(root, id, "agent-saved-framing.json"))
+                ? `${id}/agent-saved-framing.json`
+                : null,
+            firstSourcesInput: existsSync(
+                join(root, id, "actual-start-input.json"),
+            )
+                ? `${id}/actual-start-input.json`
+                : null,
+            sourcesPrepared: existsSync(
+                join(root, id, "sources-prepared-observation.json"),
+            )
+                ? `${id}/sources-prepared-observation.json`
+                : null,
+            interpretation:
+                "Assess the saved program, confirmed dispatched input and completed preparation independently. Missing evidence is inconclusive; earlier milestones never establish completed preparation or analytical usefulness.",
+        })),
         mechanical: contextFile("campaign-result.json"),
         reconciliation: contextFile("reconciliation.json"),
         archivedSourcePrefix: "code/",
@@ -1473,20 +1527,12 @@ export async function runPiCampaignReview(options: {
         pinPath && existsSync(pinPath)
             ? readReviewJson(pinPath, missionSchema)
             : undefined;
-    const legacyMission =
-        retained &&
-        !Object.hasOwn(retained.context, "observationPrefixes") &&
-        !Object.hasOwn(retained.context, "scenarioStatuses");
-    const navigation = legacyMission
-        ? undefined
-        : campaignReviewNavigation(
-              root,
-              template.evidenceHash,
-              captured.manifest.version === 1
-                  ? []
-                  : captured.manifest.scenarios.map(({ id }) => id),
-              !retained || Object.hasOwn(retained.context, "scenarioDigests"),
-          );
+    const navigation = campaignReviewNavigation(
+        root,
+        template.evidenceHash,
+        captured.manifest.scenarios.map(({ id }) => id),
+        !retained || Object.hasOwn(retained.context, "scenarioDigests"),
+    );
     // Pins retained before model-exchange navigation keep their original context and replay unchanged.
     const exchangeNavigation =
         navigation &&
@@ -1804,12 +1850,9 @@ export async function runPiCampaignReview(options: {
         tools: ["read", "ls", "grep", ...reportTools.map((tool) => tool.name)],
         customTools: [read, list, grep, ...reportTools],
         resourceLoader: loader,
-        sessionManager: SessionManager.inMemory(
-            root,
-            legacyMission
-                ? undefined
-                : { id: `review-${template.evidenceHash.slice(0, 48)}` },
-        ),
+        sessionManager: SessionManager.inMemory(root, {
+            id: `review-${template.evidenceHash.slice(0, 48)}`,
+        }),
         settingsManager: SettingsManager.inMemory({
             compaction: { enabled: true },
             retry: { enabled: false, provider: { maxRetries: 0 } },
@@ -1928,13 +1971,12 @@ export async function runPiCampaignReview(options: {
                               ...context.messages,
                               {
                                   role:
-                                      legacyMission ||
-                                      (selected.compat &&
-                                          "supportsMidConvoSystemMessages" in
-                                              selected.compat &&
-                                          selected.compat
-                                              .supportsMidConvoSystemMessages ===
-                                              true)
+                                      selected.compat &&
+                                      "supportsMidConvoSystemMessages" in
+                                          selected.compat &&
+                                      selected.compat
+                                          .supportsMidConvoSystemMessages ===
+                                          true
                                           ? ("system" as const)
                                           : ("user" as const),
                                   content: `Review request ${attempt}. ${
@@ -1950,7 +1992,7 @@ export async function runPiCampaignReview(options: {
                     : context;
             const response = await original(selected, requestContext, {
                 ...streamOptions,
-                // Pi1.5.0 SimpleStreamOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
+                // Pi 1.6.1 streamSimple/buildBaseOptions drops serviceTier; its native payload hook pins billing without replacing serialization.
                 ...(options.serviceTier
                     ? {
                           onPayload: async (payload: unknown, model: Model) => {
@@ -2006,9 +2048,7 @@ export async function runPiCampaignReview(options: {
                           // Pi gives one-off compactions a fresh routing ID. Putting it in the
                           // body would change the request hash when replaying a retained response.
                           cacheRetention:
-                              legacyMission || purpose === "compaction"
-                                  ? "none"
-                                  : "short",
+                              purpose === "compaction" ? "none" : "short",
                           transport: "sse",
                       }),
             });
@@ -2233,9 +2273,7 @@ export async function runPiCampaignReview(options: {
                         "evidenceHash",
                     ] as const)
                         (input as Record<string, unknown>)[key] = template[key];
-                const review = validateCampaignReview(root, input, {
-                    reviewer: "automated",
-                });
+                const review = validateCampaignReview(root, input);
                 const unresolved = review.cases.some((reviewed) =>
                     Object.values(reviewed.checks).some(
                         (verdict) => verdict !== "passed",

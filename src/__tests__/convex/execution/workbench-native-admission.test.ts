@@ -6,11 +6,11 @@ import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     nativePiFixtureRoute,
     nativeTextReply,
 } from "@/__tests__/setup/pi-native";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import {
     removeSeededOpeningMessage,
     seedWorkbench,
@@ -36,6 +36,7 @@ async function savedProgram(nativeBinding?: "retained" | "current") {
         await ctx.db.patch(framing._id, {
             content: {
                 ...framing.content,
+                scope: "Claims coordination",
                 questions: [
                     {
                         id: "control",

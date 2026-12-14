@@ -3,7 +3,6 @@ import { internalMutation } from "@convex/_generated/server";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
 import { pinMissionModel } from "@convex/execution/modelConfigurationCore";
-import { taskMethodDefinitionVersion } from "@convex/qualificationAgentMethods";
 import {
     EXECUTION_WINDOW_MS,
     RESOURCE_POLICY_VERSION,
@@ -122,11 +121,6 @@ export const start = internalMutation({
                 throw executionError("stale_execution");
             requireSupportedMissionBackend(retained);
         }
-        const comparisonVersion = await taskMethodDefinitionVersion(
-            ctx,
-            run,
-            args.definitionId,
-        );
         const definition = resolveAgentDefinition(
             retained
                 ? { kind: "mission", mission: retained }
@@ -135,13 +129,8 @@ export const start = internalMutation({
                         kind: "conversation",
                         conversation,
                         definitionId: args.definitionId,
-                        comparisonVersion,
                     }
-                  : {
-                        kind: "new",
-                        definitionId: args.definitionId,
-                        comparisonVersion,
-                    },
+                  : { kind: "new", definitionId: args.definitionId },
         );
         if (!validate(definition.scopeValidator, scope, { db: ctx.db }))
             throw executionError("mission_scope_invalid");

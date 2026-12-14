@@ -15,8 +15,8 @@ import {
 import { closeBrowserTestContext } from "../../../e2e/support/browser-workspace";
 import {
     admitAnalyst,
-    seedSourceReview,
-} from "../../../e2e/support/source-review-fixture";
+    seedFraming,
+} from "../../../e2e/support/analyst-admission";
 
 const screenshots = process.env.ADMIN_SHOT_DIR;
 
@@ -48,9 +48,7 @@ for (const viewport of [
         const analystPage = await analystContext.newPage();
         try {
             await admitAnalyst(analystPage);
-            const seeded = await seedSourceReview(
-                `admin-overview-${viewport.name}`,
-            );
+            const seeded = await seedFraming(`admin-overview-${viewport.name}`);
             await admitAdministrator(page);
 
             await expect(

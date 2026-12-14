@@ -168,7 +168,6 @@ const ADMINISTRATION = new Set([
     "admin:withdrawDossier",
     "adminOperations:backfillPhase5Authority",
     "adminOperations:backfillSourceReviewProjection",
-    "adminOperations:backfillSourceSelectionProposals",
     "adminOperations:countRunProviderCalls",
     "adminOperations:countRuns",
     "adminOperations:get",
@@ -754,9 +753,6 @@ const MIXED_REFUSALS: Record<string, string> = {
     "sourceRetrieval:searchApprovedSource:sources": "error:source_not_approved",
     "sourceRetrievalActions:ensureApprovedSourceIndex:sources":
         "error:source_not_approved",
-    "sourceSelectionProposals:recompute:sourceSelectionProposals":
-        "error:Source selection proposal cannot be recomputed",
-    "sources:getReviewSource:sources": "null",
     "sourcesWorkspace:getSource:sources": "null",
     "workbench:framingSource:framingRevisions": "null",
     "workbench:turnWork:agentConversationTurns":

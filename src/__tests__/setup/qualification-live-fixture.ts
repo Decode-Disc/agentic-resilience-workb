@@ -43,7 +43,7 @@ export const grantWorkbenchQualification = makeFunctionReference<
 export async function liveQualificationFixture(
     cap = 23,
     shared = false,
-    costAccountingPolicy?: "known_final_v1" | "conservative_v1",
+    costAccountingPolicy?: "known_final_v1",
     researchDurationMs?: number,
     grantCostUsd = 3,
     acquisition?: 1 | 2,
@@ -120,7 +120,6 @@ export async function liveQualificationFixture(
         ),
         batteryHash: "a".repeat(64),
     });
-    assert(m.version !== 1);
     const campaignId = await f.t.mutation(
         internal.qualificationCampaigns.authorize,
         { manifest: m },

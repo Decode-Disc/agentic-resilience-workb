@@ -7,6 +7,7 @@ import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     dispatchSourcesOperation,
+    rejectFixtureSource,
     seedCapturedSources,
     startSourcesOperation,
 } from "@/__tests__/setup/sources-mission";
@@ -555,8 +556,10 @@ test("the conversation exposes the same recorded Sources operation and keeps its
             operations: [
                 expect.objectContaining({
                     id: f.readRequestId,
-                    sourceId: f.sourceId,
+                    title: "Search retained documentary material",
+                    status: "completed",
                     succeeded: true,
+                    summary: "Search completed. Inspect the matching material.",
                 }),
             ],
         },
@@ -770,13 +773,7 @@ test("retained context counts follow the frozen capture when a newer capture is 
         retainedSnapshot: { captureId: f.captureId },
     });
     const frozen = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    await owner.mutation(api.sources.decide, {
-        runId: f.runId,
-        corpusRevisionId: f.corpusRevisionId,
-        sourceId: f.sourceId,
-        decision: "rejected",
-        decisionKey: "exclude-frozen-context",
-    });
+    await rejectFixtureSource(f, "exclude-frozen-context");
     expect(
         await owner.query(api.sourcesWorkspace.overview, { runId: f.runId }),
     ).toMatchObject({

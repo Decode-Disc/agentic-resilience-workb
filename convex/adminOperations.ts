@@ -34,7 +34,6 @@ import { sourceDossierCandidateLimit } from "./resourceLimits";
 import { readReopenBlock } from "./runRecovery";
 import { isBrowserTestSlot } from "./runWorkspace";
 import schema from "./schema";
-import { createSourceSelectionProposal } from "./sourceSelectionProposals";
 import { workflow } from "./workflow";
 
 const runFields = schema.tables.researchRuns.validator.fields;
@@ -335,81 +334,6 @@ export const backfillSourceReviewProjection = mutation({
                 revisionId: revision._id,
                 sourceTotal: sources.length,
                 projectionTotal: projection.length,
-            });
-        }
-        return { ...revisions, page };
-    },
-});
-
-const sourceSelectionProposalBackfillResultValidator = v.object({
-    revisionId: v.id("corpusRevisions"),
-    proposalId: v.union(v.id("sourceSelectionProposals"), v.null()),
-    outcome: v.union(
-        v.literal("created"),
-        v.literal("unchanged"),
-        v.literal("skipped"),
-    ),
-});
-
-export const backfillSourceSelectionProposals = mutation({
-    args: { paginationOpts: paginationOptsValidator },
-    returns: paginationResultValidator(
-        sourceSelectionProposalBackfillResultValidator,
-    ),
-    handler: async (ctx, args) => {
-        await requireAdmin(ctx);
-        if (
-            args.paginationOpts.numItems < 1 ||
-            args.paginationOpts.numItems > ADMIN_BACKFILL_PAGE_MAX_ITEMS
-        ) {
-            throw new Error(
-                `Backfill page size must be between 1 and ${ADMIN_BACKFILL_PAGE_MAX_ITEMS}`,
-            );
-        }
-        const revisions = await ctx.db
-            .query("corpusRevisions")
-            .order("asc")
-            .paginate(args.paginationOpts);
-        const page = [];
-        for (const revision of revisions.page) {
-            const run = await ctx.db.get(revision.runId);
-            if (
-                revision.status !== "draft" ||
-                !run ||
-                run.activeCorpusRevisionId !== revision._id ||
-                run.lifecycleState !== "awaiting_source_review"
-            ) {
-                page.push({
-                    revisionId: revision._id,
-                    proposalId: null,
-                    outcome: "skipped" as const,
-                });
-                continue;
-            }
-            if (revision.sourceSelectionProposalId) {
-                const existing = await ctx.db.get(
-                    revision.sourceSelectionProposalId,
-                );
-                if (!existing) {
-                    throw new Error(
-                        "Source selection proposal pointer is invalid",
-                    );
-                }
-                page.push({
-                    revisionId: revision._id,
-                    proposalId: existing._id,
-                    outcome: "unchanged" as const,
-                });
-                continue;
-            }
-            const proposal = await createSourceSelectionProposal(ctx, {
-                run,
-                revision,
-            });
-            page.push({
-                revisionId: revision._id,
-                proposalId: proposal.proposalId,
-                outcome: "created" as const,
             });
         }
         return { ...revisions, page };
@@ -855,12 +779,9 @@ export const inspectJournalEvent = query({
         )
             throw new Error("Journal correlation mismatch");
         if (request) {
-            const mission = request.missionId
-                ? await ctx.db.get(request.missionId)
-                : null;
+            const mission = await ctx.db.get(request.missionId);
             if (
-                (request.missionId ? mission?.runId : request.runId) !==
-                    args.runId ||
+                mission?.runId !== args.runId ||
                 request.missionId !== event.missionId
             )
                 throw new Error("Journal correlation mismatch");
@@ -989,7 +910,7 @@ export const readInvocationVisibleOutput = query({
     },
 });
 
-/** Reads one bounded snapshot; legacy context is never invented into a provider request. */
+/** Reads one bounded snapshot. */
 export const readInvocationJournalPayload = query({
     args: invocationPayloadArgs.fields,
     returns: v.union(
@@ -1021,9 +942,7 @@ async function readJournalPayload(
             kind: "unavailable" as const,
             code: hasKnownNonDispatch(invocation)
                 ? "not_dispatched"
-                : invocation.journalVersion
-                  ? `${args.part}_not_recorded`
-                  : "historical_trace",
+                : `${args.part}_not_recorded`,
         };
     if (payload.runId !== args.runId)
         throw new Error("Journal correlation mismatch");

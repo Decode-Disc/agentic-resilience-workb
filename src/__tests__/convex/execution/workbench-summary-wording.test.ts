@@ -5,7 +5,10 @@ import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import { seedPiHistory } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
 import { activateSourcesMission } from "@/__tests__/setup/sources-mission";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 // Research starts run through the Sources mission; there is no corpus-approval fallback.
 beforeEach(() => activateSourcesMission());
@@ -112,6 +115,73 @@ test("post-preparation guidance preserves current state without an unstarted-res
     });
 });
 
+test("an operation input sourceId surfaces its title as the operation subject", async () => {
+    const { t, client, runId } = await seedWorkbench(true);
+    const active = await t.mutation(
+        internal.execution.conversations.startTurn,
+        {
+            runId,
+            definitionId: "workbench_v1",
+            scope: { kind: "workbench_v1" },
+            simulation: true,
+        },
+    );
+    assert(active);
+    await t.run(async (ctx) => {
+        const run = await ctx.db.get(runId);
+        assert(run?.activeCorpusRevisionId);
+        const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
+            runId,
+            canonicalUrl: "https://example.com/subject/10k",
+            title: "Subject 10-K",
+            origin: "analyst_url",
+            category: "analyst_supplied",
+            createdAt: 1,
+        });
+        const captureId = await ctx.db.insert("sourceCaptures", {
+            runId,
+            corpusRevisionId: run.activeCorpusRevisionId,
+            sourceId,
+            executionGeneration: 1,
+            captureKey: "subject-fixture",
+            requestInputHash: "subject",
+            status: "committed",
+            requestedUrl: "https://example.com/subject/10k",
+            normalizerVersion: "test-v1",
+            createdAt: 1,
+            updatedAt: 1,
+        });
+        await ctx.db.insert("agentOperationRequests", {
+            protocolVersion: 3,
+            missionId: active.missionId,
+            runId,
+            actor: "agent",
+            cause: "fixture",
+            input: {
+                kind: "submit_documentary_qualification",
+                sourceId,
+                captureId,
+                expectedTaskId: null,
+                changes: [],
+            },
+            operationVersion: 1,
+            expectedGeneration: 1,
+            logicalKey: "subject-fixture",
+            status: "completed",
+            createdAt: 1,
+        });
+    });
+    const turnWork = await client.query(api.workbench.turnWork, {
+        runId,
+        turnId: active.turnId,
+    });
+    expect(turnWork?.operations[0]).toMatchObject({
+        subject: "Subject 10-K",
+    });
+    expect(turnWork?.operations[0]?.sourceId).toBeDefined();
+});
+
 test("Workbench context distinguishes unstarted, running, requested pause and effective pause in one dossier", async () => {
     const { t, client, runId } = await seedWorkbench(true);
     const active = await t.mutation(
@@ -147,22 +217,7 @@ test("Workbench context distinguishes unstarted, running, requested pause and ef
         status: "idle",
         summary: "Research has not started.",
     });
-    await client.mutation(api.framing.save, {
-        runId,
-        expectedRevision: 1,
-        requestKey: "wording-program",
-        content: {
-            scope: "Claims coordination",
-            questions: [
-                {
-                    id: "control",
-                    shortLabel: "Control",
-                    text: "Who controls coordination?",
-                    rationale: "Examine the workflow.",
-                },
-            ],
-        },
-    });
+    await saveUsableFramingProgram({ client, runId });
     await client.mutation(api.framing.startResearch, {
         runId,
         expectedRevision: 2,
@@ -215,7 +270,11 @@ test("the real native compaction request receives Workbench provenance and appro
             );
         }),
     );
-    const { t, runId } = await seedWorkbench(false, nativePiFixtureRoute);
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+    );
+    await saveUsableFramingProgram({ client, runId });
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
         {

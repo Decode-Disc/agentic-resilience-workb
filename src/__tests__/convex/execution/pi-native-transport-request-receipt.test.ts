@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
 import { runPiMission } from "@convex/integrations/piMission";
 import { visiblePiProgress } from "@convex/integrations/piModelAdapter";
@@ -255,8 +256,7 @@ test.each([
         format === "malformed"
             ? malformed
             : JSON.stringify({ kind: "complete", text: "Finished." });
-    const code =
-        format === "malformed" ? "invalid_output" : "invalid_completion";
+    const code = "invalid_completion";
     let f: Awaited<ReturnType<typeof fixture>>;
     const bodies: { messages: { role: string; content: unknown }[] }[] = [];
     vi.stubGlobal(
@@ -300,12 +300,9 @@ test.each([
     });
     expect(observed.calls).toHaveLength(repeat ? 6 : 2);
     expect(observed.calls[0]).toMatchObject({
-        status: format === "malformed" ? "failed" : "succeeded",
+        status: "succeeded",
         dispatchOutcome: "response_received",
         reportedCost: 0.001,
-        ...(format === "malformed"
-            ? { errorCode: code, diagnostic: { output: invalid } }
-            : {}),
     });
     expect(
         observed.calls.reduce((sum, call) => sum + (call.reportedCost ?? 0), 0),
@@ -425,22 +422,22 @@ test.each([
     expect(state.receipts).toHaveLength(repeat ? 6 : 4);
     expect(state.receipts.at(-1)?.status).toBe("succeeded");
     expect(state.receipts[2]).toMatchObject({
-        status: "failed",
-        errorCode: "invalid_output",
+        status: "succeeded",
         dispatchOutcome: "response_received",
         reportedCost: 0.001,
-        diagnostic: { output: malformed },
     });
     expect(state.receipts[3]).toMatchObject({
-        status: repeat ? "failed" : "succeeded",
+        status: "succeeded",
         reportedCost: 0.001,
     });
-    expect(rejected).toMatchObject({ correction: { code: "invalid_output" } });
+    expect(rejected).toMatchObject({
+        correction: { code: "invalid_completion" },
+    });
     expect(JSON.stringify(bodies[3]?.messages)).toContain(
         "Preparation is finished.",
     );
     expect(JSON.stringify(bodies[3]?.messages)).toContain(
-        "without surrounding prose or Markdown fences",
+        "Call submit_completion alone",
     );
     expect(JSON.stringify(bodies[3]?.messages)).toContain(f.captureId);
     expect(bodies[3]?.tools).toEqual(bodies[2]?.tools);
@@ -787,9 +784,13 @@ test.each([
     });
     vi.stubGlobal("fetch", network);
     current = await fixture();
+    const reference = documentaryReference({
+        issuer: "capture",
+        captureId: current.captureId,
+    });
     originals = [
-        `${" ".repeat(leadingSpaces)}\r\n { "query": "line\\nline", "sourceId": "${current.args.sourceId}" } \t`,
-        `{ "sourceId": "${current.args.sourceId}", "query": "résilience" }`,
+        `${" ".repeat(leadingSpaces)}\r\n ${JSON.stringify({ query: "line\nline", reference })} \t`,
+        JSON.stringify({ reference, query: "résilience" }),
     ];
     await current.t.finishAllScheduledFunctions(
         () => vi.advanceTimersByTime(10),
@@ -818,14 +819,14 @@ test.each([
             id: "first-call",
             name: "search_available_material",
             rawArguments: originals[0],
-            arguments: { sourceId: current.args.sourceId, query: "line\nline" },
+            arguments: { reference, query: "line\nline" },
         },
         {
             type: "toolCall",
             id: "second-call",
             name: "search_available_material",
             rawArguments: originals[1],
-            arguments: { sourceId: current.args.sourceId, query: "résilience" },
+            arguments: { reference, query: "résilience" },
         },
     ]);
     expect(observed.calls.map((c) => c.status)).toEqual([
@@ -1052,7 +1053,27 @@ test.each([
     "content_filter",
 ])("native %s termination settles a confirmed invalid-output incident", async (finishReason) => {
     let completion: object = {};
-    const network = vi.fn(async () => reply(completion, finishReason));
+    const network = vi.fn(async () => {
+        const delta = {
+            role: "assistant",
+            content: "Inspection complete.",
+            tool_calls: [
+                {
+                    index: 0,
+                    id: "native-complete",
+                    type: "function",
+                    function: {
+                        name: "submit_completion",
+                        arguments: JSON.stringify(completion),
+                    },
+                },
+            ],
+        };
+        return new Response(
+            `data: ${JSON.stringify({ id: "fixture-native", choices: [{ index: 0, delta, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ id: "fixture-native", choices: [{ index: 0, delta: {}, finish_reason: finishReason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\ndata: [DONE]\n\n`,
+            { headers: { "content-type": "text/event-stream" } },
+        );
+    });
     vi.stubGlobal("fetch", network);
     const f = await fixture();
     completion = { kind: "complete", captureIds: [f.captureId] };
@@ -1752,23 +1773,16 @@ test("a fresh native turn preserves the real stop over a historical time-limit e
     expect(JSON.parse(consultation.outcome.valueJson).research).toEqual(
         after.research,
     );
-    const {
-        sourcePreparationBudget: beforeBudget,
-        sourceQualificationAttemptCount: beforeAttempts,
-        ...beforeAuthority
-    } = before.run ?? {};
-    const {
-        sourcePreparationBudget: afterBudget,
-        sourceQualificationAttemptCount: afterAttempts,
-        ...afterAuthority
-    } = after.run;
+    const { sourcePreparationBudget: beforeBudget, ...beforeAuthority } =
+        before.run ?? {};
+    const { sourcePreparationBudget: afterBudget, ...afterAuthority } =
+        after.run;
     expect(afterAuthority).toEqual(beforeAuthority);
     expect(afterBudget).toEqual({
         ...beforeBudget,
         dispatches: (beforeBudget?.dispatches ?? 0) + 2,
         work: (beforeBudget?.work ?? 0) + 2,
     });
-    expect(afterAttempts).toBe((beforeAttempts ?? 0) + 2);
     expect(after.preparation).toEqual(before.preparation);
     expect(after.observation).toEqual(before.observation);
     expect(after.sourceMission).toEqual(before.sourceMission);
@@ -1813,10 +1827,6 @@ test.each([
 ])("a failed reasoning write preserves the native %s receipt", async (finish) => {
     const f = await fixture();
     vi.stubGlobal("fetch", async () => {
-        const response = reply(
-            { kind: "complete", captureIds: [f.captureId] },
-            finish,
-        );
         const frame = {
             id: "fixture-native",
             choices: [
@@ -1827,9 +1837,45 @@ test.each([
                 },
             ],
         };
+        const completion = { kind: "complete", captureIds: [f.captureId] };
+        const completionFrame = {
+            id: "fixture-native",
+            choices: [
+                {
+                    index: 0,
+                    delta: {
+                        role: "assistant",
+                        content: "Inspection complete.",
+                        tool_calls: [
+                            {
+                                index: 0,
+                                id: "native-complete",
+                                type: "function",
+                                function: {
+                                    name: "submit_completion",
+                                    arguments: JSON.stringify(completion),
+                                },
+                            },
+                        ],
+                    },
+                    finish_reason: null,
+                },
+            ],
+        };
+        const terminalFrame = {
+            id: "fixture-native",
+            choices: [{ index: 0, delta: {}, finish_reason: finish }],
+            usage: {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                total_tokens: 15,
+            },
+        };
         return new Response(
-            `data: ${JSON.stringify(frame)}\n\n${await response.text()}`,
-            { headers: response.headers },
+            `${[frame, completionFrame, terminalFrame]
+                .map((event) => `data: ${JSON.stringify(event)}`)
+                .join("\n\n")}\n\ndata: [DONE]\n\n`,
+            { headers: { "content-type": "text/event-stream" } },
         );
     });
     let attempted = false;

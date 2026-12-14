@@ -11,7 +11,7 @@ afterEach(() => {
 test.each([
     "open",
     "unresolved_event",
-] as const)("the fixed %s brief preserves candidate membership across Sources versions", async (kind) => {
+] as const)("the fixed %s brief preserves candidate membership", async (kind) => {
     const f = await seedCapturedSources();
     const question = {
         id: "rights",
@@ -86,25 +86,19 @@ test.each([
                     : question.text,
             ].join("\n"),
         );
-        for (const version of [9, 10, 11]) {
-            const definition = getAgentDefinition("sources_v1", version);
-            const facts = await definition.context(
-                ctx,
-                { ...mission, definitionVersion: version },
-                run,
-            );
-            assert(facts.kind === "ready");
-            const { rationale, ...withoutRationale } = question;
-            expect(facts.context.framing).toMatchObject({ uncertainty });
-            expect(
-                (facts.context.framing as { questions: unknown[] }).questions,
-            ).toEqual([
-                {
-                    ...withoutRationale,
-                    ...(version === 9 ? { rationale } : {}),
-                    ...(kind === "open" ? { candidateId: "withdrawal" } : {}),
-                },
-            ]);
-        }
+        const definition = getAgentDefinition("sources_v1");
+        const facts = await definition.context(ctx, mission, run);
+        assert(facts.kind === "ready");
+        const { rationale, ...withoutRationale } = question;
+        void rationale;
+        expect(facts.context.framing).toMatchObject({ uncertainty });
+        expect(
+            (facts.context.framing as { questions: unknown[] }).questions,
+        ).toEqual([
+            {
+                ...withoutRationale,
+                ...(kind === "open" ? { candidateId: "withdrawal" } : {}),
+            },
+        ]);
     });
 });

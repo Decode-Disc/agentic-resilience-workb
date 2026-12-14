@@ -54,7 +54,6 @@ import {
     requestApprovalInput,
     requestApprovalResultValidator,
     sourceRequestInput,
-    supportsFramingWriteReceipt,
     workbenchInstructionTransmissionStatus,
 } from "./workbenchContracts";
 import {
@@ -102,15 +101,10 @@ function framingOperationResult(
     result: Awaited<ReturnType<typeof persistWorkbenchFraming>>,
 ) {
     return {
-        outcome:
-            typeof result === "number"
-                ? { kind: "success" as const, value: { revision: result } }
-                : observeOperationOutcome({
-                      kind: "success",
-                      ...(typeof result === "string"
-                          ? { valueJson: result }
-                          : result),
-                  }),
+        outcome: observeOperationOutcome({
+            kind: "success",
+            ...(typeof result === "string" ? { valueJson: result } : result),
+        }),
     };
 }
 
@@ -126,7 +120,7 @@ const adjustFraming: Extract<
     resultValidator: operationResultValidator(framingRevisionResult),
     identity: operationReuseIdentity,
     async pin(ctx, mission, input, _runId, effectPin) {
-        if (!mission || input.kind !== "adjust_framing")
+        if (input.kind !== "adjust_framing")
             return { kind: "unavailable", code: "mission_required" };
         const run = await ctx.db.get(mission.runId);
         if (effectPin?.kind === "framing_revision")
@@ -196,10 +190,9 @@ const instructionBehavior: Pick<
     identity: operationReuseIdentity,
     async pin(ctx, mission, input, _runId, effectPin) {
         if (
-            !mission ||
-            (input.kind !== "control_research" &&
-                input.kind !== "request_approval" &&
-                input.kind !== "transmit_source_request")
+            input.kind !== "control_research" &&
+            input.kind !== "request_approval" &&
+            input.kind !== "transmit_source_request"
         )
             return { kind: "unavailable", code: "operation_not_allowed" };
         const run = await ctx.db.get(mission.runId);
@@ -290,7 +283,7 @@ const transmitSourceRequest: AgentOperationDefinition = {
 };
 
 /** Host-owned assessment uses the shared durable operation lifecycle, never a model-visible tool. */
-export const responseCoherenceOperation: Extract<
+const responseCoherenceOperation: Extract<
     AgentOperationDefinition,
     { effectKind: "durable_effect" }
 > = {
@@ -305,7 +298,6 @@ export const responseCoherenceOperation: Extract<
     identity: operationReuseIdentity,
     async pin(ctx, mission, input) {
         if (
-            !mission ||
             input.kind !== "check_response_coherence" ||
             !mission.conversationTurnId
         )
@@ -347,10 +339,9 @@ export const responseCoherenceOperation: Extract<
     },
 };
 
-export const workbenchOperations: Record<string, AgentOperationDefinition> = {
+const workbenchOperations: Record<string, AgentOperationDefinition> = {
     consult_prepared_material: {
         effectKind: "read",
-        nativeAuthority: "dossier",
         version: 1,
         description:
             "Read the complete outcome of an observed documentary need, including its gap, unfinished reasons, contribution references and restrictions. Choose needId from documentaryPreparation.needReferences. Context previews are incomplete; this operation does not retrieve source passages or start research.",
@@ -453,10 +444,9 @@ const publicContextOperation: Extract<
     identity: operationReuseIdentity,
     async pin(ctx, mission, input, _runId, effectPin) {
         if (
-            !mission ||
-            (input.kind !== "verify_public_context" &&
-                input.kind !== "search_public_context" &&
-                input.kind !== "read_public_context")
+            input.kind !== "verify_public_context" &&
+            input.kind !== "search_public_context" &&
+            input.kind !== "read_public_context"
         )
             return { kind: "unavailable", code: "mission_required" };
         const run = await ctx.db.get(mission.runId);
@@ -508,10 +498,7 @@ const nativeAdjustFraming = {
     inputValidator: nativeAdjustFramingInput,
 } satisfies AgentOperationDefinition;
 
-export const nativeWorkbenchOperations: Record<
-    string,
-    AgentOperationDefinition
-> = {
+const nativeWorkbenchOperations: Record<string, AgentOperationDefinition> = {
     ...workbenchOperations,
     verify_public_context: publicContextOperation,
     adjust_framing: nativeAdjustFraming,
@@ -557,13 +544,11 @@ export const directedWorkbenchOperations: Record<
         resultValidator: operationResultValidator(publicSearchOutcomeValidator),
         async validateOutcome(request, outcome, ctx) {
             if (outcome.kind !== "success") return outcome;
-            const mission = request.missionId
-                ? await ctx.db.get(request.missionId)
-                : null;
+            const mission = await ctx.db.get(request.missionId);
             if (!mission)
                 return { kind: "refused", code: "operation_contract_invalid" };
             validateOperationValue(
-                publicSearchWireResult(mission.definitionVersion),
+                publicSearchWireResult,
                 JSON.parse(outcome.valueJson),
                 ctx.db,
             );
@@ -577,7 +562,7 @@ export async function framingTurnReceipt(
     ctx: QueryCtx,
     requests: readonly Doc<"agentOperationRequests">[],
     run: Doc<"researchRuns">,
-    definitionVersion: number,
+    _definitionVersion: number,
 ) {
     let latest:
         | { request: Doc<"agentOperationRequests">; sequence: number }
@@ -622,8 +607,6 @@ export async function framingTurnReceipt(
         throw executionError("framing_receipt_unavailable");
     const refusal =
         "The proposed framing change was not saved. No framing change from this response is waiting to run.";
-    if (!supportsFramingWriteReceipt(definitionVersion))
-        return failed ? { confirmation: refusal } : undefined;
     if (!committed) {
         if (!failed) throw executionError("framing_receipt_unavailable");
         return { confirmation: refusal, latestAttempt: "refused" as const };

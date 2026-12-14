@@ -1,6 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import type { ActionCtx } from "@convex/_generated/server";
-import { conversationValidationV3Definition } from "@convex/domain/conversationValidation";
+import { conversationValidationDefinition } from "@convex/domain/conversationValidation";
 import {
     contextObservationSequence,
     recordContextObservation,
@@ -207,7 +207,6 @@ test("an expired Pi child delivers its retained result to the waiting parent", a
 test("adopting an uncertain acquisition leaves a later result eligible for an immediate wake", async () => {
     vi.useFakeTimers();
     const { t, missionId, sourceId } = await seedCapturedSources();
-    await t.run((ctx) => ctx.db.patch(missionId, { definitionVersion: 7 }));
     const scope = { missionId, expectedGeneration: 4 };
     const mission = await t.run(async (ctx) => {
         await schedulePiMission(ctx, missionId, 4);
@@ -497,7 +496,7 @@ test("a result ready as the durable wait starts is adopted once", async () => {
     const { t, scope, missionId, writer } = await preparePiWorker();
     let dispatches = 0;
     let adoptedWakeCount: number | undefined;
-    vi.spyOn(conversationValidationV3Definition, "simulate").mockImplementation(
+    vi.spyOn(conversationValidationDefinition, "simulate").mockImplementation(
         () => ({
             kind: "operations",
             requests:

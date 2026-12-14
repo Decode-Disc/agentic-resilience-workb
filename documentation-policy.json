@@ -111,9 +111,9 @@
         },
         {
             "path": "archive/**",
-            "role": "history",
+            "role": "retired",
             "wordWarning": null,
-            "responsibility": "Retired code kept verbatim outside the build; not current obligations or reusable owners."
+            "responsibility": "Retired code is not kept in the working tree; Git history is the archive and any file under archive/ fails pnpm docs:check."
         },
         {
             "path": "docs/verification/**",

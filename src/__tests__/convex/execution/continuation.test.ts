@@ -1,11 +1,11 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import type { OperationOutcome } from "@convex/execution/agentDefinition";
 import { stageObservedBody } from "@convex/execution/observedReply";
 import { expect, test, vi } from "vitest";
-import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import workflowTest from "@/__tests__/convex/workflows/workflow-test-register.js";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
@@ -20,6 +20,7 @@ import {
     seedInspectedEvidence,
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
+import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 
 restoreTestGlobalsAfterEach();
 
@@ -140,7 +141,7 @@ test.each([
 });
 
 test("duplicate completion references are refused before accepting an artifact", async () => {
-    const { t, args, sourceId, captureId } = await seedInspectedEvidence();
+    const { t, args, captureId } = await seedInspectedEvidence();
     const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
@@ -151,7 +152,10 @@ test("duplicate completion references are refused before accepting an artifact",
         missionId,
         expectedGeneration: 4,
         cause: "inspection",
-        input: { kind: "read_in_context", sourceId, passageOrder: 0 },
+        input: {
+            kind: "read_in_context",
+            reference: documentaryReference({ issuer: "capture", captureId }),
+        },
     });
     expect(
         await dispatchFixtureOperation(t, {
@@ -182,7 +186,8 @@ test("duplicate completion references are refused before accepting an artifact",
 });
 
 test("a reused earlier request supplies its awaited result after newer requests", async () => {
-    const { t, args, sourceId } = await seedInspectedEvidence();
+    const { t, args, captureId } = await seedInspectedEvidence();
+    const reference = documentaryReference({ issuer: "capture", captureId });
     const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
@@ -193,7 +198,7 @@ test("a reused earlier request supplies its awaited result after newer requests"
         missionId,
         expectedGeneration: 4,
         cause: "first-read",
-        input: { kind: "read_in_context", sourceId, passageOrder: 0 },
+        input: { kind: "read_in_context", reference },
     });
     const outcome = await dispatchFixtureOperation(t, {
         requestId,
@@ -205,7 +210,7 @@ test("a reused earlier request supplies its awaited result after newer requests"
             missionId,
             expectedGeneration: 4,
             cause: query,
-            input: { kind: "search_available_material", sourceId, query },
+            input: { kind: "search_available_material", reference, query },
         });
         await dispatchFixtureOperation(t, {
             requestId: newer,
@@ -228,7 +233,7 @@ test("a reused earlier request supplies its awaited result after newer requests"
                 {
                     callId: "read-again",
                     name: "read_in_context",
-                    inputJson: JSON.stringify({ sourceId, passageOrder: 0 }),
+                    inputJson: JSON.stringify({ reference }),
                 },
             ],
         },
@@ -320,7 +325,8 @@ test("required context over capacity blocks without discarding notes or obligati
 });
 
 test("a returned batch is persisted before dispatch and cannot complete with unfinished obligations", async () => {
-    const { t, args, sourceId } = await seedInspectedEvidence();
+    const { t, args, captureId } = await seedInspectedEvidence();
+    const reference = documentaryReference({ issuer: "capture", captureId });
     const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
@@ -342,7 +348,7 @@ test("a returned batch is persisted before dispatch and cannot complete with unf
             {
                 callId: "read-1",
                 name: "read_in_context",
-                inputJson: JSON.stringify({ sourceId, passageOrder: 0 }),
+                inputJson: JSON.stringify({ reference }),
             },
         ],
     };
@@ -359,7 +365,7 @@ test("a returned batch is persisted before dispatch and cannot complete with unf
         status: "pending",
         actor: "agent",
         cause: "read-1",
-        input: { kind: "read_in_context", sourceId, passageOrder: 0 },
+        input: { kind: "read_in_context", reference },
     });
     const next = await beginFixtureInvocation(t, {
         missionId,
@@ -431,7 +437,8 @@ test("late cancelled output is retained but cannot create requests or advance th
 });
 
 test("logical request identity ignores JSON argument key order", async () => {
-    const { t, args, sourceId } = await seedInspectedEvidence();
+    const { t, args, captureId } = await seedInspectedEvidence();
+    const reference = documentaryReference({ issuer: "capture", captureId });
     const missionId = await startRetainedInspection(t, {
         runId: args.runId,
         corpusRevisionId: args.corpusRevisionId,
@@ -453,13 +460,13 @@ test("logical request identity ignores JSON argument key order", async () => {
             requests: [
                 {
                     callId: "read-a",
-                    name: "read_in_context",
-                    inputJson: JSON.stringify({ sourceId, passageOrder: 0 }),
+                    name: "search_available_material",
+                    inputJson: JSON.stringify({ reference, query: "workflow" }),
                 },
                 {
                     callId: "read-b",
-                    name: "read_in_context",
-                    inputJson: JSON.stringify({ passageOrder: 0, sourceId }),
+                    name: "search_available_material",
+                    inputJson: JSON.stringify({ query: "workflow", reference }),
                 },
             ],
         },

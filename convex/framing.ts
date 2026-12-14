@@ -19,7 +19,7 @@ import {
 } from "@convex/domain/framingCore";
 import { researchStartBlock } from "@convex/domain/framingEditAuthority";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
-import { readPreparationConcurrency } from "@convex/domain/sourcePreparationAuthority";
+import { readPreparationLimits } from "@convex/domain/sourcePreparationAuthority";
 import { activatedSourcesEnvelope } from "@convex/domain/sources";
 import { SOURCES_COVERAGE_VERSION } from "@convex/domain/sourcesContracts";
 import { coveragePresetValidator } from "@convex/domain/validators";
@@ -290,8 +290,9 @@ export const startResearch = mutation({
             qualifiedEnvelope ?? activatedSourcesEnvelope();
         if (!sourcesMissionEnvelope)
             throw executionError("sources_configuration_unavailable");
+        // Invalid preparation limits must fail before the workflow starts or the reservation below is consumed.
+        readPreparationLimits();
         const prepareSources = sourcePreparationEnabled();
-        if (prepareSources) readPreparationConcurrency();
         const workflowId = await workflow.start(
             ctx,
             internal.researchWorkflow.run,
@@ -360,14 +361,13 @@ export const get = query({
     },
 });
 
-/** Older workers expect a number. V3 dispatch preserves the retained receipt bytes. */
+/** V3 dispatch preserves the retained receipt bytes. */
 export const applyFromWorkbench = internalMutation({
     args: {
         requestId: v.id("agentOperationRequests"),
         expectedGeneration: v.number(),
     },
     returns: v.union(
-        v.number(),
         v.string(),
         v.object({
             valueJson: v.string(),

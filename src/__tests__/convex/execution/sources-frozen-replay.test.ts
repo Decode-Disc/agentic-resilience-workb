@@ -2,15 +2,18 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex } from "@convex/domain/sourcePassages";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { pauseResearchAtBoundary } from "@convex/execution/researchControl";
 import {
     campaignManifestSchema,
+    emptyCampaignLimits,
     type QualificationScenario,
     sourcesReplaySchema,
 } from "@convex/qualificationCampaignPolicy";
 import { assert, expect, test, vi } from "vitest";
-import { methodComparisonManifest } from "@/__tests__/setup/qualification-method-comparison";
+import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
@@ -57,12 +60,19 @@ async function fixture(
     );
     const run = await f.t.run((ctx) => ctx.db.get(f.runId));
     assert(run?.browserTestContextId && run.companySnapshot);
-    const base = methodComparisonManifest();
+    const base = configurableCampaign();
+    const profile = base.configurations[0];
+    assert(profile);
     const scenario = base.scenarios[0];
     assert(scenario);
     if (framingOverride) scenario.framing = framingOverride;
     const manifest = campaignManifestSchema.parse({
         ...base,
+        mode: "deterministic",
+        batteryHash: "a".repeat(64),
+        perLot: emptyCampaignLimits(),
+        total: emptyCampaignLimits(),
+        configurations: [{ ...profile, id: method.replaceAll("_", "-") }],
         scenarios: [
             {
                 ...scenario,
@@ -208,16 +218,16 @@ async function expectFrozenCapture(
         expect(capture).toMatchObject({
             status: "committed",
             representationCompleteness: document.acquisition.status,
-            readingCompleteness: document.acquisition.status,
             byteCount: expected.bytes,
             contentHash: expected.hash,
         });
+        expect(capture).not.toHaveProperty("readingCompleteness");
     }
 }
 
 test("a frozen Sources corpus reaches genuine Start without becoming an initial illustrative fixture", async () => {
     const f = await fixture();
-    expect(f.mission.definitionVersion).toBe(6);
+    expect(f.mission.definitionVersion).toBe(currentVersions.sources_v1);
     expect(await f.t.run((ctx) => ctx.db.get(f.runId))).toMatchObject({
         researchStartRequestKey: "frozen-start",
         fixedFramingRevisionId: expect.any(String),
@@ -302,9 +312,11 @@ test.each([
                   ],
         );
         const acquired = await execute({
-            kind: "make_source_consultable",
-            needId: need.id,
-            sourceId: source._id,
+            kind: "acquire_document",
+            reference: documentaryReference({
+                issuer: "source",
+                sourceId: source._id,
+            }),
         });
         await expectFrozenCapture(f, source._id, document);
         const capture = await f.t.run((ctx) =>
@@ -335,12 +347,13 @@ test.each([
             expect(capture).toMatchObject({
                 status: "committed",
                 representationCompleteness: document.acquisition.status,
-                readingCompleteness: document.acquisition.status,
                 retrievalVersion: expect.stringContaining("sources-replay:"),
             });
+            expect(capture).not.toHaveProperty("readingCompleteness");
             const read = await execute({
                 kind: "search_available_material",
-                sourceId: source._id,
+                reference: JSON.parse(acquired.outcome.valueJson)
+                    .readingReference as string,
                 query: "estimate",
             });
             assert(read.outcome.kind === "success");
@@ -350,57 +363,6 @@ test.each([
     const retained = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     expect(retained?.sourcesMission?.captureIds).toHaveLength(2);
     expect(network).not.toHaveBeenCalled();
-    expect(
-        await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
-    ).toEqual([]);
-});
-
-test("legacy preparation records the report date of a replayed SEC filing", async () => {
-    const url =
-        "https://www.sec.gov/Archives/edgar/data/1818201/000181820125000001/filing.htm";
-    const report =
-        "Date of Report (Date of earliest event reported): April 9, 2025";
-    const f = await fixture("retained_control", [
-        {
-            url,
-            title: "Current report",
-            acquisition: { status: "complete", text: report },
-        },
-    ]);
-    const sourceId = await f.t.run((ctx) =>
-        ctx.db.insert("sources", {
-            runId: f.runId,
-            canonicalUrl: url,
-            title: "Current report",
-            origin: "sec",
-            category: "regulatory_current",
-            dateEvidence: [],
-            createdAt: Date.now(),
-        }),
-    );
-    const result = await f.t.action(
-        internal.sourcePreparationActions.inspectSource,
-        { preparationId: f.preparationId, sourceId },
-    );
-    expect(result).toMatchObject({
-        status: "complete",
-        sourceCaptureId: expect.any(String),
-    });
-    expect(
-        (await f.t.run((ctx) => ctx.db.get(sourceId)))?.dateEvidence,
-    ).toEqual([
-        {
-            kind: "event",
-            value: "2025-04-09",
-            precision: "day",
-            origin: {
-                kind: "metadata",
-                label: "replay document: Date of Report (Date of earliest event reported)",
-                raw: report,
-            },
-            captureId: result.sourceCaptureId,
-        },
-    ]);
     expect(
         await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
     ).toEqual([]);
@@ -491,7 +453,7 @@ test("tampered Sources corpus is rejected before discovery and never falls throu
     assert(need);
     await f.t.run(async (ctx) => {
         const campaign = await ctx.db.get(f.campaignId);
-        assert(campaign && campaign.manifest.version !== 1);
+        assert(campaign);
         const scenario = campaign.manifest.scenarios[0];
         assert(scenario?.sourcesReplay);
         const doc = scenario.sourcesReplay.documents[0];
@@ -614,9 +576,11 @@ for (const caseId of [
         );
         for (const source of sources) {
             const acquisition = await execute({
-                kind: "make_source_consultable",
-                sourceId: source._id,
-                needId: need.id,
+                kind: "acquire_document",
+                reference: documentaryReference({
+                    issuer: "source",
+                    sourceId: source._id,
+                }),
             });
             const document = material.documents.find(
                 (d: { url: string }) => d.url === source.canonicalUrl,
@@ -635,7 +599,8 @@ for (const caseId of [
                 );
                 const reading = await execute({
                     kind: "search_available_material",
-                    sourceId: source._id,
+                    reference: JSON.parse(acquisition.valueJson)
+                        .readingReference as string,
                     query: "review",
                 });
                 assert(reading.kind === "success", JSON.stringify(reading));

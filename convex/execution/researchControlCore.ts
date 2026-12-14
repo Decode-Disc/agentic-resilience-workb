@@ -19,7 +19,7 @@ import { sourcePreparationWindowMs } from "@convex/resourceLimits";
 import { PERSISTENCE_PAGE_SIZE } from "@convex/resourcePolicy";
 import { researchResumed, workflow } from "@convex/workflow";
 import type { WorkflowId } from "@convex-dev/workflow";
-import { getAgentDefinition, getNativeOperation } from "./agentCatalog";
+import { getAgentDefinition } from "./agentCatalog";
 import { raiseSystemApproval } from "./approvalCore";
 import {
     executionFailureCode,
@@ -138,22 +138,18 @@ export async function pauseResearchAtBoundary(
             .take(9);
         if (engaged.length > 8) return true;
         for (const request of engaged) {
-            const owner = request.missionId
-                ? await ctx.db.get(request.missionId)
-                : null;
-            const definition = owner
-                ? getAgentDefinition(
-                      owner.definitionId,
-                      owner.definitionVersion,
-                  )
-                : null;
+            if (!request.missionId) continue;
+            const owner = await ctx.db.get(request.missionId);
+            if (!owner) continue;
+            const definition = getAgentDefinition(
+                owner.definitionId,
+                owner.definitionVersion,
+            );
             const operation =
                 request.input.kind === "invalid"
                     ? null
-                    : (definition?.operations[request.input.kind] ??
-                      getNativeOperation(request.input.kind));
-            const scope =
-                definition?.executionScope ?? operation?.nativeAuthority;
+                    : definition.operations[request.input.kind];
+            const scope = definition.executionScope;
             if (
                 scope === "research" &&
                 !(
@@ -451,7 +447,7 @@ export async function readResearchControlReadiness(
             mission?.status === "blocked" &&
             !isRecoverableInterruption(mission, run) &&
             mission.blockCode !== "execution_deadline" &&
-            (await sourcesContinuationAvailable(ctx, run, preparation))
+            sourcesContinuationAvailable(run, preparation)
         )
             return { block: "human_prerequisite_required", transition: null };
     }

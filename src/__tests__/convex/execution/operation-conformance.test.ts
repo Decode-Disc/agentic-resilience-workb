@@ -1,5 +1,4 @@
 import { internal } from "@convex/_generated/api";
-import { savedMaterialBinding } from "@convex/domain/savedMaterialOperations";
 import { initializeSources } from "@convex/domain/sources";
 import {
     bindAgentDefinition,
@@ -16,7 +15,6 @@ import {
 import { commonOperations } from "@convex/execution/commonOperations";
 import { validateOperationExecutionResult } from "@convex/execution/executionProtocol";
 import { readFramingCitationPolicy } from "@convex/framingCitationPolicy";
-import { retainedMethodVersion } from "@convex/qualificationAgentMethods";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedHistoryMission } from "@/__tests__/setup/execution-history";
 import {
@@ -24,7 +22,6 @@ import {
     claimFixturePiLease,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
-import { admitMethodComparison } from "@/__tests__/setup/qualification-method-comparison";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 import { workbenchAdmissionInput } from "@/__tests__/setup/workbench";
 
@@ -33,26 +30,6 @@ afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
 });
-
-/** Conformance starts from an active mission; seed its immutable owning campaign. */
-async function comparisonAuthority(
-    f:
-        | Awaited<ReturnType<typeof seedHistoryMission>>
-        | Awaited<ReturnType<typeof seedInspectedEvidence>>,
-    binding: AgentDefinition,
-) {
-    if (
-        (binding.id !== "workbench_v1" && binding.id !== "sources_v1") ||
-        binding.version !== retainedMethodVersion(binding.id)
-    )
-        return;
-    const lot = await admitMethodComparison(f.t, f.runId);
-    await f.t.run((ctx) =>
-        ctx.db.patch(lot.contextId, {
-            simulatedScenarios: [{ id: lot.scenarioId, runId: f.runId }],
-        }),
-    );
-}
 
 async function fixture(binding: AgentDefinition) {
     if (binding.executionScope === "conversation") {
@@ -69,10 +46,7 @@ async function fixture(binding: AgentDefinition) {
                 obligations: initial.obligations,
             }),
         );
-        if (
-            binding.id === "workbench_v1" &&
-            savedMaterialBinding(binding.id, binding.version) === "referenced"
-        )
+        if (binding.id === "workbench_v1")
             await f.t.run(async (ctx) => {
                 const mission = await ctx.db.get(f.missionId);
                 assert(mission?.conversationTurnId);
@@ -80,7 +54,6 @@ async function fixture(binding: AgentDefinition) {
                     framingCitationPolicy: await readFramingCitationPolicy(ctx),
                 });
             });
-        await comparisonAuthority(f, binding);
         return { ...f, generation: 1 };
     }
     const f = await seedInspectedEvidence();
@@ -138,7 +111,6 @@ async function fixture(binding: AgentDefinition) {
             : binding.id === "saved_material_inspection_v1"
               ? { kind: binding.id, corpusRevisionId: f.corpusRevisionId }
               : { kind: "execution_validation_v1", values: [3, 7] };
-    await comparisonAuthority(f, binding);
     const missionId = await f.t.mutation(internal.execution.missions.start, {
         runId: f.runId,
         expectedGeneration: 4,
@@ -363,35 +335,6 @@ test("current documentary definitions preserve native completion and referenced 
     expect(workbench.completionTransport).toBeUndefined();
     expect(typeof workbench.textCompletion).toBe("function");
 
-    // Historical versions remain explicitly resolvable without native_tool completion.
-    for (const [id, version] of [
-        ["sources_v1", 7],
-        ["saved_material_inspection_v1", 3],
-        ["conversation_validation_v1", 2],
-        ["execution_validation_v1", 2],
-    ] as const) {
-        const historical = getAgentDefinition(id, version);
-        expect(historical.version).toBe(version);
-        expect(historical.completionTransport).toBeUndefined();
-        expect(agentToolSchemas(historical)).not.toHaveProperty(
-            SUBMIT_COMPLETION_TOOL,
-        );
-    }
-
-    // Documentary bindings grant referenced operations to new versions without broadening historical legacy versions.
-    expect(savedMaterialBinding("sources_v1", 8)).toBe("referenced");
-    expect(savedMaterialBinding("sources_v1", 7)).toBe("referenced");
-    expect(savedMaterialBinding("sources_v1", 5)).toBe("legacy");
-    expect(savedMaterialBinding("saved_material_inspection_v1", 4)).toBe(
-        "referenced",
-    );
-    expect(savedMaterialBinding("saved_material_inspection_v1", 3)).toBe(
-        "referenced",
-    );
-    expect(savedMaterialBinding("saved_material_inspection_v1", 2)).toBe(
-        "legacy",
-    );
-
     // Reserved name collisions and contradictory capabilities are rejected without any allowlist bypass.
     const latestInspection = getAgentDefinition("saved_material_inspection_v1");
     expect(agentToolSchemas(latestInspection)).toHaveProperty(
@@ -431,9 +374,6 @@ test("an explicitly pinned native-tool conversation refuses a historical backend
     const { seedConversation } = await import(
         "@/__tests__/setup/agent-harness"
     );
-    const { HISTORICAL_AGENT_BACKEND } = await import(
-        "@convex/execution/executionProtocol"
-    );
     const f = await seedConversation(true);
     await f.client.mutation(
         (await import("@convex/_generated/api")).api.execution.conversations
@@ -466,7 +406,7 @@ test("an explicitly pinned native-tool conversation refuses a historical backend
             scope: { kind: "conversation_validation_v1" },
             requestKey: "pinned-native-historical",
             expectedGeneration: 1,
-            generationBackend: HISTORICAL_AGENT_BACKEND,
+            generationBackend: { id: "convex-agent", version: 2 },
         }),
     ).rejects.toThrow("generation_backend_unknown");
 });

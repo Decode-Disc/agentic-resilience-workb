@@ -8,7 +8,10 @@ import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { readMessageBodies } from "@/__tests__/setup/retained-messages";
-import { seedWorkbench } from "@/__tests__/setup/workbench";
+import {
+    saveUsableFramingProgram,
+    seedWorkbench,
+} from "@/__tests__/setup/workbench";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -252,20 +255,20 @@ test.each([
         .map(({ message }) => message.content)
         .join("");
     if (baseline) {
-        const { directedWorkbenchDefinition } = await import(
+        const { workbenchDefinition } = await import(
             "@convex/domain/workbenchAgent"
         );
         assert(archivedReply);
-        expect(directedWorkbenchDefinition.version).toBe(
-            baseline.mission.definitionVersion,
-        );
         expect(sha256Hex(archivedReply)).toBe(baseline.delivery.contentHash);
-        vi.spyOn(directedWorkbenchDefinition, "simulate").mockReturnValue({
+        vi.spyOn(workbenchDefinition, "simulate").mockReturnValue({
             kind: "complete",
             text: archivedReply,
         });
     }
-    const { t, client, runId } = await seedWorkbench(true);
+    // The mocked archived reply repeats verbatim, so the program must already exist; otherwise every attempt is corrected and replays the same refusal.
+    const fixture = await seedWorkbench(true);
+    if (baseline) await saveUsableFramingProgram(fixture);
+    const { t, client, runId } = fixture;
     const active = await t.mutation(
         internal.execution.conversations.startTurn,
         {

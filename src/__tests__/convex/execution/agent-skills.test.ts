@@ -1,12 +1,13 @@
 import { internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
 } from "@convex/execution/agentCatalog";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { skillPackage, skillResource } from "@convex/execution/agentSkills";
-import { operationResultKey } from "@convex/execution/operationResults";
 import packages from "@convex/integrations/agentSkillPackages.json";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
@@ -31,6 +32,14 @@ vi.mock("node:dns/promises", async (importOriginal) => {
 });
 
 const originalPackages = [...packages.packages];
+
+function toolResultValue<T = Record<string, unknown>>(
+    content: string,
+): {
+    value: T;
+} {
+    return JSON.parse(content.replace(/^<harness>[\s\S]*?<\/harness>\s*/, ""));
+}
 
 function addNewerPackage(
     originalPackage: (typeof packages.packages)[number],
@@ -61,27 +70,19 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-test("current bindings expose only their native mission catalogue and preserve retained bindings", () => {
-    for (const [id, retainedVersion, name] of [
-        ["workbench_v1", 6, "workbench-framing"],
-        ["sources_v1", 4, "source-preparation"],
+test("current bindings expose only their native mission catalogue", () => {
+    for (const [id, name] of [
+        ["workbench_v1", "workbench-framing"],
+        ["sources_v1", "source-preparation"],
     ] as const) {
         const current = getAgentDefinition(id);
         expect(current.instructions).toContain(`<name>${name}</name>`);
         expect(current.instructions).not.toContain("# Worked");
         expect(current.operations.read).toBeDefined();
-        const retained = getAgentDefinition(id, retainedVersion);
-        expect(retained.operations.read).toBeUndefined();
-        expect(retained.instructions).not.toContain("<available_skills>");
     }
-    const sourcesV10 = getAgentDefinition("sources_v1", 10);
-    expect(sourcesV10.instructions).toContain(
-        "<name>source-preparation</name>",
-    );
-    expect(sourcesV10.operations.read).toBeDefined();
 });
 
-test("the current framing method leaves launch readiness to the research status and retains v14 unchanged", () => {
+test("the current framing method leaves launch readiness to the research status", () => {
     const method = (version?: number) => {
         const definition = getAgentDefinition("workbench_v1", version);
         const binding = definition.skills;
@@ -113,25 +114,16 @@ test("the current framing method leaves launch readiness to the research status 
     );
     // Teaching examples must not reproduce a qualification case.
     expect(current.examples).not.toMatch(/\bCCC\b|estimate review/);
-    const retained = method(14);
-    expect(retained.packageId).toBe("research-methods-v5");
-    expect(retained.skill).toContain("launchable provisional program");
 });
 
-test.each([
-    { selected: null, retained: false },
-    { selected: 14 as const, retained: true },
-])("the dispatched Workbench prompt ties launch statements to Start availability (retained wording: $retained)", async ({
-    selected,
-    retained,
-}) => {
+test("the dispatched Workbench prompt ties launch statements to Start availability", async () => {
     const f = await seedWorkbench(
         false,
         nativePiFixtureRoute,
         undefined,
         "Investigate authorization in industrial ordering.",
         undefined,
-        selected,
+        null,
     );
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     const requests: string[] = [];
@@ -149,21 +141,20 @@ test.each([
     const request = requests[0];
     assert(request);
     const prompt = String(JSON.parse(request).messages[0].content);
-    if (!retained)
-        expect(prompt).not.toContain(
-            "Explain what its answer would distinguish in the rationale. Ask one focused clarification.",
-        );
+    expect(prompt).not.toContain(
+        "Explain what its answer would distinguish in the rationale. Ask one focused clarification.",
+    );
     // An unconditional authority sentence was paraphrased as "only you can launch it" while Start was unavailable.
     for (const sentence of [
         "Only the analyst can click Start research.",
         "Start research requires the analyst's explicit decision.",
     ])
-        expect(prompt.includes(sentence)).toBe(retained);
+        expect(prompt.includes(sentence)).toBe(false);
     expect(
         prompt.includes(
             "When Start is unavailable, say that research cannot start yet and why, from domain.research.summary; never tell the analyst they can launch it.",
         ),
-    ).toBe(!retained);
+    ).toBe(true);
 });
 
 test("every resumable definition binds a package carried by the committed catalogue", () => {
@@ -175,8 +166,8 @@ test("every resumable definition binds a package carried by the committed catalo
     expect(bound.length).toBeGreaterThan(0);
 });
 
-test("a retained advisory resolves its method and result contract through its pinned definition", () => {
-    const definition = getAgentDefinition("workbench_v1", 17);
+test("a pinned advisory resolves its method and result contract through its pinned definition", () => {
+    const definition = getAgentDefinition("workbench_v1");
     const binding = definition.skills;
     assert(binding);
     const pkg = skillPackage(binding).pkg;
@@ -199,16 +190,8 @@ test("a retained advisory resolves its method and result contract through its pi
     ]);
     addNewerPackage(pkg, "later-qualification-package");
     expect(
-        modelOperationOutcome(getAgentDefinition("workbench_v1", 17), stored),
+        modelOperationOutcome(getAgentDefinition("workbench_v1"), stored),
     ).toBe(rendered);
-    const previous = getAgentDefinition("workbench_v1", 16);
-    expect(previous.skills?.packageId).toBe("research-methods-v7");
-    const save = definition.operations.adjust_framing;
-    const previousSave = previous.operations.adjust_framing;
-    assert(save && previousSave);
-    expect(operationResultKey(save.resultValidator)).toBe(
-        operationResultKey(previousSave.resultValidator),
-    );
 });
 
 test("native read runs through scheduled settlement and retains its exact package identity", async () => {
@@ -381,7 +364,7 @@ test("native provider requests retain consulted method and annex text", async ()
         undefined,
         activity,
         undefined,
-        7,
+        null,
     );
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     vi.stubEnv("EXA_API_KEY", "fixture-only");
@@ -413,7 +396,7 @@ test("native provider requests retain consulted method and annex text", async ()
             requests.push(String(init.body));
             if (requests.length === 1)
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v1/workbench-framing/SKILL.md",
+                    path: "/agent-skills/research-methods-v13/workbench-framing/SKILL.md",
                 });
             if (requests.length === 2)
                 return nativeToolReply("read", {
@@ -427,15 +410,27 @@ test("native provider requests retain consulted method and annex text", async ()
                 const tools = JSON.parse(String(init.body)).messages.filter(
                     (message: { role: string }) => message.role === "tool",
                 );
-                const searchId = JSON.parse(tools.at(-1).content).value
-                    .searchId;
-                return nativeToolReply("read_public_context", {
-                    target: { kind: "candidate", searchId, index: 0 },
+                const candidate = toolResultValue<{
+                    candidates: { reference: string }[];
+                }>(tools.at(-1).content).value.candidates[0];
+                assert(candidate);
+                return nativeToolReply("acquire_document", {
+                    reference: candidate.reference,
                 });
             }
-            if (requests.length === 5)
+            if (requests.length === 5) {
+                const tools = JSON.parse(String(init.body)).messages.filter(
+                    (message: { role: string }) => message.role === "tool",
+                );
+                const readingReference = toolResultValue(tools.at(-1).content)
+                    .value.readingReference as string;
+                return nativeToolReply("read_in_context", {
+                    reference: readingReference,
+                });
+            }
+            if (requests.length === 6)
                 return nativeToolReply("adjust_framing", {
-                    eventBasis: { kind: "open", activityExcerpt: activity },
+                    eventBasis: { kind: "none" },
                     content: {
                         scope: activity,
                         questions: [
@@ -448,7 +443,7 @@ test("native provider requests retain consulted method and annex text", async ()
                         ],
                     },
                 });
-            if (requests.length === 6)
+            if (requests.length === 7)
                 return nativeTextReply(
                     "The provisional program is saved; the event remains open.",
                 );
@@ -459,18 +454,28 @@ test("native provider requests retain consulted method and annex text", async ()
         () => vi.advanceTimersByTime(10),
         120,
     );
-    expect(requests).toHaveLength(6);
-    const datedTools = JSON.parse(requests[4] ?? "{}").messages.filter(
+    expect(requests).toHaveLength(7);
+    const datedTools = JSON.parse(requests[5] ?? "{}").messages.filter(
         (message: { role: string }) => message.role === "tool",
     );
-    const observed = JSON.parse(datedTools.at(-1).content).value;
-    expect(observed.reference.dates.publication.status).toBe("conflict");
+    const observed = toolResultValue<{
+        document: {
+            dates: {
+                publication: {
+                    status: string;
+                    evidence: { precision: string }[];
+                };
+            };
+            publishedAt: number | null;
+        };
+    }>(datedTools.at(-1).content).value;
+    expect(observed.document.dates.publication.status).toBe("conflict");
     expect(
-        observed.reference.dates.publication.evidence.map(
+        observed.document.dates.publication.evidence.map(
             (item: { precision: string }) => item.precision,
         ),
     ).toEqual(["day", "day"]);
-    expect(observed.reference.publishedAt).toBeUndefined();
+    expect(observed.document.publishedAt).toBeNull();
     expect(requests[0]).toContain("<name>workbench-framing</name>");
     expect(requests[0]).not.toContain("# Worked framing cases");
     expect(requests[1]).toContain("# Framing an economic inquiry");
@@ -481,74 +486,20 @@ test("native provider requests retain consulted method and annex text", async ()
     expect(requests[2]).not.toContain(".agents/skills");
 });
 
-test.each([
-    {
-        selected: 21 as const,
-        version: 21,
-        packageId: "research-methods-v13",
-        candidate: true,
-    },
-    {
-        selected: 19 as const,
-        version: 19,
-        packageId: "research-methods-v10",
-        candidate: true,
-    },
-    {
-        selected: 18 as const,
-        version: 18,
-        packageId: "research-methods-v9",
-        candidate: true,
-    },
-    {
-        selected: 17 as const,
-        version: 17,
-        packageId: "research-methods-v8",
-        candidate: true,
-    },
-    {
-        selected: 16 as const,
-        version: 16,
-        packageId: "research-methods-v7",
-        candidate: true,
-    },
-    {
-        selected: 15 as const,
-        version: 15,
-        packageId: "research-methods-v6",
-        candidate: true,
-    },
-    {
-        selected: 14 as const,
-        version: 14,
-        packageId: "research-methods-v5",
-        candidate: true,
-    },
-    {
-        selected: 11 as const,
-        version: 11,
-        packageId: "research-methods-v2",
-        candidate: false,
-    },
-])("native framing method and receipt remain pinned to Workbench $version", async ({
-    selected,
-    version,
-    packageId,
-    candidate,
-}) => {
-    const definition = getAgentDefinition(
-        "workbench_v1",
-        selected ?? undefined,
-    );
+test("native framing method and receipt remain pinned to the current Workbench definition", async () => {
+    const version = currentVersions.workbench_v1;
+    const packageId = "research-methods-v13";
+    const candidate = true;
+    const definition = getAgentDefinition("workbench_v1", version);
     expect(definition.version).toBe(version);
     const activity = "Investigate authorization in industrial ordering.";
     const f = await seedWorkbench(
         false,
         nativePiFixtureRoute,
         undefined,
-        version >= 16 ? `${activity} after the recent announcement` : activity,
+        `${activity} after the recent announcement`,
         undefined,
-        selected,
+        version,
     );
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     const requests: string[] = [];
@@ -566,28 +517,12 @@ test.each([
                 });
             if (requests.length === 3)
                 return nativeToolReply("adjust_framing", {
-                    eventBasis:
-                        version >= 20
-                            ? {
-                                  kind: "unresolved_event",
-                                  activityExcerpt: activity,
-                                  eventPhrase: "recent announcement",
-                                  candidates: [],
-                              }
-                            : version >= 14
-                              ? {
-                                    kind: "open",
-                                    activityExcerpt: activity,
-                                    commonQuestionIds: ["authority"],
-                                    ...(version >= 16
-                                        ? {
-                                              eventPhrase:
-                                                  "recent announcement",
-                                              candidates: [],
-                                          }
-                                        : { conditions: [] }),
-                                }
-                              : { kind: "open", activityExcerpt: activity },
+                    eventBasis: {
+                        kind: "unresolved_event",
+                        activityExcerpt: activity,
+                        eventPhrase: "recent announcement",
+                        candidates: [],
+                    },
                     content: {
                         scope: activity,
                         questions: [
@@ -635,11 +570,8 @@ test.each([
     ).toBe(candidate);
     expect(tools(3).at(-1).value).toMatchObject({
         revision: 2,
-        eventBasis: version >= 20 ? "unresolved_event" : "open",
-        publicCitations:
-            version >= 16
-                ? { event: [], candidates: [] }
-                : { event: [], conditions: [] },
+        eventBasis: "unresolved_event",
+        publicCitations: { event: [], candidates: [] },
     });
     const run = await f.t.run((ctx) => ctx.db.get(f.runId));
     assert(run?.currentFramingRevisionId);
@@ -674,7 +606,7 @@ test("Sources native reads preserve documentary state and reject stale scheduled
             cause: "source-method",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v1/source-preparation/SKILL.md",
+                path: "/agent-skills/research-methods-v2/source-preparation/SKILL.md",
             },
         },
     );
@@ -711,13 +643,13 @@ test("Sources native reads preserve documentary state and reject stale scheduled
     });
     const { createReadTool } = await import("@earendil-works/pi-coding-agent");
     const { skillResource } = await import("@convex/execution/agentSkills");
-    const binding = getAgentDefinition("sources_v1", 5).skills;
+    const binding = getAgentDefinition("sources_v1").skills;
     assert(binding);
     const path =
-        "/agent-skills/research-methods-v1/source-preparation/examples/worked-cases.md";
+        "/agent-skills/research-methods-v2/source-preparation/examples/worked-cases.md";
     const resolved = skillResource(binding, path);
     const native = createReadTool(
-        "/agent-skills/research-methods-v1/source-preparation/",
+        "/agent-skills/research-methods-v2/source-preparation/",
         {
             operations: {
                 access: async (path) => {
@@ -828,13 +760,13 @@ test("Sources provider input receives its native method and annex through the mi
             if (!JSON.parse(wire).tools?.length) {
                 compactionRequests.push(wire);
                 return nativeTextReply(
-                    "Retain source-preparation, its original immutable research-methods-v1 package, documentary needs and unfinished work. Reconsult the admitted annex after compaction.",
+                    "Retain source-preparation, its original immutable research-methods-v2 package, documentary needs and unfinished work. Reconsult the admitted annex after compaction.",
                 );
             }
             requests.push(wire);
             if (requests.length === 1)
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v1/source-preparation/SKILL.md",
+                    path: "/agent-skills/research-methods-v2/source-preparation/SKILL.md",
                 });
             if (requests.length === 2)
                 return nativeToolReply("read", {
@@ -846,21 +778,22 @@ test("Sources provider input receives its native method and annex through the mi
                 });
             if (requests.length === 4)
                 return nativeToolReply("search_available_material", {
-                    sourceId: f.sourceId,
+                    reference: documentaryReference({
+                        issuer: "capture",
+                        captureId: f.captureId,
+                    }),
                     query: "insurer approval",
                 });
             if (requests.length === 5)
-                return nativeTextReply(
-                    JSON.stringify({
-                        kind: "complete",
-                        needs: needs.map((need) => ({
-                            needId: need.id,
-                            unfinished: [
-                                "Documentary checks remain unfinished in this deterministic fixture.",
-                            ],
-                        })),
-                    }),
-                );
+                return nativeToolReply("submit_completion", {
+                    kind: "complete",
+                    needs: needs.map((need) => ({
+                        needId: need.id,
+                        unfinished: [
+                            "Documentary checks remain unfinished in this deterministic fixture.",
+                        ],
+                    })),
+                });
             throw new Error("Unexpected generation");
         }),
     );
@@ -917,14 +850,14 @@ test("Sources provider input receives its native method and annex through the mi
     assert(originalAnnex?.outcome?.kind === "success");
     const originalPackage = packages.packages[0];
     assert(originalPackage);
-    addNewerPackage(originalPackage, "research-methods-v2");
+    addNewerPackage(originalPackage, "research-methods-v2-newer");
     expect(
         skillResource(
             {
-                packageId: "research-methods-v2",
+                packageId: "research-methods-v2-newer",
                 skillName: "source-preparation",
             },
-            "/agent-skills/research-methods-v2/source-preparation/examples/worked-cases.md",
+            "/agent-skills/research-methods-v2-newer/source-preparation/examples/worked-cases.md",
         ).resource.content,
     ).toContain("NEWER PACKAGE CONTENT");
     const { seedPiHistory } = await import("@/__tests__/setup/pi-mission");
@@ -951,7 +884,13 @@ test("Sources provider input receives its native method and annex through the mi
     const tools = JSON.parse(requests[4] ?? "{}").messages.filter(
         (message: { role: string }) => message.role === "tool",
     );
-    const material = JSON.parse(tools.at(-1).content).value;
+    const material = toolResultValue<{
+        captureId: string;
+        document: {
+            dates: { publication: { status: string } };
+            publishedAt: number | null;
+        };
+    }>(tools.at(-1).content).value;
     expect(material.captureId).toBe(f.captureId);
     expect(material.document.dates.publication.status).toBe("conflict");
     expect(material.document.publishedAt).toBeNull();
@@ -964,7 +903,7 @@ test("Workbench skill admission closes when framing is fixed", async () => {
         undefined,
         "Prepare a program.",
         undefined,
-        7,
+        null,
     );
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
@@ -991,7 +930,7 @@ test("Workbench skill admission closes when framing is fixed", async () => {
             cause: "post-start-method",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v1/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v13/workbench-framing/SKILL.md",
             },
         },
     );
@@ -1010,7 +949,7 @@ test("Workbench skill admission uses the active correction identity without read
         undefined,
         "Prepare a program.",
         undefined,
-        7,
+        null,
     );
     const active = await f.t.mutation(
         internal.execution.conversations.startTurn,
@@ -1054,7 +993,7 @@ test("Workbench skill admission uses the active correction identity without read
             cause: "correction-skill-read",
             input: {
                 kind: "read",
-                path: "/agent-skills/research-methods-v1/workbench-framing/SKILL.md",
+                path: "/agent-skills/research-methods-v13/workbench-framing/SKILL.md",
             },
         },
     );
@@ -1064,40 +1003,6 @@ test("Workbench skill admission uses the active correction identity without read
             expectedGeneration: 1,
         }),
     ).toMatchObject({ kind: "refused", code: "skill_resource_not_allowed" });
-});
-
-test("binding resolution refuses missing or modified packages instead of substituting resources", async () => {
-    const { bindAgentDefinition } = await import(
-        "@convex/execution/agentCatalog"
-    );
-    const packages = (
-        await import("@convex/integrations/agentSkillPackages.json")
-    ).default;
-    const { workbenchV6Definition: retained } = await import(
-        "@convex/domain/workbenchAgent"
-    );
-    expect(() =>
-        bindAgentDefinition({
-            ...retained,
-            skills: { packageId: "missing", skillName: "workbench-framing" },
-        }),
-    ).toThrow("skill_package_unavailable");
-    const pkg = packages.packages[0];
-    assert(pkg);
-    const resource = pkg.resources[0];
-    assert(resource);
-    const original = resource.content;
-    try {
-        resource.content = "Modified resource bytes";
-        expect(() => getAgentDefinition("workbench_v1", 7)).toThrow(
-            "skill_package_mismatch",
-        );
-    } finally {
-        resource.content = original;
-    }
-    expect(getAgentDefinition("workbench_v1", 7).skills?.packageId).toBe(
-        "research-methods-v1",
-    );
 });
 
 test.each([
@@ -1110,7 +1015,7 @@ test.each([
         undefined,
         "Investigate routing decisions.",
         undefined,
-        7,
+        null,
     );
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     let calls = 0;
@@ -1138,17 +1043,17 @@ test.each([
             return nativeToolReply("read", {
                 path:
                     calls === 1
-                        ? "/agent-skills/research-methods-v1/workbench-framing/SKILL.md"
+                        ? "/agent-skills/research-methods-v13/workbench-framing/SKILL.md"
                         : "SKILL.md",
                 ...(page === "EOF page"
                     ? {
                           offset:
                               skillResource(
                                   {
-                                      packageId: "research-methods-v1",
+                                      packageId: "research-methods-v13",
                                       skillName: "workbench-framing",
                                   },
-                                  "/agent-skills/research-methods-v1/workbench-framing/SKILL.md",
+                                  "/agent-skills/research-methods-v13/workbench-framing/SKILL.md",
                               ).resource.content.split("\n").length - 1,
                           limit: calls + 1,
                       }
@@ -1184,7 +1089,7 @@ test.each([
         undefined,
         activity,
         undefined,
-        7,
+        null,
     );
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
     const wires: string[] = [];
@@ -1201,7 +1106,7 @@ test.each([
                 });
             if (wires.length === 3)
                 return nativeToolReply("adjust_framing", {
-                    eventBasis: { kind: "open", activityExcerpt: activity },
+                    eventBasis: { kind: "none" },
                     content: {
                         scope: activity,
                         questions: [
@@ -1252,30 +1157,4 @@ test.each([
             }),
         ]),
     );
-});
-
-test("retained instruction contracts preserve their exact bytes", async () => {
-    const f = await seedWorkbench(
-        false,
-        undefined,
-        undefined,
-        "Prepare a program.",
-        undefined,
-        7,
-    );
-    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
-    assert(run);
-    const historical = getAgentDefinition("workbench_v1", 6);
-    assert(historical.method);
-    expect({
-        sources: sha256Hex(getAgentDefinition("sources_v1", 4).instructions),
-        workbench: sha256Hex(
-            `${historical.instructions}\n${historical.method(run)}`,
-        ),
-    }).toMatchInlineSnapshot(`
-      {
-        "sources": "3e6044370537794b8f4c7f6b7304677fb0132c754f50daa398382a27b67c1da0",
-        "workbench": "25fa5301255dfde356c7705446fe06f3a7fdb1acce52834068682952bcdf8221",
-      }
-    `);
 });

@@ -641,11 +641,18 @@ test.each([
     ).toEqual([]);
 });
 
-test("the existing source-review fixture can receive its grant before activation initializes the first Workbench turn", async () => {
+test("a framing fixture can receive its grant before activation initializes the first Workbench turn", async () => {
     const f = await fixture();
     const seeded = await f.t.mutation(
-        internal.e2eFixtures.seedSourceReviewScenario,
-        { slotKey: "analyst-4", fixtureKey: "new-qualification" },
+        internal.e2eFixtures.seedFramingScenario,
+        {
+            slotKey: "analyst-4",
+            fixtureKey: "new-qualification",
+            company: {
+                name: "Reactive Systems Test Company",
+                cik: "e2e-new-qualification",
+            },
+        },
     );
     await expect(
         f.t.mutation(
@@ -654,7 +661,7 @@ test("the existing source-review fixture can receive its grant before activation
         ),
     ).resolves.toBeNull();
     expect(await f.t.run((ctx) => ctx.db.get(seeded.runId))).toMatchObject({
-        lifecycleState: "awaiting_source_review",
+        lifecycleState: "framing",
     });
 });
 
@@ -848,6 +855,7 @@ test("Workbench qualification distinguishes refused inputs, applied effects and 
             messageId: message._id,
             expectedRevision: 1,
             content: { scope: "Qualification receipt", questions: [] },
+            eventBasis: { kind: "none" },
         },
     });
     const effect = { requestId: effectId, expectedGeneration: 1 };
@@ -923,6 +931,7 @@ test("Workbench qualification distinguishes refused inputs, applied effects and 
 
 test("Workbench operation inspection isolates the dossier and refuses overflow instead of truncating receipts", async () => {
     const f = await fixture();
+    const turn = await startWorkbenchTurn(f);
     const ownIds = await f.t.run(async (ctx) => {
         const run = await ctx.db.get(f.runId);
         assert(run);
@@ -931,11 +940,14 @@ test("Workbench operation inspection isolates the dossier and refuses overflow i
             ...fields,
             reservationKey: "browser:foreign-inspection",
         });
+        const missionId = turn.missionId;
         const ids = [];
         for (const runId of [foreignRunId, f.runId]) {
             const count = runId === foreignRunId ? 101 : 100;
             for (let index = 0; index < count; index++) {
                 const id = await ctx.db.insert("agentOperationRequests", {
+                    protocolVersion: 3,
+                    missionId,
                     runId,
                     actor: "system",
                     cause: "inspection-capacity",
@@ -1203,37 +1215,20 @@ test.each([
 
 test("a fresh Sources qualification fixture contains its real company but no seeded documentary material", async () => {
     const f = await fixture();
-    const seed = makeFunctionReference<
-        "mutation",
+    const result = await f.t.mutation(
+        internal.e2eFixtures.seedFramingScenario,
         {
-            slotKey: string;
-            fixtureKey: string;
-            emptyDocumentaryMaterial: boolean;
-            recordedScenario: {
-                companyName: string;
-                companyCik: string;
-                ticker: string;
-                websiteUrl: string;
-                researchAngle: string;
-                sources: [];
-            };
-        },
-        { runId: Id<"researchRuns">; sourceIds: Array<Id<"sources">> }
-    >("e2eFixtures:seedSourceReviewScenario");
-    const result = await f.t.mutation(seed, {
-        slotKey: "analyst-4",
-        fixtureKey: "fresh-sources",
-        emptyDocumentaryMaterial: true,
-        recordedScenario: {
-            companyName: "Adobe Inc.",
-            companyCik: "796343",
-            ticker: "ADBE",
-            websiteUrl: "https://www.adobe.com/",
+            slotKey: "analyst-4",
+            fixtureKey: "fresh-sources",
+            company: {
+                name: "Adobe Inc.",
+                cik: "796343",
+                ticker: "ADBE",
+                websiteUrl: "https://www.adobe.com/",
+            },
             researchAngle: "Creative Cloud production workflow",
-            sources: [],
         },
-    });
-    expect(result.sourceIds).toEqual([]);
+    );
     expect(await f.t.run((ctx) => ctx.db.get(result.runId))).toMatchObject({
         lifecycleState: "framing",
         executionStatus: "idle",

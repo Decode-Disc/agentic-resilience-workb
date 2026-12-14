@@ -28,8 +28,7 @@ export async function readSourcesReplay(
         ? await ctx.db.get(context.campaignLotId)
         : null;
     const campaign = lot ? await ctx.db.get(lot.campaignId) : null;
-    if (!context || !lot || !campaign || campaign.manifest.version === 1)
-        return null;
+    if (!context || !lot || !campaign) return null;
     const binding = (
         context.paidQualification?.scenarios ?? context.simulatedScenarios
     )?.find((s) => s.runId === runId);

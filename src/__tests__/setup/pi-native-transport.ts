@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import type { Doc } from "@convex/_generated/dataModel";
 import type { ModelRoute } from "@convex/integrations/modelRouting";
 import type { FunctionReturnType } from "convex/server";
@@ -21,8 +22,36 @@ export function reply(
     },
     metadata: Record<string, unknown> = {},
 ) {
+    const nativeCompletion =
+        typeof completion !== "string" &&
+        "kind" in completion &&
+        completion.kind === "complete" &&
+        "captureIds" in completion;
+    const delta = nativeCompletion
+        ? {
+              role: "assistant",
+              content: "Inspection complete.",
+              tool_calls: [
+                  {
+                      index: 0,
+                      id: "native-complete",
+                      type: "function",
+                      function: {
+                          name: "submit_completion",
+                          arguments: JSON.stringify(completion),
+                      },
+                  },
+              ],
+          }
+        : {
+              role: "assistant",
+              content:
+                  typeof completion === "string"
+                      ? completion
+                      : JSON.stringify(completion),
+          };
     return new Response(
-        `data: ${JSON.stringify({ ...metadata, id: "fixture-native", choices: [{ index: 0, delta: { role: "assistant", content: typeof completion === "string" ? completion : JSON.stringify(completion) }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ ...metadata, id: "fixture-native", choices: [{ index: 0, delta: {}, finish_reason: finishReason }], usage })}\n\ndata: [DONE]\n\n`,
+        `data: ${JSON.stringify({ ...metadata, id: "fixture-native", choices: [{ index: 0, delta, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ ...metadata, id: "fixture-native", choices: [{ index: 0, delta: {}, finish_reason: nativeCompletion ? "tool_calls" : finishReason }], usage })}\n\ndata: [DONE]\n\n`,
         { headers: { "content-type": "text/event-stream" } },
     );
 }
@@ -107,8 +136,10 @@ export async function fixture(
             cause: "retained-reading",
             input: {
                 kind: "read_in_context",
-                sourceId: f.args.sourceId,
-                passageOrder: 0,
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.captureId,
+                }),
             },
         },
     );

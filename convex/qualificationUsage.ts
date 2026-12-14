@@ -132,7 +132,6 @@ export function qualificationReceiptUsage(call: Doc<"providerCalls">) {
         call.reportedCost ?? 0,
     );
     if (
-        call.costAccountingPolicy === "known_final_v1" &&
         call.reportedCost !== undefined &&
         (call.reportedCostFinal || call.billing?.state === "confirmed") &&
         call.billing?.state !== "conflict"
@@ -205,14 +204,10 @@ export async function updateQualificationUsage(
             pending: row.pending + next.pending - previous.pending,
             unknown: row.unknown + next.unknown - previous.unknown,
             overruns: row.overruns + next.overruns - previous.overruns,
-            conflicts:
-                row.conflicts === undefined
-                    ? undefined
-                    : row.conflicts + next.conflicts - previous.conflicts,
+            conflicts: row.conflicts + next.conflicts - previous.conflicts,
         });
     }
 }
-/** Missing legacy conflict counters preserve uncertainty until an explicit reconciliation. */
 export function qualificationUsageResolved(
     row: Doc<"qualificationUsage"> | null,
 ) {
@@ -225,13 +220,7 @@ export function qualificationAllowanceScopes(
     campaign: Doc<"qualificationCampaigns"> | null,
     runId: Id<"researchRuns">,
 ) {
-    if (
-        !context ||
-        !lot ||
-        !campaign ||
-        campaign.manifest.version === 1 ||
-        !context.paidQualification?.scenarios
-    )
+    if (!context || !lot || !campaign || !context.paidQualification?.scenarios)
         return null;
     const binding = context.paidQualification.scenarios.find(
         (s) => s.runId === runId,
@@ -329,26 +318,12 @@ export async function patchQualificationReceipt(
                 : null;
             if (!preparation && !call.missionId)
                 throw sourcePreparationError("stale_execution");
-            const budget = await readPreparationBudget(
-                ctx.db,
-                run,
-                preparation ?? undefined,
-            );
+            const budget = readPreparationBudget(run);
             if (before !== "released") budget[before]--;
             if (after !== "released") budget[after]++;
-            else {
-                budget.dispatches--;
-                if (preparation)
-                    await ctx.db.patch(preparation._id, {
-                        modelAttemptCount: Math.max(
-                            0,
-                            (preparation.modelAttemptCount ?? 0) - 1,
-                        ),
-                    });
-            }
+            else budget.dispatches--;
             await ctx.db.patch(run._id, {
                 sourcePreparationBudget: budget,
-                sourceQualificationAttemptCount: budget.dispatches,
             });
         }
     }

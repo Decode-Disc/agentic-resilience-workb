@@ -46,7 +46,7 @@ export type ShowcaseClaimEvidenceOutput = {
     relation: EvidenceRelation;
 };
 
-export const showcaseClaimEvidenceOutputValidator = v.object({
+const showcaseClaimEvidenceOutputValidator = v.object({
     quotationHash: v.string(),
     passageKey: v.string(),
     sourceVersionHash: v.optional(v.string()),
@@ -58,7 +58,7 @@ export type ShowcaseClaimDimensionLinkOutput = {
     rationale?: string;
 };
 
-export const showcaseClaimDimensionLinkOutputValidator = v.object({
+const showcaseClaimDimensionLinkOutputValidator = v.object({
     dimensionKey: assessmentDimensionKeyValidator,
     rationale: v.optional(v.string()),
 });
@@ -182,7 +182,7 @@ function manifestPayloadForComparison(
     };
 }
 
-export function manifestsAreByteEquivalent(
+function manifestsAreByteEquivalent(
     left: ShowcaseManifestEntry,
     right: ShowcaseManifestEntry,
 ): boolean {

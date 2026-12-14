@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { api, internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
     campaignManifestSchema,
@@ -47,7 +48,6 @@ import {
     nativeTextReply,
     nativeToolReply,
 } from "@/__tests__/setup/pi-native";
-import { methodComparisonManifest } from "@/__tests__/setup/qualification-method-comparison";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 import { readConversationPageWithBodies } from "@/__tests__/setup/retained-messages";
 import {
@@ -83,14 +83,11 @@ async function fixture(
     )[] = [undefined],
     framingRequest?: { text: string; receivedAt: string },
     framingReplay?: QualificationScenario["framingReplay"],
-    taskMethods?: "retained_control" | "native_skills",
     company?: QualificationScenario["company"],
 ) {
     const f = await seedWorkbench(true);
-    const raw = taskMethods
-        ? methodComparisonManifest()
-        : configurableCampaign();
-    const configurationId = taskMethods?.replaceAll("_", "-") ?? "first";
+    const raw = configurableCampaign();
+    const configurationId = "first";
     const baseline = raw.scenarios[0];
     assert(baseline);
     if (framingReplay?.case === "nvidia")
@@ -156,9 +153,7 @@ async function fixture(
         campaignManifestSchema.parse({
             ...raw,
             mode: "deterministic",
-            configurations: taskMethods
-                ? raw.configurations
-                : raw.configurations.slice(0, 1),
+            configurations: raw.configurations.slice(0, 1),
             scenarios,
             expectations: scenarios.map((scenario) => ({
                 id: scenario.id,
@@ -202,7 +197,6 @@ async function fixture(
         slotKey: "analyst-4",
         contextKey: "native-workbench",
     });
-    assert(manifest.version !== 1);
     const root = mkdtempSync(join(tmpdir(), "workbench-campaign-fixture-"));
     const client = new ConvexHttpClient("http://127.0.0.1:3210", {
         fetch: async (_url, options) => {
@@ -363,7 +357,6 @@ test("CCC Balanced campaign Start builds the plan from the saved conditional fra
         [scenario.coveragePreset],
         scenario.framingRequest,
         scenario.framingReplay,
-        undefined,
         scenario.company,
     );
     const network = vi.fn<typeof fetch>(async () => {
@@ -766,7 +759,8 @@ test.each([
     const sourceRequests: string[] = [];
     const errors: unknown[] = [];
     let generation = 0;
-    let searchId = "";
+    const document = directedMaterial.ccc.results[0];
+    assert(document);
     const scope = "Investigate insurer control over estimate review.";
     const questions = [
         {
@@ -784,6 +778,11 @@ test.each([
     ];
     simulateSecRequests(
         vi.fn<typeof fetch>(async (url, init) => {
+            if (String(url) === document.url)
+                return new Response(document.text, {
+                    status: 200,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                });
             if (String(url).includes("data.sec.gov/submissions/"))
                 return Response.json({
                     cik: "1818201",
@@ -843,8 +842,8 @@ test.each([
                 }
                 if (generation++ === 0) {
                     expect(state.domain.coveragePreset).toBe(preset);
-                    return nativeToolReply("search_public_context", {
-                        query: "validation rights",
+                    return nativeToolReply("acquire_document", {
+                        reference: document.url,
                     });
                 }
                 const result = JSON.parse(
@@ -860,29 +859,29 @@ test.each([
                     JSON.stringify({ generation, result }),
                 ).toBe("success");
                 if (generation === 2) {
-                    searchId = result.value.searchId;
-                    return nativeToolReply("read_public_context", {
-                        target: { kind: "candidate", searchId, index: 0 },
+                    return nativeToolReply("read_in_context", {
+                        reference: result.value.readingReference,
                     });
                 }
                 if (generation === 3) {
                     expect(result.value).toMatchObject({
-                        status: "observed",
-                        reference: { excerpt: expect.stringMatching(/\S/u) },
+                        reference: expect.any(String),
+                        text: expect.stringMatching(/\S/u),
                     });
                     return nativeToolReply("adjust_framing", {
                         content: { scope, questions },
                         eventBasis: {
-                            kind: "open",
+                            kind: "unresolved_event",
                             activityExcerpt: "estimate review",
-                            conditions: [
+                            eventPhrase:
+                                "the latest validation-rights announcement",
+                            candidates: [
                                 {
-                                    questionId: "validation",
-                                    hypothesis:
-                                        "the announcement changes validation rights",
+                                    id: "rights",
+                                    label: "validation rights",
                                     basis: {
                                         kind: "public",
-                                        readIds: [result.value.readId],
+                                        references: [result.value.reference],
                                     },
                                 },
                             ],
@@ -902,7 +901,7 @@ test.each([
         false,
         nativePiFixtureRoute,
         60000,
-        "Investigate estimate review after the latest validation-rights announcement.",
+        `Investigate estimate review after the latest validation-rights announcement. ${document.url}`,
         undefined,
         undefined,
         preset,
@@ -914,7 +913,7 @@ test.each([
             .withIndex("by_run", (q) => q.eq("runId", f.runId))
             .unique(),
     );
-    expect(conversation?.definitionVersion).toBe(5);
+    expect(conversation?.definitionVersion).toBe(currentVersions.workbench_v1);
     const configured = await f.t.run(async (ctx) => {
         const catalog = (await ctx.db.query("modelCatalog").collect()).find(
             (entry) =>
@@ -1138,25 +1137,16 @@ test("original Nvidia request reaches the first native dispatch with an empty pr
     expect(await f.client.query(api.framing.get, { runId: f.runId })).toEqual(
         before,
     );
-});
+}, 60_000);
 
-test.each(
-    (
-        [
-            ["nvidia", "balanced"],
-            ["ccc", "balanced"],
-            ["ccc", "first_party_depth"],
-            ["ccc", "independent_scrutiny"],
-            ["lookupUnavailable", "balanced"],
-            ["insufficientDatedSupport", "balanced"],
-        ] as const
-    ).flatMap(([replayCase, preset]) =>
-        (replayCase === "nvidia"
-            ? (["retained_control", "native_skills", "current"] as const)
-            : (["retained_control", "native_skills"] as const)
-        ).map((methods) => [replayCase, preset, methods] as const),
-    ),
-)("bound campaign replay supplies actual framing operations without network (%s, %s, %s)", async (replayCase, preset, methods) => {
+test.each([
+    ["nvidia", "balanced"],
+    ["ccc", "balanced"],
+    ["ccc", "first_party_depth"],
+    ["ccc", "independent_scrutiny"],
+    ["lookupUnavailable", "balanced"],
+    ["insufficientDatedSupport", "balanced"],
+] as const)("bound campaign replay supplies actual framing operations without network (%s, %s)", async (replayCase, preset) => {
     const path = resolve(
         "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
     );
@@ -1169,10 +1159,7 @@ test.each(
             case: replayCase,
         }),
     );
-    const sharedCase =
-        replayCase === "nvidia" &&
-        preset === "balanced" &&
-        methods === "native_skills";
+    const sharedCase = replayCase === "nvidia" && preset === "balanced";
     const f = await fixture(
         "sources_correction",
         sharedCase
@@ -1186,11 +1173,10 @@ test.each(
             receivedAt: "2026-11-18T09:00:00.000Z",
         },
         replay,
-        methods === "current" ? undefined : methods,
     );
     if (sharedCase) {
         const stored = await f.t.run((ctx) => ctx.db.get(f.campaignId));
-        assert(stored?.manifest.version !== 1 && stored);
+        assert(stored);
         expect(
             Object.keys(stored.manifest.sharedFramingDocuments ?? {}),
         ).toHaveLength(1);
@@ -1262,38 +1248,26 @@ test.each(
         expect(
             result.candidates.map((lead: { url: string }) => lead.url),
         ).toEqual(replay.documents.map((doc) => doc.url));
-        const mission = await f.t.run((ctx) => ctx.db.get(active.missionId));
-        if (mission?.definitionVersion === 16)
-            expect(
-                result.candidates.map(
-                    (lead: { publishedAt: string | null }) => lead.publishedAt,
-                ),
-            ).toEqual(replay.documents.map((doc) => doc.publishedAt ?? null));
         expect(result.candidates[0]).not.toHaveProperty("text");
-        if (methods === "current") {
-            const first = result.candidates[0];
-            const id = await f.t.mutation(
-                internal.execution.operations.enqueue,
-                {
-                    missionId: active.missionId,
-                    expectedGeneration: 1,
-                    cause: "acquire-frozen-filing",
-                    input: {
-                        kind: "acquire_document",
-                        reference: first.reference,
-                    },
-                },
-            );
-            const pending = await dispatchFixtureOperation(f.t, {
-                requestId: id,
-                expectedGeneration: 1,
-            });
-            assert(pending.kind === "waiting", JSON.stringify(pending));
-            const acquired = await f.t.action(
-                internal.sourceCaptureActions.acquireDocument,
-                { requestId: id, expectedGeneration: 1, epoch: 1 },
-            );
-            assert(acquired?.kind === "success", JSON.stringify(acquired));
+        const first = result.candidates[0];
+        assert(first?.reference);
+        const id = await f.t.mutation(internal.execution.operations.enqueue, {
+            missionId: active.missionId,
+            expectedGeneration: 1,
+            cause: "acquire-frozen-filing",
+            input: { kind: "acquire_document", reference: first.reference },
+        });
+        const pending = await dispatchFixtureOperation(f.t, {
+            requestId: id,
+            expectedGeneration: 1,
+        });
+        assert(pending.kind === "waiting", JSON.stringify(pending));
+        const acquired = await f.t.action(
+            internal.sourceCaptureActions.acquireDocument,
+            { requestId: id, expectedGeneration: 1, epoch: 1 },
+        );
+        assert(acquired?.kind === "success", JSON.stringify(acquired));
+        if (replayCase === "nvidia")
             expect(JSON.parse(acquired.valueJson).document.dates).toMatchObject(
                 {
                     publication: {
@@ -1312,103 +1286,8 @@ test.each(
                     filing: { status: "unknown", evidence: [] },
                 },
             );
-            expect(network).not.toHaveBeenCalled();
-            return;
-        }
-        const readId = await f.t.mutation(
-            internal.execution.operations.enqueue,
-            {
-                missionId: active.missionId,
-                expectedGeneration: 1,
-                cause: "replay-read",
-                input: {
-                    kind: "read_public_context",
-                    messageId: message._id,
-                    target: { kind: "candidate", searchId, index: 0 },
-                },
-            },
-        );
-        const read = await dispatchFixtureOperation(f.t, {
-            requestId: readId,
-            expectedGeneration: 1,
-        });
-        assert(read.kind === "success");
-        expect(JSON.parse(read.valueJson)).toMatchObject({
-            replayCorpusHash: replay.materialHash,
-        });
-        if (replayCase === "nvidia") {
-            const raw = replay.documents[0]?.publishedAt;
-            expect(JSON.parse(read.valueJson).reference.dates).toMatchObject({
-                publication: {
-                    status: "known",
-                    evidence: [
-                        {
-                            kind: "publication",
-                            origin: {
-                                kind: "metadata",
-                                label: "Frozen corpus publishedAt",
-                                raw,
-                            },
-                        },
-                    ],
-                },
-                filing: { status: "unknown", evidence: [] },
-            });
-        }
-        if (replayCase === "nvidia")
-            expect(JSON.parse(read.valueJson).reference).toMatchObject({
-                excerpt: expect.stringContaining("resignation"),
-                publishedAt: "2026-11-12T00:00:00.000Z",
-            });
-        else
-            expect(JSON.parse(read.valueJson).reference.excerpt).toBe(
-                replay.documents[0]?.text,
-            );
-        if (replayCase === "insufficientDatedSupport")
-            expect(JSON.parse(read.valueJson).reference).not.toHaveProperty(
-                "publishedAt",
-            );
-        if (replayCase === "insufficientDatedSupport") {
-            const editId = await f.t.mutation(
-                internal.execution.operations.enqueue,
-                {
-                    missionId: active.missionId,
-                    expectedGeneration: 1,
-                    cause: "undated-replay-cannot-identify-event",
-                    input: {
-                        kind: "adjust_framing",
-                        messageId: message._id,
-                        expectedRevision: 1,
-                        content: {
-                            scope: "Investigate estimate review.",
-                            questions: [
-                                {
-                                    id: "control",
-                                    shortLabel: "Control",
-                                    text: "Which review decisions require the platform?",
-                                    rationale: "Locate control.",
-                                },
-                            ],
-                        },
-                        eventBasis: {
-                            kind: "public",
-                            label: "The announcement",
-                            readIds: [readId],
-                        },
-                    },
-                },
-            );
-            expect(
-                await dispatchFixtureOperation(f.t, {
-                    requestId: editId,
-                    expectedGeneration: 1,
-                }),
-            ).toMatchObject({
-                kind: "refused",
-                code: "framing_public_reference_undated",
-            });
-        }
     }
+    expect(network).not.toHaveBeenCalled();
     expect(
         await f.client.query(api.framing.get, { runId: f.runId }),
     ).toMatchObject({ revision: 1, content: { scope: "", questions: [] } });
@@ -1426,197 +1305,3 @@ test.each(
         ),
     ).toEqual([]);
 });
-
-test("paired Sources fixture pins both agents before preparation and reads native resources", async () => {
-    const { getAgentDefinition } = await import(
-        "@convex/execution/agentCatalog"
-    );
-    const { agentToolSchemas } = await import(
-        "@convex/execution/agentDefinition"
-    );
-    const { buildMissionContext } = await import("@convex/execution/context");
-    const f = await fixture(
-        "sources_correction",
-        undefined,
-        undefined,
-        undefined,
-        "retained_control",
-    );
-    const state = await f.t.mutation(
-        internal.qualificationInitialFixtureSetup.seed,
-        f.args,
-    );
-    const mission = await f.t.run((ctx) => ctx.db.get(state.missionId));
-    expect(mission?.definitionVersion).toBe(6);
-    const conversation = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentConversations")
-            .withIndex("by_run", (q) => q.eq("runId", f.runId))
-            .unique(),
-    );
-    expect(conversation?.definitionVersion).toBe(8);
-    const control = getAgentDefinition("sources_v1", 6);
-    const treatment = getAgentDefinition("sources_v1", 5);
-    expect(control.context).toBe(treatment.context);
-    expect(control.instructions).toContain(
-        "Prepare each shared need by selecting relevant sources",
-    );
-    expect(control.instructions).not.toContain("<available_skills>");
-    const context = await f.t.run((ctx) =>
-        buildMissionContext(ctx, state.missionId, state.generation),
-    );
-    assert(context.kind === "ready");
-    expect(agentToolSchemas(control, JSON.parse(context.inputJson))).toEqual(
-        agentToolSchemas(treatment, JSON.parse(context.inputJson)),
-    );
-    const requestId = await f.t.mutation(
-        internal.execution.operations.enqueue,
-        {
-            missionId: state.missionId,
-            expectedGeneration: state.generation,
-            cause: "read-control-method",
-            input: {
-                kind: "read",
-                path: "/agent-skills/research-methods-v1/source-preparation/SKILL.md",
-            },
-        },
-    );
-    await dispatchFixtureOperation(f.t, {
-        requestId,
-        expectedGeneration: state.generation,
-    });
-    await f.t.action(internal.integrations.agentSkillReader.execute, {
-        epoch: 1,
-        requestId,
-        expectedGeneration: state.generation,
-    });
-    const request = await f.t.run((ctx) => ctx.db.get(requestId));
-    expect(request?.status).toBe("completed");
-    assert(request?.outcome?.kind === "success");
-    expect(JSON.parse(request.outcome.valueJson)).toMatchObject({
-        packageId: "research-methods-v1",
-        resourceHash: expect.stringMatching(/^[a-f0-9]{64}$/),
-        text: expect.stringContaining("#"),
-    });
-    expect(
-        await f.t.run((ctx) =>
-            ctx.db
-                .query("providerCalls")
-                .withIndex("by_run", (q) => q.eq("runId", f.runId))
-                .collect(),
-        ),
-    ).toEqual([]);
-});
-
-const frozenMethodCases: { scenarios: QualificationScenario[] } = JSON.parse(
-    readFileSync(
-        "scripts/evaluations/workbench-browser/fixtures/native-task-methods-20261119/cases.json",
-        "utf8",
-    ),
-);
-for (const scenario of frozenMethodCases.scenarios.filter(
-    (s) => s.framingReplay,
-)) {
-    test.each([
-        "retained_control",
-        "native_skills",
-    ] as const)(`${scenario.id}: %s receives the frozen historical or held-out observations`, async (method) => {
-        assert(scenario.framingReplay && scenario.framingRequest);
-        assert("documents" in scenario.framingReplay);
-        const documents = scenario.framingReplay.documents;
-        const f = await fixture(
-            "sources_correction",
-            [scenario.coveragePreset],
-            scenario.framingRequest,
-            scenario.framingReplay,
-            method,
-            scenario.company,
-        );
-        await f.t.mutation(internal.execution.fixtures.activateWorkbench, {
-            runId: f.runId,
-            fixtureKey: f.args.fixtureKey,
-        });
-        const active = await f.t.mutation(
-            internal.execution.conversations.startTurn,
-            {
-                runId: f.runId,
-                definitionId: "workbench_v1",
-                scope: { kind: "workbench_v1" },
-                simulation: true,
-            },
-        );
-        assert(active);
-        const message = await f.t.run((ctx) =>
-            ctx.db
-                .query("agentMessageDeliveries")
-                .withIndex("by_turn", (q) => q.eq("turnId", active.turnId))
-                .first(),
-        );
-        assert(message);
-        const network = vi.fn<typeof fetch>(async () => {
-            throw new Error("Frozen case accessed network");
-        });
-        vi.stubGlobal("fetch", network);
-        const searchId = await f.t.mutation(
-            internal.execution.operations.enqueue,
-            {
-                missionId: active.missionId,
-                expectedGeneration: 1,
-                cause: "frozen-search",
-                input: {
-                    kind: "search_public_context",
-                    messageId: message._id,
-                    query: "announcement workflow and relevant event",
-                },
-            },
-        );
-        const searched = await dispatchFixtureOperation(f.t, {
-            requestId: searchId,
-            expectedGeneration: 1,
-        });
-        if (scenario.framingReplay.unavailable)
-            expect(searched).toMatchObject({
-                kind: "unavailable",
-                code: "missing_configuration",
-            });
-        else {
-            assert(searched.kind === "success", JSON.stringify(searched));
-            expect(
-                JSON.parse(searched.valueJson).candidates.map(
-                    (c: { url: string }) => c.url,
-                ),
-            ).toEqual(documents.map((d) => d.url));
-            for (const [index, doc] of documents.entries()) {
-                const requestId = await f.t.mutation(
-                    internal.execution.operations.enqueue,
-                    {
-                        missionId: active.missionId,
-                        expectedGeneration: 1,
-                        cause: "frozen-read",
-                        input: {
-                            kind: "read_public_context",
-                            messageId: message._id,
-                            target: { kind: "candidate", searchId, index },
-                        },
-                    },
-                );
-                const read = await dispatchFixtureOperation(f.t, {
-                    requestId,
-                    expectedGeneration: 1,
-                });
-                assert(read.kind === "success", JSON.stringify(read));
-                const value = JSON.parse(read.valueJson);
-                expect(value.document.contentHash).toBe(sha256Hex(doc.text));
-                expect(value.document.characters).toBe(doc.text.length);
-                expect(doc.text).toContain(value.reference.excerpt);
-                expect(value.replayCorpusHash).toBe(
-                    scenario.framingReplay.materialHash,
-                );
-            }
-        }
-        expect(network).not.toHaveBeenCalled();
-        expect(
-            await f.t.run((ctx) => ctx.db.query("providerCalls").collect()),
-        ).toEqual([]);
-    });
-}

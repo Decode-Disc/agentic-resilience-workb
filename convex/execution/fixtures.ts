@@ -1,7 +1,6 @@
 import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import {
-    type ActionCtx,
     internalAction,
     internalMutation,
     internalQuery,
@@ -13,15 +12,14 @@ import {
     claimCorpusApprovedRunExecution,
     claimPausedRunExecution,
 } from "@convex/domain/executionClaim";
-import { readInContextResult } from "@convex/domain/savedMaterialOperationResults";
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import {
     activatedSourcesEnvelope,
     initializeSources,
-    readSourcesMission,
 } from "@convex/domain/sources";
 import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
+import { SOURCE_READING_FIXTURE_TEXT } from "@convex/e2eFixtureSeeding";
 import { publishTurn } from "@convex/execution/conversationCore";
 import {
     readResponseControlPolicy,
@@ -37,10 +35,6 @@ import {
 import { resolveReasoningPreference } from "@convex/integrations/modelRouting";
 import { qualificationReasoningSelection } from "@convex/modelConfigurationSchema";
 import { requireQualifiedBrowserMission } from "@convex/providerCalls";
-import {
-    retainedMethodVersion,
-    taskMethodDefinitionVersion,
-} from "@convex/qualificationAgentMethods";
 import { campaignConfiguration } from "@convex/qualificationCampaignPolicy";
 import {
     campaignConfigurationHash,
@@ -59,17 +53,14 @@ import {
     BROWSER_TEST_SLOT,
     requireBrowserFixtureContext,
     requireBrowserTestOwner,
-    requireBrowserTestRunOwner,
 } from "@convex/runWorkspace";
 import schema from "@convex/schema";
-import { workflow } from "@convex/workflow";
+import { corpusRevisionApproved, workflow } from "@convex/workflow";
 import type { WorkflowId } from "@convex-dev/workflow";
 import { paginationOptsValidator } from "convex/server";
 import { type Infer, v } from "convex/values";
-import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
 import { agentToolSchemas } from "./agentDefinition";
-import { agentResultValidator } from "./agentSchemas";
 import { requireMissionAuthority } from "./authority";
 import { submitAuthorizedMessage } from "./conversations";
 import {
@@ -96,86 +87,21 @@ import {
     qualificationSnapshotReturns,
 } from "./fixtureQualificationInspection";
 import { readLocalFixtureRun, requireLocalFixtureRun } from "./fixtureRunScope";
-import { admittedInputHash, hasReceivedResponse } from "./journal";
-import { retainedMissionResult } from "./missionData";
 import {
-    completeRetainedText,
-    retainedTextFragment,
-    verifyRetainedText,
-} from "./retainedText";
+    campaignDossier,
+    fixtureCompany,
+    inspectSimulationHandler,
+    reachSourcesTimeLimitHandler,
+    requireCampaignScenarios,
+    settleSourcesFixtureHandler,
+    simulationInputFragmentHandler,
+    simulationInspection,
+    simulationInspectionResultFragmentHandler,
+    simulationInspectionSnapshotHandler,
+    skillFixtureSnapshot,
+} from "./fixturesHelpers";
 
-const campaignDossier = v.object({
-    runId: v.id("researchRuns"),
-    fixtureKey: v.string(),
-    scenarioId: v.string(),
-});
-async function requireCampaignScenarios(
-    ctx: QueryCtx,
-    dossiers: {
-        runId: Id<"researchRuns">;
-        fixtureKey: string;
-        scenarioId: string;
-    }[],
-) {
-    const first = dossiers[0] ? await ctx.db.get(dossiers[0].runId) : null;
-    const visitor = first
-        ? await requireBrowserTestRunOwner(ctx, first)
-        : await requireBrowserTestOwner(ctx, BROWSER_TEST_SLOT);
-    const contextId = await requireBrowserFixtureContext(ctx, visitor);
-    const context = await ctx.db.get(contextId);
-    if (!context?.campaignLotId)
-        throw new Error("Active campaign scenario scope required");
-    const { campaign } = await requireCampaignLot(ctx, context.campaignLotId);
-    const m = campaign.manifest;
-    if (
-        m.version === 1 ||
-        dossiers.length !== m.scenarios.length ||
-        new Set(dossiers.map((d) => d.runId)).size !== dossiers.length ||
-        new Set(dossiers.map((d) => d.scenarioId)).size !== dossiers.length
-    )
-        throw new Error("Campaign scenario binding mismatch");
-    for (const entry of dossiers) {
-        const { run } = await requireLocalFixtureRun(ctx, entry);
-        const scenario = m.scenarios.find((s) => s.id === entry.scenarioId);
-        if (
-            !scenario ||
-            run.companySnapshot?.cik.replace(/^0+/, "") !==
-                scenario.company.cik.replace(/^0+/, "") ||
-            (scenario.coveragePreset !== undefined &&
-                run.coveragePreset !== scenario.coveragePreset) ||
-            run.researchStartedAt !== undefined ||
-            run.lifecycleState !== "framing"
-        )
-            throw new Error("Campaign scenario binding mismatch");
-    }
-    return {
-        context,
-        manifest: m,
-        bindings: dossiers.map((d) => ({ id: d.scenarioId, runId: d.runId })),
-    };
-}
 /** Binds unpaid simulation dossiers before the first turn; the immutable mandate owns their identity. */
-
-/** Match exact decoded input strings, including nested JSON retained as message text. */
-function inputContainsQuotation(input: string, quotation: string) {
-    let pending: unknown[];
-    try {
-        pending = [JSON.parse(input)];
-    } catch {
-        throw new Error("Invalid retained simulation input");
-    }
-    const escaped = JSON.stringify(quotation).slice(1, -1);
-    while (pending.length) {
-        const value = pending.pop();
-        if (typeof value === "string") {
-            if (value.includes(quotation) || value.includes(escaped))
-                return true;
-        } else if (Array.isArray(value)) pending.push(...value);
-        else if (value && typeof value === "object")
-            pending.push(...Object.values(value));
-    }
-    return false;
-}
 
 export const bindCampaignScenarios = internalMutation({
     args: { dossiers: v.array(campaignDossier) },
@@ -203,6 +129,137 @@ export const bindCampaignScenarios = internalMutation({
     },
 });
 
+/** Stages the paused source-review checkpoint the local validation and conversation fixtures claim. */
+export const stageSourceReviewCheckpoint = internalMutation({
+    args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
+    returns: v.null(),
+    handler: async (ctx: MutationCtx, args) => {
+        const { run } = await requireLocalFixtureRun(ctx, args);
+        if (
+            run.lifecycleState !== "awaiting_source_review" ||
+            run.executionStatus !== "paused" ||
+            run.pauseReason !== "source_review"
+        )
+            await ctx.db.patch(run._id, {
+                lifecycleState: "awaiting_source_review",
+                executionStatus: "paused",
+                pauseReason: "source_review",
+            });
+        return null;
+    },
+});
+
+/**
+ * Seeds one committed capture and its proposal pin directly, so the saved-material
+ * simulation reads retained text without the retired source-review fixture.
+ */
+export const seedSavedMaterialFixture = internalMutation({
+    args: {
+        runId: v.id("researchRuns"),
+        fixtureKey: v.string(),
+        storageId: v.id("_storage"),
+        contentHash: v.string(),
+        byteCount: v.number(),
+    },
+    returns: v.null(),
+    handler: async (ctx: MutationCtx, args) => {
+        const { run } = await requireLocalFixtureRun(ctx, args);
+        const revisionId = run.activeCorpusRevisionId;
+        if (!revisionId) throw new Error("Local simulation scope required");
+        const now = Date.now();
+        const canonicalUrl = "https://example.com/e2e/annual-report";
+        const sourceId = await ctx.db.insert("sources", {
+            dateEvidence: [],
+            runId: run._id,
+            canonicalUrl,
+            title: "Illustrative workflow argument",
+            origin: "analyst_url",
+            category: "analyst_supplied",
+            providerReference: `e2e:${args.fixtureKey}:0`,
+            createdAt: now,
+        });
+        const preparationId = await ctx.db.insert(
+            "sourceSelectionProposalRebuilds",
+            {
+                runId: run._id,
+                corpusRevisionId: revisionId,
+                kind: "preparation",
+                entryPoint: "initial_discovery",
+                executionGeneration: run.executionGeneration,
+                policyVersion: "fixture-v1",
+                operationKey: `e2e:${run._id}:saved-material`,
+                status: "complete",
+                deadlineAt: now + 600_000,
+                leaseExpiresAt: now + 600_000,
+                createdAt: now,
+                completedAt: now,
+            },
+        );
+        const captureId = await ctx.db.insert("sourceCaptures", {
+            runId: run._id,
+            corpusRevisionId: revisionId,
+            sourceId,
+            preparationId,
+            executionGeneration: run.executionGeneration,
+            captureKey: `e2e:${run._id}:source-reading`,
+            requestInputHash: sha256Hex(`e2e:${run._id}:source-reading`),
+            status: "committed",
+            requestedUrl: canonicalUrl,
+            resolvedUrl: canonicalUrl,
+            storageId: args.storageId,
+            contentHash: args.contentHash,
+            byteCount: args.byteCount,
+            mediaType: "text/plain",
+            normalizerVersion: "e2e-illustrative-source-v1",
+            retrievalVersion: "e2e-illustrative-source-v1",
+            readingCompleteness: "partial",
+            omittedPassageCount: 0,
+            createdAt: now,
+            updatedAt: now,
+        });
+        const proposalId = await ctx.db.insert("sourceSelectionProposals", {
+            runId: run._id,
+            corpusRevisionId: revisionId,
+            sourcePreparationId: preparationId,
+            version: 1,
+            policyVersion: "fixture-v1",
+            coveragePreset: run.coveragePreset ?? "balanced",
+            researchAngle: run.researchAngle,
+            recommendedTarget: 1,
+            recommendationCeiling: 1,
+            rebuildOutcome: "partial",
+            candidateFingerprint: sha256Hex(`e2e:${run._id}:saved-material`),
+            status: "ready",
+            counts: { recommended: 1, needsAttention: 0, alternative: 0 },
+            gaps: [],
+            coverageGaps: [],
+            createdAt: now,
+        });
+        await ctx.db.insert("sourceSelectionProposalItems", {
+            runId: run._id,
+            corpusRevisionId: revisionId,
+            proposalId,
+            sourceId,
+            sourceCaptureId: captureId,
+            disposition: "recommended",
+            sourceFamily: "analyst_supplied",
+            rank: 0,
+            reasonCodes: [],
+            createdAt: now,
+        });
+        await ctx.db.patch(revisionId, {
+            sourceSelectionProposalId: proposalId,
+        });
+        await ctx.db.patch(run._id, {
+            sourcePreparationId: preparationId,
+            lifecycleState: "awaiting_source_review",
+            executionStatus: "paused",
+            pauseReason: "source_review",
+        });
+        return null;
+    },
+});
+
 /** Uses the admitted local test workspace; an approved corpus is deliberately unnecessary. */
 export const startValidation = internalAction({
     args: {
@@ -215,9 +272,17 @@ export const startValidation = internalAction({
     handler: async (ctx, args): Promise<Id<"agentMissions">> => {
         const slotKey = args.slotKey?.trim() || BROWSER_TEST_SLOT;
         await ctx.runQuery(internal.execution.fixtures.authorize, { slotKey });
-        const base = await ctx.runAction(
-            internal.e2eFixtures.seedInspectedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+        const base = await ctx.runMutation(
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
+        );
+        await ctx.runMutation(
+            internal.execution.fixtures.stageSourceReviewCheckpoint,
+            { runId: base.runId, fixtureKey: args.fixtureKey },
         );
         return ctx.runMutation(internal.execution.fixtures.activateValidation, {
             runId: base.runId,
@@ -396,9 +461,29 @@ export const start = internalAction({
     handler: async (ctx, args): Promise<Id<"agentMissions">> => {
         const slotKey = args.slotKey?.trim() || BROWSER_TEST_SLOT;
         await ctx.runQuery(internal.execution.fixtures.authorize, { slotKey });
-        const base = await ctx.runAction(
-            internal.e2eFixtures.seedInspectedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+        const base = await ctx.runMutation(
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
+        );
+        const storageId = await ctx.storage.store(
+            new Blob([SOURCE_READING_FIXTURE_TEXT], {
+                type: "text/plain; charset=utf-8",
+            }),
+        );
+        await ctx.runMutation(
+            internal.execution.fixtures.seedSavedMaterialFixture,
+            {
+                runId: base.runId,
+                fixtureKey: args.fixtureKey,
+                storageId,
+                contentHash: sha256Hex(SOURCE_READING_FIXTURE_TEXT),
+                byteCount: new TextEncoder().encode(SOURCE_READING_FIXTURE_TEXT)
+                    .length,
+            },
         );
         return ctx.runMutation(internal.execution.fixtures.activate, {
             runId: base.runId,
@@ -552,48 +637,6 @@ export const activate = internalMutation({
     },
 });
 
-const simulationInspection = v.object({
-    runId: v.id("researchRuns"),
-    status: v.string(),
-    blockCode: v.union(v.string(), v.null()),
-    provenance: v.optional(v.union(v.literal("live"), v.literal("simulation"))),
-    operations: v.array(v.string()),
-    outcomes: v.array(v.union(v.string(), v.null())),
-    generationBackends: v.array(v.union(agentBackendValidator, v.null())),
-    backendStorageCount: v.number(),
-    invocationCount: v.number(),
-    observedInvocationCount: v.number(),
-    contextIncludesReturnedQuotation: v.boolean(),
-    providerCallCount: v.number(),
-    completionCount: v.number(),
-    runExecutionStatus: v.string(),
-    conversationTurnStatus: v.union(v.string(), v.null()),
-    conversationQueuedCount: v.number(),
-});
-
-async function requireSimulationInspection(
-    ctx: QueryCtx,
-    missionId: Id<"agentMissions">,
-) {
-    const mission = await ctx.db.get(missionId);
-    const run = mission ? await ctx.db.get(mission.runId) : null;
-    if (!mission || !run || run.purpose !== "browser_test")
-        throw new Error("Local simulation scope required");
-    const visitor = await requireBrowserTestRunOwner(ctx, run);
-    const contextId = await requireBrowserFixtureContext(ctx, visitor);
-    if (
-        run.ownerVisitorId !== visitor._id ||
-        run.browserTestContextId !== contextId ||
-        ![
-            "local-simulation",
-            "local-validation",
-            "local-conversation",
-        ].includes(mission.requestKey)
-    )
-        throw new Error("Local simulation scope required");
-    return { mission, run };
-}
-
 export const simulationInspectionSnapshot = internalQuery({
     args: { missionId: v.id("agentMissions") },
     returns: v.object({
@@ -602,99 +645,7 @@ export const simulationInspectionSnapshot = internalQuery({
         quotation: v.optional(v.string()),
         resultHash: v.optional(v.string()),
     }),
-    handler: async (ctx, args) => {
-        const { mission, run } = await requireSimulationInspection(
-            ctx,
-            args.missionId,
-        );
-        const invocations = await ctx.db
-            .query("agentInvocations")
-            .withIndex("by_mission", (q) => q.eq("missionId", mission._id))
-            .take(21);
-        const requests = await ctx.db
-            .query("agentOperationRequests")
-            .withIndex("by_mission", (q) => q.eq("missionId", mission._id))
-            .take(21);
-        const calls = await ctx.db
-            .query("providerCalls")
-            .withIndex("by_run", (q) => q.eq("runId", run._id))
-            .take(2);
-        if (invocations.length > 20 || requests.length > 20)
-            throw new Error("Simulation inspection capacity exceeded");
-        const quoted = requests.find(
-            (request) => request.input.kind === "read_in_context",
-        );
-        let quotation: string | undefined;
-        if (quoted?.outcome?.kind === "success") {
-            try {
-                const parsed = readInContextResult.parse(
-                    JSON.parse(quoted.outcome.valueJson),
-                );
-                quotation =
-                    "passage" in parsed
-                        ? parsed.passage.exactQuote
-                        : parsed.text;
-            } catch {
-                throw new Error("Invalid retained simulation result");
-            }
-        }
-        const turn = mission.conversationTurnId
-            ? await ctx.db.get(mission.conversationTurnId)
-            : null;
-        const conversation = turn
-            ? await ctx.db.get(turn.conversationId)
-            : null;
-        const inspection =
-            mission.definitionId === "saved_material_inspection_v1" &&
-            "protocolVersion" in mission
-                ? mission
-                : undefined;
-        const retainedResult = inspection?.resultTextId
-            ? await retainedMissionResult(
-                  ctx,
-                  inspection,
-                  inspection.resultTextId,
-              )
-            : undefined;
-        return {
-            resultHash: retainedResult?.contentHash,
-            invocationIds: invocations.map((invocation) => invocation._id),
-            quotation,
-            snapshot: {
-                runExecutionStatus: run.executionStatus,
-                conversationTurnStatus: turn?.status ?? null,
-                conversationQueuedCount: conversation?.queuedCount ?? 0,
-                runId: run._id,
-                status: mission.status,
-                blockCode: mission.blockCode ?? null,
-                provenance: mission.provenance,
-                operations: requests.map((request) => request.input.kind),
-                outcomes: requests.map(
-                    (request) => request.outcome?.kind ?? null,
-                ),
-                generationBackends: invocations.map(
-                    (invocation) => invocation.generationBackend ?? null,
-                ),
-                backendStorageCount: invocations.filter(
-                    (invocation) =>
-                        invocation.generationStorageRef !== undefined,
-                ).length,
-                invocationCount: invocations.length,
-                observedInvocationCount: invocations.filter((invocation) =>
-                    hasReceivedResponse(invocation),
-                ).length,
-                contextIncludesReturnedQuotation: false,
-                providerCallCount: calls.length,
-                completionCount:
-                    "protocolVersion" in mission
-                        ? inspection?.result?.kind ===
-                          "saved_material_inspection_v1"
-                            ? inspection.result.captureIds.length
-                            : 0
-                        : mission.completionRefs.length,
-            },
-        };
-    },
+    handler: (ctx, args) => simulationInspectionSnapshotHandler(ctx, args),
 });
 
 export const simulationInputFragment = internalQuery({
@@ -715,95 +666,8 @@ export const simulationInputFragment = internalQuery({
             fragmentCount: v.number(),
         }),
     ),
-    handler: async (ctx, args) => {
-        const { mission, run } = await requireSimulationInspection(
-            ctx,
-            args.missionId,
-        );
-        const invocation = await ctx.db.get(args.invocationId);
-        if (
-            !invocation ||
-            invocation.missionId !== mission._id ||
-            invocation.runId !== run._id
-        )
-            throw new Error("Local simulation scope required");
-        let textId = invocation.inputTextId;
-        let inline = invocation.inputJson;
-        let hash: string | undefined = admittedInputHash(invocation);
-        let sizeBytes: number | undefined;
-        let key = `${invocation._id}:input`;
-        if (args.part === "request") {
-            const request = await ctx.db
-                .query("agentInvocationPayloads")
-                .withIndex("by_invocation_and_part", (q) =>
-                    q.eq("invocationId", invocation._id).eq("part", "request"),
-                )
-                .unique();
-            if (request?.state !== "complete") return null;
-            if (request.runId !== run._id)
-                throw new Error("Local simulation scope required");
-            textId = request.textId;
-            inline = request.json ?? "";
-            hash = request.contentHash;
-            sizeBytes = request.sizeBytes;
-            key = `${invocation._id}:request`;
-        }
-        if (
-            !hash ||
-            (args.contentHash !== undefined && args.contentHash !== hash)
-        )
-            throw new Error("Invalid retained simulation input");
-        if (textId) {
-            const text = await completeRetainedText(ctx, textId);
-            if (
-                text.key !== key ||
-                text.contentHash !== hash ||
-                (sizeBytes !== undefined && text.sizeBytes !== sizeBytes)
-            )
-                throw new Error("Invalid retained simulation input");
-            return {
-                content: await retainedTextFragment(ctx, text, args.index),
-                contentHash: hash,
-                sizeBytes: text.sizeBytes,
-                characters: text.characters,
-                fragmentCount: text.fragmentHashes.length,
-            };
-        }
-        if (args.index !== 0 || sha256Hex(inline) !== hash)
-            throw new Error("Invalid retained simulation input");
-        return {
-            content: inline,
-            contentHash: hash,
-            sizeBytes: new TextEncoder().encode(inline).length,
-            characters: inline.length,
-            fragmentCount: 1,
-        };
-    },
+    handler: (ctx, args) => simulationInputFragmentHandler(ctx, args),
 });
-
-async function simulationInput(
-    ctx: ActionCtx,
-    args: {
-        missionId: Id<"agentMissions">;
-        invocationId: Id<"agentInvocations">;
-        part: "admitted" | "request";
-    },
-) {
-    const reader = internal.execution.fixtures.simulationInputFragment;
-    const first = await ctx.runQuery(reader, { ...args, index: 0 });
-    if (!first) return null;
-    const fragments = [first.content];
-    for (let index = 1; index < first.fragmentCount; index++) {
-        const next = await ctx.runQuery(reader, {
-            ...args,
-            index,
-            contentHash: first.contentHash,
-        });
-        if (!next) throw new Error("Invalid retained simulation input");
-        fragments.push(next.content);
-    }
-    return verifyRetainedText(first, fragments.join(""));
-}
 
 export const simulationInspectionResultFragment = internalQuery({
     args: {
@@ -811,78 +675,14 @@ export const simulationInspectionResultFragment = internalQuery({
         contentHash: v.string(),
         index: v.number(),
     },
-    handler: async (ctx, args) => {
-        const { mission } = await requireSimulationInspection(
-            ctx,
-            args.missionId,
-        );
-        if (
-            mission.definitionId !== "saved_material_inspection_v1" ||
-            !("protocolVersion" in mission) ||
-            !mission.resultTextId
-        )
-            throw new Error("Invalid retained simulation result");
-        const text = await retainedMissionResult(
-            ctx,
-            mission,
-            mission.resultTextId,
-        );
-        if (text.contentHash !== args.contentHash)
-            throw new Error("Invalid retained simulation result");
-        return {
-            content: await retainedTextFragment(ctx, text, args.index),
-            contentHash: text.contentHash,
-            sizeBytes: text.sizeBytes,
-            characters: text.characters,
-            fragmentCount: text.fragmentHashes.length,
-        };
-    },
+    handler: (ctx, args) =>
+        simulationInspectionResultFragmentHandler(ctx, args),
 });
 
 export const inspect = internalAction({
     args: { missionId: v.id("agentMissions") },
     returns: simulationInspection,
-    handler: async (ctx, args): Promise<Infer<typeof simulationInspection>> => {
-        const { snapshot, invocationIds, quotation, resultHash } =
-            await ctx.runQuery(
-                internal.execution.fixtures.simulationInspectionSnapshot,
-                args,
-            );
-        if (resultHash) {
-            const read =
-                internal.execution.fixtures.simulationInspectionResultFragment;
-            const scope = { ...args, contentHash: resultHash };
-            const first = await ctx.runQuery(read, { ...scope, index: 0 });
-            const fragments = [first.content];
-            for (let index = 1; index < first.fragmentCount; index++)
-                fragments.push(
-                    (await ctx.runQuery(read, { ...scope, index })).content,
-                );
-            const result: unknown = JSON.parse(
-                verifyRetainedText(first, fragments.join("")),
-            );
-            if (!validate(agentResultValidator, result))
-                throw new Error("Invalid retained simulation result");
-            snapshot.completionCount =
-                result.kind === "saved_material_inspection_v1"
-                    ? result.captureIds.length
-                    : 0;
-        }
-        if (!quotation) return snapshot;
-        let contextIncludesReturnedQuotation = false;
-        for (const invocationId of invocationIds) {
-            for (const part of ["admitted", "request"] as const) {
-                const input = await simulationInput(ctx, {
-                    ...args,
-                    invocationId,
-                    part,
-                });
-                if (input !== null && inputContainsQuotation(input, quotation))
-                    contextIncludesReturnedQuotation = true;
-            }
-        }
-        return { ...snapshot, contextIncludesReturnedQuotation };
-    },
+    handler: (ctx, args) => inspectSimulationHandler(ctx, args),
 });
 
 const conversationFixtureResult = v.object({
@@ -1002,9 +802,17 @@ export const startConversation = internalAction({
     handler: async (ctx, args): Promise<Id<"agentMissions">> => {
         const slotKey = args.slotKey?.trim() || BROWSER_TEST_SLOT;
         await ctx.runQuery(internal.execution.fixtures.authorize, { slotKey });
-        const base = await ctx.runAction(
-            internal.e2eFixtures.seedInspectedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+        const base = await ctx.runMutation(
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
+        );
+        await ctx.runMutation(
+            internal.execution.fixtures.stageSourceReviewCheckpoint,
+            { runId: base.runId, fixtureKey: args.fixtureKey },
         );
         const created = await ctx.runMutation(
             internal.execution.fixtures.activateConversation,
@@ -1083,15 +891,7 @@ export const authorizeWorkbenchQualification = internalMutation({
         const scope = context.campaignLotId
             ? await requireCampaignLot(ctx, context.campaignLotId)
             : null;
-        const configurable =
-            scope && scope.campaign.manifest.version !== 1
-                ? scope.campaign.manifest
-                : null;
-        if (
-            configurable &&
-            configurable.costAccountingPolicy !== "known_final_v1"
-        )
-            throw new Error("resource_policy_unsupported");
+        const configurable = scope ? scope.campaign.manifest : null;
         const dossierEntries =
             args.dossiers ??
             args.sourcesLot?.map((e) => ({
@@ -1212,17 +1012,7 @@ export const authorizeWorkbenchQualification = internalMutation({
                 !sourcesModel
             )
                 throw new Error("Invalid Sources qualification lot");
-            const definition = getAgentDefinition(
-                "sources_v1",
-                configurable &&
-                    scope &&
-                    campaignConfiguration(
-                        configurable,
-                        scope.lot.configurationId,
-                    ).taskMethods === "retained_control"
-                    ? retainedMethodVersion("sources_v1")
-                    : undefined,
-            );
+            const definition = getAgentDefinition("sources_v1");
             const variants = definition.nativeToolSets?.(definition.operations);
             for (const variant of variants ?? [undefined]) {
                 const operations = agentToolSchemas(
@@ -1348,25 +1138,16 @@ export const authorizeWorkbenchQualification = internalMutation({
                 policy.enabled ? policy.model : undefined,
                 policy,
             );
-            const expectedHash =
-                m.version !== 1
-                    ? campaign.configurationHashes?.find(
-                          (c) => c.id === lot.configurationId,
-                      )?.hash
-                    : campaign.configurationHash;
-            if (
-                (m.version !== 1 && !expectedHash) ||
-                (expectedHash && expectedHash !== configurationHash)
-            )
+            const expectedHash = campaign.configurationHashes?.find(
+                (c) => c.id === lot.configurationId,
+            )?.hash;
+            if (!expectedHash || expectedHash !== configurationHash)
                 throw new Error("Campaign route or price drift");
-            if (m.version !== 1 && !context.paidQualification)
+            if (!context.paidQualification)
                 await checkPrerequisiteReservations(ctx, m, profile, binding, {
                     model: maximumRequests,
                     costUsd: maximumCostUsd,
                 });
-            if (m.version === 1)
-                await ctx.db.patch(campaign._id, { configurationHash });
-            await ctx.db.patch(lot._id, { configurationHash });
             campaignLimits = {
                 search: lot.allocation.search,
                 acquisition: lot.allocation.acquisition,
@@ -1445,8 +1226,12 @@ export const startWorkbench = internalAction({
         const slotKey = args.slotKey?.trim() || BROWSER_TEST_SLOT;
         await ctx.runQuery(internal.execution.fixtures.authorize, { slotKey });
         const base = await ctx.runMutation(
-            internal.e2eFixtures.seedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
         );
         return ctx.runMutation(internal.execution.fixtures.activateWorkbench, {
             runId: base.runId,
@@ -1491,26 +1276,6 @@ export async function initialCampaignWorkbenchModel(
     return initialModel;
 }
 
-async function pinCampaignWorkbench(
-    ctx: MutationCtx,
-    run: Doc<"researchRuns">,
-) {
-    const version = await taskMethodDefinitionVersion(ctx, run, "workbench_v1");
-    if (version === undefined) return;
-    const conversation = await ctx.db
-        .query("agentConversations")
-        .withIndex("by_run", (q) => q.eq("runId", run._id))
-        .unique();
-    if (!conversation || conversation.definitionVersion === version) return;
-    const started = await ctx.db
-        .query("agentMissions")
-        .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
-        .first();
-    if (started || conversation.activeTurnId)
-        throw new Error("Fresh comparison conversation required");
-    await ctx.db.patch(conversation._id, { definitionVersion: version });
-}
-
 export const activateWorkbench = internalMutation({
     args: {
         runId: v.id("researchRuns"),
@@ -1529,10 +1294,9 @@ export const activateWorkbench = internalMutation({
                 ctx,
                 context.campaignLotId,
             );
-            if (campaign.manifest.version !== 1)
-                framingRequest = campaign.manifest.scenarios.find(
-                    (entry) => entry.id === binding.id,
-                )?.framingRequest;
+            framingRequest = campaign.manifest.scenarios.find(
+                (entry) => entry.id === binding.id,
+            )?.framingRequest;
         }
         if (
             framingRequest &&
@@ -1540,10 +1304,7 @@ export const activateWorkbench = internalMutation({
             args.researchAngle !== framingRequest.text
         )
             throw new Error("Campaign framing request mismatch");
-        if (run.startMode === "framed") {
-            await pinCampaignWorkbench(ctx, run);
-            return run._id;
-        }
+        if (run.startMode === "framed") return run._id;
         if (run.workflowId)
             await workflow.cancel(ctx, run.workflowId as WorkflowId);
         await ctx.db.patch(run._id, {
@@ -1560,7 +1321,6 @@ export const activateWorkbench = internalMutation({
         });
         const initialModel = await initialCampaignWorkbenchModel(ctx, run);
         await initializeFraming(ctx, run._id, initialModel);
-        await pinCampaignWorkbench(ctx, run);
         if (framingRequest) {
             const delivery = await ctx.db
                 .query("agentMessageDeliveries")
@@ -1581,7 +1341,82 @@ export const activateWorkbench = internalMutation({
     },
 });
 
-/** Reveals the existing labelled documentary fixture after framing; no acquisition or provider is simulated as live. */
+export const completeRevealedSourceReview = internalMutation({
+    args: {
+        runId: v.id("researchRuns"),
+        corpusRevisionId: v.id("corpusRevisions"),
+        decisionId: v.id("checkpointDecisions"),
+        expectedExecutionGeneration: v.number(),
+    },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const fixtureRun = await ctx.db.get(args.runId);
+        if (fixtureRun?.purpose !== "browser_test")
+            throw new Error("E2E source review scenario not found");
+        await ctx.runMutation(
+            internal.evidenceExecution.completeSourceReview,
+            args,
+        );
+        const run = await ctx.db.get(args.runId);
+        if (run?.executionStatus !== "running") return null;
+        const sources = await ctx.runQuery(
+            internal.evidenceArtifacts.listFrozenSourcesForRun,
+            {
+                runId: run._id,
+                executionGeneration: run.executionGeneration,
+            },
+        );
+        for (const source of sources) {
+            const prepared = await ctx.runQuery(
+                internal.evidenceArtifacts.getFrozenSourceForExecution,
+                {
+                    runId: run._id,
+                    corpusRevisionId: source.corpusRevisionId,
+                    sourceId: source.sourceId,
+                    acceptedDecisionId: source.acceptedDecisionId,
+                    executionGeneration: run.executionGeneration,
+                },
+            );
+            if (prepared?.preparedCapture !== undefined) continue;
+            await ctx.runMutation(
+                internal.evidenceArtifacts.updateEvidenceSourceStatus,
+                {
+                    runId: run._id,
+                    corpusRevisionId: source.corpusRevisionId,
+                    sourceId: source.sourceId,
+                    acceptedDecisionId: source.acceptedDecisionId,
+                    executionGeneration: run.executionGeneration,
+                    status: "failed",
+                    failureReason: "e2e_fixture_acquisition_unavailable",
+                },
+            );
+        }
+        return null;
+    },
+});
+
+export const revealSourceReviewWorkflow = workflow
+    .define({
+        args: {
+            runId: v.id("researchRuns"),
+        },
+        returns: v.null(),
+    })
+    .handler(async (step, args): Promise<null> => {
+        const approval = await step.awaitEvent(corpusRevisionApproved);
+        await step.runMutation(
+            internal.execution.fixtures.completeRevealedSourceReview,
+            {
+                runId: args.runId,
+                corpusRevisionId: approval.corpusRevisionId,
+                decisionId: approval.decisionId,
+                expectedExecutionGeneration: approval.executionGeneration,
+            },
+        );
+        return null;
+    });
+
+/** Reveals labelled documentary sources after framing; no acquisition or provider is simulated as live. */
 export const revealWorkbenchSources = internalMutation({
     args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
     returns: v.null(),
@@ -1597,19 +1432,141 @@ export const revealWorkbenchSources = internalMutation({
         )
             throw new Error("Unlaunched START fixture required");
         if (run.fixedFramingRevisionId) return null;
-        const workflowId = await workflow.start(
-            ctx,
-            internal.e2eFixtures.sourceReviewWorkflow,
-            { runId: run._id },
-        );
+        const existingSources = await ctx.db
+            .query("sources")
+            .withIndex("by_run_and_url", (query) => query.eq("runId", run._id))
+            .take(1);
+        if (!existingSources.length) {
+            const revisionId = run.activeCorpusRevisionId;
+            if (!revisionId)
+                throw new Error("Unlaunched START fixture required");
+            const now = Date.now();
+            const sourceInputs = [
+                {
+                    canonicalUrl: "https://example.com/e2e/annual-report",
+                    title: "Annual report",
+                    origin: "analyst_url" as const,
+                    category: "analyst_supplied",
+                },
+                {
+                    canonicalUrl:
+                        "https://example.com/e2e/product-architecture",
+                    title: "Product architecture overview",
+                    origin: "analyst_url" as const,
+                    category: "analyst_supplied",
+                },
+                {
+                    canonicalUrl:
+                        "https://www.morningstar.com/stocks/opaque-e2e-analysis",
+                    title: "Reactive Systems Test Company analysis",
+                    origin: "exa" as const,
+                    category: "counter_evidence",
+                },
+            ];
+            const sourceIds = [];
+            for (const [index, source] of sourceInputs.entries()) {
+                sourceIds.push(
+                    await ctx.db.insert("sources", {
+                        dateEvidence: [],
+                        runId: run._id,
+                        canonicalUrl: source.canonicalUrl,
+                        title: source.title,
+                        origin: source.origin,
+                        category: source.category,
+                        providerReference: `e2e:${args.fixtureKey}:${index}`,
+                        createdAt: now + index,
+                    }),
+                );
+            }
+            const preparationId = await ctx.db.insert(
+                "sourceSelectionProposalRebuilds",
+                {
+                    runId: run._id,
+                    corpusRevisionId: revisionId,
+                    kind: "preparation",
+                    entryPoint: "initial_discovery",
+                    executionGeneration: run.executionGeneration,
+                    policyVersion: "fixture-v1",
+                    operationKey: `e2e:${run._id}:reveal-workbench-sources`,
+                    status: "complete",
+                    deadlineAt: now + 600_000,
+                    leaseExpiresAt: now + 600_000,
+                    sourceOutcomes: sourceIds.map((sourceId) => ({
+                        sourceId,
+                        result: {
+                            status: "unavailable" as const,
+                            reasonCode: "illustrative_source_not_read",
+                        },
+                    })),
+                    createdAt: now,
+                    completedAt: now,
+                },
+            );
+            await ctx.db.patch(run._id, {
+                sourcePreparationId: preparationId,
+            });
+        }
+        // Fix the framing first (not a lifecycle change): createForRun reads it
+        // for framed runs. Lifecycle itself advances only through the owning
+        // transition mutation, which records each run_transitioned event.
         await ctx.db.patch(run._id, {
             fixedFramingRevisionId: framing._id,
             agentExecutionVersion: 3,
             researchStartedAt: Date.now(),
+        });
+        const advances = [
+            {
+                from: "framing",
+                lifecycleState: "draft",
+                executionStatus: "idle",
+                stepKey: "prepare_sources",
+            },
+            {
+                from: "draft",
+                lifecycleState: "checking_public_evidence",
+                executionStatus: "running",
+                stepKey: "check_public_evidence",
+            },
+            {
+                from: "checking_public_evidence",
+                lifecycleState: "discovering_sources",
+                executionStatus: "running",
+                stepKey: "prepare_sources",
+            },
+        ] as const;
+        for (const advance of advances) {
+            const current = await ctx.db.get(run._id);
+            if (current?.lifecycleState !== advance.from) continue;
+            await ctx.runMutation(internal.researchRuns.transition, {
+                runId: run._id,
+                expectedExecutionGeneration: current.executionGeneration,
+                lifecycleState: advance.lifecycleState,
+                executionStatus: advance.executionStatus,
+                stepKey: advance.stepKey,
+            });
+        }
+        const discovering = await ctx.db.get(run._id);
+        if (
+            discovering?.lifecycleState !== "discovering_sources" ||
+            discovering.executionStatus !== "running"
+        )
+            throw new Error("Unlaunched START fixture required");
+        await ctx.runMutation(internal.researchPlanning.createForRun, {
+            runId: run._id,
+            expectedExecutionGeneration: discovering.executionGeneration,
+        });
+        const workflowId = await workflow.start(
+            ctx,
+            internal.execution.fixtures.revealSourceReviewWorkflow,
+            { runId: run._id },
+        );
+        await ctx.db.patch(run._id, { workflowId });
+        await ctx.runMutation(internal.researchRuns.transition, {
+            runId: run._id,
+            expectedExecutionGeneration: discovering.executionGeneration,
             lifecycleState: "awaiting_source_review",
             executionStatus: "paused",
-            pauseReason: "source_review",
-            workflowId,
+            stepKey: "source_review",
         });
         return null;
     },
@@ -1916,117 +1873,14 @@ export const qualificationRoute = internalQuery({
 export const reachSourcesTimeLimit = internalMutation({
     args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
     returns: v.null(),
-    handler: async (ctx, args): Promise<null> => {
-        const { run } = await requireLocalFixtureRun(ctx, args);
-        if (run.sourcePreparationId) {
-            if (run.executionStatus !== "running") return null;
-            const mission = await readSourcesMission(ctx, run);
-            if (!mission) throw new Error("Sources mission required");
-            if (mission.workflowId)
-                await workflow.cancel(ctx, mission.workflowId as WorkflowId);
-            const expired = Date.now() - 1;
-            await ctx.db.patch(run.sourcePreparationId, {
-                deadlineAt: expired,
-                leaseExpiresAt: expired,
-            });
-            await ctx.db.patch(run._id, {
-                executionHarnessDeadlineAt: expired,
-            });
-            await ctx.db.patch(mission._id, {
-                deadlineAt: expired,
-                generation: run.executionGeneration,
-                status: "blocked",
-                blockCode: "operation_outcome_unknown",
-                workflowId: undefined,
-            });
-            await ctx.runMutation(internal.execution.handoffs.finishChild, {
-                missionId: mission._id,
-            });
-            return null;
-        }
-        const envelope = activatedSourcesEnvelope();
-        if (
-            run.startMode !== "framed" ||
-            !run.currentFramingRevisionId ||
-            !run.activeCorpusRevisionId ||
-            !envelope
-        )
-            throw new Error(
-                "An unlaunched START fixture with active Sources configuration is required",
-            );
-        await ctx.db.patch(run._id, {
-            fixedFramingRevisionId: run.currentFramingRevisionId,
-            agentExecutionVersion: 3,
-            sourcesProtocol: "sources_mission_v1",
-            sourcesEnvelope: envelope,
-            researchStartedAt: Date.now(),
-            lifecycleState: "discovering_sources",
-            executionStatus: "running",
-            pauseReason: undefined,
-        });
-        await ctx.runMutation(internal.researchPlanning.createForRun, {
-            runId: run._id,
-            expectedExecutionGeneration: run.executionGeneration,
-        });
-        const preparationId = await ctx.runMutation(
-            internal.sourcesMission.claim,
-            {
-                runId: run._id,
-                corpusRevisionId: run.activeCorpusRevisionId,
-                expectedGeneration: run.executionGeneration,
-                envelope,
-            },
-        );
-        const missionId = await ctx.runMutation(
-            internal.execution.missions.start,
-            {
-                runId: run._id,
-                expectedGeneration: run.executionGeneration,
-                definitionId: "sources_v1",
-                scope: { kind: "sources_v1", preparationId },
-                requestKey: `${args.fixtureKey}:sources`,
-            },
-        );
-        // The window closes with an operation in flight, as observed on 2026-11-15.
-        const expired = Date.now() - 1;
-        await ctx.db.patch(preparationId, {
-            deadlineAt: expired,
-            leaseExpiresAt: expired,
-        });
-        await ctx.db.patch(run._id, { executionHarnessDeadlineAt: expired });
-        await ctx.db.patch(missionId, {
-            deadlineAt: expired,
-            status: "blocked",
-            blockCode: "operation_outcome_unknown",
-        });
-        await ctx.runMutation(internal.execution.handoffs.finishChild, {
-            missionId,
-        });
-        return null;
-    },
+    handler: (ctx, args) => reachSourcesTimeLimitHandler(ctx, args),
 });
 
 /** Performs the research workflow's own checkpoint-then-handoff step after the analyst settles; the fixture has no durable workflow. */
 export const settleSourcesFixture = internalMutation({
     args: { runId: v.id("researchRuns"), fixtureKey: v.string() },
     returns: v.null(),
-    handler: async (ctx, args): Promise<null> => {
-        const { run } = await requireLocalFixtureRun(ctx, args);
-        const mission = await readSourcesMission(ctx, run);
-        if (!run.sourcePreparationId || !mission)
-            throw new Error("A Sources time-limit fixture is required");
-        const state = await ctx.runMutation(
-            internal.execution.researchControl.checkpoint,
-            { runId: run._id },
-        );
-        if (state.waiting) throw new Error("No settlement was requested");
-        await ctx.runMutation(internal.sourcesMission.finish, {
-            preparationId: run.sourcePreparationId,
-            missionId: mission._id,
-            expectedGeneration: state.generation,
-        });
-        return null;
-    },
+    handler: (ctx, args) => settleSourcesFixtureHandler(ctx, args),
 });
 
 type PreparedRequestApprovalFixture =
@@ -2283,8 +2137,12 @@ export const prepareSkillReadFixture = internalMutation({
         const slotKey = args.slotKey ?? BROWSER_TEST_SLOT;
         await requireBrowserTestOwner(ctx, slotKey);
         const base = await ctx.runMutation(
-            internal.e2eFixtures.seedSourceReviewScenario,
-            { slotKey, fixtureKey: args.fixtureKey },
+            internal.e2eFixtures.seedFramingScenario,
+            {
+                slotKey,
+                fixtureKey: args.fixtureKey,
+                company: fixtureCompany(args.fixtureKey),
+            },
         );
         if (args.agent === "sources") {
             const owned = await requireLocalFixtureRun(ctx, {
@@ -2390,28 +2248,6 @@ export const prepareSkillReadFixture = internalMutation({
         };
     },
 });
-
-async function skillFixtureSnapshot(
-    ctx: QueryCtx,
-    runId: Id<"researchRuns">,
-): Promise<string> {
-    const run = await ctx.db.get(runId);
-    if (!run) throw new Error("Fixture run required");
-    return sha256Hex(
-        stableStringify({
-            corpus: run.activeCorpusRevisionId
-                ? await ctx.db.get(run.activeCorpusRevisionId)
-                : null,
-            preparation: run.sourcePreparationId
-                ? await ctx.db.get(run.sourcePreparationId)
-                : null,
-            sources: await ctx.db
-                .query("sources")
-                .withIndex("by_run_and_url", (q) => q.eq("runId", runId))
-                .take(9),
-        }),
-    );
-}
 
 export const inspectSkillReadFixture = internalQuery({
     args: {

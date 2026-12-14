@@ -1,7 +1,6 @@
 import type { Doc } from "@convex/_generated/dataModel";
 import type { QueryCtx } from "@convex/_generated/server";
 import { DEFAULT_FRAMING_CITATION_POLICY } from "@convex/domain/framingContracts";
-import { savedMaterialBinding } from "@convex/domain/savedMaterialOperations";
 import { executionError } from "@convex/execution/errors";
 export function storedPolicy(ctx: QueryCtx) {
     return ctx.db
@@ -17,19 +16,12 @@ export async function readFramingCitationPolicy(ctx: QueryCtx) {
         : DEFAULT_FRAMING_CITATION_POLICY;
 }
 
-/** Historical bindings keep their pinned citation contract. New ones require the claimed snapshot. */
+/** Workbench turns require the claimed citation snapshot; other definitions have no pinned policy. */
 export async function turnFramingCitationPolicy(
     ctx: QueryCtx,
     mission: Doc<"agentMissions">,
 ) {
-    if (
-        mission.definitionId !== "workbench_v1" ||
-        savedMaterialBinding(
-            mission.definitionId,
-            mission.definitionVersion,
-        ) !== "referenced"
-    )
-        return undefined;
+    if (mission.definitionId !== "workbench_v1") return undefined;
     const turn = mission.conversationTurnId
         ? await ctx.db.get(mission.conversationTurnId)
         : null;

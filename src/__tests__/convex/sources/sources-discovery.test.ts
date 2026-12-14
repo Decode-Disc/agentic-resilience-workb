@@ -4,7 +4,10 @@ import { completeSources } from "@convex/domain/sources";
 import { execute } from "@convex/sourcesMissionActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { afterEach, assert, expect, test, vi } from "vitest";
-import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
+import {
+    claimFixtureOperation,
+    dispatchFixtureOperation,
+} from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
@@ -51,9 +54,9 @@ test("confirmed discovery survives a committed settlement whose acknowledgement 
         });
     });
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "lost-settlement-ack",
             input: {
@@ -65,7 +68,7 @@ test("confirmed discovery survives a committed settlement whose acknowledgement 
         },
     );
     expect(
-        await f.t.mutation(internal.execution.operations.claim, {
+        await claimFixtureOperation(f.t, {
             requestId,
             expectedGeneration: 4,
         }),
@@ -274,9 +277,9 @@ test("mixed discovery retains usable candidates and partial provider status", as
     );
     const f = await seedCapturedSources();
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "mixed-discovery",
             input: {
@@ -346,9 +349,9 @@ test.each([
     );
     const f = await seedCapturedSources();
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "invalid-discovery",
             input: {
@@ -420,9 +423,9 @@ test("a confirmed discovery reply after cancellation settles facts without adopt
         }),
     );
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "late-discovery",
             input: {
@@ -491,9 +494,9 @@ test("full candidate capacity refuses discovery before provider work and does no
             });
     });
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "full-candidates",
             input: {
@@ -543,9 +546,9 @@ test("discovery retains provider-declared cost and search telemetry", async () =
     );
     const f = await seedCapturedSources();
     const requestId = await f.t.mutation(
-        internal.execution.operations.enqueueNative,
+        internal.execution.operations.enqueue,
         {
-            runId: f.runId,
+            missionId: f.missionId,
             expectedGeneration: 4,
             cause: "search-telemetry",
             input: {

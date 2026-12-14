@@ -3,12 +3,8 @@ import { v } from "convex/values";
 import {
     captureRepresentationCompleteness,
     documentaryRange,
-    materialFields,
-    readInContextInputValidator,
     referencedReadInput,
     referencedSearchInput,
-    type SavedMaterialBinding,
-    searchAvailableMaterialInputValidator,
 } from "./savedMaterialOperations";
 import {
     modelSourceDocumentMetadataValidator,
@@ -17,7 +13,6 @@ import {
 import {
     captureExaminationValidator,
     retainedCaptureExaminationValidator,
-    retainedDocumentaryStatusValidator,
 } from "./sourcesContracts";
 export const acquireDocumentResult = operationResultValidator(
     v.object({
@@ -31,46 +26,6 @@ export const acquireDocumentResult = operationResultValidator(
         readingReference: v.string(),
     }),
 );
-
-const legacySearchResult = v.object({
-    ...materialFields,
-    kind: v.literal("search_available_material"),
-    canonicalUrl: v.string(),
-    retrievedAt: v.union(v.number(), v.null()),
-    passages: v.array(
-        v.object({
-            passageOrder: v.number(),
-            exactQuote: v.string(),
-            headingPath: v.array(v.string()),
-        }),
-    ),
-    omittedPassageCount: v.number(),
-    limitReached: v.boolean(),
-    continuation: v.optional(v.union(v.string(), v.null())),
-    responseOmittedPassageCount: v.optional(v.number()),
-    captureOmittedPassageCount: v.optional(v.union(v.number(), v.null())),
-});
-const legacyContextResult = v.object({
-    ...materialFields,
-    kind: v.literal("read_in_context"),
-    continuation: v.optional(v.union(v.string(), v.null())),
-    captureOmittedPassageCount: v.optional(v.union(v.number(), v.null())),
-    passage: v.object({
-        passageOrder: v.number(),
-        startOffset: v.number(),
-        endOffset: v.number(),
-        exactQuote: v.string(),
-        quotationHash: v.string(),
-        headingPath: v.array(v.string()),
-        surroundingText: v.string(),
-        contextStartOffset: v.optional(v.number()),
-        contextEndOffset: v.optional(v.number()),
-        contextRange: v.optional(
-            v.object({ startOffset: v.number(), endOffset: v.number() }),
-        ),
-        captureCharacters: v.optional(v.number()),
-    }),
-});
 
 const displayedMaterial = {
     ...sourceMaterialReferenceValidator.fields,
@@ -132,66 +87,36 @@ const scopedContextWire = {
     resultValidator: operationResultValidator(referencedContextResult),
 };
 export const searchAvailableMaterialResult = operationResultValidator(
-    v.union(referencedSearchResult, legacySearchResult),
+    referencedSearchResult,
 );
 export const readInContextResult = operationResultValidator(
-    v.union(
-        referencedContextResult.extend({
-            examination: v.optional(retainedCaptureExaminationValidator),
-        }),
-        legacyContextResult,
-    ),
+    referencedContextResult.extend({
+        examination: v.optional(retainedCaptureExaminationValidator),
+    }),
 );
 
-const retainedLegacyStatus = v.optional(retainedDocumentaryStatusValidator);
-const retainedLegacySearchResult = v.object({
-    ...legacySearchResult.fields,
-    documentaryStatus: retainedLegacyStatus,
-});
-const retainedLegacyContextResult = v.object({
-    ...legacyContextResult.fields,
-    documentaryStatus: retainedLegacyStatus,
-});
-
 const searchWire = {
-    legacy: {
-        inputValidator: searchAvailableMaterialInputValidator,
-        resultValidator: operationResultValidator(retainedLegacySearchResult),
-    },
-    referenced: {
-        description:
-            "Search one saved document using an issued reference and a nonblank query. Returns exact displayed quotations, their references and indexed passage orders. Use a quotation's reference with read_in_context to open the match. Copy continuation with the same reference and query to see more matches. Empty results establish no documentary absence.",
-        inputValidator: referencedSearchInput,
-        resultValidator: operationResultValidator(referencedSearchResult),
-    },
+    description:
+        "Search one saved document using an issued reference and a nonblank query. Returns exact displayed quotations, their references and indexed passage orders. Use a quotation's reference with read_in_context to open the match. Copy continuation with the same reference and query to see more matches. Empty results establish no documentary absence.",
+    inputValidator: referencedSearchInput,
+    resultValidator: operationResultValidator(referencedSearchResult),
 };
 const contextWire = {
-    legacy: {
-        inputValidator: readInContextInputValidator,
-        resultValidator: operationResultValidator(retainedLegacyContextResult),
-    },
-    referenced: {
-        description:
-            "Open an issued document, search-match or next reference. Returns the exact displayed text, character range, capture identity, recorded dates and representation completeness. Use the returned passage reference when citing displayed text, or nextReference to read further. When an indexed passage is returned, its order identifies the exact quote for documentary qualification.",
-        inputValidator: referencedReadInput,
-        resultValidator: operationResultValidator(
-            retainedReferencedContextResult,
-        ),
-    },
+    description:
+        "Open an issued document, search-match or next reference. Returns the exact displayed text, character range, capture identity, recorded dates and representation completeness. Use the returned passage reference when citing displayed text, or nextReference to read further. When an indexed passage is returned, its order identifies the exact quote for documentary qualification.",
+    inputValidator: referencedReadInput,
+    resultValidator: operationResultValidator(retainedReferencedContextResult),
 };
 
 export function savedMaterialWireContract(
     name: string,
-    binding: SavedMaterialBinding,
     scopedExamination = false,
 ) {
     if (name === "read_in_context" && scopedExamination)
         return scopedContextWire;
-    const wire =
-        name === "search_available_material"
-            ? searchWire
-            : name === "read_in_context"
-              ? contextWire
-              : undefined;
-    return wire?.[binding];
+    return name === "search_available_material"
+        ? searchWire
+        : name === "read_in_context"
+          ? contextWire
+          : undefined;
 }
