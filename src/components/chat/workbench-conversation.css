@@ -86,7 +86,9 @@
  * Layout contract: an ancestor may set --pending-surface-alpha to let content behind the panel show through. The
  * body keeps its own height cap until the analyst resizes it from the handle on the panel's top edge. Inside a
  * height-bounded parent the body is what shrinks and scrolls, settling on whole questions, while the summary, footer
- * and composer keep their size.
+ * and composer keep their size. A screen under 700px tall leaves too little room for that: the summary and questions
+ * scroll together as the panel's only scrolling area, without a resize handle, so an open question editor keeps its
+ * actions reachable, while the footer and composer stay in view.
  */
 [data-slot="conversation-pending-panel"] {
     --pending-surface: color-mix(
@@ -315,8 +317,27 @@
     scroll-snap-type: y proximity;
     scroll-padding-block: 8px;
 }
-[data-slot="conversation-pending-body"] .chat-question-list > li {
-    scroll-snap-align: start;
+/* Placed after the body rules it overrides on short screens. */
+@media (height < 700px) {
+    [data-slot="conversation-pending-details"] {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scroll-padding-block: 8px;
+    }
+    [data-slot="conversation-pending-details"]::details-content {
+        flex: none;
+    }
+    /* One scrolling area: the body stops scrolling on its own, so the wheel over the questions moves the panel. */
+    [data-slot="conversation-pending-body"] {
+        flex: none;
+        max-height: none;
+        overflow: visible;
+        overscroll-behavior: auto;
+    }
+    /* The screen, not the analyst, sets the space; a handle here could only add a second scrollbar. */
+    [data-slot="conversation-pending-resize"] {
+        display: none;
+    }
 }
 [data-slot="conversation-pending-details"] > summary:focus-visible {
     outline: 2px solid var(--ring);
@@ -813,6 +834,9 @@
 .chat-question-list > li {
     border-radius: var(--radius-option);
 }
+[data-slot="conversation-pending-body"] .chat-question-list > li {
+    scroll-snap-align: start;
+}
 .chat-question-list > li[data-open] {
     background: color-mix(in oklab, var(--foreground) 3.5%, transparent);
 }
@@ -1096,14 +1120,6 @@
     --composer-field-max-height: 200px;
     --composer-field-padding: 14px 16px 4px;
 
-    .composer-context,
-    .composer-field {
-        background: transparent;
-    }
-    [data-slot="composer-toolbar"] {
-        padding: 4px 8px 8px;
-        border-top: 0;
-    }
     [data-slot="prompt-composer-input"] {
         font-size: 14.5px;
         line-height: 22px;

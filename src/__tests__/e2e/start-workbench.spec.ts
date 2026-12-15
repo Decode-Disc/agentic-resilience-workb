@@ -2,7 +2,10 @@ import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import type { internal } from "@convex/_generated/api";
 import { expect } from "@playwright/test";
 import type { FunctionReturnType } from "convex/server";
-import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
+import {
+    openFirstQuestion,
+    reviewResearchProgram,
+} from "@/__tests__/helpers/research-program";
 import { browserTestSlot, test } from "../../../e2e/support/browser-workspace";
 import { runConvexJson } from "../../../e2e/support/convex-admin";
 import { admitAnalyst } from "../../../e2e/support/analyst-admission";
@@ -95,6 +98,7 @@ for (const viewport of [
         ).toHaveCount(0);
         const input = page.getByRole("textbox");
         await reviewResearchProgram(page);
+        await openFirstQuestion(page);
         await page
             .getByRole("button", { name: "Edit question", exact: true })
             .click();

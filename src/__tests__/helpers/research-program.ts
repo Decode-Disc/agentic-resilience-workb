@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 /** Opens optional program review without folding an already-open editor. */
 export async function reviewResearchProgram(page: Page) {
@@ -43,4 +43,13 @@ export async function addResearchQuestion(page: Page, question: string) {
     await page
         .getByRole("button", { name: "Add question", exact: true })
         .click();
+}
+
+/** Opens the first research question, which starts folded like every other question. */
+export async function openFirstQuestion(scope: Page | Locator) {
+    const row = scope
+        .getByRole("list", { name: "Research questions", exact: true })
+        .getByRole("button")
+        .first();
+    if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
 }

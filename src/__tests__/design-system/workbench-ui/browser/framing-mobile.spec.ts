@@ -5,6 +5,7 @@ import {
 } from "@/__tests__/helpers/browser-observations";
 import {
     changeResearchScope,
+    openFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -88,6 +89,7 @@ for (const viewport of [
             page.getByRole("button", { name: "Start research", exact: true }),
         ).toBeInViewport();
         await reviewResearchProgram(page);
+        await openFirstQuestion(page);
         await page
             .getByRole("button", { name: "Edit question", exact: true })
             .click();
@@ -127,6 +129,7 @@ test("a short mobile viewport keeps the question editor inside the conversation 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?layout=start&screen=framing&theme=dark");
     await reviewResearchProgram(page);
+    await openFirstQuestion(page);
     await page
         .getByRole("button", { name: "Edit question", exact: true })
         .click();
@@ -244,9 +247,14 @@ test("tapping outside the event choices closes them", async ({
         const card = await page
             .locator('[data-slot="conversation-pending-panel"]')
             .boundingBox();
-        if (!card) throw new Error("Missing program card");
-        // The conversation above the card dismisses the readings without choosing.
-        await page.touchscreen.tap(card.x + card.width / 2, card.y - 24);
+        const sheet = await choices.boundingBox();
+        if (!card || !sheet) throw new Error("Missing program card");
+        // The conversation above the card dismisses the readings without choosing. On a short screen the
+        // readings may rise above the shortened card, so the tap lands above whichever is higher.
+        await page.touchscreen.tap(
+            card.x + card.width / 2,
+            Math.min(card.y, sheet.y) - 24,
+        );
         await expect(choices).toHaveCount(0);
         await expect(
             page.getByRole("button", { name: /\+1 question on/ }),

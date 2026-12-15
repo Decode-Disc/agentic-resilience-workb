@@ -11,6 +11,7 @@ import {
 import { ConvexError } from "convex/values";
 import { beforeEach, expect, test, vi } from "vitest";
 import { convexReactHarness } from "@/__tests__/helpers/convex-react-harness";
+import { openFirstQuestion } from "@/__tests__/helpers/research-questions";
 import { ConnectedStartWorkspace } from "@/components/workspace/start/connected-start-workspace";
 
 vi.mock(
@@ -608,6 +609,7 @@ test("selecting /model opens the same model menu without a research operation", 
 });
 test("an inline question edit saves against the visible framing revision and leaves the composer alone", async () => {
     render(<ConnectedStartWorkspace runId={runId} />);
+    openFirstQuestion();
     expect(screen.getByText("Who controls coordination?")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
     fireEvent.change(
@@ -881,6 +883,7 @@ test("a query retry preserves an unsaved question and its revision", () => {
         .mockImplementation(() => undefined);
     try {
         const view = render(<ConnectedStartWorkspace runId={runId} />);
+        openFirstQuestion();
         fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
         fireEvent.change(
             screen.getByRole("textbox", { name: "Edit research question" }),

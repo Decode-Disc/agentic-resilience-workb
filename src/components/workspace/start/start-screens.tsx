@@ -852,19 +852,20 @@ export function FramingProposal({
     const questionListId = useId();
     const previousClarification = useRef(Boolean(clarification));
     useEffect(() => {
+        // Focus the open question's summary, or the first question row while every question is folded.
         if (previousClarification.current && !clarification)
-            summaryRef.current?.focus();
+            (
+                summaryRef.current ??
+                document.querySelector<HTMLElement>(
+                    `[id^="${questionListId}-row-"]`,
+                )
+            )?.focus();
         previousClarification.current = Boolean(clarification);
-    }, [clarification]);
-    // Undefined opens the first question; null keeps every question folded.
-    const [selected, setSelected] = useState<string | null>();
+    }, [clarification, questionListId]);
+    const [selected, setSelected] = useState<string | null>(null);
     const [disclosures, setDisclosures] = useState<Record<string, boolean>>({});
     const modern = questionTitles || !!uncertainty;
-    const current =
-        editingQuestion ??
-        (selected === null
-            ? undefined
-            : (questions.find((q) => q.id === selected) ?? questions[0]));
+    const current = editingQuestion ?? questions.find((q) => q.id === selected);
     const group = suppliedContext ? undefined : uncertainty;
     const dependent = new Set(
         group?.candidates.flatMap((c) => c.questions?.map((q) => q.id) ?? []),
@@ -987,8 +988,7 @@ export function FramingProposal({
                             {shown.map((q, index) => {
                                 const open = modern
                                     ? editingQuestion?.id === q.id ||
-                                      (disclosures[q.id] ??
-                                          (!group && index === 0))
+                                      Boolean(disclosures[q.id])
                                     : q.id === current?.id;
                                 const detailId = `${questionListId}-${q.id}`;
                                 // A titled question is rewritten where its title stood, so the wording appears once.

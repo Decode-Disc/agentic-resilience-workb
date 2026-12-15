@@ -359,6 +359,15 @@ function EntryExample({
     return (
         <>
             <StartEntryScreen
+                angles={
+                    <StartAngleSuggestions
+                        angles={angles.map((label) => ({
+                            id: label,
+                            label,
+                        }))}
+                        onSelect={fillComposer}
+                    />
+                }
                 composer={
                     <ResearchComposerView
                         value={value}
@@ -385,15 +394,6 @@ function EntryExample({
                         }}
                         slotOpen={slotOpen}
                         onSlotOpenChange={setSlotOpen}
-                        suggestions={
-                            <StartAngleSuggestions
-                                angles={angles.map((label) => ({
-                                    id: label,
-                                    label,
-                                }))}
-                                onSelect={fillComposer}
-                            />
-                        }
                         toolbar={
                             <ComposerToolbar
                                 tools={

@@ -1,8 +1,9 @@
+import { expect, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
 } from "@/__tests__/helpers/browser-observations";
-import { expect, test } from "@playwright/test";
+import { openFirstQuestion } from "@/__tests__/helpers/research-program";
 
 for (const width of [1440, 390])
     for (const theme of ["light", "dark"])
@@ -64,6 +65,7 @@ for (const width of [1440, 390])
             await page
                 .getByRole("button", { name: "Add question", exact: true })
                 .click();
+            await openFirstQuestion(program);
             const question = program.getByRole("heading", {
                 name: "Does CCC control coordination, or supply replaceable modules?",
                 exact: true,

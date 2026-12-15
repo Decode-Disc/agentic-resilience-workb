@@ -270,33 +270,6 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
                             onRemoveCompany={clearResolution}
                             slotOpen={slotOpen}
                             onSlotOpenChange={setSlotOpen}
-                            suggestions={
-                                <StartAngleSuggestions
-                                    angles={[
-                                        {
-                                            id: "coordination",
-                                            label: "Who controls the workflow once agents handle the intake?",
-                                        },
-                                        {
-                                            id: "integration",
-                                            label: "Which integrations would an agent have to replace?",
-                                        },
-                                        {
-                                            id: "value",
-                                            label: "Where could value move if agents coordinate the work?",
-                                        },
-                                    ]}
-                                    onSelect={(id) =>
-                                        fillAngle(
-                                            id === "coordination"
-                                                ? "Who controls the workflow once agents handle the intake?"
-                                                : id === "integration"
-                                                  ? "Which integrations would an agent have to replace?"
-                                                  : "Where could value move if agents coordinate the work?",
-                                        )
-                                    }
-                                />
-                            }
                             toolbar={
                                 <ComposerToolbar
                                     tools={
@@ -415,6 +388,33 @@ function StartResearchContent({ isSessionReady }: { isSessionReady: boolean }) {
             {view === "compose" ? (
                 <StartEntryScreen
                     composer={form}
+                    angles={
+                        <StartAngleSuggestions
+                            angles={[
+                                {
+                                    id: "coordination",
+                                    label: "Who controls the workflow once agents handle the intake?",
+                                },
+                                {
+                                    id: "integration",
+                                    label: "Which integrations would an agent have to replace?",
+                                },
+                                {
+                                    id: "value",
+                                    label: "Where could value move if agents coordinate the work?",
+                                },
+                            ]}
+                            onSelect={(id) =>
+                                fillAngle(
+                                    id === "coordination"
+                                        ? "Who controls the workflow once agents handle the intake?"
+                                        : id === "integration"
+                                          ? "Which integrations would an agent have to replace?"
+                                          : "Where could value move if agents coordinate the work?",
+                                )
+                            }
+                        />
+                    }
                     showcase={
                         <StartShowcaseCard
                             title="Who holds the photo-led claim workflow?"

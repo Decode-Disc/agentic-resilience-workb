@@ -55,8 +55,10 @@ it("keeps an attached empty program to one summary and question action until a q
         />,
     );
     expect(
-        screen.getByRole("heading", { name: "Who controls coordination?" }),
-    ).toBeTruthy();
+        screen
+            .getByRole("button", { name: "1 Coordination" })
+            .getAttribute("aria-expanded"),
+    ).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Start research" }));
     expect(start).toHaveBeenCalledOnce();
 });

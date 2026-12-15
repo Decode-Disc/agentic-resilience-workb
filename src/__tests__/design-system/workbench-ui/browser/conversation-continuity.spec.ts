@@ -1,10 +1,11 @@
+import { expect, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
 } from "@/__tests__/helpers/browser-observations";
-import { expect, test } from "@playwright/test";
 import {
     inspectResearchProgram,
+    openFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -310,6 +311,7 @@ for (const width of [1440, 390]) {
                 name: /^(Start research|Edit question|Add research question)$/,
             }),
         ).toHaveCount(0);
+        await openFirstQuestion(program);
         const question = program.getByRole("heading", {
             name: "Does CCC control coordination, or supply replaceable modules?",
             exact: true,

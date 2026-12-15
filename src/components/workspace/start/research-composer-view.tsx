@@ -101,7 +101,6 @@ export function ResearchComposerView({
     onRemoveCompany,
     slotOpen,
     onSlotOpenChange,
-    suggestions,
     toolbar,
 }: {
     value: string;
@@ -118,8 +117,6 @@ export function ResearchComposerView({
     onRemoveCompany: () => void;
     slotOpen: boolean;
     onSlotOpenChange: (open: boolean) => void;
-    /** Shown inside the card between the question and the toolbar. */
-    suggestions?: ReactNode;
     toolbar: ReactNode;
 }) {
     const runtime = useExternalStoreRuntime({
@@ -248,7 +245,6 @@ export function ResearchComposerView({
                                     }
                                 />
                             </div>
-                            {suggestions}
                         </>
                     }
                 />

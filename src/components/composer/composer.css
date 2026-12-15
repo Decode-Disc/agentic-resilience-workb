@@ -5,11 +5,6 @@
         var(--card) var(--composer-surface-alpha, 100%),
         transparent
     );
-    --composer-input: color-mix(
-        in oklab,
-        var(--input-surface) var(--composer-surface-alpha, 100%),
-        transparent
-    );
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     min-width: 0;
@@ -26,7 +21,6 @@
 .composer-field {
     position: relative;
     min-width: 0;
-    background: var(--composer-input);
     border-radius: calc(15px * var(--radius-scale))
         calc(15px * var(--radius-scale)) 0 0;
 }
@@ -54,7 +48,6 @@
 }
 .composer-context {
     padding: 10px 14px 0;
-    background: var(--composer-input);
     border-radius: calc(15px * var(--radius-scale))
         calc(15px * var(--radius-scale)) 0 0;
 }
@@ -67,8 +60,7 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
-    padding: 10px 12px;
-    border-top: 1px solid var(--divider);
+    padding: 4px 8px 8px;
     border-radius: 0 0 calc(15px * var(--radius-scale))
         calc(15px * var(--radius-scale));
 }

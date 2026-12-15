@@ -7,6 +7,7 @@ import {
     addResearchQuestion,
     changeResearchScope,
     inspectResearchProgram,
+    openFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -221,6 +222,7 @@ test("START optional corrections update the proposed research program", async ({
 }) => {
     await page.goto("/?layout=start&screen=framing&theme=light");
     await reviewResearchProgram(page);
+    await openFirstQuestion(page);
     await page
         .getByRole("button", { name: "Edit question", exact: true })
         .click();
@@ -369,6 +371,7 @@ test("START useful context changes the scope and research program with mobile ke
         exact: true,
     });
     await expect(page.getByRole("textbox")).toBeInViewport();
+    await openFirstQuestion(summary);
     await expect(summary).toContainText(
         "Who controls access to the repair network?",
     );
@@ -624,6 +627,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.emulateMedia({ reducedMotion: "no-preference" });
         await page.goto(`/?layout=start&screen=framing&theme=${theme}`);
         await reviewResearchProgram(page);
+        await openFirstQuestion(page);
         const input = page.getByRole("textbox", {
             name: "Refine the framing in your own words",
         });
@@ -693,6 +697,7 @@ test("START a freeform request stays visible without silently changing framing o
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?layout=start&screen=framing&theme=light");
     await reviewResearchProgram(page);
+    await openFirstQuestion(page);
     const summary = page.getByRole("region", {
         name: "Framing summary",
         exact: true,
@@ -737,6 +742,7 @@ test("START reference reading controls fill the floating composer without changi
 }) => {
     await page.goto("/?layout=start&screen=framing&theme=light");
     await reviewResearchProgram(page);
+    await openFirstQuestion(page);
     const summary = page.getByRole("region", {
         name: "Framing summary",
         exact: true,
@@ -781,6 +787,7 @@ test("START pending actions stay above the composer and company-only clarificati
     await expect(
         log.getByRole("region", { name: "Framing summary", exact: true }),
     ).toHaveCount(0);
+    await openFirstQuestion(page);
     await expect(
         page.getByRole("region", { name: "Framing summary", exact: true }),
     ).toContainText("Who controls access to the repair network?");

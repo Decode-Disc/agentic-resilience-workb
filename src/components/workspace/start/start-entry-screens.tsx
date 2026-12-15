@@ -6,7 +6,7 @@ import { CompanyResolutionCard } from "@/components/workspace/company-resolution
 import { StartDossierHeading } from "./start-dossier-heading";
 import styles from "./start-screens.module.css";
 
-/** Angles shown before "+N more" when the entry is narrow; wide layouts show them all. */
+/** Angles shown before "+N more" at every width. */
 const COMPACT_ANGLE_COUNT = 2;
 
 /** Suggested angles are supplied by the caller, independently of company resolution. */
@@ -91,10 +91,13 @@ export function StartShowcaseCard({
 /** The installed heading and composer form the entry surface; the composer carries its own suggestions. */
 export function StartEntryScreen({
     composer,
+    angles,
     showcase,
     title = "Start a research dossier",
 }: {
     composer: ReactNode;
+    /** Suggested angles, shown just below the composer. */
+    angles?: ReactNode;
     showcase?: ReactNode;
     title?: string;
 }) {
@@ -102,6 +105,7 @@ export function StartEntryScreen({
         <section className={styles.entry} aria-label={title}>
             <StartDossierHeading title={title} />
             <div className="@container/research-composer">{composer}</div>
+            {angles}
             {showcase}
         </section>
     );

@@ -1,6 +1,9 @@
-import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import { expect, test } from "@playwright/test";
-import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
+import {
+    openFirstQuestion,
+    reviewResearchProgram,
+} from "@/__tests__/helpers/research-program";
 
 test("the framing dock receives pointer input beside conversation work in a short viewport", async ({
     page,
@@ -11,6 +14,7 @@ test("the framing dock receives pointer input beside conversation work in a shor
         .getByRole("button", { name: "Close research context", exact: true })
         .click();
     await reviewResearchProgram(page);
+    await openFirstQuestion(page);
     const edit = page.getByRole("button", {
         name: "Edit question",
         exact: true,
@@ -136,4 +140,45 @@ test("the analyst drags the question panel taller without covering the latest co
         "aria-valuenow",
         String(Math.round(await height())),
     );
+});
+
+test("on a short screen the questions scroll as one area under the wheel, with no resize handle", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1280, height: 620 });
+    await page.goto("/?layout=start&screen=framing&theme=light");
+    await page
+        .getByRole("button", { name: "Close research context", exact: true })
+        .click();
+    await reviewResearchProgram(page);
+    const program = page.locator('[data-slot="conversation-pending-panel"]');
+    await expect(
+        program.getByRole("separator", { name: /^Resize / }),
+    ).toHaveCount(0);
+    const scrollers = () =>
+        program.evaluate(
+            (panel) =>
+                [panel, ...panel.querySelectorAll("*")].filter((node) => {
+                    const { overflowY } = getComputedStyle(node);
+                    return (
+                        (overflowY === "auto" || overflowY === "scroll") &&
+                        node.scrollHeight > node.clientHeight
+                    );
+                }).length,
+        );
+    expect(await scrollers()).toBe(1);
+    const row = await program
+        .getByRole("list", { name: "Research questions", exact: true })
+        .getByRole("button")
+        .nth(1)
+        .boundingBox();
+    if (!row) throw new Error("Missing question row");
+    const details = program.locator(
+        '[data-slot="conversation-pending-details"]',
+    );
+    await page.mouse.move(row.x + 40, row.y + row.height / 2);
+    await page.mouse.wheel(0, 200);
+    await expect
+        .poll(() => details.evaluate((node) => node.scrollTop))
+        .toBeGreaterThan(0);
 });
