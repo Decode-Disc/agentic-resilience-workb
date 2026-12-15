@@ -13,6 +13,7 @@ import {
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
 
@@ -57,6 +58,90 @@ test("Pi continues a mission when its domain requires refreshed completion conte
         expect(completion.mock.calls.length).toBeGreaterThan(1);
     } finally {
         completion.mockRestore();
+    }
+}, 30000);
+
+test("Pi stops a simulated mission repeating an identical refused operation", async () => {
+    const { savedMaterialInspectionDefinition } = await import(
+        "@convex/domain/savedMaterialInspection"
+    );
+    let calls = 0;
+    const simulate = vi
+        .spyOn(savedMaterialInspectionDefinition, "simulate")
+        .mockImplementation(() => {
+            if (++calls > 50) throw new Error("simulation circuit breaker");
+            return {
+                kind: "operations",
+                requests: [
+                    {
+                        callId: "sim-loop",
+                        name: "read_in_context",
+                        inputJson: JSON.stringify({}),
+                    },
+                ],
+            };
+        });
+    try {
+        const { t, missionId } = await simulatedPiMissionFixture();
+        await t.mutation(internal.execution.missions.resume, {
+            missionId,
+            expectedGeneration: 4,
+            simulation: true,
+        });
+        await t.finishAllScheduledFunctions(
+            () => vi.advanceTimersByTime(10),
+            500,
+        );
+        expect(await t.run((ctx) => ctx.db.get(missionId))).toMatchObject({
+            status: "blocked",
+            blockCode: "repetition_stop",
+        });
+        expect(calls).toBeLessThanOrEqual(10);
+    } finally {
+        simulate.mockRestore();
+    }
+}, 30000);
+
+test("Pi stops a simulated mission repeating an identical refused completion", async () => {
+    const { workbenchDefinition } = await import(
+        "@convex/domain/workbenchAgent"
+    );
+    let calls = 0;
+    const simulate = vi
+        .spyOn(workbenchDefinition, "simulate")
+        .mockImplementation(() => {
+            if (++calls > 50) throw new Error("simulation circuit breaker");
+            return {
+                kind: "complete" as const,
+                text: "I propose examining workflow control.",
+            };
+        });
+    try {
+        const f = await seedWorkbench(
+            true,
+            undefined,
+            60_000,
+            "Can insurers bypass CCC during estimate review after the latest announcement?",
+        );
+        const active = await startWorkbenchTurn(f, true);
+        await f.t.mutation(internal.execution.missions.resume, {
+            missionId: active.missionId,
+            expectedGeneration: 1,
+            simulation: true,
+        });
+        await f.t.finishAllScheduledFunctions(
+            () => vi.advanceTimersByTime(10),
+            500,
+        );
+        expect(
+            await f.t.run((ctx) => ctx.db.get(active.missionId)),
+        ).toMatchObject({
+            status: "blocked",
+            blockCode: "repetition_stop",
+        });
+        expect(calls).toBeLessThanOrEqual(10);
+    } finally {
+        simulate.mockRestore();
     }
 }, 30000);
 

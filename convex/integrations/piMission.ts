@@ -897,6 +897,15 @@ export async function runPiMission(
         );
         if (!task) throw executionError("pi_request_task_unavailable");
         const auxiliary = task.record.kind === "pi.compaction";
+        if (
+            simulated &&
+            !auxiliary &&
+            (await ctx.runQuery(
+                internal.execution.piControlReads.simulationRepetition,
+                args,
+            ))
+        )
+            throw executionError("repetition_stop");
         const state = task.record.state;
         const checkpoint = "checkpoint" in state ? state.checkpoint : null;
         const attempt =
