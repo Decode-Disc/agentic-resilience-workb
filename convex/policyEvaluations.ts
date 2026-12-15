@@ -1,4 +1,5 @@
 import type { Id } from "@convex/_generated/dataModel";
+import { insertAiTaskResult } from "@convex/aiTaskResults";
 import {
     STRUCTURAL_RULE_IDS,
     type StructuralValidationResult,
@@ -750,7 +751,7 @@ export const commitEvaluation = internalMutation({
                 }
                 verifierTaskId = existingVerifier._id;
             } else {
-                verifierTaskId = await ctx.db.insert("aiTaskResults", {
+                verifierTaskId = await insertAiTaskResult(ctx, {
                     runId: run._id,
                     corpusRevisionId: corpus._id,
                     taskType: "semantic_verification",
