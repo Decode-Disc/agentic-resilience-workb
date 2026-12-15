@@ -209,7 +209,6 @@ test.each([
         instructions: definition.instructions,
         operations: agentToolSchemas(definition, snapshot),
         prompt: input.inputJson,
-        definitionVersion: definition.version,
         nativeRoute: SIMULATION_MODEL_ROUTE,
         contextRendering: definition.contextRendering,
         completionTransport: definition.completionTransport,

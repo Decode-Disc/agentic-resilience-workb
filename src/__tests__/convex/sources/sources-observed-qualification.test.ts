@@ -157,7 +157,6 @@ test("prepareNativeProfiles covers both observed_v1 and unmarked Sources qualifi
             instructions: definition.instructions,
             operations: agentToolSchemas(definition, snapshot),
             prompt: "",
-            definitionVersion: definition.version,
             nativeConversation: definition.nativeConversation,
             contextRendering: definition.contextRendering,
             completionTransport: definition.completionTransport,

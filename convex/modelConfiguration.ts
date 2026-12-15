@@ -632,8 +632,7 @@ export const claimAutoProfileRefresh = internalMutation({
     returns: v.boolean(),
     handler: async (ctx, args): Promise<boolean> => {
         const model = await ctx.db.get(args.catalogId);
-        if (!model || model.status !== "ready" || !model.currentRevisionId)
-            return false;
+        if (!model?.currentRevisionId || model.status !== "ready") return false;
         if (
             modelPrepared(model) &&
             model.autoProfileRefreshFailure === undefined

@@ -1089,7 +1089,6 @@ test.each([
         instructions: inspectionDefinition.instructions,
         operations: agentToolSchemas(inspectionDefinition),
         prompt: "",
-        definitionVersion: inspectionDefinition.version,
         nativeConversation: inspectionDefinition.nativeConversation,
         contextRendering: inspectionDefinition.contextRendering,
         completionTransport: inspectionDefinition.completionTransport,

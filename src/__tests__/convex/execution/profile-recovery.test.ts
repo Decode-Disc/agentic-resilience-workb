@@ -523,7 +523,6 @@ test("refreshProfiles collapses contiguous identical-descriptor revisions and re
                 nativeConversation: definition.nativeConversation,
                 contextRendering: definition.contextRendering,
                 completionTransport: definition.completionTransport,
-                definitionVersion: definition.version,
                 nativeRoute: {
                     ...revisionRoute(revision),
                     reasoningEffort: "low",

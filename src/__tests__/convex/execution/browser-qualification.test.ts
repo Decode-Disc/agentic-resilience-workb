@@ -1065,7 +1065,6 @@ test.each([
             instructions: definition.instructions,
             prompt: "",
             operations: agentToolSchemas(definition),
-            definitionVersion: definition.version,
             nativeConversation: definition.nativeConversation,
             contextRendering: definition.contextRendering,
             completionTransport: definition.completionTransport,

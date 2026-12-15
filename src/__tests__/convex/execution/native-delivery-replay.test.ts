@@ -10,7 +10,6 @@ import {
 import { runPiMission } from "@convex/integrations/piMission";
 import { createNativeInputDelivery } from "@convex/integrations/piNativeInput";
 import { openMissionPiStorage } from "@convex/integrations/piStorage";
-import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getFunctionName } from "convex/server";
@@ -435,7 +434,6 @@ test("a reopened current worker completes a retained read with its admitted mode
                     instructions: definition.instructions,
                     operations: agentToolSchemas(definition, snapshot),
                     prompt: "",
-                    definitionVersion: currentVersions.workbench_v1,
                     nativeConversation: definition.nativeConversation,
                     contextRendering: definition.contextRendering,
                     completionTransport: definition.completionTransport,
