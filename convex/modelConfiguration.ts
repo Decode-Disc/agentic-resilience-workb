@@ -583,8 +583,15 @@ async function retainRefreshedProfilesImpl(
         await ctx.db.patch(catalog._id, {
             preparedSerializer: NATIVE_MODEL_SERIALIZER,
             preparedProfileCatalog: NATIVE_PROFILE_CATALOG,
-            autoProfileRefreshFailure: undefined,
-            autoProfileRefreshClaimedUntil: undefined,
+            // A manual stamp deliberately transfers state and fences out any automatic
+            // finisher; a system stamp mid-run leaves the live claim for its fenced finish.
+            ...(!system
+                ? {
+                      autoProfileRefreshFailure: undefined,
+                      autoProfileRefreshClaimedUntil: undefined,
+                      autoProfileRefreshClaim: undefined,
+                  }
+                : {}),
         });
     return null;
 }
@@ -628,20 +635,41 @@ export const claimAutoProfileRefresh = internalMutation({
         catalogId: v.id("modelCatalog"),
         now: v.number(),
         claimedUntil: v.number(),
+        claimToken: v.string(),
     },
-    returns: v.boolean(),
-    handler: async (ctx, args): Promise<boolean> => {
+    returns: v.union(v.string(), v.null()),
+    handler: async (ctx, args): Promise<string | null> => {
         const model = await ctx.db.get(args.catalogId);
-        if (!model?.currentRevisionId || model.status !== "ready") return false;
+        if (!model?.currentRevisionId || model.status !== "ready") return null;
         if (
             modelPrepared(model) &&
             model.autoProfileRefreshFailure === undefined
         )
-            return false;
+            return null;
         if (
             model.autoProfileRefreshClaimedUntil !== undefined &&
             model.autoProfileRefreshClaimedUntil > args.now
         )
+            return null;
+        await ctx.db.patch(model._id, {
+            autoProfileRefreshClaimedUntil: args.claimedUntil,
+            autoProfileRefreshClaim: args.claimToken,
+        });
+        return args.claimToken;
+    },
+});
+
+/** Renews one fenced automatic refresh claim after a pagination page; a rotated token refuses. */
+export const renewAutoProfileRefresh = internalMutation({
+    args: {
+        catalogId: v.id("modelCatalog"),
+        claimToken: v.string(),
+        claimedUntil: v.number(),
+    },
+    returns: v.boolean(),
+    handler: async (ctx, args): Promise<boolean> => {
+        const model = await ctx.db.get(args.catalogId);
+        if (!model || model.autoProfileRefreshClaim !== args.claimToken)
             return false;
         await ctx.db.patch(model._id, {
             autoProfileRefreshClaimedUntil: args.claimedUntil,
@@ -650,22 +678,39 @@ export const claimAutoProfileRefresh = internalMutation({
     },
 });
 
-/** Clears or records automatic refresh state without changing prepared stamps or status. */
+/**
+ * Clears or records automatic refresh state without changing prepared stamps or status.
+ * Only the claim holder may finish: a rotated or transferred claim makes this a no-op.
+ * A success finish on a catalog that is still not prepared records a failure instead.
+ */
 export const finishAutoProfileRefresh = internalMutation({
     args: {
         catalogId: v.id("modelCatalog"),
+        claimToken: v.string(),
         failure: v.optional(v.string()),
         blockedUntil: v.optional(v.number()),
     },
-    returns: v.null(),
-    handler: async (ctx, args) => {
+    returns: v.object({
+        applied: v.boolean(),
+        recordedFailure: v.boolean(),
+    }),
+    handler: async (
+        ctx,
+        args,
+    ): Promise<{ applied: boolean; recordedFailure: boolean }> => {
         const model = await ctx.db.get(args.catalogId);
-        if (!model) return null;
+        if (!model || model.autoProfileRefreshClaim !== args.claimToken)
+            return { applied: false, recordedFailure: false };
+        const failure =
+            args.failure ??
+            (modelPrepared(model) ? undefined : "profile_refresh_unprepared");
         await ctx.db.patch(model._id, {
-            autoProfileRefreshFailure: args.failure?.slice(0, 100),
-            autoProfileRefreshClaimedUntil: args.blockedUntil,
+            autoProfileRefreshFailure: failure?.slice(0, 100),
+            autoProfileRefreshClaimedUntil:
+                failure === undefined ? undefined : args.blockedUntil,
+            autoProfileRefreshClaim: undefined,
         });
-        return null;
+        return { applied: true, recordedFailure: failure !== undefined };
     },
 });
 
@@ -761,6 +806,9 @@ export const finishPreparation = internalMutation({
             failure: undefined,
             preparedSerializer: NATIVE_MODEL_SERIALIZER,
             preparedProfileCatalog: NATIVE_PROFILE_CATALOG,
+            autoProfileRefreshFailure: undefined,
+            autoProfileRefreshClaimedUntil: undefined,
+            autoProfileRefreshClaim: undefined,
         });
         await ctx.db.insert("auditEvents", {
             actor: { type: "visitor", visitorId: admin._id },

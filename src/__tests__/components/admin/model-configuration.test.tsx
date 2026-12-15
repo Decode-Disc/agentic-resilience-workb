@@ -247,6 +247,29 @@ test("a failed profile refresh is reported without changing the model", async ()
     );
 });
 
+test("a recorded automatic refresh failure shows actionable copy without the raw stored failure", async () => {
+    convexReactHarness.query(api.modelConfiguration.list).returns({
+        models: [
+            {
+                ...staleModel,
+                compatible: true,
+                autoProfileRefreshFailure: "raw_failure_code_xyz",
+            },
+        ],
+        assignments: [],
+        agents: [],
+    });
+    render(<AdminModels />);
+    expect(
+        await screen.findByText((content) =>
+            content.includes(
+                "Automatic update failed. Use Update model to retry.",
+            ),
+        ),
+    ).toBeTruthy();
+    expect(document.body.textContent).not.toContain("raw_failure_code_xyz");
+});
+
 test("a compatible current revision keeps Updating visible until historical refresh finishes", async () => {
     let finish!: (value: {
         isDone: boolean;

@@ -524,9 +524,11 @@ export const NATIVE_PROFILE_PREPARATION_TIMEOUT_MS = 60_000;
  */
 export const NATIVE_PROFILE_AUTO_REFRESH_INTERVAL_MINUTES = 5;
 /**
- * Claim lease for one automatic profile-refresh run, in milliseconds. It must exceed one revision's
- * preparation timeout plus scheduling margin so a live run is not duplicated; expiry lets a crashed
- * run be reclaimed by a later cron tick. This is a concurrency lease, not a work deadline.
+ * Claim lease for one automatic profile-refresh pagination page, in milliseconds. It must exceed
+ * one revision's preparation timeout plus scheduling margin so a live page is not duplicated; the
+ * run renews the fenced lease after each page, so a legitimately long run is not reclaimed, while
+ * expiry lets a crashed run be reclaimed by a later cron tick. This is a concurrency lease, not a
+ * work deadline.
  */
 export const NATIVE_PROFILE_AUTO_REFRESH_LEASE_MS = 5 * 60_000;
 /**

@@ -476,38 +476,63 @@ export const refreshStaleProfiles = internalAction({
             const catalogId = stale.find((id) => !attempted.has(id));
             if (!catalogId) break;
             attempted.add(catalogId);
+            const claimToken = crypto.randomUUID();
             const claimed = await ctx.runMutation(
                 internal.modelConfiguration.claimAutoProfileRefresh,
                 {
                     catalogId,
                     now,
                     claimedUntil: now + NATIVE_PROFILE_AUTO_REFRESH_LEASE_MS,
+                    claimToken,
                 },
             );
             if (!claimed) continue;
             try {
                 let cursor: string | null = null;
+                let lostClaim = false;
                 for (;;) {
                     const page = await refreshProfilesPage(
                         ctx,
                         { catalogId, cursor },
                         true,
                     );
+                    const renewed = await ctx.runMutation(
+                        internal.modelConfiguration.renewAutoProfileRefresh,
+                        {
+                            catalogId,
+                            claimToken,
+                            claimedUntil:
+                                Date.now() +
+                                NATIVE_PROFILE_AUTO_REFRESH_LEASE_MS,
+                        },
+                    );
+                    if (!renewed) {
+                        lostClaim = true;
+                        break;
+                    }
                     if (page.isDone) break;
                     if (!page.continueCursor || page.continueCursor === cursor)
                         throw new Error("profile_refresh_cursor_stalled");
                     cursor = page.continueCursor;
                 }
-                await ctx.runMutation(
-                    internal.modelConfiguration.finishAutoProfileRefresh,
-                    { catalogId },
-                );
-                refreshed.push(catalogId);
-            } catch (error) {
-                await ctx.runMutation(
+                if (lostClaim) continue;
+                const finished = await ctx.runMutation(
                     internal.modelConfiguration.finishAutoProfileRefresh,
                     {
                         catalogId,
+                        claimToken,
+                        blockedUntil:
+                            Date.now() + NATIVE_PROFILE_AUTO_REFRESH_RETRY_MS,
+                    },
+                );
+                if (finished.recordedFailure) failed.push(catalogId);
+                else if (finished.applied) refreshed.push(catalogId);
+            } catch (error) {
+                const finished = await ctx.runMutation(
+                    internal.modelConfiguration.finishAutoProfileRefresh,
+                    {
+                        catalogId,
+                        claimToken,
                         failure:
                             error instanceof Error
                                 ? error.message
@@ -516,7 +541,7 @@ export const refreshStaleProfiles = internalAction({
                             Date.now() + NATIVE_PROFILE_AUTO_REFRESH_RETRY_MS,
                     },
                 );
-                failed.push(catalogId);
+                if (finished.applied) failed.push(catalogId);
             }
         }
         return { refreshed, failed };
