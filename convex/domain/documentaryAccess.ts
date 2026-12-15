@@ -702,6 +702,25 @@ export async function documentaryMaterialContext<
     };
 }
 
+/** A rejected source is an approval refusal, not a capture identity change. Framing does not consult source decisions. */
+export async function documentaryCaptureRejectedSource(
+    ctx: QueryCtx,
+    view: Omit<
+        Awaited<ReturnType<typeof documentaryMaterialContext>>,
+        "instructions"
+    >,
+    capture: Doc<"sourceCaptures">,
+) {
+    if (view.scope.kind === "framing") return false;
+    return (
+        (await readPreparationSourceDecision(ctx.db, {
+            runId: view.run._id,
+            corpusRevisionId: view.corpusRevisionId,
+            sourceId: capture.sourceId,
+        })) === "rejected"
+    );
+}
+
 export async function documentaryCaptureAvailable(
     ctx: QueryCtx,
     view: Omit<
@@ -722,12 +741,8 @@ export async function documentaryCaptureAvailable(
             capture.protocol === "documentary_v1" &&
             capture.corpusRevisionId === view.corpusRevisionId
         );
-    const decision = await readPreparationSourceDecision(ctx.db, {
-        runId: view.run._id,
-        corpusRevisionId: view.corpusRevisionId,
-        sourceId: capture.sourceId,
-    });
-    if (decision === "rejected") return false;
+    if (await documentaryCaptureRejectedSource(ctx, view, capture))
+        return false;
     if (
         view.scope.kind === "workbench_read" &&
         capture.retainedImport &&

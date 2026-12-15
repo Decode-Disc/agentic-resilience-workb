@@ -4,6 +4,7 @@ import type { ActionCtx, QueryCtx } from "@convex/_generated/server";
 import {
     canonicalFramingUrl,
     documentaryCaptureAvailable,
+    documentaryCaptureRejectedSource,
     documentaryMaterialContext,
     framingMessageUrls,
     readingEntry,
@@ -515,6 +516,15 @@ async function documentaryCaptureSelection(
 ) {
     const scope = scopeForReference(frame, cause);
     const capture = await ctx.db.get(captureId);
+    if (
+        capture &&
+        capture.status === "committed" &&
+        capture.runId === frame.run._id &&
+        capture.storageId &&
+        capture.contentHash &&
+        (await documentaryCaptureRejectedSource(ctx, frame, capture))
+    )
+        throw executionError("source_not_approved");
     if (
         !capture?.contentHash ||
         !(await documentaryCaptureAvailable(ctx, frame, capture)) ||
