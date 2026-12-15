@@ -1,6 +1,7 @@
 import { MAX_MODEL_OPERATION_OUTPUT_BYTES } from "@convex/execution/agentDefinition";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
 import type {
+    AssistantMessage,
     AssistantMessageEvent,
     TranscriptContext,
 } from "@earendil-works/pi-ai";
@@ -57,6 +58,8 @@ export type StreamedArrayBoundViolation = {
     name: string;
     bound: NonNullable<AgentOperationDefinition["streamedArrayBound"]>;
     arguments: Record<string, unknown>;
+    /** Blocks before the violating call in the partial at abort time; sequential streaming completes them first. */
+    precedingContent: AssistantMessage["content"];
 };
 
 /**
@@ -83,17 +86,28 @@ export function streamedArrayBoundViolation(
         return undefined;
     const bound = operations[block.name]?.streamedArrayBound;
     if (!bound) return undefined;
-    const field: unknown = block.arguments[bound.field];
+    const args: unknown = block.arguments;
+    if (!args || typeof args !== "object" || Array.isArray(args))
+        return undefined;
+    const field: unknown = (args as Record<string, unknown>)[bound.field];
     if (!Array.isArray(field) || field.length <= bound.maxItems)
         return undefined;
+    const partialContent = event.partial.content;
+    const precedingContent = Array.isArray(partialContent)
+        ? partialContent.slice(0, event.contentIndex)
+        : [];
+    const snapshot = JSON.parse(
+        JSON.stringify({ arguments: args, precedingContent }),
+    ) as {
+        arguments: Record<string, unknown>;
+        precedingContent: AssistantMessage["content"];
+    };
     return {
         callId: block.id,
         name: block.name,
         bound,
-        arguments: JSON.parse(JSON.stringify(block.arguments)) as Record<
-            string,
-            unknown
-        >,
+        arguments: snapshot.arguments,
+        precedingContent: snapshot.precedingContent,
     };
 }
 

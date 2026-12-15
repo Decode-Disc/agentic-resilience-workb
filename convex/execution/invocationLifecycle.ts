@@ -1237,6 +1237,12 @@ export const recordModelReply = internalMutation({
             observableReplyTextId,
         );
         await ctx.runMutation(
+            internal.execution.providerCallReceipts.requestBilling,
+            {
+                invocationId: attempt.invocationId,
+            },
+        );
+        await ctx.runMutation(
             internal.execution.invocationLifecycle.retainOutput,
             {
                 invocationId: attempt.invocationId,

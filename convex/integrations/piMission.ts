@@ -1509,6 +1509,44 @@ export async function runPiMission(
                                 : [],
                         ),
                     );
+                    const retainedContent = (
+                        c: AssistantMessage["content"][number],
+                    ): AssistantMessage["content"][number][] => {
+                        if (c.type === "text")
+                            return [{ type: "text", text: c.text }];
+                        if (c.type === "thinking")
+                            return [
+                                {
+                                    type: "thinking",
+                                    thinking: c.thinking,
+                                    ...(c.thinkingSignature !== undefined
+                                        ? {
+                                              thinkingSignature:
+                                                  c.thinkingSignature,
+                                          }
+                                        : {}),
+                                    ...(c.redacted !== undefined
+                                        ? { redacted: c.redacted }
+                                        : {}),
+                                },
+                            ];
+                        if (c.type !== "toolCall") return [];
+                        const argumentsError =
+                            toolArguments.get(c.id)?.argumentsError ??
+                            c.argumentsError;
+                        return [
+                            {
+                                type: "toolCall",
+                                id: c.id,
+                                name: c.name,
+                                arguments: c.arguments,
+                                ...(argumentsError ? { argumentsError } : {}),
+                                ...(c.namespace
+                                    ? { namespace: c.namespace }
+                                    : {}),
+                            },
+                        ];
+                    };
                     message = {
                         role: "assistant",
                         api: received.api,
@@ -1523,46 +1561,7 @@ export async function runPiMission(
                         ...(received.rawStopReason
                             ? { rawStopReason: received.rawStopReason }
                             : {}),
-                        content: received.content.flatMap<
-                            AssistantMessage["content"][number]
-                        >((c) => {
-                            if (c.type === "text")
-                                return [{ type: "text", text: c.text }];
-                            if (c.type === "thinking")
-                                return [
-                                    {
-                                        type: "thinking",
-                                        thinking: c.thinking,
-                                        ...(c.thinkingSignature !== undefined
-                                            ? {
-                                                  thinkingSignature:
-                                                      c.thinkingSignature,
-                                              }
-                                            : {}),
-                                        ...(c.redacted !== undefined
-                                            ? { redacted: c.redacted }
-                                            : {}),
-                                    },
-                                ];
-                            if (c.type !== "toolCall") return [];
-                            const argumentsError =
-                                toolArguments.get(c.id)?.argumentsError ??
-                                c.argumentsError;
-                            return [
-                                {
-                                    type: "toolCall",
-                                    id: c.id,
-                                    name: c.name,
-                                    arguments: c.arguments,
-                                    ...(argumentsError
-                                        ? { argumentsError }
-                                        : {}),
-                                    ...(c.namespace
-                                        ? { namespace: c.namespace }
-                                        : {}),
-                                },
-                            ];
-                        }),
+                        content: received.content.flatMap(retainedContent),
                         ...(received.stopReason === "error"
                             ? {
                                   errorMessage: isContextOverflow(received)
@@ -1576,26 +1575,57 @@ export async function runPiMission(
                         // Pi validates returned arguments against the tool schema before execution learns
                         // the adopted refusal, so the aborted call is presented truncated to the bound:
                         // elements before it were complete, the element that crossed it was not.
+                        // Blocks completed before it are kept; blocks after it never completed.
+                        // Limitation: required fields streamed after the bounded array are absent from
+                        // the truncated call, so Pi's validation error reaches the model instead of the
+                        // typed refusal. Nothing is fabricated and nothing is adopted either way.
                         const { errorMessage: _errorMessage, ...answered } =
                             message;
-                        const abortedArguments = JSON.parse(
-                            JSON.stringify(streamedViolation.arguments),
-                        ) as Extract<
+                        const abortedField =
+                            streamedViolation.arguments[
+                                streamedViolation.bound.field
+                            ];
+                        const abortedArguments = {
+                            ...streamedViolation.arguments,
+                            ...(Array.isArray(abortedField)
+                                ? {
+                                      [streamedViolation.bound.field]:
+                                          abortedField.slice(
+                                              0,
+                                              streamedViolation.bound.maxItems,
+                                          ),
+                                  }
+                                : {}),
+                        } as Extract<
                             AssistantMessage["content"][number],
                             { type: "toolCall" }
                         >["arguments"];
-                        const abortedField =
-                            abortedArguments[streamedViolation.bound.field];
-                        if (Array.isArray(abortedField))
-                            abortedArguments[streamedViolation.bound.field] =
-                                abortedField.slice(
-                                    0,
-                                    streamedViolation.bound.maxItems,
-                                );
                         message = {
                             ...answered,
                             stopReason: "toolUse",
+                            diagnostics: [
+                                ...(answered.diagnostics ?? []),
+                                {
+                                    type: "streamed_array_bound_truncated",
+                                    timestamp: Date.now(),
+                                    details: {
+                                        callId: streamedViolation.callId,
+                                        name: streamedViolation.name,
+                                        field: streamedViolation.bound.field,
+                                        maxItems:
+                                            streamedViolation.bound.maxItems,
+                                        originalItems: Array.isArray(
+                                            abortedField,
+                                        )
+                                            ? abortedField.length
+                                            : 0,
+                                    },
+                                },
+                            ],
                             content: [
+                                ...streamedViolation.precedingContent.flatMap(
+                                    retainedContent,
+                                ),
                                 {
                                     type: "toolCall",
                                     id: streamedViolation.callId,
@@ -1695,44 +1725,47 @@ export async function runPiMission(
                                     c.type === "text" ? [c.text] : [],
                                 )
                                 .join(""),
-                            requests: streamedViolation
-                                ? [
-                                      {
-                                          callId: streamedViolation.callId,
-                                          name: streamedViolation.name,
-                                          inputJson: JSON.stringify(
-                                              streamedViolation.arguments,
-                                          ),
-                                      },
-                                  ]
-                                : message.content.flatMap((c) => {
-                                      if (c.type !== "toolCall") return [];
-                                      let inputJson = JSON.stringify(
-                                          c.arguments,
-                                      );
-                                      if (validateOriginalArguments) {
-                                          const originalCall =
-                                              toolArguments.get(c.id);
-                                          const original =
-                                              originalCall?.rawArguments;
-                                          if (typeof original !== "string")
-                                              throw executionError(
-                                                  "native_tool_arguments_unavailable",
-                                              );
-                                          // Trim only validated JSON; invalid originals must reach canonical refusal unchanged.
-                                          inputJson =
-                                              originalCall?.argumentsError
-                                                  ? original
-                                                  : original.trim();
-                                      }
-                                      return [
-                                          {
-                                              callId: c.id,
-                                              name: c.name,
-                                              inputJson,
-                                          },
-                                      ];
-                                  }),
+                            requests: message.content.flatMap((c) => {
+                                if (c.type !== "toolCall") return [];
+                                // The violating call reaches adoption with its full
+                                // snapshot so the bound refusal is decided there;
+                                // completed siblings keep the normal request path.
+                                if (
+                                    streamedViolation &&
+                                    c.id === streamedViolation.callId
+                                )
+                                    return [
+                                        {
+                                            callId: c.id,
+                                            name: c.name,
+                                            inputJson: JSON.stringify(
+                                                streamedViolation.arguments,
+                                            ),
+                                        },
+                                    ];
+                                let inputJson = JSON.stringify(c.arguments);
+                                if (validateOriginalArguments) {
+                                    const originalCall = toolArguments.get(
+                                        c.id,
+                                    );
+                                    const original = originalCall?.rawArguments;
+                                    if (typeof original !== "string")
+                                        throw executionError(
+                                            "native_tool_arguments_unavailable",
+                                        );
+                                    // Trim only validated JSON; invalid originals must reach canonical refusal unchanged.
+                                    inputJson = originalCall?.argumentsError
+                                        ? original
+                                        : original.trim();
+                                }
+                                return [
+                                    {
+                                        callId: c.id,
+                                        name: c.name,
+                                        inputJson,
+                                    },
+                                ];
+                            }),
                         },
                     );
                     if (

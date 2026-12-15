@@ -280,12 +280,16 @@ export const requestBilling = internalMutation({
         const invocation = await ctx.db.get(args.invocationId);
         if (!invocation?.providerCallId) return null;
         const call = await ctx.db.get(invocation.providerCallId);
+        // A succeeded receipt without a reported cost still reconciles by generation
+        // ID when a transport diagnostic shows its stream was aborted before the
+        // final usage chunk (the harness-synthesized settlement); a clean succeeded
+        // receipt keeps the previous no-lookup behaviour.
         if (
             !call?.providerObservation?.generationId ||
             call.billing ||
             (!hasUnresolvedStructuredTermination(call) &&
                 (call.reportedCost !== undefined ||
-                    call.status === "succeeded"))
+                    (call.status === "succeeded" && !call.transportDiagnostic)))
         )
             return null;
         await invocationCall(ctx, args.invocationId);
