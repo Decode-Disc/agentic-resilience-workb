@@ -702,6 +702,25 @@ export async function documentaryMaterialContext<
     };
 }
 
+/** A rejected source is an approval refusal, not a capture identity change. Framing does not consult source decisions. */
+export async function documentaryCaptureRejectedSource(
+    ctx: QueryCtx,
+    view: Omit<
+        Awaited<ReturnType<typeof documentaryMaterialContext>>,
+        "instructions"
+    >,
+    capture: Doc<"sourceCaptures">,
+) {
+    if (view.scope.kind === "framing") return false;
+    return (
+        (await readPreparationSourceDecision(ctx.db, {
+            runId: view.run._id,
+            corpusRevisionId: view.corpusRevisionId,
+            sourceId: capture.sourceId,
+        })) === "rejected"
+    );
+}
+
 export async function documentaryCaptureAvailable(
     ctx: QueryCtx,
     view: Omit<
@@ -722,12 +741,8 @@ export async function documentaryCaptureAvailable(
             capture.protocol === "documentary_v1" &&
             capture.corpusRevisionId === view.corpusRevisionId
         );
-    const decision = await readPreparationSourceDecision(ctx.db, {
-        runId: view.run._id,
-        corpusRevisionId: view.corpusRevisionId,
-        sourceId: capture.sourceId,
-    });
-    if (decision === "rejected") return false;
+    if (await documentaryCaptureRejectedSource(ctx, view, capture))
+        return false;
     if (
         view.scope.kind === "workbench_read" &&
         capture.retainedImport &&
@@ -757,36 +772,71 @@ export async function documentaryCaptureAvailable(
     );
 }
 
-/** Historical text was already acquired for the dossier. Current approval and source restrictions still apply. */
-export async function retainedDocumentAvailable(
+async function retainedSourceRejected(
     ctx: QueryCtx,
-    view: Omit<
-        Awaited<ReturnType<typeof documentaryMaterialContext>>,
-        "instructions"
-    >,
-    canonicalUrl: string,
+    view: RetainedDocumentView,
+    source: Doc<"sources">,
 ) {
-    const source = await ctx.db
-        .query("sources")
-        .withIndex("by_run_and_url", (q) =>
-            q.eq("runId", view.run._id).eq("canonicalUrl", canonicalUrl),
-        )
-        .first();
-    if (view.scope.kind === "framing") return { source };
-    if (
-        view.scope.kind === "inspection" ||
-        (view.scope.kind === "workbench_read" &&
-            view.run.sourcesProtocol !== "sources_mission_v1")
-    )
-        return null;
-    if (
-        source &&
+    return (
         (await readPreparationSourceDecision(ctx.db, {
             runId: view.run._id,
             corpusRevisionId: view.corpusRevisionId,
             sourceId: source._id,
         })) === "rejected"
-    )
+    );
+}
+
+type RetainedDocumentView = Omit<
+    Awaited<ReturnType<typeof documentaryMaterialContext>>,
+    "instructions"
+>;
+
+/** Source decisions apply only outside framing on scopes that consult approval. */
+function retainedDecisionApplies(view: RetainedDocumentView) {
+    return (
+        view.scope.kind !== "framing" &&
+        view.scope.kind !== "inspection" &&
+        !(
+            view.scope.kind === "workbench_read" &&
+            view.run.sourcesProtocol !== "sources_mission_v1"
+        )
+    );
+}
+
+function retainedSourceByUrl(
+    ctx: QueryCtx,
+    view: RetainedDocumentView,
+    canonicalUrl: string,
+) {
+    return ctx.db
+        .query("sources")
+        .withIndex("by_run_and_url", (q) =>
+            q.eq("runId", view.run._id).eq("canonicalUrl", canonicalUrl),
+        )
+        .first();
+}
+
+/** The same decision scope as retainedDocumentAvailable, reported instead of filtered out. */
+export async function retainedDocumentSourceRejected(
+    ctx: QueryCtx,
+    view: RetainedDocumentView,
+    canonicalUrl: string,
+) {
+    if (!retainedDecisionApplies(view)) return false;
+    const source = await retainedSourceByUrl(ctx, view, canonicalUrl);
+    return !!source && (await retainedSourceRejected(ctx, view, source));
+}
+
+/** Historical text was already acquired for the dossier. Current approval and source restrictions still apply. */
+export async function retainedDocumentAvailable(
+    ctx: QueryCtx,
+    view: RetainedDocumentView,
+    canonicalUrl: string,
+) {
+    const source = await retainedSourceByUrl(ctx, view, canonicalUrl);
+    if (view.scope.kind === "framing") return { source };
+    if (!retainedDecisionApplies(view)) return null;
+    if (source && (await retainedSourceRejected(ctx, view, source)))
         return null;
     return { source };
 }

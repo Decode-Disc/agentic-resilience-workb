@@ -4,10 +4,12 @@ import type { ActionCtx, QueryCtx } from "@convex/_generated/server";
 import {
     canonicalFramingUrl,
     documentaryCaptureAvailable,
+    documentaryCaptureRejectedSource,
     documentaryMaterialContext,
     framingMessageUrls,
     readingEntry,
     retainedDocumentAvailable,
+    retainedDocumentSourceRejected,
     storedReadingTarget,
 } from "@convex/domain/documentaryAccess";
 import {
@@ -516,6 +518,15 @@ async function documentaryCaptureSelection(
     const scope = scopeForReference(frame, cause);
     const capture = await ctx.db.get(captureId);
     if (
+        capture &&
+        capture.status === "committed" &&
+        capture.runId === frame.run._id &&
+        capture.storageId &&
+        capture.contentHash &&
+        (await documentaryCaptureRejectedSource(ctx, frame, capture))
+    )
+        throw executionError("source_not_approved");
+    if (
         !capture?.contentHash ||
         !(await documentaryCaptureAvailable(ctx, frame, capture)) ||
         (identity &&
@@ -635,10 +646,26 @@ export async function resolveDocumentaryMaterialReference(
             "agentOperationRequests",
             ref.rootOperationId,
         );
-        const root = rootId
-            ? await retainedDocumentRoot(ctx, frame, await ctx.db.get(rootId))
+        const rootRequest = rootId ? await ctx.db.get(rootId) : null;
+        const root = rootRequest
+            ? await retainedDocumentRoot(ctx, frame, rootRequest)
             : null;
-        if (!root) throw executionError("source_reference_not_observed");
+        if (!root) {
+            const observation = rootRequest
+                ? observedPublicRead(rootRequest)
+                : null;
+            const canonicalUrl =
+                observation?.reference &&
+                canonicalFramingUrl(observation.reference.url);
+            if (
+                rootRequest?.runId === frame.run._id &&
+                rootRequest.pin?.kind === "framing_revision" &&
+                canonicalUrl &&
+                (await retainedDocumentSourceRejected(ctx, frame, canonicalUrl))
+            )
+                throw executionError("source_not_approved");
+            throw executionError("source_reference_not_observed");
+        }
         const existing = await retainedCapture(ctx, root.captureKey);
         const source = existing && (await ctx.db.get(existing.sourceId));
         const capture =

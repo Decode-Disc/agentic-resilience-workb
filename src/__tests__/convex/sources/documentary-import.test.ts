@@ -5,20 +5,22 @@ import { api, internal } from "@convex/_generated/api";
 import type { ActionCtx } from "@convex/_generated/server";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { buildMissionContext } from "@convex/execution/context";
-import {
-    retainedTextParts,
-    stageOperationObservation,
-} from "@convex/execution/retainedText";
+import { documentaryReference } from "@convex/domain/savedMaterialOperations";
 import { importRetainedDocument } from "@convex/sourceCaptureActions";
 import { type FunctionArgs, getFunctionName } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
+import { insertRetainedPublicRead } from "@/__tests__/setup/framing-date-capture";
 import { secFiling } from "@/__tests__/setup/framing-publisher";
 import {
     claimFixtureOperation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
-import { sourcesTestEnvelope } from "@/__tests__/setup/sources-mission";
+import {
+    rejectFixtureSource,
+    seedCapturedSources,
+    sourcesTestEnvelope,
+} from "@/__tests__/setup/sources-mission";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
 
@@ -77,82 +79,15 @@ async function seedHistoricalRead(
             .withIndex("by_turn", (q) => q.eq("turnId", active.turnId))
             .first();
         assert(run?.currentFramingRevisionId && message);
-        const requestId = await ctx.db.insert("agentOperationRequests", {
-            protocolVersion: 3,
+        return insertRetainedPublicRead(ctx, {
             runId,
             missionId: active.missionId,
-            actor: "agent",
-            cause: "retained-public-read",
-            logicalKey: "retained-public-read",
-            input: {
-                kind: "read_public_context",
-                messageId: message._id,
-                target: { kind: "supplied", url },
-            },
-            pin: {
-                kind: "framing_revision",
-                revisionId: run.currentFramingRevisionId,
-            },
-            operationVersion: 1,
-            expectedGeneration: 1,
-            instructionVersion: 1,
-            status: "completed",
-            adoptedAt: 5,
-            completedAt: 5,
-            createdAt: 2,
+            messageId: message._id,
+            framingRevisionId: run.currentFramingRevisionId,
+            url,
+            text,
+            legacyPublishedAt,
         });
-        const value = {
-            readId: requestId,
-            status: "observed",
-            reference: {
-                url,
-                publisher: new URL(url).hostname,
-                excerpt: text,
-                ...(legacyPublishedAt
-                    ? { publishedAt: legacyPublishedAt }
-                    : {
-                          dates: {
-                              publication: {
-                                  status:
-                                      url === secFiling ? "known" : "conflict",
-                                  evidence: (url === secFiling
-                                      ? ["2024-04-01"]
-                                      : ["2024-04-01", "2024-04-03"]
-                                  ).map((value) => ({
-                                      kind: "publication",
-                                      value,
-                                      precision: "day",
-                                      origin: {
-                                          kind: "metadata",
-                                          label: "publication",
-                                          raw: value,
-                                      },
-                                  })),
-                              },
-                              filing: { status: "unknown", evidence: [] },
-                              event: { status: "unknown", evidence: [] },
-                          },
-                      }),
-            },
-            document: {
-                readId: requestId,
-                contentHash,
-                characters: text.length,
-                acquisitionCompleteness: "unknown",
-            },
-            range: { start: 0, end: text.length },
-        };
-        await ctx.db.patch(requestId, {
-            outcome: { kind: "success", valueJson: JSON.stringify(value) },
-        });
-        const parts = retainedTextParts(text);
-        for (const [index, content] of parts.parts.entries())
-            await stageOperationObservation(ctx, requestId, {
-                ...parts.manifest,
-                index,
-                content,
-            });
-        return ctx.db.get(requestId);
     });
     assert(historical);
     const fetch = vi.fn(() => {
@@ -187,6 +122,265 @@ async function seedHistoricalRead(
         url,
     };
 }
+
+test("a retained source rejected after pinning refuses re-dispatch as source_not_approved", async () => {
+    const f = await seedCapturedSources();
+    const { t } = f;
+    const historical = await t.run(async (ctx) => {
+        const framingRevisionId = await ctx.db.insert("framingRevisions", {
+            runId: f.runId,
+            revision: 1,
+            content: { scope: "Retained source check", questions: [] },
+            requestKey: "retained-root-fixture",
+            contentHash: "retained-root-fixture",
+            origin: "initial",
+            createdAt: 1,
+        });
+        const conversationId = await ctx.db.insert("agentConversations", {
+            runId: f.runId,
+            queuedCount: 0,
+            createdAt: 1,
+        });
+        const messageId = await ctx.db.insert("agentMessageDeliveries", {
+            runId: f.runId,
+            conversationId,
+            requestKey: "retained-root-message",
+            contentHash: "retained-root-message",
+            role: "user",
+            delivery: "queue",
+            status: "processed",
+            createdAt: 1,
+        });
+        return insertRetainedPublicRead(ctx, {
+            runId: f.runId,
+            missionId: f.missionId,
+            messageId,
+            framingRevisionId,
+            url: "https://example.com/retained-rejected-source",
+            text: "The insurer kept review rights for retained sources.\n\nCaptured before Start.",
+        });
+    });
+    assert(historical);
+    const fetch = vi.fn(() => {
+        throw new Error("Retained import must use retained bytes");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const reference = documentaryReference({
+        issuer: "retained_document",
+        rootOperationId: historical._id,
+    });
+    const importRequestId = await t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "import-retained-rejected-source",
+            input: { kind: "read_in_context", reference },
+        },
+    );
+    const retainedImport = await dispatchFixtureOperation(t, {
+        requestId: importRequestId,
+        expectedGeneration: 4,
+    });
+    expect(retainedImport).toMatchObject({ kind: "success" });
+    const capture = await t.run(async (ctx) =>
+        (await ctx.db.query("sourceCaptures").collect()).find(
+            (candidate) =>
+                candidate.retainedImport?.rootOperationId === historical._id,
+        ),
+    );
+    assert(capture, "retained import capture");
+    const searchRequestId = await t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "search-retained-rejected-source",
+            input: {
+                kind: "search_available_material",
+                reference,
+                query: "review rights",
+            },
+        },
+    );
+    expect(await t.run((ctx) => ctx.db.get(searchRequestId))).toMatchObject({
+        status: "pending",
+        pin: {
+            kind: "documentary_v1",
+            target: {
+                kind: "retained_document",
+                rootOperationId: historical._id,
+            },
+        },
+    });
+    await rejectFixtureSource(
+        {
+            t,
+            runId: f.runId,
+            corpusRevisionId: capture.corpusRevisionId,
+            sourceId: capture.sourceId,
+        },
+        "reject-retained-source",
+    );
+    expect(
+        await dispatchFixtureOperation(t, {
+            requestId: searchRequestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "refused", code: "source_not_approved" });
+    expect(await t.run((ctx) => ctx.db.get(searchRequestId))).toMatchObject({
+        status: "completed",
+        outcome: { kind: "refused", code: "source_not_approved" },
+    });
+    expect(
+        await dispatchFixtureOperation(t, {
+            requestId: importRequestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "refused", code: "source_not_approved" });
+    const retainedImportRow = await t.run((ctx) => ctx.db.get(importRequestId));
+    expect(retainedImportRow?.outcome).toEqual(retainedImport);
+    expect(retainedImportRow?.adoptionRefusalCode).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+});
+
+test("a retained source rejected after pinning refuses a workbench re-dispatch as source_not_approved", async () => {
+    const f = await seedCapturedSources();
+    const { t } = f;
+    const historical = await t.run(async (ctx) => {
+        const framingRevisionId = await ctx.db.insert("framingRevisions", {
+            runId: f.runId,
+            revision: 1,
+            content: { scope: "Retained source check", questions: [] },
+            requestKey: "retained-workbench-root-fixture",
+            contentHash: "retained-workbench-root-fixture",
+            origin: "initial",
+            createdAt: 1,
+        });
+        const conversationId = await ctx.db.insert("agentConversations", {
+            runId: f.runId,
+            definitionId: "workbench_v1",
+            definitionVersion: currentVersions.workbench_v1,
+            queuedCount: 0,
+            createdAt: 1,
+        });
+        const messageId = await ctx.db.insert("agentMessageDeliveries", {
+            runId: f.runId,
+            conversationId,
+            requestKey: "retained-workbench-root-message",
+            contentHash: "retained-workbench-root-message",
+            role: "user",
+            delivery: "queue",
+            status: "processed",
+            createdAt: 1,
+        });
+        return insertRetainedPublicRead(ctx, {
+            runId: f.runId,
+            missionId: f.missionId,
+            messageId,
+            framingRevisionId,
+            url: "https://example.com/retained-rejected-workbench-source",
+            text: "The insurer kept review rights for retained sources.\n\nCaptured before Start.",
+        });
+    });
+    assert(historical);
+    const importRequestId = await t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 4,
+            cause: "import-retained-rejected-workbench-source",
+            input: {
+                kind: "read_in_context",
+                reference: documentaryReference({
+                    issuer: "retained_document",
+                    rootOperationId: historical._id,
+                }),
+            },
+        },
+    );
+    expect(
+        await dispatchFixtureOperation(t, {
+            requestId: importRequestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "success" });
+    const capture = await t.run(async (ctx) =>
+        (await ctx.db.query("sourceCaptures").collect()).find(
+            (candidate) =>
+                candidate.retainedImport?.rootOperationId === historical._id,
+        ),
+    );
+    assert(capture, "retained import capture");
+    await t.run(async (ctx) => {
+        await ctx.db.patch(f.runId, {
+            startMode: "framed",
+            agentExecutionVersion: 3,
+        });
+    });
+    await t
+        .withIdentity({ subject: f.userId })
+        .mutation(api.execution.conversations.submit, {
+            runId: f.runId,
+            requestKey: "explain-retained-rejected-source",
+            text: "Explain the retained material without acquiring other documents.",
+            delivery: "queue",
+        });
+    const turnId = await t.mutation(
+        internal.execution.conversations.claimTurn,
+        { runId: f.runId, single: true },
+    );
+    assert(turnId);
+    const workbenchId = await t.mutation(internal.execution.missions.start, {
+        runId: f.runId,
+        definitionId: "workbench_v1",
+        scope: { kind: "workbench_v1" },
+        conversationTurnId: turnId,
+        expectedGeneration: 1,
+        requestKey: "explain-retained-rejected-source",
+    });
+    const turn = await t.run(async (ctx) => {
+        const message = await ctx.db
+            .query("agentMessageDeliveries")
+            .withIndex("by_turn", (q) => q.eq("turnId", turnId))
+            .first();
+        const claimed = await ctx.db.get(turnId);
+        assert(message && claimed);
+        return { message, claimed };
+    });
+    const wbSearchId = await t.mutation(internal.execution.operations.enqueue, {
+        missionId: workbenchId,
+        expectedGeneration: 1,
+        cause: "search-retained-rejected-workbench-source",
+        input: {
+            kind: "search_available_material",
+            reference: documentaryReference({
+                issuer: "retained_document",
+                rootOperationId: historical._id,
+                conversationCause: {
+                    messageId: turn.message._id,
+                    instructionVersion: turn.claimed.instructionVersion,
+                },
+            }),
+            query: "review rights",
+        },
+    });
+    await rejectFixtureSource(
+        {
+            t,
+            runId: f.runId,
+            corpusRevisionId: capture.corpusRevisionId,
+            sourceId: capture.sourceId,
+        },
+        "reject-retained-workbench-source",
+    );
+    expect(
+        await dispatchFixtureOperation(t, {
+            requestId: wbSearchId,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject({ kind: "refused", code: "source_not_approved" });
+});
 
 test.each([
     "reading_direct",

@@ -1,5 +1,6 @@
 import { api, internal } from "@convex/_generated/api";
 import { documentaryReference } from "@convex/domain/savedMaterialOperations";
+import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
@@ -8,6 +9,10 @@ import { modelOperationOutcome } from "@convex/execution/agentDefinition";
 import { commonOperations } from "@convex/execution/commonOperations";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { seedHistoryMission } from "@/__tests__/setup/execution-history";
+import {
+    seedFramingDateCapture,
+    shownPublicationDate,
+} from "@/__tests__/setup/framing-date-capture";
 import {
     beginFixtureInvocation,
     claimFixtureOperation,
@@ -19,6 +24,28 @@ import {
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
+
+type InspectedEvidence = Awaited<ReturnType<typeof seedInspectedEvidence>>;
+
+async function rejectInspectedSource(
+    t: InspectedEvidence["t"],
+    corpusRevisionId: InspectedEvidence["args"]["corpusRevisionId"],
+    sourceId: InspectedEvidence["sourceId"],
+) {
+    await t.run(async (ctx) => {
+        const decision = await ctx.db
+            .query("sourceReviewItems")
+            .withIndex("by_revision_and_source", (q) =>
+                q
+                    .eq("corpusRevisionId", corpusRevisionId)
+                    .eq("sourceId", sourceId),
+            )
+            .unique();
+        if (!decision) throw new Error("Missing decision");
+        await ctx.db.patch(decision._id, { decision: "rejected" });
+        await ctx.db.patch(decision.latestDecisionId, { decision: "rejected" });
+    });
+}
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -511,24 +538,24 @@ test("a source refusal after admission is retained and prevents cached result re
             reference: documentaryReference({ issuer: "capture", captureId }),
         },
     });
-    expect(
-        await dispatchFixtureOperation(t, {
-            requestId,
-            expectedGeneration: 4,
-        }),
-    ).toMatchObject({ kind: "success" });
+    const retained = await dispatchFixtureOperation(t, {
+        requestId,
+        expectedGeneration: 4,
+    });
+    expect(retained).toMatchObject({ kind: "success" });
+    const expectRetainedUnchanged = async () => {
+        const row = await t.run((ctx) => ctx.db.get(requestId));
+        expect(row?.status).toBe("completed");
+        expect(row?.outcome).toEqual(retained);
+        expect(row?.adoptionRefusalCode).toBeUndefined();
+    };
+    let storedBytes: Blob | undefined;
     await t.run(async (ctx) => {
-        const decision = await ctx.db
-            .query("sourceReviewItems")
-            .withIndex("by_revision_and_source", (q) =>
-                q
-                    .eq("corpusRevisionId", args.corpusRevisionId)
-                    .eq("sourceId", sourceId),
-            )
-            .unique();
-        if (!decision) throw new Error("Missing decision");
-        await ctx.db.patch(decision._id, { decision: "rejected" });
-        await ctx.db.patch(decision.latestDecisionId, { decision: "rejected" });
+        const capture = await ctx.db.get(captureId);
+        if (!capture?.storageId) throw new Error("Missing fixture capture");
+        storedBytes = (await ctx.storage.get(capture.storageId)) ?? undefined;
+        if (!storedBytes) throw new Error("Missing fixture capture bytes");
+        await ctx.storage.delete(capture.storageId);
     });
     expect(
         await dispatchFixtureOperation(t, {
@@ -536,6 +563,20 @@ test("a source refusal after admission is retained and prevents cached result re
             expectedGeneration: 4,
         }),
     ).toMatchObject({ kind: "refused", code: "capture_identity_conflict" });
+    await expectRetainedUnchanged();
+    await t.run(async (ctx) => {
+        if (!storedBytes) throw new Error("Missing fixture capture bytes");
+        const storageId = await ctx.storage.store(storedBytes);
+        await ctx.db.patch(captureId, { storageId });
+    });
+    await rejectInspectedSource(t, args.corpusRevisionId, sourceId);
+    expect(
+        await dispatchFixtureOperation(t, {
+            requestId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "refused", code: "source_not_approved" });
+    await expectRetainedUnchanged();
     const invocation = await beginFixtureInvocation(t, {
         missionId,
         expectedGeneration: 4,
@@ -550,6 +591,146 @@ test("a source refusal after admission is retained and prevents cached result re
             response: { kind: "complete", captureIds: [captureId] },
         }),
     ).toMatchObject({ kind: "blocked", code: "source_not_approved" });
+});
+
+test("an observed passage reference distinguishes a changed capture from a rejected source at dispatch", async () => {
+    const { t, args, sourceId, captureId } = await seedInspectedEvidence();
+    const missionId = await startRetainedInspection(t, {
+        runId: args.runId,
+        corpusRevisionId: args.corpusRevisionId,
+        requestKey: "observed-identity",
+        expectedGeneration: 4,
+    });
+    const searchRequestId = await t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId,
+            expectedGeneration: 4,
+            cause: "search-identity",
+            input: {
+                kind: "search_available_material",
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId,
+                }),
+                query: "workflow",
+            },
+        },
+    );
+    const searchOutcome = await dispatchFixtureOperation(t, {
+        requestId: searchRequestId,
+        expectedGeneration: 4,
+    });
+    expect(searchOutcome.kind).toBe("success");
+    if (searchOutcome.kind !== "success")
+        throw new Error("Expected search passage");
+    const searchValue = JSON.parse(searchOutcome.valueJson);
+    const passageReference: string = searchValue.passages[0].reference;
+    const originalContentHash: string = searchValue.contentHash;
+    const replaceCaptureHash = async (contentHash: string) => {
+        await t.run(async (ctx) => {
+            await ctx.db.patch(captureId, { contentHash });
+            for (const state of await ctx.db
+                .query("sourceSearchCaptures")
+                .collect())
+                if (state.captureId === captureId)
+                    await ctx.db.patch(state._id, { contentHash });
+        });
+    };
+    const changedReadId = await t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId,
+            expectedGeneration: 4,
+            cause: "read-changed-identity",
+            input: { kind: "read_in_context", reference: passageReference },
+        },
+    );
+    await replaceCaptureHash("changed-capture-hash");
+    expect(
+        await dispatchFixtureOperation(t, {
+            requestId: changedReadId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "refused", code: "capture_identity_conflict" });
+    await replaceCaptureHash(originalContentHash);
+    const rejectedSearchId = await t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId,
+            expectedGeneration: 4,
+            cause: "search-rejected",
+            input: {
+                kind: "search_available_material",
+                reference: passageReference,
+                query: "workflow",
+            },
+        },
+    );
+    await rejectInspectedSource(t, args.corpusRevisionId, sourceId);
+    await replaceCaptureHash("rejected-and-changed-hash");
+    expect(
+        await dispatchFixtureOperation(t, {
+            requestId: rejectedSearchId,
+            expectedGeneration: 4,
+        }),
+    ).toMatchObject({ kind: "refused", code: "source_not_approved" });
+});
+
+test("a framing capture reference still resolves after its source is rejected", async () => {
+    const f = await seedFramingDateCapture();
+    expect(await f.settle(shownPublicationDate())).toMatchObject({
+        kind: "success",
+    });
+    await f.t.run(async (ctx) => {
+        const corpusRevisionId = f.capture.corpusRevisionId;
+        const decisionId = await ctx.db.insert("sourceDecisions", {
+            runId: f.runId,
+            corpusRevisionId,
+            sourceId: f.source._id,
+            decisionKey: "framing-rejected-source",
+            decision: "rejected",
+            occurredAt: Date.now(),
+        });
+        await upsertSourceReviewItem(ctx, {
+            runId: f.runId,
+            corpusRevisionId,
+            sourceId: f.source._id,
+            decision: "rejected",
+            sourceCreatedAt: f.source._creationTime,
+            latestDecisionId: decisionId,
+            decisionOccurredAt: Date.now(),
+        });
+    });
+    const turn = await f.t.run((ctx) => ctx.db.get(f.active.turnId));
+    assert(turn);
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.active.missionId,
+            expectedGeneration: 1,
+            cause: "framing-read-rejected-source",
+            input: {
+                kind: "read_in_context",
+                reference: documentaryReference({
+                    issuer: "capture",
+                    captureId: f.capture._id,
+                    conversationCause: {
+                        messageId: f.message._id,
+                        instructionVersion: turn.instructionVersion,
+                    },
+                }),
+            },
+        },
+    );
+    const outcome = await dispatchFixtureOperation(f.t, {
+        requestId,
+        expectedGeneration: 1,
+    });
+    expect(outcome).toMatchObject({ kind: "success" });
+    if (outcome.kind !== "success")
+        throw new Error("Expected framing capture read");
+    expect(outcome.valueJson).toContain("independent oversight");
 });
 
 test("every mixed batch request has a persisted outcome and later dispatch rechecks generation", async () => {
