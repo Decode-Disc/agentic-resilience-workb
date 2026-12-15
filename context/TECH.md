@@ -115,7 +115,7 @@ Document publication dates are distinct from event dates: structured dates retai
 
 ### Administrative Model Configuration
 
-Convex owns the OpenRouter catalogue and per-agent model defaults; bootstrap seeds a default for unassigned agents without enabling paid routes. Admin catalogue updates claim a versioned preparation before fetching fixed OpenRouter endpoints, with no redirects. Routing derives options from descriptor metadata and effective effort and keeps zero automatic provider retries. Native serializer byte profiles are calibrated offline and indexed by instruction, schema, SDK and catalogue fingerprints; a stale profile blocks dispatch until refreshed.
+Convex owns the OpenRouter catalogue and per-agent model defaults; bootstrap seeds a default for unassigned agents without enabling paid routes. Admin catalogue updates claim a versioned preparation before fetching fixed OpenRouter endpoints, with no redirects. Routing derives options from descriptor metadata and effective effort and keeps zero automatic provider retries. Native serializer byte profiles are calibrated offline and indexed by instruction, schema, SDK and catalogue fingerprints; a stale profile blocks dispatch, and a Convex cron re-measures stale catalogs offline through the same refresh path as the administrator action (`refreshStaleProfiles` in `convex/modelConfigurationActions.ts`, registered in `convex/crons.ts`), recording failures on the catalog without marking it prepared; administrators can still refresh manually.
 
 ### Mission Lifecycle and Operation Handoffs
 

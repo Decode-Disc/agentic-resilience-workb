@@ -29,11 +29,12 @@ import {
     PERSISTENCE_PAGE_SIZE,
 } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
     internalMutation,
     internalQuery,
     type MutationCtx,
+    type QueryCtx,
     mutation,
     query,
 } from "./_generated/server";
@@ -405,135 +406,266 @@ function parseRevisionCursor(cursor: string | null | undefined): number | null {
     return value;
 }
 
-/** Bounded offline refresh yields one distinct calibration revision per page, skipping contiguous identical descriptors. */
-export const profileRevisions = internalQuery({
-    args: {
-        catalogId: v.id("modelCatalog"),
-        cursor: v.optional(v.union(v.string(), v.null())),
-    },
-    returns: v.object({
-        page: v.array(schema.doc("modelRevisions")),
-        isDone: v.boolean(),
-        continueCursor: v.union(v.string(), v.null()),
-        currentRevisionId: v.union(v.id("modelRevisions"), v.null()),
-        catalogPrepared: v.boolean(),
-    }),
-    handler: async (ctx, args) => {
-        await requireAdmin(ctx);
-        const catalog = await ctx.db.get(args.catalogId);
-        if (!catalog) throw executionError("model_unavailable");
-        const beforeRevision = parseRevisionCursor(args.cursor);
-        const scanLimit = PERSISTENCE_PAGE_SIZE.modelRevisionRefreshScan;
-        const rows = await ctx.db
-            .query("modelRevisions")
-            .withIndex("by_catalog_and_revision", (q) =>
-                beforeRevision === null
-                    ? q.eq("catalogId", args.catalogId)
-                    : q
-                          .eq("catalogId", args.catalogId)
-                          .lt("revision", beforeRevision),
-            )
-            .order("desc")
-            .take(scanLimit + 1);
-        const target = rows[0];
-        if (!target)
-            return {
-                page: [],
-                isDone: true,
-                continueCursor: null,
-                currentRevisionId: catalog.currentRevisionId ?? null,
-                catalogPrepared: modelPrepared(catalog),
-            };
-        const targetSignature = revisionCalibrationSignature(target);
-        let nextRevision: number | null = null;
-        for (let i = 1; i < Math.min(rows.length, scanLimit); i++) {
-            const candidate = rows[i];
-            if (
-                candidate &&
-                revisionCalibrationSignature(candidate) !== targetSignature
-            ) {
-                nextRevision = candidate.revision;
-                break;
-            }
-        }
-        if (nextRevision === null && rows.length > scanLimit)
-            nextRevision = rows[scanLimit]?.revision ?? null;
+const profileRevisionsArgs = v.object({
+    catalogId: v.id("modelCatalog"),
+    cursor: v.optional(v.union(v.string(), v.null())),
+});
+const profileRevisionsResult = v.object({
+    page: v.array(schema.doc("modelRevisions")),
+    isDone: v.boolean(),
+    continueCursor: v.union(v.string(), v.null()),
+    currentRevisionId: v.union(v.id("modelRevisions"), v.null()),
+    catalogPrepared: v.boolean(),
+});
+
+/**
+ * Bounded offline refresh yields one distinct calibration revision per page, skipping contiguous
+ * identical descriptors. The system variant skips the administrator check for cron-driven refresh
+ * and is reachable only through internal references.
+ */
+async function profileRevisionsImpl(
+    ctx: QueryCtx,
+    args: Infer<typeof profileRevisionsArgs>,
+    system: boolean,
+) {
+    if (!system) await requireAdmin(ctx);
+    const catalog = await ctx.db.get(args.catalogId);
+    if (!catalog) throw executionError("model_unavailable");
+    const beforeRevision = parseRevisionCursor(args.cursor);
+    const scanLimit = PERSISTENCE_PAGE_SIZE.modelRevisionRefreshScan;
+    const rows = await ctx.db
+        .query("modelRevisions")
+        .withIndex("by_catalog_and_revision", (q) =>
+            beforeRevision === null
+                ? q.eq("catalogId", args.catalogId)
+                : q
+                      .eq("catalogId", args.catalogId)
+                      .lt("revision", beforeRevision),
+        )
+        .order("desc")
+        .take(scanLimit + 1);
+    const target = rows[0];
+    if (!target)
         return {
-            page: [target],
-            isDone: nextRevision === null,
-            continueCursor:
-                nextRevision === null ? null : `rev:${nextRevision + 1}`,
+            page: [],
+            isDone: true,
+            continueCursor: null,
             currentRevisionId: catalog.currentRevisionId ?? null,
             catalogPrepared: modelPrepared(catalog),
         };
-    },
+    const targetSignature = revisionCalibrationSignature(target);
+    let nextRevision: number | null = null;
+    for (let i = 1; i < Math.min(rows.length, scanLimit); i++) {
+        const candidate = rows[i];
+        if (
+            candidate &&
+            revisionCalibrationSignature(candidate) !== targetSignature
+        ) {
+            nextRevision = candidate.revision;
+            break;
+        }
+    }
+    if (nextRevision === null && rows.length > scanLimit)
+        nextRevision = rows[scanLimit]?.revision ?? null;
+    return {
+        page: [target],
+        isDone: nextRevision === null,
+        continueCursor:
+            nextRevision === null ? null : `rev:${nextRevision + 1}`,
+        currentRevisionId: catalog.currentRevisionId ?? null,
+        catalogPrepared: modelPrepared(catalog),
+    };
+}
+
+export const profileRevisions = internalQuery({
+    args: profileRevisionsArgs.fields,
+    returns: profileRevisionsResult,
+    handler: (ctx, args) => profileRevisionsImpl(ctx, args, false),
+});
+export const profileRevisionsSystem = internalQuery({
+    args: profileRevisionsArgs.fields,
+    returns: profileRevisionsResult,
+    handler: (ctx, args) => profileRevisionsImpl(ctx, args, true),
 });
 
 /** Exact profile keys include route, descriptor, tools and installed serializer identity. */
+const profilesArgs = v.object({ keys: v.array(v.string()) });
+
+async function profilesImpl(
+    ctx: QueryCtx,
+    args: Infer<typeof profilesArgs>,
+    system: boolean,
+) {
+    if (!system) await requireAdmin(ctx);
+    if (args.keys.length > NATIVE_PROFILE_BATCH_SIZE)
+        throw executionError("model_not_compatible");
+    const rows = await Promise.all(
+        args.keys.map((key) =>
+            ctx.db
+                .query("nativeInputProfiles")
+                .withIndex("by_key", (q) => q.eq("key", key))
+                .unique(),
+        ),
+    );
+    return rows.flatMap((row) =>
+        row
+            ? [
+                  {
+                      key: row.key,
+                      bytes: row.bytes,
+                      effectiveMaxOutputTokens: row.effectiveMaxOutputTokens,
+                  },
+              ]
+            : [],
+    );
+}
+
 export const profiles = internalQuery({
-    args: { keys: v.array(v.string()) },
+    args: profilesArgs.fields,
     returns: v.array(nativeProfile),
-    handler: async (ctx, args) => {
-        await requireAdmin(ctx);
-        if (args.keys.length > NATIVE_PROFILE_BATCH_SIZE)
-            throw executionError("model_not_compatible");
-        const rows = await Promise.all(
-            args.keys.map((key) =>
-                ctx.db
-                    .query("nativeInputProfiles")
-                    .withIndex("by_key", (q) => q.eq("key", key))
-                    .unique(),
-            ),
-        );
-        return rows.flatMap((row) =>
-            row
-                ? [
-                      {
-                          key: row.key,
-                          bytes: row.bytes,
-                          effectiveMaxOutputTokens:
-                              row.effectiveMaxOutputTokens,
-                      },
-                  ]
-                : [],
-        );
-    },
+    handler: (ctx, args) => profilesImpl(ctx, args, false),
 });
+export const profilesSystem = internalQuery({
+    args: profilesArgs.fields,
+    returns: v.array(nativeProfile),
+    handler: (ctx, args) => profilesImpl(ctx, args, true),
+});
+const retainNativeProfileBatchArgs = v.object({
+    profileCatalog: v.string(),
+    profiles: v.array(nativeProfile),
+});
+
+async function retainNativeProfileBatchImpl(
+    ctx: MutationCtx,
+    args: Infer<typeof retainNativeProfileBatchArgs>,
+    system: boolean,
+) {
+    if (!system) await requireAdmin(ctx);
+    if (args.profileCatalog !== NATIVE_PROFILE_CATALOG)
+        throw executionError("model_profile_version_conflict");
+    await retainNativeProfiles(ctx, args.profiles);
+    return null;
+}
+
 export const retainNativeProfileBatch = internalMutation({
-    args: { profileCatalog: v.string(), profiles: v.array(nativeProfile) },
+    args: retainNativeProfileBatchArgs.fields,
     returns: v.null(),
-    handler: async (ctx, args) => {
-        await requireAdmin(ctx);
-        if (args.profileCatalog !== NATIVE_PROFILE_CATALOG)
-            throw executionError("model_profile_version_conflict");
+    handler: (ctx, args) => retainNativeProfileBatchImpl(ctx, args, false),
+});
+export const retainNativeProfileBatchSystem = internalMutation({
+    args: retainNativeProfileBatchArgs.fields,
+    returns: v.null(),
+    handler: (ctx, args) => retainNativeProfileBatchImpl(ctx, args, true),
+});
+const retainRefreshedProfilesArgs = v.object({
+    revisionId: v.id("modelRevisions"),
+    profileCatalog: v.string(),
+    profiles: v.array(nativeProfile),
+});
+
+async function retainRefreshedProfilesImpl(
+    ctx: MutationCtx,
+    args: Infer<typeof retainRefreshedProfilesArgs>,
+    system: boolean,
+) {
+    if (!system) await requireAdmin(ctx);
+    if (args.profileCatalog !== NATIVE_PROFILE_CATALOG)
+        throw executionError("model_profile_version_conflict");
+    const revision = await ctx.db.get(args.revisionId);
+    const catalog = revision ? await ctx.db.get(revision.catalogId) : null;
+    if (!revision || !catalog) throw executionError("model_unavailable");
+    if (args.profiles.length > 0)
         await retainNativeProfiles(ctx, args.profiles);
-        return null;
+    if (
+        catalog.currentRevisionId === revision._id &&
+        catalog.status === "ready"
+    )
+        await ctx.db.patch(catalog._id, {
+            preparedSerializer: NATIVE_MODEL_SERIALIZER,
+            preparedProfileCatalog: NATIVE_PROFILE_CATALOG,
+            autoProfileRefreshFailure: undefined,
+            autoProfileRefreshClaimedUntil: undefined,
+        });
+    return null;
+}
+
+export const retainRefreshedProfiles = internalMutation({
+    args: retainRefreshedProfilesArgs.fields,
+    returns: v.null(),
+    handler: (ctx, args) => retainRefreshedProfilesImpl(ctx, args, false),
+});
+export const retainRefreshedProfilesSystem = internalMutation({
+    args: retainRefreshedProfilesArgs.fields,
+    returns: v.null(),
+    handler: (ctx, args) => retainRefreshedProfilesImpl(ctx, args, true),
+});
+
+/** Ready catalogs needing automatic profile refresh and not currently claimed or backed off. */
+export const staleProfileCatalogs = internalQuery({
+    args: { now: v.number() },
+    returns: v.array(v.id("modelCatalog")),
+    handler: async (ctx, { now }): Promise<Array<Id<"modelCatalog">>> => {
+        const rows = await ctx.db.query("modelCatalog").take(101);
+        return rows
+            .filter(
+                (model) =>
+                    model.status === "ready" &&
+                    model.currentRevisionId &&
+                    (!modelPrepared(model) ||
+                        model.autoProfileRefreshFailure !== undefined) &&
+                    !(
+                        model.autoProfileRefreshClaimedUntil !== undefined &&
+                        model.autoProfileRefreshClaimedUntil > now
+                    ),
+            )
+            .map((model) => model._id);
     },
 });
-export const retainRefreshedProfiles = internalMutation({
+
+/** Claims one stale catalog for automatic refresh unless a live claim already covers it. */
+export const claimAutoProfileRefresh = internalMutation({
     args: {
-        revisionId: v.id("modelRevisions"),
-        profileCatalog: v.string(),
-        profiles: v.array(nativeProfile),
+        catalogId: v.id("modelCatalog"),
+        now: v.number(),
+        claimedUntil: v.number(),
+    },
+    returns: v.boolean(),
+    handler: async (ctx, args): Promise<boolean> => {
+        const model = await ctx.db.get(args.catalogId);
+        if (!model || model.status !== "ready" || !model.currentRevisionId)
+            return false;
+        if (
+            modelPrepared(model) &&
+            model.autoProfileRefreshFailure === undefined
+        )
+            return false;
+        if (
+            model.autoProfileRefreshClaimedUntil !== undefined &&
+            model.autoProfileRefreshClaimedUntil > args.now
+        )
+            return false;
+        await ctx.db.patch(model._id, {
+            autoProfileRefreshClaimedUntil: args.claimedUntil,
+        });
+        return true;
+    },
+});
+
+/** Clears or records automatic refresh state without changing prepared stamps or status. */
+export const finishAutoProfileRefresh = internalMutation({
+    args: {
+        catalogId: v.id("modelCatalog"),
+        failure: v.optional(v.string()),
+        blockedUntil: v.optional(v.number()),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
-        await requireAdmin(ctx);
-        if (args.profileCatalog !== NATIVE_PROFILE_CATALOG)
-            throw executionError("model_profile_version_conflict");
-        const revision = await ctx.db.get(args.revisionId);
-        const catalog = revision ? await ctx.db.get(revision.catalogId) : null;
-        if (!revision || !catalog) throw executionError("model_unavailable");
-        if (args.profiles.length > 0)
-            await retainNativeProfiles(ctx, args.profiles);
-        if (
-            catalog.currentRevisionId === revision._id &&
-            catalog.status === "ready"
-        )
-            await ctx.db.patch(catalog._id, {
-                preparedSerializer: NATIVE_MODEL_SERIALIZER,
-                preparedProfileCatalog: NATIVE_PROFILE_CATALOG,
-            });
+        const model = await ctx.db.get(args.catalogId);
+        if (!model) return null;
+        await ctx.db.patch(model._id, {
+            autoProfileRefreshFailure: args.failure?.slice(0, 100),
+            autoProfileRefreshClaimedUntil: args.blockedUntil,
+        });
         return null;
     },
 });

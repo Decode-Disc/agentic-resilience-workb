@@ -517,6 +517,23 @@ export const MODEL_CATALOG_MAX_ENDPOINTS = 256;
 export const NATIVE_PROFILE_BATCH_SIZE = 256;
 /** CPU-only native request-profile preparation, not provider generation. */
 export const NATIVE_PROFILE_PREPARATION_TIMEOUT_MS = 60_000;
+/**
+ * Automatic stale-profile refresh detection latency, in minutes, for the Convex cron in
+ * `convex/crons.ts`. The cron only starts work; each scan is one bounded catalog read, so this
+ * bounds how soon after a deploy an unprepared catalog is picked up again.
+ */
+export const NATIVE_PROFILE_AUTO_REFRESH_INTERVAL_MINUTES = 5;
+/**
+ * Claim lease for one automatic profile-refresh run, in milliseconds. It must exceed one revision's
+ * preparation timeout plus scheduling margin so a live run is not duplicated; expiry lets a crashed
+ * run be reclaimed by a later cron tick. This is a concurrency lease, not a work deadline.
+ */
+export const NATIVE_PROFILE_AUTO_REFRESH_LEASE_MS = 5 * 60_000;
+/**
+ * Delay before retrying a catalog whose automatic profile refresh failed, in milliseconds. The
+ * recorded failure stays visible meanwhile; expiry of the delay permits the next attempt.
+ */
+export const NATIVE_PROFILE_AUTO_REFRESH_RETRY_MS = 15 * 60_000;
 export const MODEL_CATALOG_REFRESH_TIMEOUT_MS = 60_000;
 export const GENERATION_BILLING_LOOKUP_TIMEOUT_MS = 15_000;
 export const GENERATION_BILLING_MAX_RESPONSE_BYTES = 64 * 1024;

@@ -1183,6 +1183,139 @@ test.each([
     expect(missingProfileAfter.kind).toBe("ready");
 }, 30000);
 
+test("automatic stale-profile refresh repairs a stale catalog without an administrator identity", async () => {
+    const { nativePiFixtureRoute } = await import(
+        "@/__tests__/setup/pi-native"
+    );
+    const { modelPrepared } = await import("@convex/modelConfiguration");
+    const { t } = await setup();
+    const { catalogId } = await installModel(
+        t,
+        { ...nativePiFixtureRoute, reasoningEffort: "low" },
+        "saved_material_inspection",
+        { reasoningEfforts: ["low", "medium"], reasoningDefault: "medium" },
+    );
+    const deleted = await t.run(async (ctx) => {
+        const row = await ctx.db.query("nativeInputProfiles").first();
+        assert(row);
+        await ctx.db.delete(row._id);
+        await ctx.db.patch(catalogId, {
+            preparedProfileCatalog: "stale-previous-catalog-revision",
+        });
+        return row;
+    });
+    const stale = await t.run((ctx) => ctx.db.get(catalogId));
+    assert(stale);
+    expect(modelPrepared(stale)).toBe(false);
+    const external = vi.fn(() => {
+        throw new Error("External network forbidden during profile refresh");
+    });
+    vi.stubGlobal("fetch", external);
+    const outcome = await t.action(
+        internal.modelConfigurationActions.refreshStaleProfiles,
+        {},
+    );
+    expect(external).not.toHaveBeenCalled();
+    expect(outcome.failed).toEqual([]);
+    expect(outcome.refreshed).toContain(catalogId);
+    const repaired = await t.run((ctx) => ctx.db.get(catalogId));
+    assert(repaired);
+    expect(modelPrepared(repaired)).toBe(true);
+    expect(repaired.autoProfileRefreshFailure).toBeUndefined();
+    const restored = await t.run((ctx) =>
+        ctx.db
+            .query("nativeInputProfiles")
+            .withIndex("by_key", (q) => q.eq("key", deleted.key))
+            .unique(),
+    );
+    expect(restored?.bytes).toBe(deleted.bytes);
+});
+
+test("automatic stale-profile refresh leaves a current catalog untouched", async () => {
+    const { nativePiFixtureRoute } = await import(
+        "@/__tests__/setup/pi-native"
+    );
+    const { t } = await setup();
+    const { catalogId } = await installModel(
+        t,
+        { ...nativePiFixtureRoute, reasoningEffort: "low" },
+        "saved_material_inspection",
+        { reasoningEfforts: ["low", "medium"], reasoningDefault: "medium" },
+    );
+    const before = await t.run(async (ctx) => ({
+        catalog: await ctx.db.get(catalogId),
+        profiles: await ctx.db.query("nativeInputProfiles").collect(),
+    }));
+    const outcome = await t.action(
+        internal.modelConfigurationActions.refreshStaleProfiles,
+        {},
+    );
+    expect(outcome).toEqual({ refreshed: [], failed: [] });
+    const after = await t.run(async (ctx) => ({
+        catalog: await ctx.db.get(catalogId),
+        profiles: await ctx.db.query("nativeInputProfiles").collect(),
+    }));
+    expect(after.catalog).toEqual(before.catalog);
+    expect(after.profiles).toEqual(before.profiles);
+});
+
+test("automatic stale-profile refresh records an explicit failure without marking the catalog prepared, and manual refresh still repairs it", async () => {
+    const { nativePiFixtureRoute } = await import(
+        "@/__tests__/setup/pi-native"
+    );
+    const { modelPrepared } = await import("@convex/modelConfiguration");
+    const { t, admin, catalogId } = await (async () => {
+        const { t, admin } = await setup();
+        const installed = await installModel(
+            t,
+            { ...nativePiFixtureRoute, reasoningEffort: "low" },
+            "saved_material_inspection",
+            {
+                reasoningEfforts: ["low", "medium"],
+                reasoningDefault: "medium",
+            },
+        );
+        return { t, admin, catalogId: installed.catalogId };
+    })();
+    const corrupted = await t.run(async (ctx) => {
+        const row = await ctx.db.query("nativeInputProfiles").first();
+        assert(row);
+        await ctx.db.patch(row._id, { bytes: 0 });
+        await ctx.db.patch(catalogId, {
+            preparedProfileCatalog: "stale-previous-catalog-revision",
+        });
+        return row;
+    });
+    const outcome = await t.action(
+        internal.modelConfigurationActions.refreshStaleProfiles,
+        {},
+    );
+    expect(outcome.failed).toEqual([catalogId]);
+    const failedCatalog = await t.run((ctx) => ctx.db.get(catalogId));
+    assert(failedCatalog);
+    expect(modelPrepared(failedCatalog)).toBe(false);
+    expect(failedCatalog.preparedProfileCatalog).toBe(
+        "stale-previous-catalog-revision",
+    );
+    expect(failedCatalog.autoProfileRefreshFailure).toBeTruthy();
+    await t.run((ctx) =>
+        ctx.db.patch(corrupted._id, { bytes: corrupted.bytes }),
+    );
+    let cursor: string | null = null;
+    do {
+        const page: { isDone: boolean; continueCursor: string | null } =
+            await admin.action(api.modelConfigurationActions.refreshProfiles, {
+                catalogId,
+                cursor,
+            });
+        cursor = page.isDone ? null : page.continueCursor;
+    } while (cursor !== null);
+    const repaired = await t.run((ctx) => ctx.db.get(catalogId));
+    assert(repaired);
+    expect(modelPrepared(repaired)).toBe(true);
+    expect(repaired.autoProfileRefreshFailure).toBeUndefined();
+}, 30000);
+
 test("profile reads reject a transaction exceeding 256 keys", async () => {
     const { admin } = await setup();
     await expect(

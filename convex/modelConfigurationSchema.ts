@@ -88,6 +88,10 @@ export const modelConfigurationTables = {
         defaultsInitialized: v.optional(v.boolean()),
         preparedSerializer: v.optional(v.string()),
         preparedProfileCatalog: v.optional(v.string()),
+        /** Recorded automatic profile-refresh failure code; cleared by the next successful refresh. */
+        autoProfileRefreshFailure: v.optional(v.string()),
+        /** Automatic refresh claim/blocked-until timestamp (ms); a future value suppresses re-entry. */
+        autoProfileRefreshClaimedUntil: v.optional(v.number()),
         preparationKey: v.string(),
         preparationHash: v.string(),
         lastUpdateKey: v.optional(v.string()),
