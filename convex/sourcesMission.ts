@@ -12,6 +12,10 @@ import {
     type QueryCtx,
     query,
 } from "@convex/_generated/server";
+import {
+    assertAiTaskResultFitsDocumentLimit,
+    insertAiTaskResult,
+} from "@convex/aiTaskResults";
 import { requireSourcesAcquisitionRequest } from "@convex/domain/documentaryAccess";
 import {
     controlledDocumentaryUses,
@@ -95,7 +99,6 @@ import {
 import { requireQualificationResultDeadline } from "@convex/providerCalls";
 import { transitionResearchRun } from "@convex/researchRuns";
 import {
-    CONVEX_MAX_DOCUMENT_BYTES,
     MAX_OPERATION_RESULT_BYTES,
     SOURCES_HANDOFF_READ_CAPACITY,
     SOURCES_MAX_EVIDENCE_REFERENCES,
@@ -441,6 +444,39 @@ export const reserve = internalMutation({
                     : null,
                 data,
                 request.logicalKey,
+            );
+            const placeholderId = "x".repeat(64);
+            assertAiTaskResultFitsDocumentLimit(
+                {
+                    runId: run._id,
+                    corpusRevisionId: preparation.corpusRevisionId,
+                    sourceId: input.sourceId,
+                    sourceCaptureId: capture._id,
+                    taskType: "documentary_qualification",
+                    executionMode: "showcase",
+                    fixtureId: "sources-simulation",
+                    fixtureVersion: "1",
+                    schemaVersion: "documentary-qualification-v1",
+                    adapterVersion: "one-shot-v1",
+                    inputHash: placeholderId,
+                    providerCallId: placeholderId,
+                    createdAt: Date.now(),
+                    output: {
+                        kind: "documentary_qualification",
+                        preparationId: preparation._id,
+                        captureId: capture._id,
+                        contentHash: capture.contentHash ?? "",
+                        version:
+                            previous?.output.kind ===
+                            "documentary_qualification"
+                                ? previous.output.version + 1
+                                : 1,
+                        ...(previous ? { previousTaskId: previous._id } : {}),
+                        contributions,
+                        controlTaskId: placeholderId,
+                    },
+                },
+                "sources_result_capacity",
             );
             proposedQualification = {
                 input: materialized,
@@ -865,11 +901,13 @@ export const retainControl = internalMutation({
             taskType: "documentary_control" as const,
             output,
         };
-        if (getDocumentSize(controlRecord) > CONVEX_MAX_DOCUMENT_BYTES)
-            throw executionError("sources_result_capacity");
         const controlTaskId =
             existing?._id ??
-            (await ctx.db.insert("aiTaskResults", controlRecord));
+            (await insertAiTaskResult(
+                ctx,
+                controlRecord,
+                "sources_result_capacity",
+            ));
         if (input.kind === "request_documentary_check") {
             const restrictions = (input.targets ?? []).flatMap((target) => {
                 const contribution = args.contributions.find(
@@ -1010,25 +1048,29 @@ export const retainControl = internalMutation({
                 throw executionError("documentary_control_unavailable");
             return result(previous._id, observation._id);
         }
-        const taskId = await ctx.db.insert("aiTaskResults", {
-            ...base,
-            schemaVersion: "documentary-qualification-v1",
-            sourceCaptureId: capture._id,
-            taskType: "documentary_qualification",
-            output: {
-                kind: "documentary_qualification",
-                preparationId: preparation._id,
-                captureId: capture._id,
-                contentHash: capture.contentHash,
-                version:
-                    previous?.output.kind === "documentary_qualification"
-                        ? previous.output.version + 1
-                        : 1,
-                ...(previous ? { previousTaskId: previous._id } : {}),
-                contributions: reconstructed,
-                controlTaskId,
+        const taskId = await insertAiTaskResult(
+            ctx,
+            {
+                ...base,
+                schemaVersion: "documentary-qualification-v1",
+                sourceCaptureId: capture._id,
+                taskType: "documentary_qualification",
+                output: {
+                    kind: "documentary_qualification",
+                    preparationId: preparation._id,
+                    captureId: capture._id,
+                    contentHash: capture.contentHash,
+                    version:
+                        previous?.output.kind === "documentary_qualification"
+                            ? previous.output.version + 1
+                            : 1,
+                    ...(previous ? { previousTaskId: previous._id } : {}),
+                    contributions: reconstructed,
+                    controlTaskId,
+                },
             },
-        });
+            "sources_result_capacity",
+        );
         await ctx.db.patch(preparation._id, {
             sourcesMission: {
                 ...data,

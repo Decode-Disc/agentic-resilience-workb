@@ -1,5 +1,9 @@
 import type { DataModel, Id } from "@convex/_generated/dataModel";
 import {
+    insertAiTaskResult,
+    patchAiTaskResultOutput,
+} from "@convex/aiTaskResults";
+import {
     groupClaimsForCanonicalization,
     normalizeCanonicalText,
     type RawClaimInput,
@@ -638,7 +642,7 @@ export const generateClaimsForRun = internalMutation({
         const now = Date.now();
 
         // 8. Insert AITaskResult (proposing task)
-        const aiTaskResultId = await ctx.db.insert("aiTaskResults", {
+        const aiTaskResultId = await insertAiTaskResult(ctx, {
             runId: run._id,
             corpusRevisionId,
             taskType: "showcase_claim_extraction" as const,
@@ -748,12 +752,10 @@ export const generateClaimsForRun = internalMutation({
         }
 
         // 10. Update AITaskResult output with claimIds
-        await ctx.db.patch(aiTaskResultId, {
-            output: {
-                kind: "claim_extraction" as const,
-                claimCount: canonicalClaims.length,
-                claimIds: createdClaimIds,
-            },
+        await patchAiTaskResultOutput(ctx, aiTaskResultId, {
+            kind: "claim_extraction" as const,
+            claimCount: canonicalClaims.length,
+            claimIds: createdClaimIds,
         });
 
         return {

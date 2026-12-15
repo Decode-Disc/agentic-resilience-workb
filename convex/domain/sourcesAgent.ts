@@ -31,6 +31,7 @@ import {
     SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
 } from "@convex/resourcePolicy";
 import { ConvexError, getDocumentSize, type Infer, v } from "convex/values";
+import { convexToZod } from "convex-helpers/server/zod4";
 import { validate } from "convex-helpers/validators";
 import {
     displayedQuestionCondition,
@@ -218,6 +219,26 @@ const modelQualificationInput = qualificationSubmissionInput
         ),
     });
 
+function boundQualificationChanges<
+    Validator extends
+        | typeof modelQualificationInput
+        | typeof qualificationSubmissionInput,
+>(validator: Validator) {
+    const base = convexToZod(validator);
+    return base.extend({
+        changes: base.shape.changes
+            .min(1)
+            .max(SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS),
+    });
+}
+
+const modelQualificationZodSchema = boundQualificationChanges(
+    modelQualificationInput,
+);
+const qualificationSubmissionZodSchema = boundQualificationChanges(
+    qualificationSubmissionInput,
+);
+
 /** Retains the exact qualification identities presented in the admitted Sources snapshot. */
 export function projectSourcesOperationAdmission(snapshot: unknown) {
     const work = domainSnapshot(snapshot).activeWork;
@@ -367,6 +388,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
                 documentarySubmissionResult,
                 true,
             ),
+            inputZodSchema: qualificationSubmissionZodSchema,
             version: 3,
         },
         request_documentary_check: {
@@ -403,12 +425,15 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
         if (wire) return wire;
         if (name === "submit_documentary_qualification") {
             const inputValidator = qualificationModelInput(snapshot);
+            const observed = inputValidator === modelQualificationInput;
             return {
-                description:
-                    inputValidator === modelQualificationInput
-                        ? observedQualificationDescription
-                        : unmarkedQualificationDescription,
+                description: observed
+                    ? observedQualificationDescription
+                    : unmarkedQualificationDescription,
                 inputValidator,
+                inputZodSchema: observed
+                    ? modelQualificationZodSchema
+                    : qualificationSubmissionZodSchema,
             };
         }
         return {

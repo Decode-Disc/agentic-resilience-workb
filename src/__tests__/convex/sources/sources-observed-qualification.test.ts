@@ -3,13 +3,19 @@ import { qualificationSubmissionInput } from "@convex/domain/sourcesContracts";
 import { getAgentAuthority } from "@convex/execution/agentAuthorityCatalog";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { agentToolSchemas } from "@convex/execution/agentDefinition";
-import { piInputProfileKey } from "@convex/integrations/modelInput";
+import {
+    agentOperationInputSchema,
+    piInputProfileKey,
+} from "@convex/integrations/modelInput";
+import { piToolMetadata } from "@convex/integrations/piModelAdapter";
 import {
     modelConfigurationKey,
     recommendedReasoningEffort,
 } from "@convex/integrations/modelRouting";
 import { prepareNativeProfiles } from "@convex/integrations/piModelProfiles";
 import { SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS } from "@convex/resourcePolicy";
+import type { Tool } from "@earendil-works/pi-ai";
+import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { assert, expect, test, vi } from "vitest";
 import { fixtureModelDescriptor } from "@/__tests__/setup/model-configuration";
 import { nativePiFixtureRoute } from "@/__tests__/setup/pi-native";
@@ -165,3 +171,131 @@ test("prepareNativeProfiles covers both observed_v1 and unmarked Sources qualifi
         expect(keySet.has(key), "current sources_v1").toBe(true);
     }
 }, 120000);
+
+test("Sources qualification tool schema declares minItems and maxItems on changes while keeping Convex IDs", async () => {
+    const sampleChange = {
+        contribution: {
+            needIds: ["common-context"],
+            statement: "The company sells workflow software.",
+            period: "FY2025",
+            modality: "description",
+            attribution: "10-K filing",
+            kind: "asserted_fact",
+            evidence: [
+                {
+                    readRequestId: "request-id-1",
+                    passageOrder: 0,
+                },
+            ],
+        },
+    };
+    const snapshots: {
+        variant: "observed_v1" | "unmarked";
+        snapshot: { activeWork: Record<string, unknown> };
+        baseArgs: Record<string, string | null>;
+        expectedIdFields: string[];
+    }[] = [
+        {
+            variant: "observed_v1",
+            snapshot: {
+                activeWork: { qualificationInputVersion: "observed_v1" },
+            },
+            baseArgs: {
+                sourceId: "source-id-1",
+                captureId: "capture-id-1",
+            },
+            expectedIdFields: ["sourceId", "captureId"],
+        },
+        {
+            variant: "unmarked",
+            snapshot: { activeWork: {} },
+            baseArgs: {
+                sourceId: "source-id-1",
+                captureId: "capture-id-1",
+                expectedTaskId: null,
+            },
+            expectedIdFields: ["sourceId", "captureId", "expectedTaskId"],
+        },
+    ];
+
+    for (const entry of snapshots) {
+        const tool = agentToolSchemas(
+            sourcesDefinition,
+            entry.snapshot,
+        ).submit_documentary_qualification;
+        assert(tool, `Missing tool schema for ${entry.variant}`);
+        const jsonSchema = await agentOperationInputSchema(tool).jsonSchema;
+        expect(jsonSchema).toMatchObject({
+            properties: {
+                changes: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
+                },
+            },
+        });
+        const properties = jsonSchema.properties as Record<
+            string,
+            Record<string, unknown>
+        >;
+        for (const field of entry.expectedIdFields)
+            expect(properties[field]).toBeDefined();
+        expect(properties.sourceId).toMatchObject({
+            type: "string",
+            description: expect.stringContaining("Id<sources>"),
+        });
+        expect(properties.captureId).toMatchObject({
+            type: "string",
+            description: expect.stringContaining("Id<sourceCaptures>"),
+        });
+        if (entry.variant === "unmarked") {
+            expect(properties.expectedTaskId).toMatchObject({
+                anyOf: expect.arrayContaining([
+                    expect.objectContaining({
+                        type: "string",
+                        description:
+                            expect.stringContaining("Id<aiTaskResults>"),
+                    }),
+                    { type: "null" },
+                ]),
+            });
+        }
+
+        const metadata = await piToolMetadata(
+            "submit_documentary_qualification",
+            tool,
+        );
+        const piTool: Tool = {
+            name: metadata.name,
+            description: metadata.description,
+            parameters: await metadata.parameters,
+        };
+        const callForCount = (count: number) => ({
+            type: "toolCall" as const,
+            id: `call-${entry.variant}-${count}`,
+            name: "submit_documentary_qualification",
+            arguments: {
+                ...entry.baseArgs,
+                changes: Array.from({ length: count }, () => sampleChange),
+            },
+        });
+        expect(() => validateToolArguments(piTool, callForCount(0))).toThrow(
+            /changes:/,
+        );
+        expect(() =>
+            validateToolArguments(
+                piTool,
+                callForCount(SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS + 1),
+            ),
+        ).toThrow(/changes:/);
+        expect(
+            validateToolArguments(piTool, callForCount(1)).changes,
+        ).toHaveLength(1);
+        expect(
+            validateToolArguments(
+                piTool,
+                callForCount(SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS),
+            ).changes,
+        ).toHaveLength(SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS);
+    }
+});

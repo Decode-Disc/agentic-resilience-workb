@@ -350,6 +350,16 @@ export const DOSSIER_PURGE_BATCH = 100;
 // Leave transaction capacity for journal children and retained fragments.
 export const DOSSIER_PURGE_PARENT_SCAN_BYTES = 2 * 1024 * 1024;
 
+/**
+ * Domain/anti-runaway bound: caps contribution items per `submit_documentary_qualification` call
+ * and cumulative contributions retained for one capture so single-capture qualifications stay
+ * analyst-readable and runaway array emissions fail cleanly.
+ * Source: live submissions (2026-12-09 to 2026-12-13) range 1–10 contributions per capture,
+ * while a runaway `glm-5.3-flash` generation emitted 126 despite planning 7 (issue #37).
+ * Exhaustion: enforced in the tool JSON Schema (`minItems`/`maxItems`) and domain validation
+ * (`qualification_invalid` per submission, `qualification_capacity` for cumulative capture total).
+ * Does not guarantee `CONVEX_MAX_DOCUMENT_BYTES`, which is enforced separately on `aiTaskResults` persistence.
+ */
 export const SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS = 15;
 
 /** Maximum authored documentary search length before provider dispatch. */
