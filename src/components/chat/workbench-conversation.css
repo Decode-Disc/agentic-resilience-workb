@@ -319,7 +319,9 @@
 }
 /* Placed after the body rules it overrides on short screens. */
 @media (height < 700px) {
+    /* The questions' usual cap moves to this single scrolling area, so the panel stays as compact as before. */
     [data-slot="conversation-pending-details"] {
+        max-height: calc(var(--pending-body-max-height) + 44px);
         overflow-y: auto;
         overscroll-behavior: contain;
         scroll-padding-block: 8px;
