@@ -28,7 +28,7 @@ import {
     operationRequestDocument,
 } from "./tableValidators";
 
-/** Stable request rendering: per-generation correlation ids never enter a refusal signature. */
+/** Stable rendering: per-generation correlation ids never enter a refusal signature. */
 function stableRequestInput(value: unknown): string {
     if (Array.isArray(value))
         return `[${value.map(stableRequestInput).join(",")}]`;
@@ -44,6 +44,15 @@ function stableRequestInput(value: unknown): string {
             .join(",")}}`;
     }
     return JSON.stringify(value) ?? "";
+}
+
+function stableOutputIdentity(raw: string): string {
+    if (!raw) return "";
+    try {
+        return stableRequestInput(JSON.parse(raw));
+    } catch {
+        return raw;
+    }
 }
 
 /** The refusal a settled invocation ended with, or empty when it did not end in refusal. */
@@ -62,7 +71,7 @@ async function invocationRefusalSignature(
                 invocation.receivedOutputTextId ?? invocation.rawOutputTextId;
             if (textId) output = (await ctx.db.get(textId))?.contentHash ?? "";
         }
-        return `completion:${invocation.correction.fingerprint ?? invocation.correction.code}:${output}`;
+        return `completion:${invocation.correction.fingerprint ?? invocation.correction.code}:${stableRequestInput(invocation.correction.issues)}:${stableOutputIdentity(output)}`;
     }
     if (!invocation.requestIds?.length) return "";
     const parts: string[] = [];
@@ -71,11 +80,16 @@ async function invocationRefusalSignature(
         const outcome = request?.outcome;
         if (
             request?.missionId === invocation.missionId &&
+            outcome?.kind === "success"
+        )
+            return "";
+        if (
+            request?.missionId === invocation.missionId &&
             outcome &&
             (outcome.kind === "refused" || outcome.kind === "unavailable")
         )
             parts.push(
-                `${request.input.kind}:${outcome.kind}:${outcome.code}:${stableRequestInput(request.input)}`,
+                `${request.input.kind}:${outcome.kind}:${outcome.code}:${stableRequestInput(request.input)}:${stableRequestInput("issues" in outcome ? outcome.issues : "validation" in outcome ? outcome.validation : "")}`,
             );
     }
     return parts.sort().join("|");
@@ -86,25 +100,36 @@ export const simulationRepetition = internalQuery({
     args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
     returns: v.boolean(),
     handler: async (ctx, args) => {
+        const snapshot = await ctx.db.get(args.missionId);
+        if (snapshot?.provenance !== "simulation") return false;
+        if (["completed", "cancelled", "blocked"].includes(snapshot.status))
+            return false;
         const { mission } = await requireMissionAuthority(
             ctx,
             args.missionId,
             args.expectedGeneration,
         );
-        if (mission.provenance !== "simulation") return false;
         const lastSettledId = mission.lastSettledInvocationId;
         if (!lastSettledId) return false;
         const invocations = await ctx.db
             .query("agentInvocations")
             .withIndex("by_mission", (q) => q.eq("missionId", mission._id))
             .order("desc")
-            .take(4);
+            .take(8);
         const lastIndex = invocations.findIndex(
             (invocation) => invocation._id === lastSettledId,
         );
-        const previous =
-            lastIndex >= 0 ? invocations[lastIndex + 1] : undefined;
         const last = lastIndex >= 0 ? invocations[lastIndex] : undefined;
+        const previous =
+            lastIndex >= 0
+                ? invocations
+                      .slice(lastIndex + 1)
+                      .find(
+                          (invocation) =>
+                              invocation.purpose !== "compaction" &&
+                              invocation.status !== "started",
+                      )
+                : undefined;
         if (!last || !previous) return false;
         const signature = await invocationRefusalSignature(ctx, last);
         return (
