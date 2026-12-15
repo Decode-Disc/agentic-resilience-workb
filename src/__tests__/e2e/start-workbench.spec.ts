@@ -3,7 +3,7 @@ import type { internal } from "@convex/_generated/api";
 import { expect } from "@playwright/test";
 import type { FunctionReturnType } from "convex/server";
 import {
-    openFirstQuestion,
+    editFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 import { browserTestSlot, test } from "../../../e2e/support/browser-workspace";
@@ -97,11 +97,7 @@ for (const viewport of [
             page.getByText("Adjust the research program", { exact: true }),
         ).toHaveCount(0);
         const input = page.getByRole("textbox");
-        await reviewResearchProgram(page);
-        await openFirstQuestion(page);
-        await page
-            .getByRole("button", { name: "Edit question", exact: true })
-            .click();
+        await editFirstQuestion(page);
         const editor = page.getByRole("textbox", {
             name: "Edit research question",
             exact: true,

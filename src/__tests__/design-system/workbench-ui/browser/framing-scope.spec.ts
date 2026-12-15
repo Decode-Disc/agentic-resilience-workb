@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
     addResearchQuestion,
     changeResearchScope,
+    editFirstQuestion,
     openFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
@@ -120,11 +121,7 @@ test("the open context card stays beside the program while entering a question",
 }) => {
     await page.setViewportSize({ width: 1672, height: 1005 });
     await page.goto("/?layout=start&screen=framing&theme=dark");
-    await reviewResearchProgram(page);
-    await openFirstQuestion(page);
-    await page
-        .getByRole("button", { name: "Edit question", exact: true })
-        .click();
+    await editFirstQuestion(page);
     await expect(
         page.getByRole("textbox", {
             name: "Edit research question",

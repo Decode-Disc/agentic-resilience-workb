@@ -4,9 +4,11 @@ type Scope = Pick<typeof screen, "getByRole">;
 
 /** The first row of a prepared research program, which starts folded like every other question. */
 export function firstQuestionRow(scope: Scope = screen) {
-    return within(
+    const [row] = within(
         scope.getByRole("list", { name: "Research questions" }),
-    ).getAllByRole("button")[0];
+    ).getAllByRole("button");
+    if (!row) throw new Error("The program has no question row");
+    return row;
 }
 
 /** Opens the first question, as the analyst does before reading or editing it. */

@@ -53,3 +53,12 @@ export async function openFirstQuestion(scope: Page | Locator) {
         .first();
     if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
 }
+
+/** Opens the program and the first question, then starts editing it. */
+export async function editFirstQuestion(page: Page) {
+    await reviewResearchProgram(page);
+    await openFirstQuestion(page);
+    await page
+        .getByRole("button", { name: "Edit question", exact: true })
+        .click();
+}

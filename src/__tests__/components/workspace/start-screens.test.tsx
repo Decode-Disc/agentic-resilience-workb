@@ -25,6 +25,23 @@ import {
 import { useCompanySearch } from "@/components/workspace/start/use-company-search";
 import { StartScreenPreview } from "@/development/workbench-ui/start-screen-examples";
 
+/** The illustrative framing screen with its first question opened, as before reading or editing it. */
+function renderFramingWithFirstQuestionOpen() {
+    sessionStorage.clear();
+    render(
+        <StartScreenPreview
+            name="framing"
+            theme="light"
+            onNavigate={vi.fn()}
+        />,
+    );
+    const program = within(
+        screen.getByRole("region", { name: "Proposed framing" }),
+    );
+    openFirstQuestion(program);
+    return program;
+}
+
 describe("Start presentation without backend providers", () => {
     it("reports composer edits and shows a value supplied by the caller", async () => {
         const change = vi.fn();
@@ -152,18 +169,7 @@ describe("Start presentation without backend providers", () => {
         ).toBeTruthy();
     });
     it("edits a question inline without taking over the conversation composer", () => {
-        sessionStorage.clear();
-        render(
-            <StartScreenPreview
-                name="framing"
-                theme="light"
-                onNavigate={vi.fn()}
-            />,
-        );
-        const program = within(
-            screen.getByRole("region", { name: "Proposed framing" }),
-        );
-        openFirstQuestion(program);
+        const program = renderFramingWithFirstQuestionOpen();
         fireEvent.click(program.getByRole("button", { name: "Edit question" }));
         const editor = within(
             program.getByRole("region", { name: "Framing summary" }),
@@ -195,18 +201,7 @@ describe("Start presentation without backend providers", () => {
         ).toBe(false);
     });
     it("cancels a question edit without changing its wording and returns focus to its editing command", async () => {
-        sessionStorage.clear();
-        render(
-            <StartScreenPreview
-                name="framing"
-                theme="light"
-                onNavigate={vi.fn()}
-            />,
-        );
-        const program = within(
-            screen.getByRole("region", { name: "Proposed framing" }),
-        );
-        openFirstQuestion(program);
+        const program = renderFramingWithFirstQuestionOpen();
         const original = program.getByRole("region", {
             name: "Framing summary",
         }).textContent;

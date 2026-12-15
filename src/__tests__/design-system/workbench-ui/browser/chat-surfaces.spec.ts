@@ -1,9 +1,22 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import {
     openFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
+
+/** Opens the illustrative framing program at a viewport, with the context card closed so the dock sits beside the conversation. */
+async function openProgramBesideConversation(
+    page: Page,
+    viewport: { width: number; height: number },
+) {
+    await page.setViewportSize(viewport);
+    await page.goto("/?layout=start&screen=framing&theme=light");
+    await page
+        .getByRole("button", { name: "Close research context", exact: true })
+        .click();
+    await reviewResearchProgram(page);
+}
 
 test("the framing dock receives pointer input beside conversation work in a short viewport", async ({
     page,
@@ -96,12 +109,7 @@ test("context navigation stays usable while details scroll under the close actio
 test("the analyst drags the question panel taller without covering the latest conversation", async ({
     page,
 }) => {
-    await page.setViewportSize({ width: 1280, height: 760 });
-    await page.goto("/?layout=start&screen=framing&theme=light");
-    await page
-        .getByRole("button", { name: "Close research context", exact: true })
-        .click();
-    await reviewResearchProgram(page);
+    await openProgramBesideConversation(page, { width: 1280, height: 760 });
     await page.getByRole("button", { name: "1 Coordination" }).click();
     const body = page.locator('[data-slot="conversation-pending-body"]');
     const grip = page.getByRole("separator", {
@@ -145,12 +153,7 @@ test("the analyst drags the question panel taller without covering the latest co
 test("on a short screen the questions scroll as one area under the wheel, with no resize handle", async ({
     page,
 }) => {
-    await page.setViewportSize({ width: 1280, height: 620 });
-    await page.goto("/?layout=start&screen=framing&theme=light");
-    await page
-        .getByRole("button", { name: "Close research context", exact: true })
-        .click();
-    await reviewResearchProgram(page);
+    await openProgramBesideConversation(page, { width: 1280, height: 620 });
     const program = page.locator('[data-slot="conversation-pending-panel"]');
     await expect(
         program.getByRole("separator", { name: /^Resize / }),

@@ -4,7 +4,7 @@ import {
     documentFitsViewport,
 } from "@/__tests__/helpers/browser-observations";
 import {
-    openFirstQuestion,
+    editFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -344,11 +344,7 @@ test("question actions open on the first click from a resting composer", async (
             exact: true,
         }),
     ).toBeFocused();
-    await reviewResearchProgram(page);
-    await openFirstQuestion(page);
-    await page
-        .getByRole("button", { name: "Edit question", exact: true })
-        .click();
+    await editFirstQuestion(page);
     await expect(
         page.getByRole("textbox", {
             name: "Edit research question",

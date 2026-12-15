@@ -5,7 +5,7 @@ import {
 } from "@/__tests__/helpers/browser-observations";
 import {
     changeResearchScope,
-    openFirstQuestion,
+    editFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -88,11 +88,7 @@ for (const viewport of [
         await expect(
             page.getByRole("button", { name: "Start research", exact: true }),
         ).toBeInViewport();
-        await reviewResearchProgram(page);
-        await openFirstQuestion(page);
-        await page
-            .getByRole("button", { name: "Edit question", exact: true })
-            .click();
+        await editFirstQuestion(page);
         await expect(
             page.getByRole("textbox", {
                 name: "Edit research question",
@@ -128,11 +124,7 @@ test("a short mobile viewport keeps the question editor inside the conversation 
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?layout=start&screen=framing&theme=dark");
-    await reviewResearchProgram(page);
-    await openFirstQuestion(page);
-    await page
-        .getByRole("button", { name: "Edit question", exact: true })
-        .click();
+    await editFirstQuestion(page);
     await page.setViewportSize({ width: 390, height: 500 });
     const thread = page.getByRole("region", {
         name: "Framing conversation",
