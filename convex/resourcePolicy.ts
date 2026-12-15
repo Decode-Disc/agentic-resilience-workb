@@ -344,6 +344,15 @@ export const SOURCES_HANDOFF_READ_CAPACITY = {
     ranges: 3072,
 } as const;
 
+/**
+ * Domain capacity bound: exact passages cited by one qualification contribution or targeted documentary check.
+ * Purpose: keep a submission analyst-readable and refuse unbounded model array emissions cleanly.
+ * Scope/unit: one `documentaryEvidenceSelectionValidator` entry per `changes[].contribution.evidence`
+ * or `request_documentary_check.evidence` call; an item count, not a byte ceiling.
+ * Source: domain acceptance in `sources.ts` and `sourcesMission.ts` has always required 1–8 references.
+ * Exhaustion: the tool JSON Schema declares `minItems`/`maxItems` from this constant, and domain validation rejects with
+ * `qualification_invalid` or `documentary_check_invalid`; this creates no new resource allowance.
+ */
 export const SOURCES_MAX_EVIDENCE_REFERENCES = 8;
 
 /** Analyst reader excerpts: cited passages with one neighbour each side, or the opening of an unqualified capture. The original stays one link away. */

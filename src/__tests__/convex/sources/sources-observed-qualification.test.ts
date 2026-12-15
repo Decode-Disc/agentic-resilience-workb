@@ -13,7 +13,10 @@ import {
     recommendedReasoningEffort,
 } from "@convex/integrations/modelRouting";
 import { prepareNativeProfiles } from "@convex/integrations/piModelProfiles";
-import { SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS } from "@convex/resourcePolicy";
+import {
+    SOURCES_MAX_EVIDENCE_REFERENCES,
+    SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
+} from "@convex/resourcePolicy";
 import type { Tool } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { assert, expect, test, vi } from "vitest";
@@ -298,4 +301,182 @@ test("Sources qualification tool schema declares minItems and maxItems on change
             ).changes,
         ).toHaveLength(SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS);
     }
+});
+
+test("Sources tool schemas bound evidence selections to the documented domain capacity", async () => {
+    const selections = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+            readRequestId: `request-id-${index}`,
+            passageOrder: index,
+        }));
+
+    const qualificationSnapshots = [
+        { activeWork: { qualificationInputVersion: "observed_v1" } },
+        { activeWork: {} },
+    ];
+    for (const snapshot of qualificationSnapshots) {
+        const tool = agentToolSchemas(
+            sourcesDefinition,
+            snapshot,
+        ).submit_documentary_qualification;
+        assert(
+            tool,
+            `Missing qualification tool for ${JSON.stringify(snapshot)}`,
+        );
+        const jsonSchema = await agentOperationInputSchema(tool).jsonSchema;
+        expect(jsonSchema).toMatchObject({
+            properties: {
+                changes: {
+                    items: {
+                        properties: {
+                            contribution: {
+                                properties: {
+                                    evidence: {
+                                        type: "array",
+                                        minItems: 1,
+                                        maxItems:
+                                            SOURCES_MAX_EVIDENCE_REFERENCES,
+                                        items: {
+                                            properties: {
+                                                readRequestId: {
+                                                    type: "string",
+                                                    description:
+                                                        expect.stringContaining(
+                                                            "Id<agentOperationRequests>",
+                                                        ),
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+    }
+
+    const [observedSnapshot] = qualificationSnapshots;
+    assert(observedSnapshot, "Missing observed_v1 qualification snapshot");
+    const qualification = agentToolSchemas(
+        sourcesDefinition,
+        observedSnapshot,
+    ).submit_documentary_qualification;
+    assert(qualification);
+    const qualificationMetadata = await piToolMetadata(
+        "submit_documentary_qualification",
+        qualification,
+    );
+    const qualificationTool: Tool = {
+        name: qualificationMetadata.name,
+        description: qualificationMetadata.description,
+        parameters: await qualificationMetadata.parameters,
+    };
+    const qualificationCall = (count: number) => ({
+        type: "toolCall" as const,
+        id: `qualification-evidence-${count}`,
+        name: "submit_documentary_qualification",
+        arguments: {
+            sourceId: "source-id-1",
+            captureId: "capture-id-1",
+            changes: [
+                {
+                    contribution: {
+                        needIds: ["common-context"],
+                        statement: "The company sells workflow software.",
+                        period: "FY2025",
+                        modality: "description",
+                        attribution: "10-K filing",
+                        kind: "asserted_fact",
+                        evidence: selections(count),
+                    },
+                },
+            ],
+        },
+    });
+    expect(() =>
+        validateToolArguments(qualificationTool, qualificationCall(0)),
+    ).toThrow(/evidence:/);
+    expect(() =>
+        validateToolArguments(
+            qualificationTool,
+            qualificationCall(SOURCES_MAX_EVIDENCE_REFERENCES + 1),
+        ),
+    ).toThrow(/evidence:/);
+    expect(
+        validateToolArguments(qualificationTool, qualificationCall(1))
+            .changes[0]?.contribution.evidence,
+    ).toHaveLength(1);
+    expect(
+        validateToolArguments(
+            qualificationTool,
+            qualificationCall(SOURCES_MAX_EVIDENCE_REFERENCES),
+        ).changes[0]?.contribution.evidence,
+    ).toHaveLength(SOURCES_MAX_EVIDENCE_REFERENCES);
+
+    const check = agentToolSchemas(sourcesDefinition).request_documentary_check;
+    assert(check, "Missing documentary check tool");
+    const checkSchema = await agentOperationInputSchema(check).jsonSchema;
+    expect(checkSchema).toMatchObject({
+        properties: {
+            sourceId: {
+                type: "string",
+                description: expect.stringContaining("Id<sources>"),
+            },
+            evidence: {
+                type: "array",
+                minItems: 1,
+                maxItems: SOURCES_MAX_EVIDENCE_REFERENCES,
+                items: {
+                    properties: {
+                        readRequestId: {
+                            type: "string",
+                            description: expect.stringContaining(
+                                "Id<agentOperationRequests>",
+                            ),
+                        },
+                    },
+                },
+            },
+        },
+    });
+    const checkMetadata = await piToolMetadata(
+        "request_documentary_check",
+        check,
+    );
+    const checkTool: Tool = {
+        name: checkMetadata.name,
+        description: checkMetadata.description,
+        parameters: await checkMetadata.parameters,
+    };
+    const checkCall = (count: number) => ({
+        type: "toolCall" as const,
+        id: `check-evidence-${count}`,
+        name: "request_documentary_check",
+        arguments: {
+            needId: "common-context",
+            sourceId: "source-id-1",
+            proposition: "The company sells workflow software.",
+            evidence: selections(count),
+        },
+    });
+    expect(() => validateToolArguments(checkTool, checkCall(0))).toThrow(
+        /evidence:/,
+    );
+    expect(() =>
+        validateToolArguments(
+            checkTool,
+            checkCall(SOURCES_MAX_EVIDENCE_REFERENCES + 1),
+        ),
+    ).toThrow(/evidence:/);
+    expect(
+        validateToolArguments(checkTool, checkCall(1)).evidence,
+    ).toHaveLength(1);
+    expect(
+        validateToolArguments(
+            checkTool,
+            checkCall(SOURCES_MAX_EVIDENCE_REFERENCES),
+        ).evidence,
+    ).toHaveLength(SOURCES_MAX_EVIDENCE_REFERENCES);
 });
