@@ -284,6 +284,82 @@ test.each([
     expect(run?.fixedFramingRevisionId).toBeUndefined();
 });
 
+test("live identical prose refusals continue natively instead of stopping", async () => {
+    const original =
+        "Investigate estimate review after the latest announcement.";
+    const content = {
+        scope: original,
+        questions: [
+            {
+                id: "control",
+                shortLabel: "Control",
+                text: "Who can change validation rules?",
+                rationale: "Locate workflow authority.",
+            },
+        ],
+    };
+    const prose =
+        "I propose investigating who controls validation. Which announcement do you mean?";
+    const { t, client, runId } = await seedWorkbench(
+        false,
+        nativePiFixtureRoute,
+        undefined,
+        original,
+        undefined,
+        currentVersions.workbench_v1,
+        "balanced",
+        false,
+        { publicContextBudget: { searches: 1, readings: 1 } },
+    );
+    vi.stubEnv("EXA_API_KEY", "");
+    vi.stubEnv("OPENROUTER_API_KEY", "local-fixture-only");
+    const requests: string[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url, init) => {
+            requests.push(String(init.body));
+            const step = requests.length;
+            if (step === 1) return reply(prose);
+            if (step === 2) {
+                expect(requests.at(-1)).toContain("framing_program_required");
+                return reply(prose);
+            }
+            if (step === 3) {
+                expect(requests.at(-1)).toContain("framing_program_required");
+                return toolReply("adjust_framing", {
+                    eventBasis: {
+                        kind: "unresolved_event",
+                        activityExcerpt: original,
+                        eventPhrase: "the latest announcement",
+                        candidates: [],
+                    },
+                    content,
+                });
+            }
+            if (step === 4)
+                return reply(
+                    "The provisional program is saved. Which announcement do you mean?",
+                );
+            throw new Error(
+                "Unexpected generation after live identical refusals",
+            );
+        }),
+    );
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10), 500);
+    expect(requests).toHaveLength(4);
+    expect(await client.query(api.framing.get, { runId })).toMatchObject({
+        revision: 2,
+        content,
+    });
+    const mission = await t.run((ctx) =>
+        ctx.db
+            .query("agentMissions")
+            .filter((q) => q.eq(q.field("runId"), runId))
+            .first(),
+    );
+    expect(mission?.blockCode).not.toBe("repetition_stop");
+});
+
 test("exhausted cumulative work budget blocks initial correction without publishing prose", async () => {
     const { t, client, runId } = await seedWorkbench(
         false,

@@ -13,6 +13,7 @@ import {
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
 import { restoreTestGlobalsAfterEach } from "@/__tests__/setup/test-globals";
+import { seedWorkbench, startWorkbenchTurn } from "@/__tests__/setup/workbench";
 
 restoreTestGlobalsAfterEach();
 
@@ -58,6 +59,301 @@ test("Pi continues a mission when its domain requires refreshed completion conte
     } finally {
         completion.mockRestore();
     }
+}, 30000);
+
+/** Bounds a simulate spy so a looping worker fails fast instead of hanging the suite. */
+function breakeredSimulate<T>(
+    definition: { simulate?: (input: T) => unknown },
+    respond: (input: T) => unknown,
+) {
+    const counter = { calls: 0 };
+    const target = definition as { simulate: (input: T) => unknown };
+    const spy = vi.spyOn(target, "simulate").mockImplementation((input) => {
+        if (++counter.calls > 50) throw new Error("simulation circuit breaker");
+        return respond(input);
+    });
+    return { counter, spy };
+}
+
+test("Pi stops a simulated mission repeating an identical refused operation", async () => {
+    const { savedMaterialInspectionDefinition } = await import(
+        "@convex/domain/savedMaterialInspection"
+    );
+    const { counter, spy: simulate } = breakeredSimulate(
+        savedMaterialInspectionDefinition,
+        () => ({
+            kind: "operations",
+            requests: [
+                {
+                    callId: "sim-loop",
+                    name: "read_in_context",
+                    inputJson: JSON.stringify({}),
+                },
+            ],
+        }),
+    );
+    try {
+        const { t, missionId } = await simulatedPiMissionFixture();
+        await t.mutation(internal.execution.missions.resume, {
+            missionId,
+            expectedGeneration: 4,
+            simulation: true,
+        });
+        await t.finishAllScheduledFunctions(
+            () => vi.advanceTimersByTime(10),
+            500,
+        );
+        expect(await t.run((ctx) => ctx.db.get(missionId))).toMatchObject({
+            status: "blocked",
+            blockCode: "repetition_stop",
+        });
+        // Two settled refusals stop the mission: 2 generations, 2 simulate calls each.
+        expect(counter.calls).toBeLessThanOrEqual(6);
+        const settled = await t.run((ctx) =>
+            ctx.db
+                .query("agentInvocations")
+                .withIndex("by_mission", (q) => q.eq("missionId", missionId))
+                .collect(),
+        );
+        expect(
+            settled.filter(
+                (invocation) =>
+                    invocation.status === "returned" &&
+                    invocation.requestIds?.length,
+            ),
+        ).toHaveLength(2);
+    } finally {
+        simulate.mockRestore();
+    }
+}, 30000);
+
+test("Pi stops a simulated mission repeating an identical refused completion", async () => {
+    const { workbenchDefinition } = await import(
+        "@convex/domain/workbenchAgent"
+    );
+    const { counter, spy: simulate } = breakeredSimulate(
+        workbenchDefinition,
+        () => ({
+            kind: "complete" as const,
+            text: "I propose examining workflow control.",
+        }),
+    );
+    try {
+        const f = await seedWorkbench(
+            true,
+            undefined,
+            60_000,
+            "Can insurers bypass CCC during estimate review after the latest announcement?",
+        );
+        const active = await startWorkbenchTurn(f, true);
+        await f.t.mutation(internal.execution.missions.resume, {
+            missionId: active.missionId,
+            expectedGeneration: 1,
+            simulation: true,
+        });
+        await f.t.finishAllScheduledFunctions(
+            () => vi.advanceTimersByTime(10),
+            500,
+        );
+        expect(
+            await f.t.run((ctx) => ctx.db.get(active.missionId)),
+        ).toMatchObject({
+            status: "blocked",
+            blockCode: "repetition_stop",
+        });
+        // Five settled identical corrections stop the mission: 5 generations, 2 simulate calls each.
+        expect(counter.calls).toBeLessThanOrEqual(12);
+        const corrected = await f.t.run((ctx) =>
+            ctx.db
+                .query("agentInvocations")
+                .withIndex("by_mission", (q) =>
+                    q.eq("missionId", active.missionId),
+                )
+                .collect(),
+        );
+        expect(
+            corrected.filter(
+                (invocation) =>
+                    invocation.correction?.code === "framing_program_required",
+            ),
+        ).toHaveLength(5);
+    } finally {
+        simulate.mockRestore();
+    }
+}, 30000);
+
+test("Pi does not stop a simulated mission whose refusals differ", async () => {
+    const { savedMaterialInspectionDefinition } = await import(
+        "@convex/domain/savedMaterialInspection"
+    );
+    const fixture = await simulatedPiMissionFixture();
+    const reference = await fixtureReadingReference(
+        fixture.t,
+        fixture.missionId,
+    );
+    let stage = 0;
+    let seenSnapshot = "";
+    let seenResponse: unknown;
+    const { counter, spy: simulate } = breakeredSimulate(
+        savedMaterialInspectionDefinition,
+        (input) => {
+            const snapshotKey = JSON.stringify(input);
+            if (snapshotKey === seenSnapshot) return seenResponse;
+            seenSnapshot = snapshotKey;
+            const results =
+                (
+                    input as {
+                        triggeringRequestsAndResults?: Array<{
+                            outcome?: { kind?: string };
+                        }>;
+                    }
+                ).triggeringRequestsAndResults ?? [];
+            if (stage === 0) {
+                stage = 1;
+                seenResponse = {
+                    kind: "operations",
+                    requests: [
+                        {
+                            callId: "sim-bogus",
+                            name: "read_in_context",
+                            inputJson: JSON.stringify({
+                                reference: "bogus-one",
+                            }),
+                        },
+                    ],
+                };
+            } else if (stage === 1) {
+                stage = 2;
+                seenResponse = {
+                    kind: "operations",
+                    requests: [
+                        {
+                            callId: "sim-bogus",
+                            name: "read_in_context",
+                            inputJson: JSON.stringify({ reference: "bogus" }),
+                        },
+                    ],
+                };
+            } else if (results.at(-1)?.outcome?.kind === "success") {
+                seenResponse = {
+                    kind: "complete",
+                    captureIds: [fixture.captureId],
+                };
+            } else {
+                seenResponse = {
+                    kind: "operations",
+                    requests: [
+                        {
+                            callId: "sim-read",
+                            name: "read_in_context",
+                            inputJson: JSON.stringify({ reference }),
+                        },
+                    ],
+                };
+            }
+            return seenResponse;
+        },
+    );
+    try {
+        await fixture.t.mutation(internal.execution.missions.resume, {
+            missionId: fixture.missionId,
+            expectedGeneration: 4,
+            simulation: true,
+        });
+        await fixture.t.finishAllScheduledFunctions(
+            () => vi.advanceTimersByTime(10),
+            500,
+        );
+        expect(
+            await fixture.t.run((ctx) => ctx.db.get(fixture.missionId)),
+        ).toMatchObject({
+            status: "completed",
+            result: { captureIds: [fixture.captureId] },
+        });
+        expect(counter.calls).toBeLessThanOrEqual(20);
+        const refusedInputs = await fixture.t.run(async (ctx) =>
+            (
+                await ctx.db
+                    .query("agentOperationRequests")
+                    .withIndex("by_mission_and_status", (q) =>
+                        q
+                            .eq("missionId", fixture.missionId)
+                            .eq("status", "completed"),
+                    )
+                    .collect()
+            )
+                .filter((request) => request.outcome?.kind === "refused")
+                .map((request) => JSON.stringify(request.input)),
+        );
+        expect(new Set(refusedInputs).size).toBe(2);
+    } finally {
+        simulate.mockRestore();
+    }
+}, 30000);
+
+test("simulationRepetition ignores per-invocation call ids in native completion bodies", async () => {
+    const { t, missionId } = await simulatedPiMissionFixture();
+    const runId = await t.run(async (ctx) => {
+        const mission = await ctx.db.get(missionId);
+        assert(mission);
+        return mission.runId;
+    });
+    const body = (callId: string, total: number) =>
+        JSON.stringify({
+            kind: "completion_submission",
+            call: {
+                callId,
+                inputJson: JSON.stringify({ kind: "complete", total }),
+            },
+        });
+    const insertSettled = async (callId: string, total: number) =>
+        t.run(async (ctx) =>
+            ctx.db.insert("agentInvocations", {
+                runId,
+                missionId,
+                generation: 4,
+                definitionVersion: 1,
+                taskKey: `native-repeat-${callId}`,
+                provenance: "simulation",
+                status: "blocked",
+                inputJson: "{}",
+                correction: {
+                    code: "invalid_completion",
+                    issues: [{ path: "", expected: "valid completion" }],
+                },
+                receivedOutputJson: body(callId, total),
+                blockCode: "completion_correction_required",
+                createdAt: Date.now(),
+            }),
+        );
+    const settledIds = [];
+    for (let index = 0; index < 5; index++)
+        settledIds.push(await insertSettled(`sim-complete:${index}`, 1));
+    const last = settledIds.at(-1);
+    assert(last);
+    await t.run((ctx) =>
+        ctx.db.patch(missionId, {
+            lastSettledInvocationId: last,
+            provenance: "simulation",
+        }),
+    );
+    expect(
+        await t.query(internal.execution.piControlReads.simulationRepetition, {
+            missionId,
+            expectedGeneration: 4,
+        }),
+    ).toBe(true);
+    await t.run((ctx) =>
+        ctx.db.patch(last, {
+            receivedOutputJson: body("sim-complete:last", 2),
+        }),
+    );
+    expect(
+        await t.query(internal.execution.piControlReads.simulationRepetition, {
+            missionId,
+            expectedGeneration: 4,
+        }),
+    ).toBe(false);
 }, 30000);
 
 test("Pi owns the generation and tool loop and retains durable checkpoints through saved-material completion", async () => {

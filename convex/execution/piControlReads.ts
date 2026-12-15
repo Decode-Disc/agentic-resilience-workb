@@ -1,5 +1,6 @@
-import type { Id } from "@convex/_generated/dataModel";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import { internalQuery, type QueryCtx } from "@convex/_generated/server";
+import { SIMULATION_REPETITION_LIMITS } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import {
     executionError,
@@ -27,6 +28,125 @@ import {
     missionDocument,
     operationRequestDocument,
 } from "./tableValidators";
+
+/** Stable rendering: per-generation correlation ids never enter a refusal signature. */
+function stableRequestInput(value: unknown): string {
+    if (Array.isArray(value))
+        return `[${value.map(stableRequestInput).join(",")}]`;
+    if (value && typeof value === "object") {
+        const entries = Object.entries(value)
+            .filter(([key]) => key !== "invocationId" && key !== "callId")
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+        return `{${entries
+            .map(
+                ([key, entry]) =>
+                    `${JSON.stringify(key)}:${stableRequestInput(entry)}`,
+            )
+            .join(",")}}`;
+    }
+    return JSON.stringify(value) ?? "";
+}
+
+function stableOutputIdentity(raw: string): string {
+    if (!raw) return "";
+    try {
+        return stableRequestInput(JSON.parse(raw));
+    } catch {
+        return raw;
+    }
+}
+
+/** The refusal a settled invocation ended with, or empty when it did not end in refusal. */
+async function invocationRefusalSignature(
+    ctx: QueryCtx,
+    invocation: Doc<"agentInvocations">,
+) {
+    if (invocation.correction) {
+        let output =
+            invocation.receivedOutputJson ??
+            invocation.rawOutputJson ??
+            invocation.outputJson ??
+            "";
+        if (!output) {
+            const textId =
+                invocation.receivedOutputTextId ?? invocation.rawOutputTextId;
+            if (textId) output = (await ctx.db.get(textId))?.contentHash ?? "";
+        }
+        return `completion:${invocation.correction.fingerprint ?? invocation.correction.code}:${stableRequestInput(invocation.correction.issues)}:${stableOutputIdentity(output)}`;
+    }
+    if (!invocation.requestIds?.length) return "";
+    const parts: string[] = [];
+    for (const id of invocation.requestIds) {
+        const request = await ctx.db.get(id);
+        const outcome = request?.outcome;
+        if (
+            request?.missionId === invocation.missionId &&
+            outcome?.kind === "success"
+        )
+            return "";
+        if (
+            request?.missionId === invocation.missionId &&
+            outcome &&
+            (outcome.kind === "refused" || outcome.kind === "unavailable")
+        )
+            parts.push(
+                `${request.input.kind}:${outcome.kind}:${outcome.code}:${stableRequestInput(request.input)}:${stableRequestInput("issues" in outcome ? outcome.issues : "validation" in outcome ? outcome.validation : "")}`,
+            );
+    }
+    return parts.sort().join("|");
+}
+
+/** In simulation only, settled invocations end in an identical refusal streak past the limit. */
+export const simulationRepetition = internalQuery({
+    args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
+    returns: v.boolean(),
+    handler: async (ctx, args) => {
+        const snapshot = await ctx.db.get(args.missionId);
+        if (snapshot?.provenance !== "simulation") return false;
+        if (["completed", "cancelled", "blocked"].includes(snapshot.status))
+            return false;
+        const { mission } = await requireMissionAuthority(
+            ctx,
+            args.missionId,
+            args.expectedGeneration,
+        );
+        const lastSettledId = mission.lastSettledInvocationId;
+        if (!lastSettledId) return false;
+        const invocations = await ctx.db
+            .query("agentInvocations")
+            .withIndex("by_mission", (q) => q.eq("missionId", mission._id))
+            .order("desc")
+            .take(12);
+        const lastIndex = invocations.findIndex(
+            (invocation) => invocation._id === lastSettledId,
+        );
+        if (lastIndex < 0) return false;
+        const settled = invocations
+            .slice(lastIndex)
+            .filter(
+                (invocation) =>
+                    invocation.purpose !== "compaction" &&
+                    invocation.status !== "started",
+            );
+        const [last] = settled;
+        if (!last) return false;
+        const limit = last.correction
+            ? SIMULATION_REPETITION_LIMITS.completions
+            : SIMULATION_REPETITION_LIMITS.operations;
+        const signature = await invocationRefusalSignature(ctx, last);
+        if (!signature) return false;
+        let streak = 0;
+        for (const invocation of settled) {
+            if (
+                (await invocationRefusalSignature(ctx, invocation)) !==
+                signature
+            )
+                break;
+            if (++streak >= limit) return true;
+        }
+        return false;
+    },
+});
 
 /** Original task identity survives worker restart; reading a terminal tail grants no progression authority. */
 export const nativeInvocation = internalQuery({
