@@ -1,9 +1,12 @@
+import { expect, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
 } from "@/__tests__/helpers/browser-observations";
-import { expect, test } from "@playwright/test";
-import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
+import {
+    editFirstQuestion,
+    reviewResearchProgram,
+} from "@/__tests__/helpers/research-program";
 
 for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
@@ -341,10 +344,7 @@ test("question actions open on the first click from a resting composer", async (
             exact: true,
         }),
     ).toBeFocused();
-    await reviewResearchProgram(page);
-    await page
-        .getByRole("button", { name: "Edit question", exact: true })
-        .click();
+    await editFirstQuestion(page);
     await expect(
         page.getByRole("textbox", {
             name: "Edit research question",

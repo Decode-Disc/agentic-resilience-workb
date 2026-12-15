@@ -52,17 +52,25 @@ export function programSlots<Q extends { id: string }>(
     return { common, slots, count: common.length + slots.length };
 }
 
-/** One short label per program position; an open event's versions share theirs. */
+/**
+ * One short label per program position; an open event's versions share theirs. A position holding one question
+ * carries its id so a summary can open it; a position still awaiting the event's reading has no single question.
+ */
 export function programLabels<Q extends { id: string }>(
     questions: readonly Q[],
     openEvent: FramingUncertainty | undefined,
     label: (question: Q) => string,
-): string[] {
+): { id?: string; label: string }[] {
     const { common, slots } = programSlots(questions, openEvent);
     return [
-        ...common.map(label),
-        ...slots.map((slot) =>
-            slot.versions.map(({ question }) => label(question)).join(" or "),
-        ),
+        ...common.map((question) => ({
+            id: question.id,
+            label: label(question),
+        })),
+        ...slots.map((slot) => ({
+            label: slot.versions
+                .map(({ question }) => label(question))
+                .join(" or "),
+        })),
     ];
 }

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
     collectPageErrors,
     documentFitsViewport,
@@ -6,9 +6,18 @@ import {
 import {
     addResearchQuestion,
     changeResearchScope,
+    editFirstQuestion,
     inspectResearchProgram,
+    openFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
+
+/** Opens the program and its first question, returning that question's summary. */
+async function openFirstQuestionSummary(page: Page) {
+    await reviewResearchProgram(page);
+    await openFirstQuestion(page);
+    return page.getByRole("region", { name: "Framing summary", exact: true });
+}
 
 test("START completed material stays readable until explicit navigation", async ({
     page,
@@ -220,10 +229,7 @@ test("START optional corrections update the proposed research program", async ({
     page,
 }) => {
     await page.goto("/?layout=start&screen=framing&theme=light");
-    await reviewResearchProgram(page);
-    await page
-        .getByRole("button", { name: "Edit question", exact: true })
-        .click();
+    await editFirstQuestion(page);
     await page
         .getByRole("textbox", { name: "Edit research question", exact: true })
         .fill("Who can change the routing rules?");
@@ -369,6 +375,7 @@ test("START useful context changes the scope and research program with mobile ke
         exact: true,
     });
     await expect(page.getByRole("textbox")).toBeInViewport();
+    await openFirstQuestion(summary);
     await expect(summary).toContainText(
         "Who controls access to the repair network?",
     );
@@ -624,6 +631,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.emulateMedia({ reducedMotion: "no-preference" });
         await page.goto(`/?layout=start&screen=framing&theme=${theme}`);
         await reviewResearchProgram(page);
+        await openFirstQuestion(page);
         const input = page.getByRole("textbox", {
             name: "Refine the framing in your own words",
         });
@@ -692,11 +700,7 @@ test("START a freeform request stays visible without silently changing framing o
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?layout=start&screen=framing&theme=light");
-    await reviewResearchProgram(page);
-    const summary = page.getByRole("region", {
-        name: "Framing summary",
-        exact: true,
-    });
+    const summary = await openFirstQuestionSummary(page);
     const before = await summary.textContent();
     const log = page.getByRole("log");
     const viewport = page.getByRole("region", {
@@ -736,11 +740,7 @@ test("START reference reading controls fill the floating composer without changi
     page,
 }) => {
     await page.goto("/?layout=start&screen=framing&theme=light");
-    await reviewResearchProgram(page);
-    const summary = page.getByRole("region", {
-        name: "Framing summary",
-        exact: true,
-    });
+    const summary = await openFirstQuestionSummary(page);
     const initial = await summary.textContent();
     await page.getByText("Suggestions", { exact: true }).click();
     await page
@@ -781,6 +781,7 @@ test("START pending actions stay above the composer and company-only clarificati
     await expect(
         log.getByRole("region", { name: "Framing summary", exact: true }),
     ).toHaveCount(0);
+    await openFirstQuestion(page);
     await expect(
         page.getByRole("region", { name: "Framing summary", exact: true }),
     ).toContainText("Who controls access to the repair network?");

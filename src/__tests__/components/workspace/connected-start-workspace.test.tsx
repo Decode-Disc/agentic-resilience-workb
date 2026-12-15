@@ -11,6 +11,7 @@ import {
 import { ConvexError } from "convex/values";
 import { beforeEach, expect, test, vi } from "vitest";
 import { convexReactHarness } from "@/__tests__/helpers/convex-react-harness";
+import { openFirstQuestion } from "@/__tests__/helpers/research-questions";
 import { ConnectedStartWorkspace } from "@/components/workspace/start/connected-start-workspace";
 
 vi.mock(
@@ -410,7 +411,7 @@ test("the Sources context explains a model interruption without declaring docume
     ).toBeNull();
 });
 
-test("the context identifies a launched research program as accepted", () => {
+test("the context identifies a launched research program as accepted", async () => {
     convexReactHarness.query(api.workbench.snapshot).returns({
         ...readySnapshot,
         run: {
@@ -422,11 +423,15 @@ test("the context identifies a launched research program as accepted", () => {
         preparation: { status: "partial" },
     });
     render(<ConnectedStartWorkspace runId={runId} />);
-    expect(
-        within(
-            screen.getByRole("region", { name: "Research context details" }),
-        ).getByRole("region", { name: "Accepted research program" }),
-    ).toBeTruthy();
+    const program = within(
+        screen.getByRole("region", { name: "Research context details" }),
+    ).getByRole("region", { name: "Research questions" });
+    fireEvent.click(
+        within(program).getByRole("button", {
+            name: "Show research questions",
+        }),
+    );
+    expect(await within(program).findByText("Accepted")).toBeTruthy();
     expect(
         screen.queryByRole("region", { name: "Proposed research scope" }),
     ).toBeNull();
@@ -604,6 +609,7 @@ test("selecting /model opens the same model menu without a research operation", 
 });
 test("an inline question edit saves against the visible framing revision and leaves the composer alone", async () => {
     render(<ConnectedStartWorkspace runId={runId} />);
+    openFirstQuestion();
     expect(screen.getByText("Who controls coordination?")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
     fireEvent.change(
@@ -743,7 +749,7 @@ test("a program at documentary capacity shows its limit and cannot grow, while S
     const add = screen.getByRole<HTMLButtonElement>("button", {
         name: "Add research question",
     });
-    expect(add.disabled).toBe(true);
+    expect(add.getAttribute("aria-disabled")).toBe("true");
     expect(
         screen.getByRole("button", {
             name: "Add research question",
@@ -877,6 +883,7 @@ test("a query retry preserves an unsaved question and its revision", () => {
         .mockImplementation(() => undefined);
     try {
         const view = render(<ConnectedStartWorkspace runId={runId} />);
+        openFirstQuestion();
         fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
         fireEvent.change(
             screen.getByRole("textbox", { name: "Edit research question" }),
@@ -1984,7 +1991,11 @@ test("a structured condition stays collapsed and never enters the question edito
         framing: conditionalFraming(clean, hypothesis),
     });
     render(<ConnectedStartWorkspace runId={runId} />);
-    fireEvent.click(screen.getByRole("button", { name: /Bypass/ }));
+    fireEvent.click(
+        within(
+            screen.getByRole("list", { name: "Research questions" }),
+        ).getByRole("button", { name: /Bypass/ }),
+    );
     const summary = screen.getByText("Condition");
     expect(summary.closest("details")?.open).toBe(false);
     fireEvent.click(summary);
@@ -2006,7 +2017,11 @@ test("a historical prefixed question does not repeat its condition", () => {
         framing: conditionalFraming(prefixed, hypothesis),
     });
     render(<ConnectedStartWorkspace runId={runId} />);
-    fireEvent.click(screen.getByRole("button", { name: /Bypass/ }));
+    fireEvent.click(
+        within(
+            screen.getByRole("list", { name: "Research questions" }),
+        ).getByRole("button", { name: /Bypass/ }),
+    );
     expect(screen.getByText(prefixed)).toBeTruthy();
     expect(screen.queryByText("Condition")).toBeNull();
 });
@@ -2106,8 +2121,11 @@ test("a confirmed event quote replaces the uncertainty on the connected Start ca
         framingClarification: "the announced service withdrawal",
     });
     render(<ConnectedStartWorkspace runId={runId} />);
-    fireEvent.click(screen.getByText("You clarified"));
-    expect(screen.getByText("the announced service withdrawal")).toBeTruthy();
+    expect(
+        within(
+            screen.getByRole("region", { name: "Your clarification" }),
+        ).getByText("the announced service withdrawal"),
+    ).toBeTruthy();
     expect(
         screen.queryByRole("region", { name: "Unresolved event" }),
     ).toBeNull();
@@ -2309,16 +2327,21 @@ test("a stale active choice target can be retried after the turn ends", async ()
     expect(composer.value).toBe("Unsent draft");
 });
 
-test("an open event counts its alternative versions as one question everywhere the program is summarized", () => {
+test("an open event counts its alternative versions as one question everywhere the program is summarized", async () => {
     convexReactHarness.query(api.workbench.snapshot).returns(openEventSnapshot);
     render(<ConnectedStartWorkspace runId={runId} />);
     const context = within(
-        screen.getByRole("region", { name: "Proposed research program" }),
+        screen.getByRole("region", { name: "Research questions" }),
     );
-    expect(context.getByText("2 questions")).toBeTruthy();
+    const show = context.getByRole("button", {
+        name: "Show research questions",
+    });
+    expect(show.textContent).toBe("2 questions");
+    fireEvent.click(show);
+    expect(await context.findByText("Proposed · not started")).toBeTruthy();
     expect(
-        context.getByText("Coordination · Platform control or Estimate review"),
-    ).toBeTruthy();
+        context.getAllByRole("listitem").map((item) => item.textContent),
+    ).toEqual(["Q1Coordination", "Q2Platform control or Estimate review"]);
 });
 
 test("after launch with the event open, the stage and its framing group the versions under one question", async () => {

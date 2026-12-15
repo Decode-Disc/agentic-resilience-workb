@@ -1,11 +1,17 @@
+/* Layout contract: an ancestor may set --composer-surface-alpha to let content behind the composer show through. */
 [data-slot="composer-surface"] {
+    --composer-card: color-mix(
+        in oklab,
+        var(--card) var(--composer-surface-alpha, 100%),
+        transparent
+    );
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     min-width: 0;
     overflow: visible;
     border: 1px solid var(--input-border);
     border-radius: calc(16px * var(--radius-scale));
-    background: var(--card);
+    background: var(--composer-card);
     box-shadow: var(--surface-shadow-raised);
     transition: border-color 160ms ease-out;
 }
@@ -15,7 +21,6 @@
 .composer-field {
     position: relative;
     min-width: 0;
-    background: var(--input-surface);
     border-radius: calc(15px * var(--radius-scale))
         calc(15px * var(--radius-scale)) 0 0;
 }
@@ -43,7 +48,6 @@
 }
 .composer-context {
     padding: 10px 14px 0;
-    background: var(--input-surface);
     border-radius: calc(15px * var(--radius-scale))
         calc(15px * var(--radius-scale)) 0 0;
 }
@@ -56,8 +60,7 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
-    padding: 10px 12px;
-    border-top: 1px solid var(--divider);
+    padding: 4px 8px 8px;
     border-radius: 0 0 calc(15px * var(--radius-scale))
         calc(15px * var(--radius-scale));
 }
@@ -97,57 +100,6 @@
     border-radius: calc(16px * var(--radius-scale));
     max-width: calc(100vw - 24px);
 }
-[data-slot="composer-surface"][data-expanded="false"] {
-    min-height: 70px;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: 8px;
-    padding: 10px 12px;
-    background: var(--input-surface);
-}
-[data-slot="composer-surface"][data-expanded="false"] .composer-field {
-    grid-column: 2;
-    grid-row: 1;
-    border-radius: calc(15px * var(--radius-scale));
-}
-[data-slot="composer-surface"][data-expanded="false"] .composer-field textarea {
-    min-height: 46px;
-    max-height: 46px;
-    padding: 12px 0;
-    font-size: 14px;
-    line-height: 22px;
-}
-[data-slot="composer-surface"][data-expanded="false"]
-    [data-slot="composer-toolbar"],
-[data-slot="composer-surface"][data-expanded="false"] .composer-tools {
-    display: contents;
-}
-[data-slot="composer-surface"][data-expanded="false"]
-    .composer-tools
-    > :not(.composer-plus) {
-    display: none;
-}
-[data-slot="composer-surface"][data-expanded="false"] .composer-plus {
-    grid-column: 1;
-    grid-row: 1;
-}
-[data-slot="composer-surface"][data-expanded="false"] .composer-submit {
-    grid-column: 3;
-    grid-row: 1;
-}
-[data-slot="composer-surface"][data-expanded="true"] .composer-tools {
-    animation: composer-tools-enter 140ms ease-out;
-}
-@keyframes composer-tools-enter {
-    from {
-        opacity: 0;
-        transform: translateY(3px);
-    }
-    to {
-        opacity: 1;
-        transform: none;
-    }
-}
 .composer-command-feedback {
     margin: 0 2px 6px;
     padding: 5px 8px;
@@ -181,11 +133,12 @@
     }
 }
 
+/* A fixed allowance: long model names truncate instead of pushing the other tools aside. */
 .composer-model-trigger {
     flex: 0 1 auto;
     height: 32px;
     min-width: 0;
-    max-width: 100%;
+    max-width: min(13rem, 100%);
     gap: 8px;
     border-radius: var(--radius-full);
     padding-inline: 12px;
@@ -271,19 +224,14 @@
     flex: 1;
     min-width: 0;
 }
-@media (max-width: 520px) {
+@media (max-width: 640px) {
     .composer-model-trigger {
+        max-width: min(10rem, 100%);
+        padding-inline: 10px;
         gap: 6px;
-        padding-inline: 6px;
-        font-size: 12px;
+        font-size: 13px;
     }
 }
-
-[data-slot="composer-surface"][data-expanded="false"] .composer-field {
-    display: flex;
-    align-items: center;
-}
-
 .composer-submit [data-slot="prompt-composer-submit"]:not([data-text-action]) {
     width: 40px;
     height: 40px;
@@ -319,12 +267,6 @@
 @media (prefers-reduced-motion: reduce) {
     .composer-plus svg {
         transition: none;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    [data-slot="composer-surface"][data-expanded="true"] .composer-tools {
-        animation: none;
     }
 }
 

@@ -11,6 +11,10 @@ import {
     researchRequest,
     typeInResearchRequest,
 } from "@/__tests__/helpers/research-composer";
+import {
+    firstQuestionRow,
+    openFirstQuestion,
+} from "@/__tests__/helpers/research-questions";
 import { ResearchComposerView } from "@/components/workspace/start/research-composer-view";
 import {
     CompanyMandatePanel,
@@ -20,6 +24,23 @@ import {
 } from "@/components/workspace/start/start-screens";
 import { useCompanySearch } from "@/components/workspace/start/use-company-search";
 import { StartScreenPreview } from "@/development/workbench-ui/start-screen-examples";
+
+/** The illustrative framing screen with its first question opened, as before reading or editing it. */
+function renderFramingWithFirstQuestionOpen() {
+    sessionStorage.clear();
+    render(
+        <StartScreenPreview
+            name="framing"
+            theme="light"
+            onNavigate={vi.fn()}
+        />,
+    );
+    const program = within(
+        screen.getByRole("region", { name: "Proposed framing" }),
+    );
+    openFirstQuestion(program);
+    return program;
+}
 
 describe("Start presentation without backend providers", () => {
     it("reports composer edits and shows a value supplied by the caller", async () => {
@@ -67,6 +88,7 @@ describe("Start presentation without backend providers", () => {
     });
     it("presents the research program directly without a questionnaire for each economic question", () => {
         render(<FramingFixture />);
+        openFirstQuestion();
         expect(
             screen.queryByRole("form", {
                 name: "Optional research directions",
@@ -102,9 +124,8 @@ describe("Start presentation without backend providers", () => {
         expect(
             screen.queryByRole("region", { name: "Clarify research context" }),
         ).toBeNull();
-        expect(document.activeElement).toBe(
-            screen.getByRole("region", { name: "Framing summary" }),
-        );
+        // With every question folded, focus returns to the first question of the updated program.
+        expect(document.activeElement).toBe(firstQuestionRow());
         expect(start).not.toHaveBeenCalled();
     });
     it("accepts the system proposal without requiring a contextual answer", () => {
@@ -148,17 +169,7 @@ describe("Start presentation without backend providers", () => {
         ).toBeTruthy();
     });
     it("edits a question inline without taking over the conversation composer", () => {
-        sessionStorage.clear();
-        render(
-            <StartScreenPreview
-                name="framing"
-                theme="light"
-                onNavigate={vi.fn()}
-            />,
-        );
-        const program = within(
-            screen.getByRole("region", { name: "Proposed framing" }),
-        );
+        const program = renderFramingWithFirstQuestionOpen();
         fireEvent.click(program.getByRole("button", { name: "Edit question" }));
         const editor = within(
             program.getByRole("region", { name: "Framing summary" }),
@@ -190,17 +201,7 @@ describe("Start presentation without backend providers", () => {
         ).toBe(false);
     });
     it("cancels a question edit without changing its wording and returns focus to its editing command", async () => {
-        sessionStorage.clear();
-        render(
-            <StartScreenPreview
-                name="framing"
-                theme="light"
-                onNavigate={vi.fn()}
-            />,
-        );
-        const program = within(
-            screen.getByRole("region", { name: "Proposed framing" }),
-        );
+        const program = renderFramingWithFirstQuestionOpen();
         const original = program.getByRole("region", {
             name: "Framing summary",
         }).textContent;
@@ -357,6 +358,7 @@ it("keeps an unfinished question edit and launch guard when the pending program 
             onNavigate={vi.fn()}
         />,
     );
+    openFirstQuestion();
     fireEvent.click(screen.getByRole("button", { name: "Edit question" }));
     const editor = screen.getByRole("textbox", {
         name: "Edit research question",
@@ -422,8 +424,13 @@ it("lists every question of a prepared program and opens one at a time with its 
     expect(screen.queryByRole("combobox")).toBeNull();
     const first = screen.getByRole("button", { name: "1 Position" });
     const second = screen.getByRole("button", { name: "2 Switching" });
-    expect(first.getAttribute("aria-expanded")).toBe("true");
+    // Every question starts folded; the analyst opens the one to read.
+    expect(first.getAttribute("aria-expanded")).toBe("false");
     expect(second.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Separate control from supply.")).toBeNull();
+
+    fireEvent.click(first);
+    expect(first.getAttribute("aria-expanded")).toBe("true");
     expect(
         screen.getByRole("heading", { name: "Who controls routing?" }),
     ).toBeTruthy();
@@ -468,6 +475,7 @@ it("lets a clamped question reveal its full wording and rationale on request", (
             onStart={vi.fn()}
         />,
     );
+    openFirstQuestion();
     const summary = screen.getByRole("region", { name: "Framing summary" });
     const more = within(summary).getByRole("button", {
         name: "Read more",
@@ -504,6 +512,8 @@ it("keeps a conditional question collapsed beside clean, unmutated question text
     ];
     const { rerender } = render(<FramingProposal questions={questions} />);
     const first = screen.getByRole("button", { name: "1 Review" });
+    expect(first.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(first);
     expect(first.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Who controls estimate review?")).toBeTruthy();
     // The condition is available on demand and does not read as a description.
@@ -564,6 +574,9 @@ it("keeps full questions visible while their rationales open and close independe
     const second = screen.getByRole("button", {
         name: "Q2 Who bears the cost?",
     });
+    expect(first.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Locate the decision.")).toBeNull();
+    fireEvent.click(first);
     fireEvent.click(second);
     expect(first.getAttribute("aria-expanded")).toBe("true");
     expect(second.getAttribute("aria-expanded")).toBe("true");
@@ -710,7 +723,7 @@ it("a question shared by candidate events occupies one position and has one summ
         { versions: [{ event: "Launch or Renewal", question: questions[0] }] },
     ]);
     expect(programLabels(questions, open, (q) => q.text)).toEqual([
-        "Who decides?",
+        { label: "Who decides?" },
     ]);
 });
 

@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import {
-    changeResearchScope,
     addResearchQuestion,
+    changeResearchScope,
+    editFirstQuestion,
+    openFirstQuestion,
     reviewResearchProgram,
 } from "@/__tests__/helpers/research-program";
 
@@ -70,6 +72,7 @@ for (const { width, theme } of [
             });
         await expect(questions).toBeVisible();
         await expect(questions.getByRole("listitem")).toHaveCount(3);
+        await openFirstQuestion(page);
         await expect(questions).toContainText(
             "Who controls access to the repair network?",
         );
@@ -118,10 +121,7 @@ test("the open context card stays beside the program while entering a question",
 }) => {
     await page.setViewportSize({ width: 1672, height: 1005 });
     await page.goto("/?layout=start&screen=framing&theme=dark");
-    await reviewResearchProgram(page);
-    await page
-        .getByRole("button", { name: "Edit question", exact: true })
-        .click();
+    await editFirstQuestion(page);
     await expect(
         page.getByRole("textbox", {
             name: "Edit research question",

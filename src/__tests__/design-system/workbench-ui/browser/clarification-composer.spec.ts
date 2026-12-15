@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { changeResearchScope } from "@/__tests__/helpers/research-program";
+import {
+    changeResearchScope,
+    openFirstQuestion,
+} from "@/__tests__/helpers/research-program";
 
 for (const width of [1440, 390]) {
     test(`one scope action submits a selected proposal and preserves the ordinary draft ${width}`, async ({
@@ -41,6 +44,7 @@ for (const width of [1440, 390]) {
         await expect(
             page.getByRole("region", { name: "Clarify research context" }),
         ).toHaveCount(0);
+        await openFirstQuestion(page);
         await expect(
             page
                 .getByRole("region", { name: "Proposed framing", exact: true })

@@ -1,6 +1,22 @@
+import { expect, type Page, test } from "@playwright/test";
 import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
-import { expect, test } from "@playwright/test";
-import { reviewResearchProgram } from "@/__tests__/helpers/research-program";
+import {
+    openFirstQuestion,
+    reviewResearchProgram,
+} from "@/__tests__/helpers/research-program";
+
+/** Opens the illustrative framing program at a viewport, with the context card closed so the dock sits beside the conversation. */
+async function openProgramBesideConversation(
+    page: Page,
+    viewport: { width: number; height: number },
+) {
+    await page.setViewportSize(viewport);
+    await page.goto("/?layout=start&screen=framing&theme=light");
+    await page
+        .getByRole("button", { name: "Close research context", exact: true })
+        .click();
+    await reviewResearchProgram(page);
+}
 
 test("the framing dock receives pointer input beside conversation work in a short viewport", async ({
     page,
@@ -11,6 +27,7 @@ test("the framing dock receives pointer input beside conversation work in a shor
         .getByRole("button", { name: "Close research context", exact: true })
         .click();
     await reviewResearchProgram(page);
+    await openFirstQuestion(page);
     const edit = page.getByRole("button", {
         name: "Edit question",
         exact: true,
@@ -87,4 +104,84 @@ test("context navigation stays usable while details scroll under the close actio
     await page.keyboard.press("Escape");
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(errors).toEqual([]);
+});
+
+test("the analyst drags the question panel taller without covering the latest conversation", async ({
+    page,
+}) => {
+    await openProgramBesideConversation(page, { width: 1280, height: 760 });
+    await page.getByRole("button", { name: "1 Coordination" }).click();
+    const body = page.locator('[data-slot="conversation-pending-body"]');
+    const grip = page.getByRole("separator", {
+        name: "Resize proposed research program",
+    });
+    const height = async () => (await body.boundingBox())?.height ?? 0;
+    const full = await height();
+    const drag = async (distance: number) => {
+        const bounds = await grip.boundingBox();
+        if (!bounds) throw new Error("Missing resize grip");
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y - distance, { steps: 6 });
+        await page.mouse.up();
+    };
+    // Dragging down shortens the questions, which then scroll.
+    await drag(-80);
+    await expect.poll(height).toBeLessThan(full - 60);
+    expect(
+        await body.evaluate((node) => node.scrollHeight > node.clientHeight),
+    ).toBe(true);
+    // Dragging far upward restores them, keeping a strip of the conversation visible above the dock.
+    await drag(800);
+    await expect.poll(height).toBeGreaterThan(full - 60);
+    const dock = await page
+        .locator('[data-slot="conversation-thread-dock"]')
+        .boundingBox();
+    const thread = await page
+        .locator('[data-slot="conversation-thread-body"]')
+        .boundingBox();
+    if (!dock || !thread) throw new Error("Missing conversation geometry");
+    expect(dock.y - thread.y).toBeGreaterThanOrEqual(100);
+    await expect(grip).toHaveAttribute(
+        "aria-valuenow",
+        String(Math.round(await height())),
+    );
+});
+
+test("on a short screen the questions scroll as one area under the wheel, with no resize handle", async ({
+    page,
+}) => {
+    await openProgramBesideConversation(page, { width: 1280, height: 620 });
+    const program = page.locator('[data-slot="conversation-pending-panel"]');
+    await expect(
+        program.getByRole("separator", { name: /^Resize / }),
+    ).toHaveCount(0);
+    const scrollers = () =>
+        program.evaluate(
+            (panel) =>
+                [panel, ...panel.querySelectorAll("*")].filter((node) => {
+                    const { overflowY } = getComputedStyle(node);
+                    return (
+                        (overflowY === "auto" || overflowY === "scroll") &&
+                        node.scrollHeight > node.clientHeight
+                    );
+                }).length,
+        );
+    expect(await scrollers()).toBe(1);
+    const row = await program
+        .getByRole("list", { name: "Research questions", exact: true })
+        .getByRole("button")
+        .nth(1)
+        .boundingBox();
+    if (!row) throw new Error("Missing question row");
+    const details = program.locator(
+        '[data-slot="conversation-pending-details"]',
+    );
+    await page.mouse.move(row.x + 40, row.y + row.height / 2);
+    await page.mouse.wheel(0, 200);
+    await expect
+        .poll(() => details.evaluate((node) => node.scrollTop))
+        .toBeGreaterThan(0);
 });

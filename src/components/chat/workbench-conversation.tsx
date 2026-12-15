@@ -24,6 +24,8 @@ import { useControllableState } from "@radix-ui/react-use-controllable-state";
 import {
     type CSSProperties,
     createContext,
+    type KeyboardEvent,
+    type PointerEvent,
     type ReactNode,
     type Ref,
     useContext,
@@ -273,7 +275,6 @@ function ConversationComposerContent({
     onCommand,
     onOpenModels,
     modelSelector,
-    controlsOpen = false,
     availableCommands,
     grants,
 }: {
@@ -282,7 +283,6 @@ function ConversationComposerContent({
     onCommand?: (command: ResearchControlCommand) => Promise<void>;
     onOpenModels?: () => void;
     modelSelector?: ReactNode;
-    controlsOpen?: boolean;
     availableCommands?: readonly ComposerCommand[];
     grants?: readonly ComposerApprovalGrant[];
     label: string;
@@ -360,35 +360,9 @@ function ConversationComposerContent({
         return true;
     };
     const root = useRef<HTMLDivElement>(null);
-    const [expanded, setExpanded] = useState(false);
-    const [toolsOpen, setToolsOpen] = useState(false);
-    useEffect(() => {
-        const dock = root.current?.closest<HTMLElement>(
-            '[data-slot="conversation-thread-dock"]',
-        );
-        if (!dock) return;
-        // Keep typing geometry when focus moves to attached controls, until it leaves the dock.
-        const leaveDock = (event: FocusEvent) => {
-            if (
-                !(event.relatedTarget instanceof Node) ||
-                !dock.contains(event.relatedTarget)
-            )
-                setExpanded(false);
-        };
-        dock.addEventListener("focusout", leaveDock);
-        return () => dock.removeEventListener("focusout", leaveDock);
-    }, []);
-    const isExpanded =
-        expanded ||
-        controlsOpen ||
-        toolsOpen ||
-        commandsOpen ||
-        Boolean(actionLabel) ||
-        failed;
     return (
         <div
             ref={root}
-            onFocusCapture={() => setExpanded(true)}
             data-slot="conversation-composer"
             data-composer-action={actionLabel ? true : undefined}
             data-composer-placement={placement}
@@ -466,7 +440,6 @@ function ConversationComposerContent({
                           }
                 }>
                 <ComposerSurface
-                    expanded={isExpanded}
                     input={
                         <ComposerPrimitive.Input
                             render={<Textarea />}
@@ -531,7 +504,6 @@ function ConversationComposerContent({
                                         !actionLabel &&
                                         (onCommand || hasDeliveryTools) && (
                                             <ComposerToolsMenu
-                                                onOpenChange={setToolsOpen}
                                                 items={
                                                     onCommand
                                                         ? [
@@ -894,6 +866,110 @@ function useScrollEdges<T extends HTMLElement>(active: boolean) {
     return [ref, edges] as const;
 }
 
+const PENDING_BODY_MIN_PX = 96;
+const PENDING_BODY_STEP_PX = 24;
+const PENDING_BODY_SIZE_KEY = "workbench.pending-body-size";
+
+function storedPendingBodySize() {
+    try {
+        const size = Number(window.localStorage.getItem(PENDING_BODY_SIZE_KEY));
+        return size >= PENDING_BODY_MIN_PX ? size : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * The analyst's chosen height for the pending panel body, kept for this viewer. The stylesheet bounds the body by
+ * the space its dock leaves; the applied height is read back, so the handle reports the limit it actually reached.
+ */
+function usePendingBodySize(
+    body: { current: HTMLElement | null },
+    active: boolean,
+) {
+    const [size, setSize] = useState(storedPendingBodySize);
+    const [natural, setNatural] = useState(0);
+    const [max, setMax] = useState<number>();
+    // Until the layout stops a resize, the handle announces the stylesheet's ceiling of three quarters of the viewport.
+    const [ceiling, setCeiling] = useState(0);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: remeasure the panel's own height whenever the chosen size is cleared.
+    useLayoutEffect(() => {
+        if (!active || !body.current) return;
+        setCeiling(Math.round(window.innerHeight * 0.75));
+        if (size === undefined) setNatural(body.current.clientHeight);
+    }, [active, size]);
+    const apply = (requested: number | undefined, remember = true) => {
+        const node = body.current;
+        let next: number | undefined;
+        if (requested !== undefined && node) {
+            const wanted = Math.max(PENDING_BODY_MIN_PX, Math.round(requested));
+            node.style.setProperty("--pending-body-size", `${wanted}px`);
+            const applied = node.clientHeight;
+            next = applied > 0 && applied < wanted ? applied : wanted;
+            if (next < wanted) setMax(next);
+        }
+        setSize(next);
+        if (!remember) return;
+        try {
+            if (next === undefined)
+                window.localStorage.removeItem(PENDING_BODY_SIZE_KEY);
+            else window.localStorage.setItem(PENDING_BODY_SIZE_KEY, `${next}`);
+        } catch {}
+    };
+    const current = size ?? natural;
+    const handle = {
+        onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+            const next =
+                event.key === "ArrowUp"
+                    ? current + PENDING_BODY_STEP_PX
+                    : event.key === "ArrowDown"
+                      ? current - PENDING_BODY_STEP_PX
+                      : event.key === "Home"
+                        ? PENDING_BODY_MIN_PX
+                        : event.key === "End"
+                          ? Number.MAX_SAFE_INTEGER
+                          : null;
+            if (event.key === "Enter") apply(undefined);
+            else if (next === null) return;
+            else apply(next);
+            event.preventDefault();
+        },
+        onDoubleClick: () => apply(undefined),
+        // Dragging upward grows the body: the panel is anchored at the bottom of the conversation.
+        onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            const handle = event.currentTarget;
+            const startY = event.clientY;
+            const start = body.current?.clientHeight ?? current;
+            handle.setPointerCapture(event.pointerId);
+            const move = (moved: globalThis.PointerEvent) =>
+                apply(start + startY - moved.clientY, false);
+            const end = () => {
+                handle.removeEventListener("pointermove", move);
+                const settled = body.current?.clientHeight;
+                if (settled) apply(settled);
+            };
+            handle.addEventListener("pointermove", move);
+            handle.addEventListener("pointerup", end, { once: true });
+            handle.addEventListener("pointercancel", end, { once: true });
+        },
+    };
+    const style =
+        size === undefined
+            ? undefined
+            : ({ "--pending-body-size": `${size}px` } as CSSProperties);
+    return {
+        handle,
+        style,
+        value: {
+            now: current,
+            min: PENDING_BODY_MIN_PX,
+            max: max ?? Math.max(current, ceiling),
+        },
+    };
+}
+
 /** Keeps pending content mounted while folded and leaves its decision footer reachable. */
 export function ConversationPendingPanel({
     title,
@@ -930,10 +1006,26 @@ export function ConversationPendingPanel({
         </>
     );
     const [bodyRef, overflow] = useScrollEdges<HTMLDivElement>(expanded);
+    const bodySize = usePendingBodySize(bodyRef, Boolean(children) && expanded);
     return (
         <section
             data-slot="conversation-pending-panel"
             data-expanded={expanded}>
+            {children && expanded && (
+                // biome-ignore lint/a11y/useSemanticElements: a focusable window splitter; an hr cannot take focus or keys.
+                <div
+                    role="separator"
+                    tabIndex={0}
+                    aria-orientation="horizontal"
+                    aria-valuemin={bodySize.value.min}
+                    aria-valuemax={bodySize.value.max}
+                    aria-valuenow={bodySize.value.now}
+                    {...bodySize.handle}
+                    data-slot="conversation-pending-resize"
+                    aria-label={`Resize ${title.toLowerCase()}`}
+                    title="Drag to resize · double-click to reset"
+                />
+            )}
             {children ? (
                 <details
                     open={expanded}
@@ -959,6 +1051,7 @@ export function ConversationPendingPanel({
                         ref={bodyRef}
                         data-slot="conversation-pending-body"
                         data-overflow={overflow}
+                        style={bodySize.style}
                         hidden={!expanded}>
                         {children}
                     </div>
@@ -1078,7 +1171,8 @@ export function ConversationContext({
     scopeAction,
     onChangeScope,
     questions,
-    programTitle = "Research program",
+    programState,
+    onSelectQuestion,
     outputs,
     sources,
     sourcesSummary,
@@ -1095,10 +1189,12 @@ export function ConversationContext({
     scope: ReactNode;
     scopeAction?: ReactNode;
     onChangeScope?: () => void;
-    /** Short labels of the research questions, in program order. */
-    questions: readonly string[];
-    /** Names the program's state, such as an accepted program after launch. */
-    programTitle?: string;
+    /** Short labels of the research questions, in program order; an id makes the label open that question. */
+    questions: readonly { id?: string; label: string }[];
+    /** The program's state as the analyst reads it, such as proposed before launch or accepted after. */
+    programState?: string;
+    /** Opens the question where the analyst can read and edit it. */
+    onSelectQuestion?: (id: string) => void;
     outputs?: ReactNode;
     sources: ReactNode;
     sourcesSummary?: ReactNode;
@@ -1262,22 +1358,77 @@ export function ConversationContext({
                             </header>
                             <ContextScope>{scope}</ContextScope>
                         </section>
-                        <section aria-label={programTitle}>
+                        <Collapsible
+                            render={<section aria-label="Research questions" />}
+                            className="chat-context-questions">
                             <header className="chat-context-section-heading">
-                                <h2>{programTitle}</h2>
-                                <span>
+                                <h2>Research questions</h2>
+                                <CollapsibleTrigger
+                                    render={
+                                        <Button variant="ghost" size="xs" />
+                                    }
+                                    aria-label="Show research questions">
                                     {questions.length}{" "}
                                     {questions.length === 1
                                         ? "question"
                                         : "questions"}
-                                </span>
+                                    <Icon
+                                        iconNode={ArrowDown01Icon}
+                                        size={12}
+                                    />
+                                </CollapsibleTrigger>
                             </header>
-                            {questions.length > 0 && (
-                                <p className="chat-context-program">
-                                    {questions.join(" · ")}
-                                </p>
-                            )}
-                        </section>
+                            <CollapsibleContent className="chat-context-question-panel">
+                                {programState && (
+                                    <p className="chat-context-program-state">
+                                        {programState}
+                                    </p>
+                                )}
+                                {questions.length > 0 && (
+                                    <ol className="chat-context-program">
+                                        {questions.map((question, index) => {
+                                            const content = (
+                                                <>
+                                                    <span className="chat-context-program-number">
+                                                        Q{index + 1}
+                                                    </span>
+                                                    <span>
+                                                        {question.label}
+                                                    </span>
+                                                </>
+                                            );
+                                            const id = question.id;
+                                            return (
+                                                <li
+                                                    key={
+                                                        id ??
+                                                        `${index}-${question.label}`
+                                                    }>
+                                                    {id && onSelectQuestion ? (
+                                                        <button
+                                                            type="button"
+                                                            aria-label={`Open question ${index + 1}: ${question.label}`}
+                                                            onClick={() => {
+                                                                onSelectQuestion(
+                                                                    id,
+                                                                );
+                                                                if (!side)
+                                                                    setOpen(
+                                                                        false,
+                                                                    );
+                                                            }}>
+                                                            {content}
+                                                        </button>
+                                                    ) : (
+                                                        content
+                                                    )}
+                                                </li>
+                                            );
+                                        })}
+                                    </ol>
+                                )}
+                            </CollapsibleContent>
+                        </Collapsible>
                         {outputs && (
                             <section aria-label="Outputs">
                                 <header className="chat-context-section-heading">

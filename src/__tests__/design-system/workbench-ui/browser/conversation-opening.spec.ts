@@ -22,7 +22,7 @@ for (const width of [390, 1440]) {
         ).toHaveCount(0);
         await expect(
             context.getByRole("region", {
-                name: "Research program",
+                name: "Research questions",
                 exact: true,
             }),
         ).toBeVisible();
@@ -37,7 +37,7 @@ for (const width of [390, 1440]) {
         ).toBeVisible();
         await expect(
             context.getByRole("region", {
-                name: "Research program",
+                name: "Research questions",
                 exact: true,
             }),
         ).toContainText("4 questions");

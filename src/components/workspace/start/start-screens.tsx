@@ -6,11 +6,11 @@ import {
     Cancel01Icon,
     PencilEdit01Icon,
     PlusSignIcon,
-    Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { AnimatePresence, motion } from "motion/react";
 import {
     createContext,
+    type MouseEvent,
     type ReactNode,
     type Ref,
     type RefObject,
@@ -33,6 +33,7 @@ import {
     AgentQuestionOther,
     AgentQuestionTitle,
 } from "@/components/chat/agent-question";
+import { WORKBENCH_AGENT } from "@/components/chat/conversation-agent";
 import {
     ConversationThread,
     ConversationThreadDock,
@@ -80,6 +81,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { GlassPanel } from "@/components/workbench-ui/glass-panel";
 import { WorkbenchIcon } from "@/components/workbench-ui/glyphs";
+import { HelpTip } from "@/components/workbench-ui/help-tip";
 import {
     listExitTransition,
     listTransition,
@@ -90,6 +92,10 @@ import type {
     SourcesStateMark,
     SourcesStateTone,
 } from "@/lib/presentation/sources";
+import {
+    QUESTION_EDIT_OPEN_COPY,
+    QUESTION_SAVE_PENDING_COPY,
+} from "@/lib/presentation/workbench";
 import { cn } from "@/lib/utils";
 import {
     EventQuestions,
@@ -182,7 +188,9 @@ export function StartFramingScreen({
                     )
                 }
                 aria-label="Framing conversation">
-                <ConversationThreadLog>{conversation}</ConversationThreadLog>
+                <ConversationThreadLog respondingAgent={WORKBENCH_AGENT.name}>
+                    {conversation}
+                </ConversationThreadLog>
                 <ConversationThreadDock
                     className={styles.framingDock}
                     data-width={dockWidth}>
@@ -281,6 +289,7 @@ function ResearchConversation({
                 header={header}
                 aria-label="Research conversation">
                 <ConversationThreadLog
+                    respondingAgent={WORKBENCH_AGENT.name}
                     scrollToBottomOnInitialize={false}
                     autoScroll={followingEnabled}>
                     {children}
@@ -717,6 +726,8 @@ export function FramingClarification({
 }
 /** Wording longer than this can exceed the two lines a phone shows before Read more. */
 const CLAMPED_QUESTION_CHARACTERS = 70;
+/** Beyond about two lines of the program column, a clarification folds behind Show all. */
+const CLAMPED_CLARIFICATION_CHARACTERS = 160;
 /** Question count against the documentary limit; the meter repeats the count visually. */
 function ProgramCount({ count, limit }: { count: number; limit?: number }) {
     if (!limit)
@@ -770,6 +781,7 @@ export function FramingProposal({
     onSuggestQuestions,
     actionActive = false,
     selectedQuestionId,
+    revealedQuestion,
     onStart,
     pending = false,
     startDisabled = false,
@@ -815,7 +827,10 @@ export function FramingProposal({
     onAddRequest?: () => void;
     onSuggestQuestions?: () => void;
     actionActive?: boolean;
+    /** Opens this question's details, such as after the caller saved it. */
     selectedQuestionId?: string;
+    /** Opens the folded program on this question and moves focus to it; a new object repeats the request. */
+    revealedQuestion?: { id: string };
     onStart?: () => void;
     pending?: boolean;
     error?: string;
@@ -833,24 +848,24 @@ export function FramingProposal({
         if (needsInput) setReviewing(true);
     }, [needsInput]);
     const limitNoteId = useId();
-    const addNoteId = useId();
     const addButtonId = useId();
     const questionListId = useId();
     const previousClarification = useRef(Boolean(clarification));
     useEffect(() => {
+        // Focus the open question's summary, or the first question row while every question is folded.
         if (previousClarification.current && !clarification)
-            summaryRef.current?.focus();
+            (
+                summaryRef.current ??
+                document.querySelector<HTMLElement>(
+                    `[id^="${questionListId}-row-"]`,
+                )
+            )?.focus();
         previousClarification.current = Boolean(clarification);
-    }, [clarification]);
-    // Undefined opens the first question; null keeps every question folded.
-    const [selected, setSelected] = useState<string | null>();
+    }, [clarification, questionListId]);
+    const [selected, setSelected] = useState<string | null>(null);
     const [disclosures, setDisclosures] = useState<Record<string, boolean>>({});
     const modern = questionTitles || !!uncertainty;
-    const current =
-        editingQuestion ??
-        (selected === null
-            ? undefined
-            : (questions.find((q) => q.id === selected) ?? questions[0]));
+    const current = editingQuestion ?? questions.find((q) => q.id === selected);
     const group = suppliedContext ? undefined : uncertainty;
     const dependent = new Set(
         group?.candidates.flatMap((c) => c.questions?.map((q) => q.id) ?? []),
@@ -867,14 +882,29 @@ export function FramingProposal({
     const clarificationTarget =
         shown.find((q) => q.id === clarifiedQuestionId)?.id ??
         (shown.length === 1 ? shown[0]?.id : undefined);
+    const [clarificationShown, setClarificationShown] = useState(false);
+    const longClarification =
+        (suppliedContext?.answer.length ?? 0) >
+        CLAMPED_CLARIFICATION_CHARACTERS;
     const analystQuote = suppliedContext && (
         <section
             aria-label="Your clarification"
-            className={styles.eventContext}>
-            <details>
-                <summary>You clarified</summary>
-                <blockquote>{suppliedContext.answer}</blockquote>
-            </details>
+            className={styles.analystClarification}
+            data-clamped={
+                longClarification && !clarificationShown ? true : undefined
+            }>
+            <p>
+                <span>You clarified:</span> <q>{suppliedContext.answer}</q>
+            </p>
+            {longClarification && (
+                <Button
+                    variant="link"
+                    size="xs"
+                    aria-expanded={clarificationShown}
+                    onClick={() => setClarificationShown(!clarificationShown)}>
+                    {clarificationShown ? "Show less" : "Show all"}
+                </Button>
+            )}
         </section>
     );
     const program = programSlots(
@@ -912,13 +942,17 @@ export function FramingProposal({
             editor.focus();
             editor.setSelectionRange(editor.value.length, editor.value.length);
         } else if (previousEditingId.current) {
-            // An empty program remounts its Add command when the draft closes.
+            // Titled questions remount their Edit command after an in-place edit; an empty program remounts Add.
             const trigger = editButtonRef.current;
+            const remounted = document.getElementById(
+                `${questionListId}-edit-${previousEditingId.current}`,
+            );
             if (trigger?.isConnected) trigger.focus();
+            else if (remounted) remounted.focus();
             else document.getElementById(addButtonId)?.focus();
         }
         previousEditingId.current = editingId;
-    }, [editingId, addButtonId]);
+    }, [editingId, addButtonId, questionListId]);
     const emptyProgram =
         collapsible &&
         Boolean(composer) &&
@@ -954,10 +988,47 @@ export function FramingProposal({
                             {shown.map((q, index) => {
                                 const open = modern
                                     ? editingQuestion?.id === q.id ||
-                                      (disclosures[q.id] ??
-                                          (!group && index === 0))
+                                      Boolean(disclosures[q.id])
                                     : q.id === current?.id;
                                 const detailId = `${questionListId}-${q.id}`;
+                                // A titled question is rewritten where its title stood, so the wording appears once.
+                                if (
+                                    modern &&
+                                    editing &&
+                                    editingQuestion?.id === q.id
+                                )
+                                    return (
+                                        <li key={q.id} data-open>
+                                            <div className={styles.newQuestion}>
+                                                <span
+                                                    className="chat-question-number"
+                                                    aria-hidden>
+                                                    {`Q${index + 1}`}
+                                                </span>
+                                                <div
+                                                    className={
+                                                        styles.questionEditing
+                                                    }>
+                                                    <QuestionEditor
+                                                        ref={editorRef}
+                                                        editing={editing}
+                                                        original={q.text}
+                                                        errorId={editorErrorId}
+                                                        onChange={onEditChange}
+                                                        onCancel={onEditCancel}
+                                                        onSave={onEditSave}
+                                                    />
+                                                    {q.rationale && (
+                                                        <p className="chat-question-rationale">
+                                                            {q.rationale}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            {q.id === clarificationTarget &&
+                                                analystQuote}
+                                        </li>
+                                    );
                                 return (
                                     <li
                                         key={q.id}
@@ -1085,8 +1156,9 @@ export function FramingProposal({
                                                         )}
                                                     {onEditRequest && (
                                                         <Button
-                                                            variant="ghost"
+                                                            variant="outline"
                                                             size="sm"
+                                                            id={`${questionListId}-edit-${q.id}`}
                                                             className="chat-question-edit"
                                                             hidden={
                                                                 editingQuestion?.id ===
@@ -1194,22 +1266,25 @@ export function FramingProposal({
             )}
         </div>
     );
+    // Adding and suggesting share one reason; the command stays reachable so the reason can be read.
+    const addBlockedReason =
+        addUnavailableReason ??
+        (editing
+            ? QUESTION_EDIT_OPEN_COPY
+            : busy
+              ? QUESTION_SAVE_PENDING_COPY
+              : undefined);
     const suggestQuestions = onSuggestQuestions &&
         (questionLimit === undefined || logicalCount < questionLimit) && (
-            <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Suggest research questions"
-                title={addUnavailableReason ?? "Suggest research questions"}
-                disabled={
-                    busy || Boolean(editing) || Boolean(addUnavailableReason)
-                }
+            <ProgramCommand
+                label="Suggest research questions"
+                unavailable={addBlockedReason}
                 onClick={onSuggestQuestions}>
                 <Icon iconNode={AiChat02Icon} size={16} />
                 <span className={hasQuestions ? "hidden sm:inline" : undefined}>
                     Suggest questions
                 </span>
-            </Button>
+            </ProgramCommand>
         );
     const footer = !emptyProgram &&
         !clarification &&
@@ -1226,22 +1301,10 @@ export function FramingProposal({
                     className="chat-question-actions"
                     data-labeled-actions={!hasQuestions || undefined}>
                     {onAddRequest && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
+                        <ProgramCommand
                             id={addButtonId}
-                            aria-label="Add research question"
-                            title={
-                                addUnavailableReason ?? "Add research question"
-                            }
-                            aria-describedby={
-                                addUnavailableReason ? addNoteId : undefined
-                            }
-                            disabled={
-                                busy ||
-                                Boolean(editing) ||
-                                Boolean(addUnavailableReason)
-                            }
+                            label="Add research question"
+                            unavailable={addBlockedReason}
                             onClick={(event) => {
                                 editButtonRef.current = event.currentTarget;
                                 onAddRequest();
@@ -1255,15 +1318,10 @@ export function FramingProposal({
                                 }>
                                 Add question
                             </span>
-                        </Button>
+                        </ProgramCommand>
                     )}
                     {suggestQuestions}
                 </div>
-                {addUnavailableReason && (
-                    <p id={addNoteId} className="sr-only">
-                        {addUnavailableReason}
-                    </p>
-                )}
                 {startUnavailableReason ? (
                     <p
                         id={limitNoteId}
@@ -1301,6 +1359,19 @@ export function FramingProposal({
             setDisclosures((prev) => ({ ...prev, [selectedQuestionId]: true }));
         }
     }, [selectedQuestionId]);
+    useEffect(() => {
+        if (!revealedQuestion) return;
+        const { id } = revealedQuestion;
+        setReviewing(true);
+        setSelected(id);
+        setDisclosures((prev) => ({ ...prev, [id]: true }));
+        const frame = requestAnimationFrame(() => {
+            const row = document.getElementById(`${questionListId}-row-${id}`);
+            row?.scrollIntoView?.({ block: "nearest" });
+            row?.focus({ preventScroll: true });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [revealedQuestion, questionListId]);
     return (
         <section aria-label={title ?? "Proposed framing"}>
             {collapsible ? (
@@ -1335,13 +1406,10 @@ export function FramingProposal({
                     headerAction={
                         emptyProgram && onAddRequest ? (
                             <div className="ml-auto flex flex-wrap items-center justify-end max-sm:col-span-2 max-sm:row-start-3 max-sm:ml-0 max-sm:justify-start">
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
+                                <ProgramCommand
                                     id={addButtonId}
-                                    aria-label="Add research question"
-                                    title="Add research question"
-                                    disabled={busy}
+                                    label="Add research question"
+                                    unavailable={addBlockedReason}
                                     onClick={(event) => {
                                         editButtonRef.current =
                                             event.currentTarget;
@@ -1352,7 +1420,7 @@ export function FramingProposal({
                                         Add question
                                     </span>
                                     <span className="sm:hidden">Add</span>
-                                </Button>
+                                </ProgramCommand>
                                 {suggestQuestions}
                             </div>
                         ) : undefined
@@ -1375,6 +1443,49 @@ export function FramingProposal({
  * Edits one research question in its row. Without `original`, the row is a new
  * question added to the program; the caller owns the draft and its save.
  */
+/**
+ * A program command that stays focusable while unavailable, so pointer, keyboard and touch users can read why:
+ * hovering or tapping it opens the reason, and assistive technology reads it as the description.
+ */
+function ProgramCommand({
+    id,
+    label,
+    unavailable,
+    onClick,
+    children,
+}: {
+    id?: string;
+    label: string;
+    /** Why the command cannot run now; leave undefined when it is available. */
+    unavailable?: string;
+    onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+    children: ReactNode;
+}) {
+    const noteId = useId();
+    const command = (
+        <Button
+            variant="ghost"
+            size="sm"
+            id={id}
+            aria-label={label}
+            aria-disabled={unavailable ? true : undefined}
+            aria-describedby={unavailable ? noteId : undefined}
+            className="aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+            onClick={unavailable ? undefined : onClick}>
+            {children}
+        </Button>
+    );
+    if (!unavailable) return command;
+    return (
+        <>
+            <HelpTip trigger={command}>{unavailable}</HelpTip>
+            <span id={noteId} className="sr-only">
+                {unavailable}
+            </span>
+        </>
+    );
+}
+
 function QuestionEditor({
     ref,
     editing,
@@ -1443,20 +1554,18 @@ function QuestionEditor({
                 <Button
                     type="button"
                     variant="ghost"
-                    size="icon-sm"
-                    aria-label="Cancel"
+                    size="sm"
                     title="Cancel (Esc)"
                     onClick={onCancel}>
-                    <Icon iconNode={Cancel01Icon} size={16} />
+                    Cancel
                 </Button>
                 <Button
                     type="submit"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={submitLabel}
+                    variant="default"
+                    size="sm"
                     title={`${submitLabel} (Enter)`}
                     disabled={editing.pending || !text || text === original}>
-                    <Icon iconNode={Tick02Icon} size={16} />
+                    {submitLabel}
                 </Button>
             </div>
         </form>
