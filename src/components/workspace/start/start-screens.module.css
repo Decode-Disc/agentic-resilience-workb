@@ -713,15 +713,22 @@
 .framingDock {
     max-height: calc(100% - min(7rem, 20%));
 }
-/* A short phone keeps a taller strip, enough to read the latest message, such as an interrupted response. */
-@media (max-width: 640px) and (max-height: 560px) {
-    .framingDock {
-        max-height: calc(100cqh - min(180px, 40cqh));
-    }
-}
 .framingDock .pendingAction,
 .framingDock .pendingAction > section {
     @apply flex min-h-[0] flex-col;
+}
+/*
+ * A short phone keeps a taller strip, enough to read the latest message, such as an interrupted response. The panel
+ * then keeps its natural height and the whole dock scrolls, so the questions are never squeezed to nothing.
+ */
+@media (max-width: 640px) and (max-height: 560px) {
+    .framingDock {
+        max-height: calc(100cqh - min(180px, 50cqh));
+        @apply overflow-x-hidden overflow-y-auto overscroll-contain;
+    }
+    .framingDock .pendingAction > section {
+        display: block;
+    }
 }
 /* The frosted band stays within the dock's own width, so the conversation scrollbar beside it stays visible. */
 .framingDock::before {
