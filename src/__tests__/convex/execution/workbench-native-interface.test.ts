@@ -351,7 +351,12 @@ test("live identical prose refusals continue natively instead of stopping", asyn
         revision: 2,
         content,
     });
-    const mission = await t.run((ctx) => ctx.db.query("agentMissions").first());
+    const mission = await t.run((ctx) =>
+        ctx.db
+            .query("agentMissions")
+            .filter((q) => q.eq(q.field("runId"), runId))
+            .first(),
+    );
     expect(mission?.blockCode).not.toBe("repetition_stop");
 });
 

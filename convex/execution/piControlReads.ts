@@ -1,5 +1,6 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { internalQuery, type QueryCtx } from "@convex/_generated/server";
+import { SIMULATION_REPETITION_LIMITS } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import {
     executionError,
@@ -95,7 +96,7 @@ async function invocationRefusalSignature(
     return parts.sort().join("|");
 }
 
-/** In simulation only, the last two settled invocations ended in the identical refusal. */
+/** In simulation only, settled invocations end in an identical refusal streak past the limit. */
 export const simulationRepetition = internalQuery({
     args: { missionId: v.id("agentMissions"), expectedGeneration: v.number() },
     returns: v.boolean(),
@@ -115,27 +116,35 @@ export const simulationRepetition = internalQuery({
             .query("agentInvocations")
             .withIndex("by_mission", (q) => q.eq("missionId", mission._id))
             .order("desc")
-            .take(8);
+            .take(12);
         const lastIndex = invocations.findIndex(
             (invocation) => invocation._id === lastSettledId,
         );
-        const last = lastIndex >= 0 ? invocations[lastIndex] : undefined;
-        const previous =
-            lastIndex >= 0
-                ? invocations
-                      .slice(lastIndex + 1)
-                      .find(
-                          (invocation) =>
-                              invocation.purpose !== "compaction" &&
-                              invocation.status !== "started",
-                      )
-                : undefined;
-        if (!last || !previous) return false;
+        if (lastIndex < 0) return false;
+        const settled = invocations
+            .slice(lastIndex)
+            .filter(
+                (invocation) =>
+                    invocation.purpose !== "compaction" &&
+                    invocation.status !== "started",
+            );
+        const [last] = settled;
+        if (!last) return false;
+        const limit = last.correction
+            ? SIMULATION_REPETITION_LIMITS.completions
+            : SIMULATION_REPETITION_LIMITS.operations;
         const signature = await invocationRefusalSignature(ctx, last);
-        return (
-            signature !== "" &&
-            signature === (await invocationRefusalSignature(ctx, previous))
-        );
+        if (!signature) return false;
+        let streak = 0;
+        for (const invocation of settled) {
+            if (
+                (await invocationRefusalSignature(ctx, invocation)) !==
+                signature
+            )
+                break;
+            if (++streak >= limit) return true;
+        }
+        return false;
     },
 });
 

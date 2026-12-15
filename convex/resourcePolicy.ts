@@ -171,6 +171,11 @@ export const PI_SESSION_LEASE_MS = 90_000;
 export const PI_REPLAY_PAGE_SIZE = 256;
 export const PI_REPLAY_PAGE_MAX_BYTES = 2 * 1024 * 1024;
 export const PI_WORKER_SLICE_MS = 80_000;
+/** Consecutive identical settled refusals in simulation before the worker stops. Scope: simulated Pi generations only; live corrections stay bounded by budget authority. Operations refusals are stateless for a given input, so two repeats prove the loop. Completion corrections may legitimately repeat while a stub advances a snapshot counter (evidenced legitimate streak: four, sources completion-correction fixture), so completions allow that maximum plus one. Exhaustion: mission blocked with repetition_stop. */
+export const SIMULATION_REPETITION_LIMITS = {
+    operations: 2,
+    completions: 5,
+} as const;
 export const PI_RETAINED_OPERATION_BATCH = 20;
 export const PI_OPERATION_WAIT_POLL_MS = 30_000;
 // Briefly retain the worker for a background result, leaving time for a durable checkpoint.
