@@ -2,8 +2,8 @@ import "@/__tests__/setup/public-dns";
 import { internal } from "@convex/_generated/api";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/agentDefinition";
-import { streamedArrayBoundViolation } from "@convex/integrations/piModelAdapter";
 import { recoverPiInvocationBody } from "@convex/integrations/piInvocation";
+import { streamedArrayBoundViolation } from "@convex/integrations/piModelAdapter";
 import type { AssistantMessageEvent } from "@earendil-works/pi-ai";
 import { assert, expect, test, vi } from "vitest";
 import {
@@ -258,6 +258,25 @@ function qualificationRequests(
 }
 
 /** Reads the retained backend message of the first live call through the recovery reader. */
+/** Nothing from the oversized submission was examined or adopted, and the mission still settled. */
+async function expectNothingAdopted(f: RunFixture, controls: () => number) {
+    expect(controls()).toBe(0);
+    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
+    expect(preparation?.sourcesMission?.qualifications).toEqual([]);
+    expect((await f.read()).run).toMatchObject({
+        lifecycleState: "sources_prepared",
+        executionStatus: "idle",
+    });
+}
+
+async function expectQualificationRefused(f: RunFixture) {
+    const [submission] = qualificationRequests(await missionRequests(f));
+    expect(submission?.outcome).toMatchObject({
+        kind: "refused",
+        code: "qualification_invalid",
+    });
+}
+
 async function retainedBackendMessage(f: RunFixture) {
     const call = (await f.read()).calls[0];
     const invocationId = call?.invocationId;
@@ -291,35 +310,16 @@ async function retainedBackendMessage(f: RunFixture) {
     };
 }
 
-test("a streamed qualification beyond the contribution bound is aborted and refused without adoption", async () => {
+test("a streamed qualification one item beyond the contribution bound is aborted and refused without adoption", async () => {
     const { f, agentBodies, controls, streamedState } = await runSourcesMission(
-        20,
+        16,
         true,
     );
     // The generation was cancelled while streaming, before the provider sent the rest.
     expect(streamedState.delivered).toBeLessThan(streamedState.total);
     // Nothing was examined or adopted from the oversized submission.
-    expect(controls()).toBe(0);
-    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    expect(preparation?.sourcesMission?.qualifications).toEqual([]);
-    const requests = await f.t.run((ctx) =>
-        ctx.db
-            .query("agentOperationRequests")
-            .withIndex("by_mission_and_status", (q) =>
-                q.eq("missionId", f.missionId),
-            )
-            .collect(),
-    );
-    const submission = requests.find(
-        (request) =>
-            request.input.kind === "submit_documentary_qualification" ||
-            (request.input.kind === "invalid" &&
-                request.input.name === "submit_documentary_qualification"),
-    );
-    expect(submission?.outcome).toMatchObject({
-        kind: "refused",
-        code: "qualification_invalid",
-    });
+    await expectNothingAdopted(f, controls);
+    await expectQualificationRefused(f);
     // The aborted call is a settled receipt, not an unknown outcome.
     const calls = (await f.read()).calls;
     expect(calls[0]).toMatchObject({
@@ -339,27 +339,6 @@ test("a streamed qualification beyond the contribution bound is aborted and refu
     expect(toolMessages.at(-1)?.content).toContain(
         "no contribution from this submission was adopted",
     );
-    expect((await f.read()).run).toMatchObject({
-        lifecycleState: "sources_prepared",
-        executionStatus: "idle",
-    });
-}, 60_000);
-
-test("a streamed qualification one item beyond the bound is aborted at the boundary", async () => {
-    const { f, controls, streamedState } = await runSourcesMission(16, true);
-    expect(streamedState.delivered).toBeLessThan(streamedState.total);
-    expect(controls()).toBe(0);
-    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    expect(preparation?.sourcesMission?.qualifications).toEqual([]);
-    const [submission] = qualificationRequests(await missionRequests(f));
-    expect(submission?.outcome).toMatchObject({
-        kind: "refused",
-        code: "qualification_invalid",
-    });
-    expect((await f.read()).run).toMatchObject({
-        lifecycleState: "sources_prepared",
-        executionStatus: "idle",
-    });
 }, 60_000);
 
 test("a complete sibling before an oversized streamed qualification is preserved and handled", async () => {
@@ -424,19 +403,9 @@ test("a complete sibling before an oversized streamed qualification is preserved
 
 test("a complete oversized qualification in one chunk is refused without adoption", async () => {
     const { f, agentBodies, controls } = await runSourcesMission(20, false);
-    expect(controls()).toBe(0);
-    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    expect(preparation?.sourcesMission?.qualifications).toEqual([]);
-    const [submission] = qualificationRequests(await missionRequests(f));
-    expect(submission?.outcome).toMatchObject({
-        kind: "refused",
-        code: "qualification_invalid",
-    });
+    await expectNothingAdopted(f, controls);
+    await expectQualificationRefused(f);
     expect(agentBodies).toHaveLength(2);
-    expect((await f.read()).run).toMatchObject({
-        lifecycleState: "sources_prepared",
-        executionStatus: "idle",
-    });
 }, 60_000);
 
 test("an aborted streamed qualification records billing reconciliation for its generation", async () => {
@@ -469,9 +438,7 @@ test("changes streamed before required fields adopts nothing and the mission con
     const { f, agentBodies, controls } = await runSourcesMission(20, true, {
         changesFirst: true,
     });
-    expect(controls()).toBe(0);
-    const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
-    expect(preparation?.sourcesMission?.qualifications).toEqual([]);
+    await expectNothingAdopted(f, controls);
     // Characterization: Pi validation of the truncated call reaches the model
     // instead of the typed qualification refusal (see the synthetic-turn comment).
     expect(agentBodies).toHaveLength(2);
@@ -483,10 +450,6 @@ test("changes streamed before required fields adopts nothing and the mission con
         .map((m) => m.content ?? "")
         .join("\n");
     expect(toolText).not.toContain('"code":"qualification_invalid"');
-    expect((await f.read()).run).toMatchObject({
-        lifecycleState: "sources_prepared",
-        executionStatus: "idle",
-    });
 }, 60_000);
 
 test("streamedArrayBoundViolation ignores non-object partial arguments", () => {
@@ -501,7 +464,8 @@ test("streamedArrayBoundViolation ignores non-object partial arguments", () => {
         },
     };
     for (const argumentsValue of [null, "changes", 3, []]) {
-        const event = {
+        // Pi types arguments as an object; the guard covers untrusted provider payloads.
+        const event: unknown = {
             type: "toolcall_delta",
             contentIndex: 0,
             delta: "",
@@ -515,8 +479,13 @@ test("streamedArrayBoundViolation ignores non-object partial arguments", () => {
                     },
                 ],
             },
-        } as unknown as AssistantMessageEvent;
-        expect(streamedArrayBoundViolation(operations, event)).toBeUndefined();
+        };
+        expect(
+            streamedArrayBoundViolation(
+                operations,
+                event as AssistantMessageEvent,
+            ),
+        ).toBeUndefined();
     }
 });
 
