@@ -33,6 +33,7 @@ import {
 import { ConvexError, getDocumentSize, type Infer, v } from "convex/values";
 import { convexToZod } from "convex-helpers/server/zod4";
 import { validate } from "convex-helpers/validators";
+import { z } from "zod";
 import {
     displayedQuestionCondition,
     questionCandidateIds,
@@ -219,14 +220,32 @@ const modelQualificationInput = qualificationSubmissionInput
         ),
     });
 
+function boundEvidenceSelections<Element extends z.ZodType>(
+    evidence: z.ZodArray<Element>,
+) {
+    return evidence.min(1).max(SOURCES_MAX_EVIDENCE_REFERENCES);
+}
+
+/** Mirrors the field path of `modelQualificationInput` and `qualificationSubmissionInput`; update both when their canonical shape changes. */
 function boundQualificationChanges<
     Validator extends
         | typeof modelQualificationInput
         | typeof qualificationSubmissionInput,
 >(validator: Validator) {
     const base = convexToZod(validator);
+    const changes = base.shape.changes;
+    const contribution = changes.element.shape.contribution;
     return base.extend({
-        changes: base.shape.changes
+        changes: z
+            .array(
+                changes.element.extend({
+                    contribution: contribution.extend({
+                        evidence: boundEvidenceSelections(
+                            contribution.shape.evidence,
+                        ),
+                    }),
+                }),
+            )
             .min(1)
             .max(SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS),
     });
@@ -238,6 +257,10 @@ const modelQualificationZodSchema = boundQualificationChanges(
 const qualificationSubmissionZodSchema = boundQualificationChanges(
     qualificationSubmissionInput,
 );
+const documentaryCheckBase = convexToZod(documentaryCheckInput);
+const documentaryCheckZodSchema = documentaryCheckBase.extend({
+    evidence: boundEvidenceSelections(documentaryCheckBase.shape.evidence),
+});
 
 /** Retains the exact qualification identities presented in the admitted Sources snapshot. */
 export function projectSourcesOperationAdmission(snapshot: unknown) {
@@ -398,6 +421,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
                 documentarySubmissionResult,
                 true,
             ),
+            inputZodSchema: documentaryCheckZodSchema,
             version: 3,
         },
         acquire_document: acquireDocumentOperation,
