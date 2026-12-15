@@ -409,6 +409,9 @@ ${discoveryOrientation[focus]}`
     return { query, ...(focus ? { focus } : {}) };
 }
 
+/** Model-visible repair for a qualification whose change count is outside the admitted range. */
+export const QUALIFICATION_CHANGES_EXPECTED = `Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contribution changes for this capture; no contribution from this submission was adopted.`;
+
 /** Reconstruct an entire qualification while preserving independently identified contributions. */
 export function reconstructQualification(
     input: Infer<typeof materializedQualificationInput>,
@@ -426,7 +429,7 @@ export function reconstructQualification(
         throw executionError("qualification_invalid", [
             {
                 path: "changes",
-                expected: `Supply 1–${SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS} contribution changes for this capture; no contribution from this submission was adopted.`,
+                expected: QUALIFICATION_CHANGES_EXPECTED,
             },
         ]);
     if (previous?.captureId && previous.captureId !== input.captureId)

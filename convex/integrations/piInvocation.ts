@@ -201,6 +201,35 @@ export function preparePiSubmission(
                 }
                 if (!operation || name === SUBMIT_COMPLETION_TOOL)
                     return { callId, name };
+                const streamedBound =
+                    definition.operations[name]?.streamedArrayBound;
+                if (
+                    streamedBound &&
+                    decoded !== null &&
+                    typeof decoded === "object" &&
+                    !Array.isArray(decoded) &&
+                    Array.isArray(
+                        (decoded as Record<string, unknown>)[
+                            streamedBound.field
+                        ],
+                    ) &&
+                    (
+                        (decoded as Record<string, unknown>)[
+                            streamedBound.field
+                        ] as unknown[]
+                    ).length > streamedBound.maxItems
+                )
+                    return {
+                        callId,
+                        name,
+                        refusalCode: streamedBound.refusalCode,
+                        issues: [
+                            {
+                                path: streamedBound.field,
+                                expected: streamedBound.expected,
+                            },
+                        ],
+                    };
                 try {
                     validate(operation.inputValidator, decoded, {
                         throw: true,

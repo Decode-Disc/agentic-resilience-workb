@@ -85,6 +85,13 @@ type AgentOperationContract = {
     resultValidator: z.ZodType;
     version: number;
     description: string;
+    /** Array argument bounded while the provider streams it; exceeding it aborts that generation and refuses at adoption. */
+    streamedArrayBound?: {
+        field: string;
+        maxItems: number;
+        refusalCode: string;
+        expected: string;
+    };
     inputZodSchema?: z.ZodObject;
     inputValidator: VObject<Record<string, unknown>, PropertyValidators>;
 };
@@ -438,9 +445,7 @@ export const preparedSubmissionValidator = v.object({
                     callId: v.string(),
                     name: v.string(),
                     inputJson: v.optional(v.string()),
-                    refusalCode: v.optional(
-                        v.literal("operation_input_capacity"),
-                    ),
+                    refusalCode: v.optional(v.string()),
                     issues: v.optional(v.array(validationFeedbackValidator)),
                     validation: v.optional(validationFeedbackValidator),
                 }),

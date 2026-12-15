@@ -52,6 +52,51 @@ export function piRequiredContextTokens(
     ]).tokens;
 }
 
+export type StreamedArrayBoundViolation = {
+    callId: string;
+    name: string;
+    bound: NonNullable<AgentOperationDefinition["streamedArrayBound"]>;
+    arguments: Record<string, unknown>;
+};
+
+/**
+ * Pi's partial already carries parsed tool arguments, so a declared array bound is
+ * checked against that snapshot mid-stream — never against wire bytes or tokens.
+ */
+export function streamedArrayBoundViolation(
+    operations: Readonly<
+        Record<string, Pick<AgentOperationDefinition, "streamedArrayBound">>
+    >,
+    event: AssistantMessageEvent,
+): StreamedArrayBoundViolation | undefined {
+    if (
+        event.type !== "toolcall_start" &&
+        event.type !== "toolcall_delta" &&
+        event.type !== "toolcall_end"
+    )
+        return undefined;
+    const block =
+        event.type === "toolcall_end"
+            ? event.toolCall
+            : event.partial.content[event.contentIndex];
+    if (!block || block.type !== "toolCall" || !block.id || !block.name)
+        return undefined;
+    const bound = operations[block.name]?.streamedArrayBound;
+    if (!bound) return undefined;
+    const field: unknown = block.arguments[bound.field];
+    if (!Array.isArray(field) || field.length <= bound.maxItems)
+        return undefined;
+    return {
+        callId: block.id,
+        name: block.name,
+        bound,
+        arguments: JSON.parse(JSON.stringify(block.arguments)) as Record<
+            string,
+            unknown
+        >,
+    };
+}
+
 export function visiblePiProgress(event: AssistantMessageEvent) {
     if (
         event.type === "done" ||

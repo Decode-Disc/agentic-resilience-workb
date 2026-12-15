@@ -27,6 +27,7 @@ import { retainProviderReasoning } from "@convex/execution/observedReply";
 import {
     piRequiredContextTokens,
     piToolMetadata,
+    streamedArrayBoundViolation,
     visiblePiProgress,
 } from "@convex/integrations/piModelAdapter";
 import {
@@ -1338,8 +1339,13 @@ export async function runPiMission(
                         },
                         responseState,
                     );
+                    const streamedAbort = new AbortController();
+                    let streamedViolation:
+                        | ReturnType<typeof streamedArrayBoundViolation>
+                        | undefined;
                     const generationSignal = AbortSignal.any([
                         abort.signal,
+                        streamedAbort.signal,
                         ...(lifecycle.signal ? [lifecycle.signal] : []),
                         AbortSignal.timeout(authority.timeoutMs),
                     ]);
@@ -1426,6 +1432,20 @@ export async function runPiMission(
                     );
                     try {
                         for await (const event of stream) {
+                            if (!streamedViolation) {
+                                const violation = streamedArrayBoundViolation(
+                                    definition.operations,
+                                    event,
+                                );
+                                if (violation) {
+                                    streamedViolation = violation;
+                                    streamedAbort.abort(
+                                        new Error(
+                                            `Streamed ${violation.name} exceeded its ${violation.bound.field} bound`,
+                                        ),
+                                    );
+                                }
+                            }
                             const visible = visiblePiProgress(event);
                             if (visible) onProgress?.(visible);
                         }
@@ -1551,7 +1571,42 @@ export async function runPiMission(
                               }
                             : {}),
                     };
+                    if (streamedViolation) {
+                        // The oversized call is settled as a tool refusal below, not as an unknown outcome.
+                        // Pi validates returned arguments against the tool schema before execution learns
+                        // the adopted refusal, so the aborted call is presented truncated to the bound:
+                        // elements before it were complete, the element that crossed it was not.
+                        const { errorMessage: _errorMessage, ...answered } =
+                            message;
+                        const abortedArguments = JSON.parse(
+                            JSON.stringify(streamedViolation.arguments),
+                        ) as Extract<
+                            AssistantMessage["content"][number],
+                            { type: "toolCall" }
+                        >["arguments"];
+                        const abortedField =
+                            abortedArguments[streamedViolation.bound.field];
+                        if (Array.isArray(abortedField))
+                            abortedArguments[streamedViolation.bound.field] =
+                                abortedField.slice(
+                                    0,
+                                    streamedViolation.bound.maxItems,
+                                );
+                        message = {
+                            ...answered,
+                            stopReason: "toolUse",
+                            content: [
+                                {
+                                    type: "toolCall",
+                                    id: streamedViolation.callId,
+                                    name: streamedViolation.name,
+                                    arguments: abortedArguments,
+                                },
+                            ],
+                        };
+                    }
                     if (
+                        !streamedViolation &&
                         (message.stopReason === "error" ||
                             message.stopReason === "aborted") &&
                         !received.rawStopReason &&
@@ -1616,16 +1671,17 @@ export async function runPiMission(
                             backendOutputJson: JSON.stringify(message),
                         },
                         {
-                            argumentsError: validateOriginalArguments
-                                ? undefined
-                                : message.content
-                                      .flatMap((c) =>
-                                          c.type === "toolCall" &&
-                                          c.argumentsError
-                                              ? [c.argumentsError]
-                                              : [],
-                                      )
-                                      .join("\n") || undefined,
+                            argumentsError:
+                                streamedViolation || validateOriginalArguments
+                                    ? undefined
+                                    : message.content
+                                          .flatMap((c) =>
+                                              c.type === "toolCall" &&
+                                              c.argumentsError
+                                                  ? [c.argumentsError]
+                                                  : [],
+                                          )
+                                          .join("\n") || undefined,
                             finishReason:
                                 message.stopReason === "toolUse"
                                     ? "tool-calls"
@@ -1639,27 +1695,44 @@ export async function runPiMission(
                                     c.type === "text" ? [c.text] : [],
                                 )
                                 .join(""),
-                            requests: message.content.flatMap((c) => {
-                                if (c.type !== "toolCall") return [];
-                                let inputJson = JSON.stringify(c.arguments);
-                                if (validateOriginalArguments) {
-                                    const originalCall = toolArguments.get(
-                                        c.id,
-                                    );
-                                    const original = originalCall?.rawArguments;
-                                    if (typeof original !== "string")
-                                        throw executionError(
-                                            "native_tool_arguments_unavailable",
-                                        );
-                                    // Trim only validated JSON; invalid originals must reach canonical refusal unchanged.
-                                    inputJson = originalCall?.argumentsError
-                                        ? original
-                                        : original.trim();
-                                }
-                                return [
-                                    { callId: c.id, name: c.name, inputJson },
-                                ];
-                            }),
+                            requests: streamedViolation
+                                ? [
+                                      {
+                                          callId: streamedViolation.callId,
+                                          name: streamedViolation.name,
+                                          inputJson: JSON.stringify(
+                                              streamedViolation.arguments,
+                                          ),
+                                      },
+                                  ]
+                                : message.content.flatMap((c) => {
+                                      if (c.type !== "toolCall") return [];
+                                      let inputJson = JSON.stringify(
+                                          c.arguments,
+                                      );
+                                      if (validateOriginalArguments) {
+                                          const originalCall =
+                                              toolArguments.get(c.id);
+                                          const original =
+                                              originalCall?.rawArguments;
+                                          if (typeof original !== "string")
+                                              throw executionError(
+                                                  "native_tool_arguments_unavailable",
+                                              );
+                                          // Trim only validated JSON; invalid originals must reach canonical refusal unchanged.
+                                          inputJson =
+                                              originalCall?.argumentsError
+                                                  ? original
+                                                  : original.trim();
+                                      }
+                                      return [
+                                          {
+                                              callId: c.id,
+                                              name: c.name,
+                                              inputJson,
+                                          },
+                                      ];
+                                  }),
                         },
                     );
                     if (

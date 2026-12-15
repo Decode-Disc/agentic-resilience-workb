@@ -52,6 +52,7 @@ import {
 } from "./sourceRetrievalPolicy";
 import { SourceReviewReads } from "./sourceReviewReads";
 import {
+    QUALIFICATION_CHANGES_EXPECTED,
     coveragePresetGuidance,
     prepareSourcesMaterial,
     projectSourcesPreparationProgress,
@@ -368,6 +369,12 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
                 true,
             ),
             version: 3,
+            streamedArrayBound: {
+                field: "changes",
+                maxItems: SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
+                refusalCode: "qualification_invalid",
+                expected: QUALIFICATION_CHANGES_EXPECTED,
+            },
         },
         request_documentary_check: {
             ...operation(
