@@ -437,7 +437,6 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
                 const input = {
                     instructions: canonical.instructions,
                     operations: projected,
-                    definitionVersion: canonical.version,
                     nativeRoute: route,
                     nativeConversation: canonical.nativeConversation,
                     contextRendering: canonical.contextRendering,
@@ -518,7 +517,6 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
             await agentInputByteLength(sample.input),
             JSON.stringify({
                 route: sample.input.nativeRoute,
-                version: sample.input.definitionVersion,
                 nativeConversation: sample.input.nativeConversation,
             }),
         ).toBe(sample.actual);
@@ -700,7 +698,6 @@ test("consuming lookup refuses an unmeasured changed schema", async () => {
             instructions: definition.instructions,
             prompt: "{}",
             operations: changedOperations,
-            definitionVersion: definition.version,
             nativeRoute: SIMULATION_MODEL_ROUTE,
             contextRendering: definition.contextRendering,
         }),

@@ -496,7 +496,6 @@ export async function buildMissionContext(
             nativeConversation: definition.nativeConversation,
             contextRendering: definition.contextRendering,
             completionTransport: definition.completionTransport,
-            definitionVersion: definition.version,
             nativeRoute:
                 mission.executionRuntime === "pi-durable"
                     ? mission.provenance === "simulation"

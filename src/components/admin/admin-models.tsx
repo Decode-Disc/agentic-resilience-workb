@@ -419,6 +419,12 @@ function ModelCatalogue({ onEdit }: { onEdit: (model: CatalogModel) => void }) {
                                                 ? ` · ${entry.provider}`
                                                 : " · OpenRouter"}
                                         </p>
+                                        {entry.autoProfileRefreshFailure ? (
+                                            <p className="truncate text-xs text-destructive">
+                                                Automatic update failed. Use
+                                                Update model to retry.
+                                            </p>
+                                        ) : null}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-1.5">
                                         <AdminModelStatusBadge model={entry} />

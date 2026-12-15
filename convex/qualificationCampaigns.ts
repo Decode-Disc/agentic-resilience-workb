@@ -170,7 +170,6 @@ export async function checkPrerequisiteReservations(
                         nativeConversation: definition.nativeConversation,
                         contextRendering: definition.contextRendering,
                         completionTransport: definition.completionTransport,
-                        definitionVersion: definition.version,
                         nativeRoute: {
                             model: model.model,
                             provider: model.provider,

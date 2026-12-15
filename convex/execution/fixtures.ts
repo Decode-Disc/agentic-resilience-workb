@@ -1023,7 +1023,6 @@ export const authorizeWorkbenchQualification = internalMutation({
                         instructions: definition.instructions,
                         prompt: "",
                         operations,
-                        definitionVersion: definition.version,
                         nativeConversation: definition.nativeConversation,
                         contextRendering: definition.contextRendering,
                         completionTransport: definition.completionTransport,

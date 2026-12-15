@@ -195,7 +195,6 @@ export async function prepareNativeProfiles(
                         instructions: definition.instructions,
                         operations,
                         prompt: "",
-                        definitionVersion: definition.version,
                         nativeConversation: definition.nativeConversation,
                         contextRendering: definition.contextRendering,
                         completionTransport: definition.completionTransport,

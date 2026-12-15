@@ -364,7 +364,6 @@ type AgentInput = {
             }
     >;
     nativeRoute?: ModelRoute;
-    definitionVersion?: number;
     nativeConversation?: boolean;
     contextRendering?: "separated_v1";
     completionTransport?: CompletionTransport;
@@ -374,7 +373,6 @@ type AgentInput = {
 export async function piInputProfileKey(args: AgentInput): Promise<string> {
     return sha256Hex(
         stableStringify({
-            version: args.definitionVersion,
             ...(args.contextRendering
                 ? {
                       contextRendering: args.contextRendering,

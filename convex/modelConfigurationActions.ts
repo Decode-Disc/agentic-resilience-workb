@@ -15,6 +15,8 @@ import {
     MODEL_MAX_INPUT_PRICE_PER_MILLION,
     MODEL_MAX_OUTPUT_PRICE_PER_MILLION,
     MODEL_METADATA_REQUEST_TIMEOUT_MS,
+    NATIVE_PROFILE_AUTO_REFRESH_LEASE_MS,
+    NATIVE_PROFILE_AUTO_REFRESH_RETRY_MS,
     NATIVE_PROFILE_BATCH_SIZE,
     NATIVE_PROFILE_PREPARATION_TIMEOUT_MS,
 } from "@convex/resourcePolicy";
@@ -22,7 +24,7 @@ import type { FunctionReturnType } from "convex/server";
 import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { type ActionCtx, action } from "./_generated/server";
+import { type ActionCtx, action, internalAction } from "./_generated/server";
 import {
     INITIAL_MODEL_CATALOG,
     NATIVE_PROFILE_CATALOG,
@@ -89,6 +91,7 @@ function object(value: unknown): Record<string, unknown> {
 async function readProfileBatches(
     ctx: ActionCtx,
     keys: string[],
+    system = false,
 ): Promise<Infer<typeof nativeProfile>[]> {
     const profiles: Infer<typeof nativeProfile>[] = [];
     for (
@@ -97,9 +100,17 @@ async function readProfileBatches(
         offset += NATIVE_PROFILE_BATCH_SIZE
     ) {
         profiles.push(
-            ...(await ctx.runQuery(internal.modelConfiguration.profiles, {
-                keys: keys.slice(offset, offset + NATIVE_PROFILE_BATCH_SIZE),
-            })),
+            ...(await ctx.runQuery(
+                system
+                    ? internal.modelConfiguration.profilesSystem
+                    : internal.modelConfiguration.profiles,
+                {
+                    keys: keys.slice(
+                        offset,
+                        offset + NATIVE_PROFILE_BATCH_SIZE,
+                    ),
+                },
+            )),
         );
     }
     return profiles;
@@ -107,6 +118,7 @@ async function readProfileBatches(
 async function stageProfilePrefixBatches(
     ctx: ActionCtx,
     profiles: Infer<typeof nativeProfile>[],
+    system = false,
 ): Promise<Infer<typeof nativeProfile>[]> {
     let offset = 0;
     for (
@@ -115,7 +127,9 @@ async function stageProfilePrefixBatches(
         offset += NATIVE_PROFILE_BATCH_SIZE
     ) {
         await ctx.runMutation(
-            internal.modelConfiguration.retainNativeProfileBatch,
+            system
+                ? internal.modelConfiguration.retainNativeProfileBatchSystem
+                : internal.modelConfiguration.retainNativeProfileBatch,
             {
                 profileCatalog: NATIVE_PROFILE_CATALOG,
                 profiles: profiles.slice(
@@ -355,6 +369,7 @@ async function refreshRevision(
     ctx: ActionCtx,
     revision: Doc<"modelRevisions">,
     needsCatalogStamp: boolean,
+    system = false,
 ) {
     const retainedKeys = new Set<string>();
     const profiles = await prepareNativeProfiles(
@@ -362,7 +377,7 @@ async function refreshRevision(
         revision.descriptor,
         AbortSignal.timeout(NATIVE_PROFILE_PREPARATION_TIMEOUT_MS),
         async (keys) => {
-            const existing = await readProfileBatches(ctx, keys);
+            const existing = await readProfileBatches(ctx, keys, system);
             for (const profile of existing)
                 if (profile.effectiveMaxOutputTokens !== undefined)
                     retainedKeys.add(profile.key);
@@ -373,14 +388,46 @@ async function refreshRevision(
         (profile) => !retainedKeys.has(profile.key),
     );
     if (missing.length === 0 && !needsCatalogStamp) return;
-    await ctx.runMutation(internal.modelConfiguration.retainRefreshedProfiles, {
-        revisionId: revision._id,
-        profileCatalog: NATIVE_PROFILE_CATALOG,
-        profiles:
-            missing.length > 0
-                ? await stageProfilePrefixBatches(ctx, missing)
-                : [],
-    });
+    await ctx.runMutation(
+        system
+            ? internal.modelConfiguration.retainRefreshedProfilesSystem
+            : internal.modelConfiguration.retainRefreshedProfiles,
+        {
+            revisionId: revision._id,
+            profileCatalog: NATIVE_PROFILE_CATALOG,
+            profiles:
+                missing.length > 0
+                    ? await stageProfilePrefixBatches(ctx, missing, system)
+                    : [],
+        },
+    );
+}
+
+async function refreshProfilesPage(
+    ctx: ActionCtx,
+    args: {
+        catalogId: Doc<"modelCatalog">["_id"];
+        cursor?: string | null;
+    },
+    system: boolean,
+): Promise<{ isDone: boolean; continueCursor: string | null }> {
+    const page = await ctx.runQuery(
+        system
+            ? internal.modelConfiguration.profileRevisionsSystem
+            : internal.modelConfiguration.profileRevisions,
+        args,
+    );
+    for (const revision of page.page)
+        await refreshRevision(
+            ctx,
+            revision,
+            revision._id === page.currentRevisionId && !page.catalogPrepared,
+            system,
+        );
+    return {
+        isDone: page.isDone,
+        continueCursor: page.isDone ? null : page.continueCursor,
+    };
 }
 
 /** Recalibrates one distinct retained revision per call; the caller follows the bounded continuation to include old pins. */
@@ -396,22 +443,108 @@ export const refreshProfiles = action({
     handler: async (
         ctx,
         args,
-    ): Promise<{ isDone: boolean; continueCursor: string | null }> => {
-        const page = await ctx.runQuery(
-            internal.modelConfiguration.profileRevisions,
-            args,
-        );
-        for (const revision of page.page)
-            await refreshRevision(
-                ctx,
-                revision,
-                revision._id === page.currentRevisionId &&
-                    !page.catalogPrepared,
+    ): Promise<{ isDone: boolean; continueCursor: string | null }> =>
+        refreshProfilesPage(ctx, args, false),
+});
+
+/**
+ * Automatic counterpart of the administrator refresh, driven by the cron in `convex/crons.ts`.
+ * Claims each stale catalog once per invocation and follows the same bounded revision pagination;
+ * a failed catalog records its failure and backs off instead of being marked prepared.
+ */
+export const refreshStaleProfiles = internalAction({
+    args: {},
+    returns: v.object({
+        refreshed: v.array(v.id("modelCatalog")),
+        failed: v.array(v.id("modelCatalog")),
+    }),
+    handler: async (
+        ctx,
+    ): Promise<{
+        refreshed: Array<Doc<"modelCatalog">["_id"]>;
+        failed: Array<Doc<"modelCatalog">["_id"]>;
+    }> => {
+        const refreshed: Array<Doc<"modelCatalog">["_id"]> = [];
+        const failed: Array<Doc<"modelCatalog">["_id"]> = [];
+        const attempted = new Set<Doc<"modelCatalog">["_id"]>();
+        for (;;) {
+            const now = Date.now();
+            const stale = await ctx.runQuery(
+                internal.modelConfiguration.staleProfileCatalogs,
+                { now },
             );
-        return {
-            isDone: page.isDone,
-            continueCursor: page.isDone ? null : page.continueCursor,
-        };
+            const catalogId = stale.find((id) => !attempted.has(id));
+            if (!catalogId) break;
+            attempted.add(catalogId);
+            const claimToken = crypto.randomUUID();
+            const claimed = await ctx.runMutation(
+                internal.modelConfiguration.claimAutoProfileRefresh,
+                {
+                    catalogId,
+                    now,
+                    claimedUntil: now + NATIVE_PROFILE_AUTO_REFRESH_LEASE_MS,
+                    claimToken,
+                },
+            );
+            if (!claimed) continue;
+            try {
+                let cursor: string | null = null;
+                let lostClaim = false;
+                for (;;) {
+                    const page = await refreshProfilesPage(
+                        ctx,
+                        { catalogId, cursor },
+                        true,
+                    );
+                    const renewed = await ctx.runMutation(
+                        internal.modelConfiguration.renewAutoProfileRefresh,
+                        {
+                            catalogId,
+                            claimToken,
+                            claimedUntil:
+                                Date.now() +
+                                NATIVE_PROFILE_AUTO_REFRESH_LEASE_MS,
+                        },
+                    );
+                    if (!renewed) {
+                        lostClaim = true;
+                        break;
+                    }
+                    if (page.isDone) break;
+                    if (!page.continueCursor || page.continueCursor === cursor)
+                        throw new Error("profile_refresh_cursor_stalled");
+                    cursor = page.continueCursor;
+                }
+                if (lostClaim) continue;
+                const finished = await ctx.runMutation(
+                    internal.modelConfiguration.finishAutoProfileRefresh,
+                    {
+                        catalogId,
+                        claimToken,
+                        blockedUntil:
+                            Date.now() + NATIVE_PROFILE_AUTO_REFRESH_RETRY_MS,
+                    },
+                );
+                if (finished.recordedFailure) failed.push(catalogId);
+                else if (finished.applied) refreshed.push(catalogId);
+            } catch (error) {
+                const finished = await ctx.runMutation(
+                    internal.modelConfiguration.finishAutoProfileRefresh,
+                    {
+                        catalogId,
+                        claimToken,
+                        failure:
+                            error instanceof Error
+                                ? error.message
+                                : "profile_refresh_failed",
+                        blockedUntil:
+                            Date.now() + NATIVE_PROFILE_AUTO_REFRESH_RETRY_MS,
+                    },
+                );
+                if (finished.applied) failed.push(catalogId);
+            }
+        }
+        return { refreshed, failed };
     },
 });
 
