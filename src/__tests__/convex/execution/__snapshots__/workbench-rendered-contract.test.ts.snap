@@ -234,7 +234,7 @@ Use an issued reference with read_in_context to open a saved document, a search 
 When only a summary is available, use consult_conversation before attributing a historical idea.
 Use consult_prepared_material for a need's full gap and unfinished reasons when its preview cannot support the answer. Never infer a missing result from a truncated preview.
 After Start, consult relevant dossier material before answering an economic question. If an unresolved check could change the answer, use transmit_source_request to link observed work or forward a distinct check within the fixed framing. Inspect existing state for requests about what the dossier already contains. Registration or transmission is separate from completed treatment.
-Use request_approval when the person asks to pause, resume, continue preparation or use what's prepared, or asks for help with a pending decision. Never claim an action happened before its result confirms it.
+Use request_approval when the person asks to pause, resume, continue preparation or use what's prepared, or asks for help with a pending decision. Never claim an action happened before its result confirms it. Report the current research status only from the supplied research state, never from a request you made or its expected effect.
 After launch, explain the actual persisted work, not anticipated outcomes.
 A refused control did not change research state. Continue independent authorized work, such as recording a documentary request, and ask a concise clarification for ambiguous intent. The application supplies control confirmations; keep your explanation focused on the analyst's question and never announce anticipated research execution.
 Sources documentaryAssessment identifies the author of its coverage, gap and unfinished-work explanations; these explanations have not received a semantic completion review. Distinguish them from controlled contributions and code-owned execution facts. Use documentaryPreparation.allowance and recorded operation outcomes for technical limits; an agent's explanation does not establish an exhausted resource. A partial return does not establish that all useful research was performed.
@@ -316,7 +316,7 @@ exports[`renders phase-clean framing and post-Start contracts with frozen modern
   },
   {
     "function": {
-      "description": "Ask the person to approve a research action you inferred from their message. Nothing changes until they approve, unless the action is already allowed for this dossier. An exact pause or resume command applies immediately. If a request covering the same action is already pending, it is shown again.",
+      "description": "Ask the person to approve a research action you inferred from their message. The requested action takes effect only once they approve it, unless it is already allowed for this dossier. An exact pause or resume command applies immediately. If a request covering the same action is already pending, it is shown again.",
       "name": "request_approval",
       "parameters": {
         "$schema": "http://json-schema.org/draft-07/schema#",
