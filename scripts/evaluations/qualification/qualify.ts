@@ -74,6 +74,7 @@ import {
     verifyQualificationCandidate,
 } from "./protocol.ts";
 import { createQualificationRelay } from "./relay.mjs";
+import { type ReplayCatalogueLookup, runReplay } from "./replay.ts";
 import { sourcesQualificationPhase } from "./sources.ts";
 
 function command(
@@ -1082,6 +1083,63 @@ export async function runWorkbenchQualification(
     if (failure) process.exitCode = 1;
 }
 
+/** Reads the retained model's current catalogue revision and descriptor through the local administrator client. */
+const replayCatalogueLookup: ReplayCatalogueLookup = async ({ catalogId }) => {
+    if (!catalogId) return null;
+    const runtime = await resolveLocalRuntime(process.cwd(), {
+        requiredOrigins: ["convex"],
+    });
+    let config: { adminKey: string };
+    try {
+        config = JSON.parse(
+            readFileSync(".convex/local/default/config.json", "utf8"),
+        ) as { adminKey: string };
+    } catch (error) {
+        throw new Error(
+            "Replay catalogue requires the local backend configuration",
+            {
+                cause: error,
+            },
+        );
+    }
+    const client = qualificationClient(runtime.origins.convex);
+    (
+        client as ConvexHttpClient & { setAdminAuth(key: string): void }
+    ).setAdminAuth(config.adminKey);
+    let cursor: string | null = null;
+    let currentRevisionId: string | undefined;
+    for (;;) {
+        const page: FunctionReturnType<
+            typeof internal.modelConfiguration.profileRevisionsSystem
+        > = await client.query(
+            localReference(internal.modelConfiguration.profileRevisionsSystem),
+            { catalogId: catalogId as Id<"modelCatalog">, cursor },
+        );
+        currentRevisionId ??= page.currentRevisionId ?? undefined;
+        if (!currentRevisionId) return null;
+        const revision = page.page.find(
+            (candidate) => candidate._id === currentRevisionId,
+        );
+        if (revision)
+            return {
+                revisionId: revision._id,
+                model: revision.model,
+                ...(revision.provider ? { provider: revision.provider } : {}),
+                ...(revision.reasoningEffort
+                    ? { reasoningEffort: revision.reasoningEffort }
+                    : {}),
+                descriptor: revision.descriptor,
+            };
+        if (
+            page.isDone ||
+            !page.continueCursor ||
+            page.continueCursor === cursor
+        )
+            return null;
+        cursor = page.continueCursor;
+    }
+};
+
 export async function runQualificationCommand(args: string[]) {
     try {
         const { values } = parseArgs({
@@ -1092,6 +1150,7 @@ export async function runQualificationCommand(args: string[]) {
                 help: { type: "boolean" },
                 locked: { type: "boolean" },
                 assess: { type: "string" },
+                replay: { type: "string" },
                 review: { type: "string" },
                 "maximum-requests": { type: "string", default: "20" },
                 "sources-phase": { type: "string" },
@@ -1103,10 +1162,18 @@ export async function runQualificationCommand(args: string[]) {
         });
         if (values.help) {
             console.log(
-                "Campaign: --campaign prepare|authorize|run|status|assess|close --output ABSOLUTE_DIRECTORY [--manifest FILE] [--configuration ID] [--correction DESCRIPTION] [--review FILE]. Prepare has no authorization effects. Authorize requires the user-approved immutable mandate. Run retains a lot and reports the acknowledged assessment or the pending state. It leaves code and unfinished scenario calls untouched.\n\npnpm workbench:qualify [--sources-phase prepare|inspect|close --output ABSOLUTE_DIRECTORY] [--mode deterministic|live] [--output ABSOLUTE_DIRECTORY] [--maximum-requests 1..20]\nUses the verified running local backend and web server. Real anonymous admission is required. Version-2 campaign manifests declare scenarios, ordered steps, configurations and budgets; executionSurface=backend uses public authenticated backend operations without a browser or web service and requires explicit targeted scenarios; new preparation defaults to backend; select executionSurface=browser explicitly for UI qualification. Previously prepared manifests keep their retained surface. Backend evidence does not qualify UI behavior; run selects the next configuration or --configuration ID. Historical standalone Workbench mode retains 20 requests / USD0.50. Historical standalone Sources phases retain the two-dossier manifest, 40 model attempts / 4 searches / 12 acquisitions / USD2; Start research stays in the admitted browser. An existing output directory cannot renew a closed or interrupted lot.\nOffline assessment: --assess DIRECTORY [--review FILE]. Without --review, print the evidence-bound review template.",
+                "Campaign: --campaign prepare|authorize|run|status|assess|close --output ABSOLUTE_DIRECTORY [--manifest FILE] [--configuration ID] [--correction DESCRIPTION] [--review FILE]. Prepare has no authorization effects. Authorize requires the user-approved immutable mandate. Run retains a lot and reports the acknowledged assessment or the pending state. It leaves code and unfinished scenario calls untouched.\n\npnpm workbench:qualify [--sources-phase prepare|inspect|close --output ABSOLUTE_DIRECTORY] [--mode deterministic|live] [--output ABSOLUTE_DIRECTORY] [--maximum-requests 1..20]\nUses the verified running local backend and web server. Real anonymous admission is required. Version-2 campaign manifests declare scenarios, ordered steps, configurations and budgets; executionSurface=backend uses public authenticated backend operations without a browser or web service and requires explicit targeted scenarios; new preparation defaults to backend; select executionSurface=browser explicitly for UI qualification. Previously prepared manifests keep their retained surface. Backend evidence does not qualify UI behavior; run selects the next configuration or --configuration ID. Historical standalone Workbench mode retains 20 requests / USD0.50. Historical standalone Sources phases retain the two-dossier manifest, 40 model attempts / 4 searches / 12 acquisitions / USD2; Start research stays in the admitted browser. An existing output directory cannot renew a closed or interrupted lot.\nOffline assessment: --assess DIRECTORY [--review FILE]. Without --review, print the evidence-bound review template. Targeted model-call replay: --replay SPEC.json replays one retained model call with declared exact-text edits and a per-run cost limit; it never writes to Convex or changes a lot verdict.",
             );
         } else {
-            if (values.campaign) {
+            if (values.replay) {
+                const { reviewerSetting } = await import(
+                    "./campaign-review.ts"
+                );
+                await runReplay(resolve(values.replay), {
+                    lookupModel: replayCatalogueLookup,
+                    resolveApiKey: () => reviewerSetting("OPENROUTER_API_KEY"),
+                });
+            } else if (values.campaign) {
                 assert(
                     values.output,
                     "Campaign requires an external evidence directory",
