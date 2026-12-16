@@ -1083,8 +1083,11 @@ export async function runWorkbenchQualification(
     if (failure) process.exitCode = 1;
 }
 
-/** Reads the retained model's current catalogue revision and descriptor through the local administrator client. */
-const replayCatalogueLookup: ReplayCatalogueLookup = async ({ catalogId }) => {
+/** Reads the retained catalogue revision and its descriptor through the local administrator client. */
+const replayCatalogueLookup: ReplayCatalogueLookup = async ({
+    catalogId,
+    revisionId,
+}) => {
     if (!catalogId) return null;
     const runtime = await resolveLocalRuntime(process.cwd(), {
         requiredOrigins: ["convex"],
@@ -1107,7 +1110,6 @@ const replayCatalogueLookup: ReplayCatalogueLookup = async ({ catalogId }) => {
         client as ConvexHttpClient & { setAdminAuth(key: string): void }
     ).setAdminAuth(config.adminKey);
     let cursor: string | null = null;
-    let currentRevisionId: string | undefined;
     for (;;) {
         const page: FunctionReturnType<
             typeof internal.modelConfiguration.profileRevisionsSystem
@@ -1115,10 +1117,8 @@ const replayCatalogueLookup: ReplayCatalogueLookup = async ({ catalogId }) => {
             localReference(internal.modelConfiguration.profileRevisionsSystem),
             { catalogId: catalogId as Id<"modelCatalog">, cursor },
         );
-        currentRevisionId ??= page.currentRevisionId ?? undefined;
-        if (!currentRevisionId) return null;
         const revision = page.page.find(
-            (candidate) => candidate._id === currentRevisionId,
+            (candidate) => candidate._id === revisionId,
         );
         if (revision)
             return {

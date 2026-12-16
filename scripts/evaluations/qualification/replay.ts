@@ -30,7 +30,6 @@ export type ReplayCatalogueEntry = {
 };
 
 export type ReplayCatalogueLookup = (request: {
-    model: string;
     catalogId?: string;
     revisionId: string;
 }) => Promise<ReplayCatalogueEntry | null>;
@@ -462,7 +461,6 @@ export async function runReplay(
     const retainedRevision = readRetainedRevision(campaignRoot, model);
     assert(deps.lookupModel, "Replay catalogue lookup unavailable");
     const catalogue = await deps.lookupModel({
-        model,
         ...retainedRevision,
     });
     assert(
@@ -472,7 +470,7 @@ export async function runReplay(
     assert.equal(
         catalogue.revisionId,
         retainedRevision.revisionId,
-        `Replay catalogue revision changed for model ${model}`,
+        `Replay catalogue revision not found for model ${model}`,
     );
     assert.equal(
         catalogue.model,

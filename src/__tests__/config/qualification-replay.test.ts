@@ -236,6 +236,28 @@ function truncatedResponse(): Response {
     });
 }
 
+function textResponseWithoutCost(text: string): Response {
+    const body = `${sseFrames([
+        {
+            id: "gen-1",
+            choices: [
+                { index: 0, delta: { content: text }, finish_reason: null },
+            ],
+        },
+        {
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+            usage: {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                total_tokens: 15,
+            },
+        },
+    ])}data: [DONE]\n\n`;
+    return new Response(body, {
+        headers: { "content-type": "text/event-stream" },
+    });
+}
+
 function queueFetch(queue: Array<Response | Error>) {
     const calls: RecordedCall[] = [];
     const fetchFn: typeof fetch = async (input, init) => {
@@ -431,28 +453,59 @@ test.each([
     expect(calls).toHaveLength(0);
 });
 
-test("refuses before dispatch when the catalogue revision changed", async () => {
+test("replays with the retained revision descriptor when it is no longer current", async () => {
+    const fixture = makeFixture();
+    writeSpec(
+        fixture,
+        baseSpec(fixture, { samples: 1, limit: { costUsd: RESERVE_USD } }),
+    );
+    const lookupRequests: Array<{ catalogId?: string; revisionId: string }> =
+        [];
+    const retainedLookup: ReplayCatalogueLookup = async (request) => {
+        lookupRequests.push(request);
+        return {
+            revisionId: request.revisionId,
+            model: MODEL,
+            reasoningEffort: "low",
+            descriptor: {
+                contextWindow: CONTEXT_WINDOW,
+                maxTokens: MAX_TOKENS,
+                reasoning: true,
+                inputPrice: 0.15,
+                outputPrice: 0.6,
+                cacheReadPrice: 0.15,
+                structuredOutputs: true,
+            },
+        };
+    };
+    const { calls, fetchFn } = queueFetch([
+        textResponseWithoutCost("All good."),
+    ]);
+    const result = await runReplay(fixture.specPath, {
+        fetch: fetchFn,
+        lookupModel: retainedLookup,
+        apiKey: "test-key",
+        log: () => {},
+    });
+    expect(lookupRequests).toEqual([
+        { catalogId: "cat-1", revisionId: REVISION_ID },
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(result.variants.original?.counts).toMatchObject({ passed: 1 });
+    // No provider cost was reported, so the settled cost is the reservation
+    // derived from the retained descriptor above, admitted at exactly the limit.
+    expect(result.variants.original?.costUsd).toBe(RESERVE_USD);
+});
+
+test("refuses before dispatch when the retained catalogue revision is absent", async () => {
     const fixture = makeFixture();
     writeSpec(fixture, baseSpec(fixture));
-    const changedLookup: ReplayCatalogueLookup = async () => ({
-        revisionId: "rev-other",
-        model: MODEL,
-        reasoningEffort: "low",
-        descriptor: {
-            contextWindow: CONTEXT_WINDOW,
-            maxTokens: MAX_TOKENS,
-            reasoning: true,
-            inputPrice: 0.15,
-            outputPrice: 0.6,
-            cacheReadPrice: 0.15,
-            structuredOutputs: true,
-        },
-    });
+    const absentLookup: ReplayCatalogueLookup = async () => null;
     const { calls, fetchFn } = queueFetch([textResponse("must not run")]);
     await expect(
         runReplay(fixture.specPath, {
             fetch: fetchFn,
-            lookupModel: changedLookup,
+            lookupModel: absentLookup,
             apiKey: "test-key",
             log: () => {},
         }),
