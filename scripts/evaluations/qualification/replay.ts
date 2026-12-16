@@ -22,6 +22,7 @@ export type ReplayModelDescriptor = Infer<typeof modelDescriptor>;
 
 export type ReplayCatalogueEntry = {
     revisionId: string;
+    catalogId?: string;
     model: string;
     provider?: string;
     reasoningEffort?: Infer<typeof reasoningEffort>;
@@ -476,6 +477,11 @@ export async function runReplay(
         catalogue.model,
         model,
         `Replay catalogue model changed for model ${model}`,
+    );
+    assert(
+        retainedRevision.catalogId === undefined ||
+            catalogue.catalogId === retainedRevision.catalogId,
+        `Replay catalogue revision belongs to another catalogue for model ${model}`,
     );
 
     const route: ModelRoute = {

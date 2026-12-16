@@ -1084,11 +1084,7 @@ export async function runWorkbenchQualification(
 }
 
 /** Reads the retained catalogue revision and its descriptor through the local administrator client. */
-const replayCatalogueLookup: ReplayCatalogueLookup = async ({
-    catalogId,
-    revisionId,
-}) => {
-    if (!catalogId) return null;
+const replayCatalogueLookup: ReplayCatalogueLookup = async ({ revisionId }) => {
     const runtime = await resolveLocalRuntime(process.cwd(), {
         requiredOrigins: ["convex"],
     });
@@ -1109,35 +1105,23 @@ const replayCatalogueLookup: ReplayCatalogueLookup = async ({
     (
         client as ConvexHttpClient & { setAdminAuth(key: string): void }
     ).setAdminAuth(config.adminKey);
-    let cursor: string | null = null;
-    for (;;) {
-        const page: FunctionReturnType<
-            typeof internal.modelConfiguration.profileRevisionsSystem
-        > = await client.query(
-            localReference(internal.modelConfiguration.profileRevisionsSystem),
-            { catalogId: catalogId as Id<"modelCatalog">, cursor },
-        );
-        const revision = page.page.find(
-            (candidate) => candidate._id === revisionId,
-        );
-        if (revision)
-            return {
-                revisionId: revision._id,
-                model: revision.model,
-                ...(revision.provider ? { provider: revision.provider } : {}),
-                ...(revision.reasoningEffort
-                    ? { reasoningEffort: revision.reasoningEffort }
-                    : {}),
-                descriptor: revision.descriptor,
-            };
-        if (
-            page.isDone ||
-            !page.continueCursor ||
-            page.continueCursor === cursor
-        )
-            return null;
-        cursor = page.continueCursor;
-    }
+    const revision: FunctionReturnType<
+        typeof internal.modelConfiguration.revisionSystem
+    > = await client.query(
+        localReference(internal.modelConfiguration.revisionSystem),
+        { revisionId: revisionId as Id<"modelRevisions"> },
+    );
+    if (!revision) return null;
+    return {
+        revisionId: revision.revisionId,
+        catalogId: revision.catalogId,
+        model: revision.model,
+        ...(revision.provider ? { provider: revision.provider } : {}),
+        ...(revision.reasoningEffort
+            ? { reasoningEffort: revision.reasoningEffort }
+            : {}),
+        descriptor: revision.descriptor,
+    };
 };
 
 export async function runQualificationCommand(args: string[]) {

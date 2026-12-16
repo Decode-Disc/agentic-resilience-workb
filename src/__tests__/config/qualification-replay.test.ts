@@ -134,8 +134,12 @@ function baseSpec(fixture: Fixture, overrides: Record<string, unknown> = {}) {
     };
 }
 
-const goodLookup: ReplayCatalogueLookup = async ({ revisionId }) => ({
+const goodLookup: ReplayCatalogueLookup = async ({
+    catalogId,
     revisionId,
+}) => ({
+    revisionId,
+    ...(catalogId ? { catalogId } : {}),
     model: MODEL,
     reasoningEffort: "low",
     descriptor: {
@@ -465,6 +469,7 @@ test("replays with the retained revision descriptor when it is no longer current
         lookupRequests.push(request);
         return {
             revisionId: request.revisionId,
+            ...(request.catalogId ? { catalogId: request.catalogId } : {}),
             model: MODEL,
             reasoningEffort: "low",
             descriptor: {
