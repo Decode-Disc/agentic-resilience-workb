@@ -1,10 +1,15 @@
 import { internal } from "@convex/_generated/api";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
-import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
+import type {
+    AgentOperationDefinition,
+    NamedAgentOperation,
+} from "@convex/execution/executionProtocol";
+import { defineOperation } from "@convex/execution/executionProtocol";
 import {
     missionScope,
     operationReuseIdentity,
 } from "@convex/execution/missionData";
+import { CHECK_FIXTURE_VALUE } from "@convex/execution/operationNames";
 import { operationResultValidator } from "@convex/execution/operationResults";
 import { v } from "convex/values";
 import { validate } from "convex-helpers/validators";
@@ -12,6 +17,7 @@ import {
     checkValueInputValidator,
     validationOperationSuccessValidator,
 } from "./executionValidationContracts";
+import { validationRefusals } from "./validationRefusals";
 
 const validationOperationBehavior: Pick<
     Extract<AgentOperationDefinition, { effectKind: "read" }>,
@@ -28,10 +34,10 @@ const validationOperationBehavior: Pick<
             input.index < 0 ||
             input.index >= scope.values.length
         )
-            return { kind: "unavailable", code: "validation_index_invalid" };
+            return validationRefusals.unavailable("validation_index_invalid");
         const value = scope.values[input.index];
         if (value === undefined)
-            return { kind: "unavailable", code: "validation_index_invalid" };
+            return validationRefusals.unavailable("validation_index_invalid");
         return {
             kind: "available",
             pin: { kind: "execution_validation_v1", value },
@@ -54,12 +60,12 @@ const validationOperationBehavior: Pick<
             !Array.isArray(input.validationValues)
         )
             return {
-                outcome: { kind: "refused", code: "validation_index_invalid" },
+                outcome: validationRefusals.refused("validation_index_invalid"),
             };
         const value: unknown = input.validationValues[args.input.index];
         if (typeof value !== "number")
             return {
-                outcome: { kind: "refused", code: "validation_index_invalid" },
+                outcome: validationRefusals.refused("validation_index_invalid"),
             };
         return {
             outcome: {
@@ -72,12 +78,12 @@ const validationOperationBehavior: Pick<
     validateOutcome(request, outcome) {
         if (outcome.kind !== "success") return outcome;
         if (!validate(validationOperationSuccessValidator, outcome))
-            return { kind: "refused", code: "validation_result_invalid" };
+            return validationRefusals.refused("validation_result_invalid");
         let value: unknown;
         try {
             value = JSON.parse(outcome.valueJson);
         } catch {
-            return { kind: "refused", code: "validation_result_invalid" };
+            return validationRefusals.refused("validation_result_invalid");
         }
         if (
             request.input.kind !== "check_fixture_value" ||
@@ -89,7 +95,7 @@ const validationOperationBehavior: Pick<
             value.index !== request.input.index ||
             value.value !== request.pin.value
         )
-            return { kind: "refused", code: "validation_result_invalid" };
+            return validationRefusals.refused("validation_result_invalid");
         return {
             kind: "success",
             valueJson: outcome.valueJson,
@@ -98,14 +104,18 @@ const validationOperationBehavior: Pick<
     },
 };
 
+const checkFixtureValueOperation: NamedAgentOperation<
+    typeof CHECK_FIXTURE_VALUE
+> = defineOperation(CHECK_FIXTURE_VALUE, {
+    ...validationOperationBehavior,
+    version: 1,
+    description: "Inspect one deterministic fixture value.",
+    inputValidator: checkValueInputValidator,
+    resultValidator: operationResultValidator(
+        v.object({ index: v.number(), value: v.number() }),
+    ),
+});
+
 export const validationOperations: Record<string, AgentOperationDefinition> = {
-    check_fixture_value: {
-        ...validationOperationBehavior,
-        version: 1,
-        description: "Inspect one deterministic fixture value.",
-        inputValidator: checkValueInputValidator,
-        resultValidator: operationResultValidator(
-            v.object({ index: v.number(), value: v.number() }),
-        ),
-    },
+    [CHECK_FIXTURE_VALUE]: checkFixtureValueOperation,
 };

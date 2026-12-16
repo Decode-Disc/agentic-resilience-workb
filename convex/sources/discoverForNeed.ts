@@ -10,6 +10,8 @@ import {
     preparationFailureCode,
 } from "@convex/domain/sourcePreparationAuthority";
 import { discoveryResult } from "@convex/domain/sourcesOperationResults";
+import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionFailureCode } from "@convex/execution/errors";
 import type { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { operationSuccess } from "@convex/execution/operationResults";
@@ -33,10 +35,7 @@ export async function discoverForNeed(
     simulation: boolean,
 ): Promise<Infer<typeof operationOutcomeValidator>> {
     if (!discovery)
-        return {
-            kind: "unavailable",
-            code: "discovery_reservation_unavailable",
-        };
+        return sourcesRefusals.unavailable("discovery_reservation_unavailable");
     const { query } = discovery;
     const replay = await ctx.runQuery(internal.qualificationSourceReplay.read, {
         runId: preparation.runId,
@@ -44,10 +43,7 @@ export async function discoverForNeed(
     const frozen = simulation || replay !== null;
     const searchExa = frozen ? undefined : configuredExaHttpDiscovery();
     if (!frozen && !searchExa)
-        return {
-            kind: "unavailable",
-            code: "missing_configuration",
-        };
+        return commonRefusals.unavailable("missing_configuration");
     const attempt = {
         runId: preparation.runId,
         corpusRevisionId: preparation.corpusRevisionId,
@@ -69,19 +65,18 @@ export async function discoverForNeed(
         discoveryLimit ?? 0,
         capacity?.discoveryLimit ?? 0,
     );
-    if (!searchLimit)
-        return { kind: "refused", code: "source_candidate_limit" };
+    if (!searchLimit) return sourcesRefusals.refused("source_candidate_limit");
     const claimed = frozen
         ? null
         : await ctx.runMutation(internal.providerCalls.recordAttempt, {
               ...attempt,
               status: "started",
           });
-    if (claimed && !claimed.shouldExecute)
-        return {
-            kind: "unavailable",
-            code: claimed.errorCode ?? "operation_outcome_unknown",
-        };
+    if (claimed && !claimed.shouldExecute) {
+        return claimed.errorCode
+            ? { kind: "unavailable" as const, code: claimed.errorCode }
+            : commonRefusals.unavailable("operation_outcome_unknown");
+    }
     const startedAt = Date.now();
     let responseReceived = false;
     let dispatchOutcome: Parameters<ObserveProviderDispatch>[0] | undefined;
@@ -156,10 +151,7 @@ export async function discoverForNeed(
                         validationComplete: true,
                     },
                 });
-            return {
-                kind: "unavailable",
-                code: "invalid_provider_response",
-            };
+            return sourcesRefusals.unavailable("invalid_provider_response");
         }
         if (replay)
             await ctx.runQuery(internal.qualificationSourceReplay.read, {
@@ -216,11 +208,11 @@ export async function discoverForNeed(
                 retryable: false,
                 dispatchOutcome,
             });
-            return { kind: "unavailable", code };
+            return { kind: "unavailable" as const, code };
         }
         const code =
             executionFailureCode(error) ?? preparationFailureCode(error);
-        if (code) return { kind: "unavailable", code };
+        if (code) return { kind: "unavailable" as const, code };
         throw error;
     }
 }

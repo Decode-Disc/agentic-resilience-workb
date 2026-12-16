@@ -6,6 +6,7 @@ import {
     sourcesReadingAuthority,
 } from "@convex/documentReading";
 import { storedReadingTarget } from "@convex/domain/documentaryAccess";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     type DateEvidence,
     providerDateEvidence,
@@ -27,6 +28,8 @@ import {
     modelSourceDocumentMetadata,
 } from "@convex/domain/sourceRetrievalPolicy";
 import { isSourcesDomainRefusalCode } from "@convex/domain/sources";
+import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import {
     executionError as executionFailure,
     executionFailureCode,
@@ -462,7 +465,7 @@ export const acquireDocument = internalAction({
                 } catch (error) {
                     const code = executionFailureCode(error);
                     if (!code || !isSourcesDomainRefusalCode(code)) throw error;
-                    return { kind: "refused", code };
+                    return { kind: "refused" as const, code };
                 }
                 if (
                     reserved.input.kind !== "acquire_document" ||
@@ -474,11 +477,19 @@ export const acquireDocument = internalAction({
                     sourceId: reserved.sourceId,
                     operationRequestId: args.requestId,
                 });
-                if (result.status === "unavailable" || !result.sourceCaptureId)
-                    return {
-                        kind: "unavailable",
-                        code: result.reasonCode ?? "capture_unavailable",
-                    };
+                if (
+                    result.status === "unavailable" ||
+                    !result.sourceCaptureId
+                ) {
+                    return result.reasonCode
+                        ? {
+                              kind: "unavailable" as const,
+                              code: result.reasonCode,
+                          }
+                        : documentaryRefusals.unavailable(
+                              "capture_unavailable",
+                          );
+                }
                 await ctx.runMutation(internal.sourcesMission.retainCapture, {
                     ...scheduledArgs,
                     captureId: result.sourceCaptureId,
@@ -505,7 +516,7 @@ export const acquireDocument = internalAction({
             if (authority.operation !== "acquire_document" || !reference)
                 throw executionFailure("operation_not_allowed");
             if (authority.replay?.unavailable)
-                return { kind: "unavailable", code: "missing_configuration" };
+                return commonRefusals.unavailable("missing_configuration");
             const reservation = await ctx
                 .runMutation(internal.sourceCaptures.reserveFramingUpload, args)
                 .catch((error: unknown) => {
@@ -516,7 +527,7 @@ export const acquireDocument = internalAction({
                     throw error;
                 });
             if (!reservation)
-                return { kind: "unavailable", code: "source_candidate_limit" };
+                return sourcesRefusals.unavailable("source_candidate_limit");
             const { capture, source, shouldExecute } = reservation;
             if (!shouldExecute) {
                 if (capture.status === "committed") {
@@ -531,10 +542,12 @@ export const acquireDocument = internalAction({
                         indexed,
                     );
                 }
-                return {
-                    kind: "unavailable",
-                    code: capture.failureCode ?? "inspection_in_progress",
-                };
+                return capture.failureCode
+                    ? {
+                          kind: "unavailable" as const,
+                          code: capture.failureCode,
+                      }
+                    : documentaryRefusals.unavailable("inspection_in_progress");
             }
 
             const owner = {
@@ -667,7 +680,7 @@ export const acquireDocument = internalAction({
                     failureCode: code ?? "inspection_failed",
                 });
                 if (code === "capture_invalid")
-                    return { kind: "unavailable", code };
+                    return documentaryRefusals.unavailable("capture_invalid");
                 throw error;
             }
         });

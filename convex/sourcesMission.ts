@@ -61,6 +61,7 @@ import {
     sourcesOperationValidator,
 } from "@convex/domain/sourcesContracts";
 import { documentarySubmissionResult } from "@convex/domain/sourcesOperationResults";
+import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
 import {
     documentaryQuotationMatches,
     materializeDocumentaryEvidence,
@@ -1206,7 +1207,10 @@ export const recoverScheduledControl = internalMutation({
         )
             return null;
         if (invocation.status === "blocked" && invocation.blockCode)
-            return { kind: "unavailable", code: invocation.blockCode };
+            return {
+                kind: "unavailable" as const,
+                code: invocation.blockCode,
+            };
         if (invocation.status !== "returned" || !invocation.inputJson)
             return null;
         const run = await ctx.db.get(runId);
@@ -1263,7 +1267,7 @@ export const recoverScheduledControl = internalMutation({
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
-            return { kind: "refused", code };
+            return { kind: "refused" as const, code };
         }
     },
 });
@@ -1912,10 +1916,9 @@ export const inspectPreparedNeed = internalQuery({
             result.pin.preparationId !== request.pin.preparationId ||
             result.pin.hash !== request.pin.hash
         )
-            return {
-                kind: "unavailable" as const,
-                code: "prepared_material_version_conflict",
-            };
+            return sourcesRefusals.unavailable(
+                "prepared_material_version_conflict",
+            );
         return { kind: "available" as const, value: result.value };
     },
 });

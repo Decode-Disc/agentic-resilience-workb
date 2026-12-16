@@ -46,6 +46,7 @@ import {
     requireMissionAuthority,
     requireRunAuthority,
 } from "./authority";
+import { commonRefusals } from "./commonRefusals";
 import {
     buildOperationRefusal,
     classifyDispatchFailure,
@@ -325,7 +326,11 @@ async function authority(
         if (
             request.status !== "completed" ||
             !request.knownNotDispatched ||
-            request.outcome?.kind !== "refused" ||
+            (request.outcome?.kind !== "refused" &&
+                !(
+                    request.outcome?.kind === "unavailable" &&
+                    request.outcome.code === "prepared_material_unavailable"
+                )) ||
             request.outcome.code !==
                 (request.input.refusalCode ?? "invalid_operation_input")
         )
@@ -516,13 +521,14 @@ export async function persistOperationRequest(
     } catch (error) {
         const code = executionFailureCode(error);
         if (!code) throw error;
-        outcome = buildOperationRefusal(
-            "refused",
-            code,
+        const failureIssues =
             args.input.kind === "invalid"
                 ? refusalIssues(args.input)
-                : executionFailureIssues(error),
-        );
+                : executionFailureIssues(error);
+        outcome =
+            code === "prepared_material_unavailable"
+                ? { kind: "unavailable" as const, code }
+                : buildOperationRefusal("refused", code, failureIssues);
     }
     // Historical refusal keys included the first repair. Additional diagnostics are
     // observations of the same submitted bytes and cannot change replay identity.
@@ -808,7 +814,7 @@ async function claimOperationInTx(
             );
         return {
             kind: "outcome" as const,
-            outcome: { kind: "refused" as const, code: "stale_execution" },
+            outcome: commonRefusals.refused("stale_execution"),
         };
     }
     await requirePiDispatchLease(
@@ -829,7 +835,10 @@ async function claimOperationInTx(
                 kind: "adopt" as const,
                 outcome: request.effect.outcome,
             };
-        const outcome = { kind: "refused" as const, code };
+        const outcome =
+            code === "prepared_material_unavailable"
+                ? { kind: "unavailable" as const, code }
+                : { kind: "refused" as const, code };
         if (request.status === "pending")
             await ctx.db.patch(request._id, {
                 status: "completed",
@@ -897,19 +906,13 @@ async function claimOperationInTx(
         );
         return {
             kind: "outcome" as const,
-            outcome: {
-                kind: "refused" as const,
-                code: "operation_outcome_unknown",
-            },
+            outcome: commonRefusals.refused("operation_outcome_unknown"),
         };
     }
     if (await pauseResearchAtBoundary(ctx, state.runId, state.mission))
         return {
             kind: "outcome" as const,
-            outcome: {
-                kind: "unavailable" as const,
-                code: "research_paused",
-            },
+            outcome: commonRefusals.unavailable("research_paused"),
         };
     if (state.operation?.effectKind !== "read") {
         const missionId = state.mission._id;
@@ -923,10 +926,9 @@ async function claimOperationInTx(
             if (active && active._id !== request._id)
                 return {
                     kind: "outcome" as const,
-                    outcome: {
-                        kind: "unavailable" as const,
-                        code: "operation_in_progress",
-                    },
+                    outcome: commonRefusals.unavailable(
+                        "operation_in_progress",
+                    ),
                 };
         }
     }
@@ -1174,7 +1176,7 @@ export const wakeStructuredExecution = internalMutation({
             return null;
         };
         if (deadlineAt <= Date.now())
-            return finish({ kind: "unavailable", code: "execution_deadline" });
+            return finish(commonRefusals.unavailable("execution_deadline"));
         if (
             run.executionGeneration !== execution.dispatchGeneration &&
             request.structuredResumeGeneration !== run.executionGeneration
@@ -1185,7 +1187,7 @@ export const wakeStructuredExecution = internalMutation({
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
-            return finish({ kind: "refused", code });
+            return finish({ kind: "refused" as const, code });
         }
         if (call.status === "succeeded") {
             const recovered = await operation.recoverScheduledResult?.(
@@ -1224,21 +1226,22 @@ export const wakeStructuredExecution = internalMutation({
             });
             return null;
         }
-        if (!plan.attempt)
+        if (!plan.attempt) {
+            const code = plan.errorCode ?? "documentary_control_unfinished";
+            const issues = call.diagnostic?.reason
+                ? [
+                      {
+                          path: "documentaryControl",
+                          expected: `A complete documentary examination matching the submitted contribution identities (${call.diagnostic.reason}).`,
+                      },
+                  ]
+                : undefined;
             return finish({
-                kind: "unavailable",
-                code: plan.errorCode ?? "documentary_control_unfinished",
-                ...(call.diagnostic?.reason
-                    ? {
-                          issues: [
-                              {
-                                  path: "documentaryControl",
-                                  expected: `A complete documentary examination matching the submitted contribution identities (${call.diagnostic.reason}).`,
-                              },
-                          ],
-                      }
-                    : {}),
+                kind: "unavailable" as const,
+                code,
+                ...(issues ? { issues } : {}),
             });
+        }
         const dispatchGeneration = run.executionGeneration;
         const epoch = (execution.lastIssuedEpoch ?? execution.epoch) + 1;
         const jobId = await ctx.scheduler.runAfter(
@@ -1402,7 +1405,7 @@ async function recordResultInTx(
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
-            return { kind: "refused", code };
+            return { kind: "refused" as const, code };
         }
     }
     if (
@@ -1420,7 +1423,7 @@ async function recordResultInTx(
             (request.scheduledExecution.phase === "waiting_provider" &&
                 !args.recovery))
     )
-        return { kind: "refused", code: "stale_execution" };
+        return commonRefusals.refused("stale_execution");
     if (
         request.outcome &&
         stableStringify(request.outcome) !== stableStringify(args.outcome) &&
@@ -1438,12 +1441,15 @@ async function recordResultInTx(
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
-            return { kind: "refused", code };
+            return { kind: "refused" as const, code };
         }
         if (!request.outcome)
             throw executionError("operation_result_unavailable");
         if (request.adoptionRefusalCode)
-            return { kind: "refused", code: request.adoptionRefusalCode };
+            return {
+                kind: "refused" as const,
+                code: request.adoptionRefusalCode,
+            };
         return request.outcome;
     }
     const operation = operationFor(request.input, mission);
@@ -1493,10 +1499,7 @@ async function recordResultInTx(
         new TextEncoder().encode(outcome.valueJson).length >
             MAX_OPERATION_RESULT_BYTES
     )
-        outcome = {
-            kind: "unavailable",
-            code: "operation_result_capacity",
-        };
+        outcome = commonRefusals.unavailable("operation_result_capacity");
     const historyRead = args.historyRead ?? request.historyRead;
     if (
         historyRead &&
@@ -1611,7 +1614,7 @@ async function recordResultInTx(
         if (!missionCode || missionCode === "execution_deadline")
             await notifyPiOperationResult(ctx, request, mission);
         await recordEvent(ctx, request, "late_operation_result_refused", code);
-        return { kind: "refused", code };
+        return { kind: "refused" as const, code };
     }
     await notifyPiOperationResult(ctx, request, mission);
     let advancedDomainProgress = false;
@@ -1688,9 +1691,9 @@ async function recordResultInTx(
             undefined,
             { diagnostic },
         );
-        return adoptionRefusalCode || missingEffectReceipt
-            ? { kind: "refused", code }
-            : outcome;
+        if (adoptionRefusalCode || missingEffectReceipt)
+            return { kind: "refused" as const, code };
+        return outcome;
     }
     if (accounting.kind !== "ready")
         throw executionError("progress_contract_invalid");
@@ -1943,7 +1946,7 @@ async function settleDispatchFailureInTx(
         (args.epoch === undefined ||
             !ownsScheduledEpoch(request, args.expectedGeneration, args.epoch))
     )
-        return { kind: "refused", code: "stale_execution" };
+        return commonRefusals.refused("stale_execution");
     const retained = request.outcome ?? request.effect?.outcome;
     if (
         args.failure.diagnostic &&
@@ -1966,7 +1969,7 @@ async function settleDispatchFailureInTx(
             outcome: retained,
         });
     if (request.status === "unknown")
-        return { kind: "unavailable", code: "operation_outcome_unknown" };
+        return commonRefusals.unavailable("operation_outcome_unknown");
     if (
         request.status === "waiting" &&
         request.scheduledExecution?.phase === "waiting_provider" &&
@@ -2018,7 +2021,7 @@ async function settleDispatchFailureInTx(
                 });
         }
         await markOperationUnknown(ctx, request);
-        return { kind: "unavailable", code: "operation_outcome_unknown" };
+        return commonRefusals.unavailable("operation_outcome_unknown");
     }
     if (args.failure.category === "incident" && !args.failure.diagnostic)
         await recordEvent(
@@ -2027,19 +2030,17 @@ async function settleDispatchFailureInTx(
             "operation_execution_incident",
             "operation_execution_failed",
         );
+    const failureOutcome =
+        args.failure.category === "authority"
+            ? { kind: "refused" as const, code: args.failure.code }
+            : commonRefusals.unavailable("operation_execution_failed");
     return recordResultInTx(
         ctx,
         {
             requestId: args.requestId,
             expectedGeneration: args.expectedGeneration,
             epoch: args.epoch,
-            outcome:
-                args.failure.category === "authority"
-                    ? { kind: "refused", code: args.failure.code }
-                    : {
-                          kind: "unavailable",
-                          code: "operation_execution_failed",
-                      },
+            outcome: failureOutcome,
         },
         // Only the incident outcome settles without re-running the pin; refusals, retained and recovered outcomes keep the full recheck.
         args.failure.category === "incident" ? { skipPin: true } : undefined,

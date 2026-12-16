@@ -11,7 +11,6 @@ import {
     type AgentDefinition,
     agentToolSchemas,
     hasCompletionText,
-    SUBMIT_COMPLETION_TOOL,
 } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
 import {
@@ -22,6 +21,7 @@ import {
 import type * as InvocationLifecycle from "@convex/execution/invocationLifecycle";
 import { preparedReplyBasisHash } from "@convex/execution/journal";
 import { operationInputFeedback } from "@convex/execution/operationContracts";
+import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/operationNames";
 import type * as PiControl from "@convex/execution/piControl";
 import type * as PiControlReads from "@convex/execution/piControlReads";
 import {
@@ -107,8 +107,7 @@ export function preparePiSubmission(
                             issues: [
                                 {
                                     path: "",
-                                    expected:
-                                        "A single valid JSON object matching the submit_completion schema.",
+                                    expected: `A single valid JSON object matching the ${SUBMIT_COMPLETION_TOOL} schema.`,
                                 },
                             ],
                         },

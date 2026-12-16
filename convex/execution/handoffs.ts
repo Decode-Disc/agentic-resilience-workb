@@ -10,6 +10,7 @@ import { workflow } from "@convex/workflow";
 import { v } from "convex/values";
 import { getAgentDefinition } from "./agentCatalog";
 import { recordMissionEvent, requireMissionAuthority } from "./authority";
+import { commonRefusals } from "./commonRefusals";
 import { executionError, executionFailureCode } from "./errors";
 import {
     operationOutcomeValidator,
@@ -53,7 +54,9 @@ export const startChild = internalMutation({
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
-            return { kind: "refused", code };
+            return commonRefusals.has(code)
+                ? commonRefusals.refused(code)
+                : { kind: "refused" as const, code };
         }
         const { mission, run } = state;
         const operation = getAgentDefinition(
@@ -66,16 +69,16 @@ export const startChild = internalMutation({
             !Number.isSafeInteger(grant.maxRequests) ||
             grant.maxRequests < 1
         )
-            return { kind: "refused", code: "mission_handoff_not_allowed" };
+            return commonRefusals.refused("mission_handoff_not_allowed");
         if (request.childMissionId)
             return { kind: "waiting", reference: request.childMissionId };
         const root = mission.rootMissionId
             ? await ctx.db.get(mission.rootMissionId)
             : mission;
         if (!root || root.runId !== run._id)
-            return { kind: "refused", code: "mission_handoff_not_allowed" };
+            return commonRefusals.refused("mission_handoff_not_allowed");
         if ((root.childMissionRequests ?? 0) >= grant.maxRequests)
-            return { kind: "refused", code: "mission_return_limit" };
+            return commonRefusals.refused("mission_return_limit");
         let childId: Id<"agentMissions">;
         try {
             const generationBackend = requireSupportedMissionBackend(mission);
@@ -91,7 +94,9 @@ export const startChild = internalMutation({
         } catch (error) {
             const code = executionFailureCode(error);
             if (!code) throw error;
-            return { kind: "refused", code };
+            return commonRefusals.has(code)
+                ? commonRefusals.refused(code)
+                : { kind: "refused" as const, code };
         }
         const child = await ctx.db.get(childId);
         if (!child) throw executionError("mission_unavailable");
@@ -99,9 +104,9 @@ export const startChild = internalMutation({
             child.status !== "completed" &&
             child.requestKey !== `handoff:${request._id}`
         )
-            return { kind: "refused", code: "mission_already_assigned" };
+            return commonRefusals.refused("mission_already_assigned");
         if (child.status !== "completed" && child.deadlineAt <= Date.now())
-            return { kind: "refused", code: "execution_deadline" };
+            return commonRefusals.refused("execution_deadline");
         await ctx.db.patch(request._id, { childMissionId: childId });
         await ctx.db.patch(root._id, {
             childMissionRequests: (root.childMissionRequests ?? 0) + 1,
@@ -196,7 +201,7 @@ export const finishChild = internalMutation({
                               result: "retained_mission_result",
                           }),
                       }
-                    : { kind: "unavailable", code: "child_mission_incomplete" },
+                    : commonRefusals.unavailable("child_mission_incomplete"),
         });
         return null;
     },

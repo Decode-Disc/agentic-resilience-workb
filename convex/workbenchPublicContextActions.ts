@@ -9,6 +9,7 @@ import {
     validateDocumentarySearchCandidates,
 } from "@convex/documentReading";
 import { readingEntry } from "@convex/domain/documentaryAccess";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     type DateEvidence,
     type DocumentDates,
@@ -32,16 +33,21 @@ import type {
     publicContextResultValidator,
     publicReadResultValidator,
 } from "@convex/domain/workbenchContracts";
+import { workbenchRefusals } from "@convex/domain/workbenchRefusals";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import {
-    buildOperationRefusal,
     executionFailureCode,
     executionFailureIssues,
 } from "@convex/execution/errors";
 import { operationOutcomeValidator } from "@convex/execution/executionProtocol";
+import { boundedOperationIssues } from "@convex/execution/operationContracts";
 import { piDispatchLeaseValidator } from "@convex/execution/piSession";
 import { retainedTextParts } from "@convex/execution/retainedText";
 import { isExaConfigured } from "@convex/integrations/exaConfiguration";
-import { configuredExaHttpDiscovery } from "@convex/integrations/exaSearchClient";
+import {
+    configuredExaHttpDiscovery,
+    DiscoveryRequestError,
+} from "@convex/integrations/exaSearchClient";
 import {
     EXA_DISCOVERY_TIMEOUT_MS,
     nodeActionGenerationDeadline,
@@ -224,16 +230,14 @@ export const execute = internalAction({
                 args,
             );
             if (authority.replay?.unavailable)
-                return {
-                    kind: "unavailable",
-                    code: "missing_configuration",
+                return commonRefusals.unavailable("missing_configuration", {
                     issues: [
                         {
                             path: "framingReplay",
                             expected: `Frozen lookup-unavailable fixture from corpus ${authority.replay.materialHash}; no provider dispatched.`,
                         },
                     ],
-                };
+                });
             if (
                 authority.replay &&
                 authority.operation === "search_public_context"
@@ -259,10 +263,9 @@ export const execute = internalAction({
             if (authority.operation === "read_public_context") {
                 const reference = authority.suppliedReference;
                 if (!reference)
-                    return {
-                        kind: "unavailable",
-                        code: "source_reference_not_observed",
-                    };
+                    return documentaryRefusals.unavailable(
+                        "source_reference_not_observed",
+                    );
                 if (authority.retainedRead) {
                     const continued = await ctx.runAction(
                         internal.sourceRetrievalActions
@@ -270,14 +273,16 @@ export const execute = internalAction({
                         args,
                     );
                     if (continued.status === "unavailable")
-                        return { kind: "unavailable", code: continued.reason };
+                        return {
+                            kind: "unavailable" as const,
+                            code: continued.reason,
+                        };
                     const { page } = continued;
                     const previous = authority.retainedRead;
                     if (!previous.reference || !previous.document)
-                        return {
-                            kind: "unavailable",
-                            code: "source_reference_not_observed",
-                        };
+                        return documentaryRefusals.unavailable(
+                            "source_reference_not_observed",
+                        );
                     const secReportSource = secReportSourceForReading(
                         authority.replay ? "frozen" : "sec",
                         framingReadingEntry(
@@ -445,7 +450,7 @@ export const execute = internalAction({
                 (authority.operation === "verify_public_context" &&
                     !isExaConfigured())
             )
-                return { kind: "unavailable", code: "missing_configuration" };
+                return commonRefusals.unavailable("missing_configuration");
             const found = await observeFramingDocumentaryProvider(
                 ctx,
                 { ...args, piLease },
@@ -453,21 +458,32 @@ export const execute = internalAction({
                 { query: authority.query, limit },
                 deadlineAt,
                 EXA_DISCOVERY_TIMEOUT_MS,
-                async (signal, observeDispatch) => {
-                    const result = await search(
-                        authority.query,
-                        limit,
-                        undefined,
-                        signal,
-                        observeDispatch,
-                    );
-                    return {
-                        value: result.candidates,
-                        cost: result.costDollars,
-                    };
+                async (signal, observeDispatch, telemetry) => {
+                    try {
+                        const result = await search(
+                            authority.query,
+                            limit,
+                            undefined,
+                            signal,
+                            observeDispatch,
+                        );
+                        return {
+                            value: result.candidates,
+                            cost: result.costDollars,
+                        };
+                    } catch (error) {
+                        if (error instanceof DiscoveryRequestError) {
+                            telemetry.httpStatus = error.httpStatus;
+                            telemetry.retryAfterAt = error.retryAfterAt;
+                        }
+                        throw error;
+                    }
                 },
             );
-            if (found.kind === "unavailable") return found;
+            if (found.kind === "unavailable")
+                return found.code.startsWith("http_")
+                    ? workbenchRefusals.unavailable("framing_provider_failed")
+                    : found;
             if (authority.operation === "search_public_context") {
                 await ctx.runQuery(
                     internal.workbenchPublicContext.forExecution,
@@ -542,7 +558,13 @@ export const execute = internalAction({
             const code = executionFailureCode(error);
             if (code) {
                 const issues = executionFailureIssues(error);
-                return buildOperationRefusal("unavailable", code, issues);
+                return {
+                    kind: "unavailable" as const,
+                    code,
+                    ...(issues?.length
+                        ? { issues: boundedOperationIssues(issues, code) }
+                        : {}),
+                };
             }
             throw error;
         }

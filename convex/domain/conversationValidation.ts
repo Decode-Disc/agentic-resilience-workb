@@ -6,6 +6,7 @@ import {
     hasCompletionText,
 } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
+import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/operationNames";
 import { v } from "convex/values";
 import { localBrowserFixturesEnabled } from "./browserFixtureAccess";
 import { conversationValidationSchemas as schemas } from "./conversationValidationContracts";
@@ -13,6 +14,7 @@ import {
     conversationValidationOperations,
     fixtureResult,
 } from "./conversationValidationOperations";
+import { validationRefusals } from "./validationRefusals";
 
 /** The single active conversation-validation binding. */
 export const conversationValidationDefinition: AgentDefinition & {
@@ -25,13 +27,13 @@ export const conversationValidationDefinition: AgentDefinition & {
     contextRendering: "separated_v1",
     executionScope: "conversation",
     authority: "local_fixture_conversation_only",
-    instructions:
-        "Simulation only. Reply to the explicitly supplied active messages by calling submit_completion alone; queued messages are excluded.",
+    instructions: `Simulation only. Reply to the explicitly supplied active messages by calling ${SUBMIT_COMPLETION_TOOL} alone; queued messages are excluded.`,
     scopeValidator: schemas.scope,
     stateValidator: schemas.state,
     resultValidator: schemas.result,
     completionValidator: schemas.completion,
     operations: conversationValidationOperations,
+    operationDiagnostic: validationRefusals.diagnostic,
     initialState() {
         return {
             state: { kind: "conversation_validation_v1" },

@@ -27,7 +27,7 @@ import {
     workbenchStateValidator,
 } from "./workbenchScope";
 
-export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 21;
+export const WORKBENCH_PHASE_CLEAN_MODEL_CONTRACT_VERSION = 22;
 
 export const workbenchOperationAdmission = v.object({
     toolAvailability: v.union(
@@ -41,8 +41,8 @@ export const workbenchOperationAdmission = v.object({
             ),
             approvals: v.boolean(),
             sourceRequest: v.union(v.literal("modern"), v.null()),
-            savedMaterial: v.boolean(),
-            preparedNeeds: v.boolean(),
+            savedMaterial: v.optional(v.boolean()),
+            preparedNeeds: v.optional(v.boolean()),
         }),
     ),
     messageIds: v.array(v.string()),

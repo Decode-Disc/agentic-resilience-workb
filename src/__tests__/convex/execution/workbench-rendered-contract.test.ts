@@ -94,7 +94,7 @@ test("renders phase-clean framing and post-Start contracts with frozen modern to
     await f.client.mutation(api.framing.save, {
         runId: f.runId,
         expectedRevision: 1,
-        requestKey: "v21-program",
+        requestKey: "v22-program",
         content: {
             scope: "Claims coordination",
             questions: [
@@ -110,7 +110,7 @@ test("renders phase-clean framing and post-Start contracts with frozen modern to
     await f.client.mutation(api.framing.startResearch, {
         runId: f.runId,
         expectedRevision: 2,
-        requestKey: "v21-start",
+        requestKey: "v22-start",
     });
     const launched = await read();
     assert(launched.kind === "ready");
@@ -375,7 +375,7 @@ test("the native worker persists modern post-Start admission and adopts a source
             requests.push(body);
             if (requests.length === 1)
                 return nativeToolReply("read", {
-                    path: "/agent-skills/research-methods-v13/workbench-framing/SKILL.md",
+                    path: "/agent-skills/research-methods-v14/workbench-framing/SKILL.md",
                 });
             if (requests.length === 2) {
                 const offered = body.tools.find(

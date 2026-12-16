@@ -38,6 +38,10 @@ import {
 import { missionScope } from "./missionData";
 import { visibleCompletionFeedback } from "./operationContracts";
 import {
+    CONSULT_MISSION_STATE,
+    CONSULT_PREPARED_MATERIAL,
+} from "./operationNames";
+import {
     operationResultSchema,
     operationResultValidator,
 } from "./operationResults";
@@ -102,6 +106,49 @@ async function requestContext(
             null,
         ...(analystInstruction ? { analystInstruction } : {}),
     };
+}
+
+/**
+ * Removes structural references to tools not offered in this admission from
+ * model-visible domain JSON: `detailOperation` markers for prepared material
+ * and allowance `operation`/`operations` fields.
+ */
+function gateDomainToolReferences(
+    root: unknown,
+    operations: Readonly<Record<string, unknown>>,
+): void {
+    const offered = new Set(Object.keys(operations));
+    const visit = (value: unknown, inAllowance: boolean): void => {
+        if (Array.isArray(value)) {
+            for (const item of value) visit(item, inAllowance);
+            return;
+        }
+        if (!value || typeof value !== "object") return;
+        const record = value as Record<string, unknown>;
+        if (
+            record.detailOperation === CONSULT_PREPARED_MATERIAL &&
+            !offered.has(CONSULT_PREPARED_MATERIAL)
+        )
+            delete record.detailOperation;
+        if (inAllowance) {
+            if (
+                typeof record.operation === "string" &&
+                !offered.has(record.operation)
+            )
+                delete record.operation;
+            if (Array.isArray(record.operations)) {
+                const retained = record.operations.filter(
+                    (name): name is string =>
+                        typeof name === "string" && offered.has(name),
+                );
+                if (retained.length) record.operations = retained;
+                else delete record.operations;
+            }
+        }
+        for (const [key, child] of Object.entries(record))
+            visit(child, inAllowance || key === "allowance");
+    };
+    visit(root, false);
 }
 
 /** Required context is assembled from retained authority and work, never from an optional memory-saving tool. */
@@ -376,7 +423,6 @@ export async function buildMissionContext(
                   ),
               }
             : domainContext.context),
-        ...(definition.method ? { method: definition.method(run) } : {}),
         constraints: {
             resourcePolicy: mission.resourcePolicy,
             generation: mission.generation,
@@ -434,7 +480,7 @@ export async function buildMissionContext(
                       status: "observable_reply_not_established_facts",
                       ...(mission.executionRuntime === "pi-durable"
                           ? {
-                                historyOperation: "consult_mission_state",
+                                historyOperation: CONSULT_MISSION_STATE,
                                 historyReference:
                                     await invocationHistoryReference(
                                         ctx,
@@ -459,7 +505,7 @@ export async function buildMissionContext(
             input: request.input,
         })),
         history: {
-            operation: "consult_mission_state",
+            operation: CONSULT_MISSION_STATE,
             cursor: null,
             description:
                 "Exact prior observable inputs, outputs, requests and results are retained and can be read in pages.",
@@ -486,6 +532,28 @@ export async function buildMissionContext(
     );
     assembled.definition.operationNames = Object.keys(operations);
     assembled.constraints.operations = Object.keys(operations);
+    if (definition.method)
+        (assembled as { method?: string }).method = definition.method(
+            run,
+            frozenAdmission,
+        );
+    if (!(CONSULT_MISSION_STATE in operations)) {
+        delete (assembled as Record<string, unknown>).history;
+        const lastObservable = assembled.lastObservableInvocation as Record<
+            string,
+            unknown
+        > | null;
+        if (lastObservable) {
+            delete lastObservable.historyOperation;
+            delete lastObservable.historyReference;
+        }
+    }
+    gateDomainToolReferences(
+        definition.contextRendering
+            ? (assembled as { domain?: unknown }).domain
+            : assembled,
+        operations,
+    );
     const inputJson = JSON.stringify(assembled);
     const effectiveModel = await missionModel(ctx, mission);
     const inputBytes = await agentInputByteLength(

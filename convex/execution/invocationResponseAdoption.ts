@@ -14,7 +14,6 @@ import {
     type AgentCompletion,
     agentToolSchemas,
     renderCompletionToolRefusal,
-    SUBMIT_COMPLETION_TOOL,
 } from "./agentDefinition";
 import {
     canAdoptRetainedResponse,
@@ -63,6 +62,7 @@ import {
     operationInputFeedback,
     visibleCompletionFeedback,
 } from "./operationContracts";
+import { SUBMIT_COMPLETION_TOOL } from "./operationNames";
 import {
     hasOutstandingOperations,
     persistOperationRequest,
@@ -645,8 +645,7 @@ export async function adoptInvocationResponse(
                     issues: [
                         {
                             path: "",
-                            expected:
-                                "Call submit_completion alone to submit the mission completion proposal.",
+                            expected: `Call ${SUBMIT_COMPLETION_TOOL} alone to submit the mission completion proposal.`,
                         },
                     ],
                 });
@@ -662,8 +661,7 @@ export async function adoptInvocationResponse(
                     issues: [
                         {
                             path: "",
-                            expected:
-                                "A single valid JSON object matching the submit_completion schema.",
+                            expected: `A single valid JSON object matching the ${SUBMIT_COMPLETION_TOOL} schema.`,
                         },
                     ],
                 });

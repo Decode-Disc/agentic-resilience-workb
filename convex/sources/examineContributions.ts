@@ -5,8 +5,10 @@ import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { documentarySubmissionResult } from "@convex/domain/sourcesOperationResults";
+import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
 import { documentaryQuotationMatches } from "@convex/domain/sourceUsage";
 import { sourcesDocumentaryMethod } from "@convex/execution/agentSkillContracts";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import type { operationOutcomeValidator } from "@convex/execution/executionProtocol";
 import { operationSuccess } from "@convex/execution/operationResults";
 import {
@@ -38,7 +40,7 @@ export async function examineContributions(
     simulation: boolean,
     executionDeadlineAt: number,
 ): Promise<Infer<typeof operationOutcomeValidator>> {
-    if (!sourceId) return { kind: "refused", code: "source_not_owned" };
+    if (!sourceId) return sourcesRefusals.refused("source_not_owned");
     const cached = await ctx.runQuery(internal.sourcesMission.cachedControl, {
         ...args,
         inputHash,
@@ -63,7 +65,7 @@ export async function examineContributions(
         });
     }
     if (!simulation && !isOpenRouterConfigured())
-        return { kind: "unavailable", code: "missing_configuration" };
+        return commonRefusals.unavailable("missing_configuration");
     const evidence = [];
     const grouped = new Map<
         Id<"sourceCaptures">,
@@ -99,14 +101,11 @@ export async function examineContributions(
                 },
             },
         );
-        if (batch.status !== "ready" || batch.kind !== "contexts")
-            return {
-                kind: "unavailable",
-                code:
-                    batch.status === "unavailable"
-                        ? batch.reason
-                        : "documentary_quote_invalid",
-            };
+        if (batch.status !== "ready" || batch.kind !== "contexts") {
+            if (batch.status === "unavailable")
+                return { kind: "unavailable" as const, code: batch.reason };
+            return sourcesRefusals.unavailable("documentary_quote_invalid");
+        }
         for (const reference of references.values()) {
             const reading = batch.contexts.find(
                 (r) => r.passage.order === reference.passageOrder,
@@ -122,10 +121,7 @@ export async function examineContributions(
                     reference.quotation,
                 )
             )
-                return {
-                    kind: "unavailable",
-                    code: "documentary_quote_invalid",
-                };
+                return sourcesRefusals.unavailable("documentary_quote_invalid");
             evidence.push(reading);
             if (
                 new TextEncoder().encode(
@@ -136,10 +132,7 @@ export async function examineContributions(
                     }),
                 ).length > MAX_CONTEXT_BYTES
             )
-                return {
-                    kind: "unavailable",
-                    code: "model_input_capacity",
-                };
+                return sourcesRefusals.unavailable("model_input_capacity");
         }
     }
     const examination = { contributions, evidence, needs: needContext };
@@ -164,7 +157,7 @@ export async function examineContributions(
         originalExaminationJson !== undefined &&
         originalExaminationJson !== examinationJson
     )
-        return { kind: "refused", code: "version_conflict" };
+        return commonRefusals.refused("version_conflict");
     const outcome = simulation
         ? {
               result: {
@@ -200,15 +193,9 @@ export async function examineContributions(
           });
     if ("reasonCode" in outcome && outcome.pendingProviderCallId)
         return { kind: "waiting", reference: `operation:${args.requestId}` };
-    if ("reasonCode" in outcome)
-        return {
-            kind: "unavailable",
-            code:
-                outcome.reasonCode === "invalid_output"
-                    ? "documentary_control_unfinished"
-                    : outcome.reasonCode,
-            ...(outcome.reasonCode === "invalid_output" ||
-            outcome.diagnosticReason
+    if ("reasonCode" in outcome) {
+        const refusalIssues =
+            outcome.reasonCode === "invalid_output" || outcome.diagnosticReason
                 ? {
                       issues: [
                           {
@@ -217,13 +204,20 @@ export async function examineContributions(
                           },
                       ],
                   }
-                : {}),
-        };
-    if (outcome.result.status !== "succeeded")
+                : undefined;
+        if (outcome.reasonCode === "invalid_output")
+            return sourcesRefusals.unavailable(
+                "documentary_control_unfinished",
+                refusalIssues,
+            );
         return {
-            kind: "unavailable",
-            code: "documentary_control_unfinished",
+            kind: "unavailable" as const,
+            code: outcome.reasonCode,
+            ...refusalIssues,
         };
+    }
+    if (outcome.result.status !== "succeeded")
+        return sourcesRefusals.unavailable("documentary_control_unfinished");
     const result = await ctx.runMutation(
         internal.sourcesMission.retainControl,
         {

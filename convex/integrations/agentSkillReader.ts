@@ -3,6 +3,7 @@ import { internal } from "@convex/_generated/api";
 import { internalAction } from "@convex/_generated/server";
 import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { skillResource } from "@convex/execution/agentSkills";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import {
     operationOutcomeValidator,
     scheduledOperationArgs,
@@ -25,19 +26,13 @@ export const execute = internalAction({
                 admitted.pin.kind !== "agent_skill" ||
                 !admitted.binding
             )
-                return {
-                    kind: "unavailable",
-                    code: "skill_resource_not_allowed",
-                };
+                return commonRefusals.unavailable("skill_resource_not_allowed");
             const binding = getAgentDefinition(
                 admitted.binding.id,
                 admitted.binding.version,
             ).skills;
             if (!binding)
-                return {
-                    kind: "unavailable",
-                    code: "skill_package_unavailable",
-                };
+                return commonRefusals.unavailable("skill_package_unavailable");
             const { pkg, resource } = skillResource(binding, admitted.pin.path);
             const tool = createReadTool(
                 `/agent-skills/${pkg.id}/${binding.skillName}/`,

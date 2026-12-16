@@ -12,6 +12,7 @@ import {
     retainedDocumentSourceRejected,
     storedReadingTarget,
 } from "@convex/domain/documentaryAccess";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     documentDatesAtUrl,
     flattenDateEvidence,
@@ -50,6 +51,7 @@ import {
     observedPublicRead,
 } from "@convex/domain/workbenchContracts";
 import { requireMissionAuthority } from "@convex/execution/authority";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import {
     type OperationObservationOutcome,
@@ -632,6 +634,70 @@ export async function displayedDocumentaryPassage(
     return observation?.item === "passage" ? observation : null;
 }
 
+async function hasSavedMaterialInScope(
+    ctx: QueryCtx,
+    frame: DocumentaryView,
+): Promise<boolean> {
+    if (frame.scope.kind === "sources" && frame.preparation?.sourcesMission) {
+        for (const captureId of frame.preparation.sourcesMission.captureIds) {
+            const capture = await ctx.db.get(captureId);
+            if (
+                capture?.status === "committed" &&
+                capture.runId === frame.run._id &&
+                capture.contentHash &&
+                (await documentaryCaptureAvailable(ctx, frame, capture))
+            )
+                return true;
+        }
+    } else {
+        for await (const capture of ctx.db
+            .query("sourceCaptures")
+            .withIndex("by_run_and_status", (q) =>
+                q.eq("runId", frame.run._id).eq("status", "committed"),
+            )) {
+            if (
+                capture.contentHash &&
+                (await documentaryCaptureAvailable(ctx, frame, capture))
+            )
+                return true;
+        }
+    }
+    if (frame.scope.kind !== "inspection") {
+        for await (const request of ctx.db
+            .query("agentOperationRequests")
+            .withIndex("by_run_and_input_kind", (q) =>
+                q
+                    .eq("runId", frame.run._id)
+                    .eq("input.kind", "read_public_context")
+                    .eq("input.continuation", undefined),
+            )) {
+            try {
+                if (await retainedDocumentRoot(ctx, frame, request))
+                    return true;
+            } catch (error) {
+                const reason = executionFailureCode(error);
+                if (
+                    reason !== "retained_text_invalid" &&
+                    reason !== "retained_text_incomplete"
+                )
+                    throw error;
+            }
+        }
+    }
+    return false;
+}
+
+async function referenceNotObservedError(
+    ctx: QueryCtx,
+    frame: DocumentaryView,
+) {
+    return executionError(
+        (await hasSavedMaterialInScope(ctx, frame))
+            ? "source_reference_not_observed"
+            : "no_saved_material",
+    );
+}
+
 /** Recheck current authority without invalidating an adopted observation on an agent's save. */
 export async function resolveDocumentaryMaterialReference(
     ctx: QueryCtx,
@@ -664,7 +730,7 @@ export async function resolveDocumentaryMaterialReference(
                 (await retainedDocumentSourceRejected(ctx, frame, canonicalUrl))
             )
                 throw executionError("source_not_approved");
-            throw executionError("source_reference_not_observed");
+            throw await referenceNotObservedError(ctx, frame);
         }
         const existing = await retainedCapture(ctx, root.captureKey);
         const source = existing && (await ctx.db.get(existing.sourceId));
@@ -705,7 +771,7 @@ export async function resolveDocumentaryMaterialReference(
     }
     if (ref?.issuer === "capture") {
         const captureId = ctx.db.normalizeId("sourceCaptures", ref.captureId);
-        if (!captureId) throw executionError("source_reference_not_observed");
+        if (!captureId) throw await referenceNotObservedError(ctx, frame);
         return documentaryCaptureSelection(
             ctx,
             frame,
@@ -720,7 +786,7 @@ export async function resolveDocumentaryMaterialReference(
         input.reference,
     );
     if (observation?.issuer.pin?.kind !== "documentary_v1")
-        throw executionError("source_reference_not_observed");
+        throw await referenceNotObservedError(ctx, frame);
     const { issuer, value } = observation;
     const issuingScope = observation.issuer.pin.scope;
     const cause = "cause" in issuingScope ? issuingScope.cause : undefined;
@@ -762,7 +828,7 @@ export async function resolveDocumentaryMaterialReference(
             };
         } else if (observation.item === "passage") {
             if (observation.readKind !== "search")
-                throw executionError("source_reference_not_observed");
+                throw await referenceNotObservedError(ctx, frame);
             extent = {
                 kind: "focal",
                 range: observation.range,
@@ -771,7 +837,7 @@ export async function resolveDocumentaryMaterialReference(
             };
         }
     } else if (observation.item === "next") {
-        throw executionError("source_reference_not_observed");
+        throw await referenceNotObservedError(ctx, frame);
     }
     return documentaryCaptureSelection(
         ctx,
@@ -872,14 +938,14 @@ export async function executeReferencedMaterialOperation(
             args.input.kind === "search_available_material" &&
             !args.input.query.trim()
         )
-            return { kind: "refused", code: "retrieval_query_invalid" };
+            return documentaryRefusals.refused("retrieval_query_invalid");
         if (
             continuation === "invalid" ||
             (continuation &&
                 (continuation.captureId !== capture._id ||
                     continuation.contentHash !== capture.contentHash))
         )
-            return { kind: "refused", code: "material_continuation_invalid" };
+            return documentaryRefusals.refused("material_continuation_invalid");
         const reading = await ctx.runAction(
             internal.sourceRetrievalActions.readDocumentaryForOperation,
             {
@@ -955,7 +1021,7 @@ export async function executeReferencedMaterialOperation(
         }
         const offset = continuation?.offset ?? 0;
         if (offset > reading.passages.length)
-            return { kind: "refused", code: "material_continuation_invalid" };
+            return documentaryRefusals.refused("material_continuation_invalid");
         const passages: Infer<typeof referencedSearchResult>["passages"] = [];
         for (const passage of reading.passages.slice(offset)) {
             const displayed = {
@@ -987,7 +1053,7 @@ export async function executeReferencedMaterialOperation(
         const nextOffset = offset + passages.length;
         const withinPage = nextOffset < reading.passages.length;
         if (withinPage && !passages.length)
-            return { kind: "unavailable", code: "operation_result_capacity" };
+            return commonRefusals.unavailable("operation_result_capacity");
         const limitReached = withinPage || reading.continueCursor !== null;
         return {
             kind: "success",

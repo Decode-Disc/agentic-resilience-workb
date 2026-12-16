@@ -1,4 +1,7 @@
-import type { ObserveProviderDispatch } from "@convex/domain/sourcePreparationAuthority";
+import {
+    type ObserveProviderDispatch,
+    providerRetryAfterAt,
+} from "@convex/domain/sourcePreparationAuthority";
 import { SOURCE_SELECTION_PROPOSAL_TIMEOUT_MS as PROVIDER_TIMEOUT_MS } from "@convex/resourcePolicy";
 import { createExaDiscoveryAdapter, readExaResponseJson } from "./exa";
 import { readExaApiKey } from "./exaConfiguration";
@@ -9,6 +12,7 @@ export class DiscoveryRequestError extends Error {
         readonly code: string,
         readonly retryable: boolean,
         readonly retryAfterAt?: number,
+        readonly httpStatus?: number,
     ) {
         super(code);
         this.name = "DiscoveryRequestError";
@@ -48,12 +52,18 @@ export async function fetchExaSearch(
         });
         observeDispatch?.("response_received");
         if (!response.ok) {
+            const retryAfterAt = providerRetryAfterAt(
+                response.headers.get("retry-after"),
+                Date.now(),
+            );
             await response.body?.cancel();
             throw new DiscoveryRequestError(
                 `http_${response.status}`,
                 response.status === 408 ||
                     response.status === 429 ||
                     response.status >= 500,
+                retryAfterAt,
+                response.status,
             );
         }
         const payload: unknown = await readExaResponseJson(response, signal);

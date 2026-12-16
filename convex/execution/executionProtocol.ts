@@ -28,6 +28,7 @@ import {
     type protectedDiagnosticValidator,
     validationFeedbackValidator,
 } from "./operationContracts";
+import type { OperationName } from "./operationNames";
 
 export { isOneShotPreparationOperation } from "@convex/domain/sourcePreparationAuthority";
 
@@ -213,6 +214,38 @@ export type AgentOperationDefinition = AgentOperationContract &
               };
           }
     );
+
+/** An operation definition bound to its canonical name from `./operationNames`. */
+export type NamedAgentOperation<Name extends OperationName = OperationName> =
+    AgentOperationDefinition & { readonly name: Name };
+
+/**
+ * Binds a canonical name to an operation definition. Intentionally
+ * non-generic in `def`: inferring from `scheduledAction: internal.*` would
+ * leak generated API types into inferred signatures and close a `fullApi`
+ * type cycle.
+ */
+export function defineOperation<const Name extends OperationName>(
+    name: Name,
+    def: AgentOperationDefinition,
+): NamedAgentOperation<Name> {
+    return { ...def, name };
+}
+
+/** Builds an operations registry keyed by canonical name; duplicate names are a definition error. */
+export function operationsRegistry<
+    const Ops extends readonly NamedAgentOperation[],
+>(ops: Ops): Record<Ops[number]["name"], AgentOperationDefinition> {
+    const registry: Record<string, AgentOperationDefinition> = {};
+    const seen = new Set<string>();
+    for (const op of ops) {
+        if (seen.has(op.name))
+            throw executionError("operation_definition_conflict");
+        seen.add(op.name);
+        registry[op.name] = op;
+    }
+    return registry as Record<Ops[number]["name"], AgentOperationDefinition>;
+}
 
 export const scheduledOperationArgs = {
     requestId: v.id("agentOperationRequests"),
