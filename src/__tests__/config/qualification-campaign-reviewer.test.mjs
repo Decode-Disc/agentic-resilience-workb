@@ -10,12 +10,14 @@ import {
     mkdtempSync,
     qualificationReviewApiAnalysis,
     qualificationReviewDefaultModelRuntime,
+    qualificationReviewPayload,
     qualificationReviewReport,
     qualificationReviewResponse,
     qualificationReviewRuntime,
     readFileSync,
     reviewerReasoningFixture,
     runCampaign,
+    sha256,
     test,
     tmpdir,
     withReviewerReasoningProject,
@@ -1091,6 +1093,210 @@ test("the runner owns review identity so a mistyped hash cannot abort the campai
     assert.equal(faux.state.callCount, 1);
     for (const key of ["candidateHash", "batteryHash", "evidenceHash"])
         assert.equal(result.review[key], template[key]);
+});
+
+/** Script one reviewer session over the standard fixture; the script receives the fixture. */
+async function runScriptedReviewerSession(script, { reserve } = {}) {
+    const { runPiCampaignReview } = await import(
+        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+    );
+    const fixture = await reviewerReasoningFixture();
+    const responses = script(fixture);
+    const requests = [];
+    fixture.options.transport.fetch = () => async (_input, init) => {
+        requests.push(await qualificationReviewPayload(init));
+        const response = responses[requests.length - 1];
+        assert.ok(response, `Unexpected reviewer request ${requests.length}`);
+        return response;
+    };
+    if (reserve) fixture.options.reserve = reserve;
+    const result = await withReviewerReasoningProject(() =>
+        runPiCampaignReview(fixture.options),
+    );
+    return { ...fixture, requests, result };
+}
+
+const handoffWrite = (content, turn) =>
+    qualificationReviewResponse("", turn, {
+        name: "write",
+        arguments: { path: "automated-review-report.md", content },
+    });
+
+/** The correction text alone, without the mission or tool text around it. */
+function correctionOf(request) {
+    const wire = JSON.stringify(request);
+    const start = wire.indexOf("Assessment not accepted");
+    assert.ok(start >= 0, "A correction request must be sent");
+    return /^[^"]*/.exec(wire.slice(start))?.[0] ?? "";
+}
+
+test("a valid assessment in the latest handoff is accepted when the final reply only points to it", async () => {
+    let handoff;
+    const { result, requests, review, options } =
+        await runScriptedReviewerSession(
+            (fixture) => {
+                handoff = qualificationReviewReport(fixture.review);
+                return [
+                    handoffWrite(handoff, 1),
+                    qualificationReviewResponse(
+                        "The final handoff is published at automated-review-report.md.",
+                        2,
+                    ),
+                ];
+            },
+            {
+                reserve: async (attempt) =>
+                    assert.ok(
+                        attempt <= 2,
+                        "An accepted handoff must not need another request",
+                    ),
+            },
+        );
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.equal(result.review.cases[0].finding, review.cases[0].finding);
+    assert.equal(requests.length, 2);
+    // The accepted handoff, not the pointer reply, is the canonical report.
+    assert.equal(
+        readFileSync(join(options.root, "automated-review-report.md"), "utf8"),
+        handoff,
+    );
+    const report = JSON.parse(
+        readFileSync(
+            join(options.root, "automated-review-report.json"),
+            "utf8",
+        ),
+    );
+    assert.equal(report.reportHash, sha256(handoff));
+    assert.equal(report.complete, true);
+    // The pointer reply revision stays preserved.
+    assert.equal(
+        readFileSync(
+            join(options.root, "automated-review-report-2.md"),
+            "utf8",
+        ),
+        "The final handoff is published at automated-review-report.md.",
+    );
+});
+
+test("an empty final reply still adopts a valid assessment from the latest handoff", async () => {
+    const { result, review } = await runScriptedReviewerSession(
+        (fixture) => [
+            handoffWrite(qualificationReviewReport(fixture.review), 1),
+            qualificationReviewResponse("", 2),
+        ],
+        {
+            reserve: async (attempt) =>
+                assert.ok(
+                    attempt <= 2,
+                    "An accepted handoff must not need another request",
+                ),
+        },
+    );
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.equal(result.review.cases[0].finding, review.cases[0].finding);
+});
+
+test("an invalid reply assessment is corrected on its own terms instead of adopting a stale handoff", async () => {
+    const handoffFinding = "A stale handoff finding that must not be accepted.";
+    const recoveredFinding =
+        "The corrected reply supplies the accepted finding.";
+    const { result, requests } = await runScriptedReviewerSession(
+        (fixture) => {
+            const draft = structuredClone(fixture.review);
+            draft.cases[0].finding = handoffFinding;
+            const invalid = structuredClone(fixture.review);
+            invalid.cases[0].finding = "An invalid reply attempt.";
+            const firstCheck = Object.keys(invalid.cases[0].checks)[0];
+            invalid.cases[0].checks[firstCheck] = "pass";
+            const recovered = structuredClone(fixture.review);
+            recovered.cases[0].finding = recoveredFinding;
+            return [
+                handoffWrite(qualificationReviewReport(draft), 1),
+                qualificationReviewResponse(
+                    qualificationReviewReport(invalid),
+                    2,
+                ),
+                qualificationReviewResponse(
+                    qualificationReviewReport(recovered),
+                    3,
+                ),
+            ];
+        },
+        { reserve: async (attempt) => assert.ok(attempt <= 3) },
+    );
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.equal(result.review.cases[0].finding, recoveredFinding);
+    assert.notEqual(result.review.cases[0].finding, handoffFinding);
+    assert.match(correctionOf(requests[2]), /Invalid review verdict/);
+});
+
+test("a reply-borne assessment takes precedence over a different handoff one", async () => {
+    const { result, review } = await runScriptedReviewerSession((fixture) => {
+        const draft = structuredClone(fixture.review);
+        draft.cases[0].finding = "An earlier handoff draft finding.";
+        return [
+            handoffWrite(qualificationReviewReport(draft), 1),
+            qualificationReviewResponse(
+                qualificationReviewReport(fixture.review),
+                2,
+            ),
+        ];
+    });
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.equal(result.review.cases[0].finding, review.cases[0].finding);
+});
+
+test("an invalid handoff assessment is refused and corrected like a reply-borne one", async () => {
+    const recoveredFinding =
+        "The reply supplies the valid assessment after correction.";
+    const { result, requests, review } = await runScriptedReviewerSession(
+        (fixture) => {
+            const recovered = structuredClone(fixture.review);
+            recovered.cases[0].finding = recoveredFinding;
+            return [
+                handoffWrite(
+                    '# Findings\n\nDraft.\n\n## Assessment\n\n```json\n{"not":"a review"}\n```',
+                    1,
+                ),
+                qualificationReviewResponse(
+                    "The final handoff is published at automated-review-report.md.",
+                    2,
+                ),
+                qualificationReviewResponse(
+                    qualificationReviewReport(recovered),
+                    3,
+                ),
+            ];
+        },
+        { reserve: async (attempt) => assert.ok(attempt <= 3) },
+    );
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.equal(result.review.cases[0].finding, recoveredFinding);
+    assert.notEqual(result.review.cases[0].finding, review.cases[0].finding);
+    assert.match(correctionOf(requests[2]), /Assessment not accepted/);
+    assert.match(correctionOf(requests[2]), /final reply/);
+});
+
+test("the per-request host note cannot be read as an evidence reference", async () => {
+    const { result, requests } = await runScriptedReviewerSession((fixture) => [
+        qualificationReviewResponse(
+            qualificationReviewReport(fixture.review),
+            1,
+            null,
+        ),
+    ]);
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    const wire = JSON.stringify(requests[0]);
+    const note = /Host pacing note[^"]*/.exec(wire)?.[0] ?? "";
+    assert.ok(note, "The host pacing note must reach the provider");
+    assert.doesNotMatch(note, /Review request/);
+    assert.match(note, /not an evidence reference/);
+    assert.ok(wire.includes("Absolute analysis deadline:"));
+    assert.ok(
+        wire.includes(
+            "No request ceiling was supplied in the captured mandate.",
+        ),
+    );
 });
 
 test("a transient reviewer dispatch is charged separately before retrying the same Pi call", async () => {

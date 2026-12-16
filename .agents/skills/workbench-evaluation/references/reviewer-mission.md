@@ -32,4 +32,4 @@ For each causal problem, state the consequence, decisive evidence paths or locat
 
 If available evidence cannot distinguish causes, identify the exact missing observation and the smallest bounded follow-up. Recommend verification rather than claiming it ran. Do not implement corrections, start research or request live execution.
 
-Finish with `## Assessment` followed by one fenced `json` block matching the supplied template. Preserve all identities and declared checks. The runner supplies the canonical verdict values. Keep the same findings and uncertainty in the report and assessment; assessment formatting or financial reconciliation does not make the diagnostic report an official verdict.
+Finish your final reply with `## Assessment` followed by one fenced `json` block matching the supplied template. Preserve all identities and declared checks. The runner supplies the canonical verdict values. Keep the same findings and uncertainty in the report and assessment; assessment formatting or financial reconciliation does not make the diagnostic report an official verdict.

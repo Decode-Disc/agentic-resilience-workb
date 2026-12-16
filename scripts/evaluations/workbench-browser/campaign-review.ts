@@ -1618,6 +1618,7 @@ export async function runPiCampaignReview(options: {
     let lastAttemptDiagnostic: ReviewDispatchDiagnostic | undefined;
     let failure: string | undefined;
     let reportError: Error | undefined;
+    let latestHandoff: { content: string; attempt: number } | undefined;
     const loader: ResourceLoader = {
         getExtensions: () => ({
             extensions: [],
@@ -1799,8 +1800,12 @@ export async function runPiCampaignReview(options: {
                                       template,
                                       content,
                                       calls,
-                                      { provisional: true },
+                                      {
+                                          contentAddressed: true,
+                                          complete: false,
+                                      },
                                   );
+                                  latestHandoff = { content, attempt: calls };
                               } catch (error) {
                                   reportError =
                                       error instanceof Error
@@ -1832,7 +1837,7 @@ export async function runPiCampaignReview(options: {
                 },
             },
             description:
-                "Publish or update provisional developer findings at automated-review-report.md. The runner retains immutable revisions outside frozen evidence; publication does not submit or accept an assessment. No other file can be written.",
+                "Publish or update provisional developer findings at automated-review-report.md. The runner retains immutable revisions outside frozen evidence; publication does not submit or accept an assessment. Return the assessment in your final reply. No other file can be written.",
             promptSnippet: "Publish provisional developer findings",
             promptGuidelines: [
                 "Save useful findings before continuing investigation; keep uncertainty explicit. Only automated-review-report.md is writable.",
@@ -1976,7 +1981,7 @@ export async function runPiCampaignReview(options: {
                                           true
                                           ? ("system" as const)
                                           : ("user" as const),
-                                  content: `Review request ${attempt}. ${
+                                  content: `Host pacing note (not an evidence reference): this is reviewer call ${attempt}. ${
                                       requestLimit === undefined
                                           ? "No request ceiling was supplied in the captured mandate."
                                           : `Remaining calls under the original lot ceiling: ${Math.max(0, requestLimit - attempt)}.`
@@ -2196,6 +2201,80 @@ export async function runPiCampaignReview(options: {
         failure = "execution_deadline";
         void session.abort();
     }, remaining.timeoutMs);
+    // One parser and validator serve both destinations: the final reply and the
+    // latest retained handoff revision written through the report tool.
+    const assessmentMarker = "## Assessment";
+    const assessmentHeading = (text: string) => {
+        const found = text.lastIndexOf(`\n${assessmentMarker}`);
+        return found >= 0
+            ? found + 1
+            : text.startsWith(assessmentMarker)
+              ? 0
+              : -1;
+    };
+    const parseAssessment = (
+        text: string,
+    ):
+        | { review: ReturnType<typeof validateCampaignReview> }
+        | { rejection: CampaignReviewFormatError } => {
+        const heading = assessmentHeading(text);
+        if (heading <= 0 || !text.slice(0, heading).trim())
+            return {
+                rejection: new CampaignReviewFormatError(
+                    "A Markdown developer handoff followed by ## Assessment and its fenced JSON appendix is required",
+                ),
+            };
+        let input: unknown;
+        try {
+            const appendix = text
+                .slice(heading + assessmentMarker.length)
+                .trim();
+            const opening = appendix.indexOf("\n");
+            const closing = appendix.lastIndexOf("\n```");
+            if (
+                opening < 0 ||
+                appendix.slice(0, opening).trim() !== "```json" ||
+                closing <= opening ||
+                appendix.slice(closing + 4).trim()
+            )
+                throw new Error("Assessment appendix required");
+            input = JSON.parse(appendix.slice(opening + 1, closing));
+        } catch {
+            return {
+                rejection: new CampaignReviewFormatError(
+                    "Invalid assessment JSON; put one JSON object in a final fenced json block under ## Assessment in your final reply",
+                ),
+            };
+        }
+        // The session is pinned to this template, so the runner owns identity; a transcription slip is not a stale review.
+        if (input && typeof input === "object" && !Array.isArray(input))
+            for (const key of [
+                "candidateHash",
+                "batteryHash",
+                "evidenceHash",
+            ] as const)
+                (input as Record<string, unknown>)[key] = template[key];
+        try {
+            const review = validateCampaignReview(root, input);
+            const unresolved = review.cases.some((reviewed) =>
+                Object.values(reviewed.checks).some(
+                    (verdict) => verdict !== "passed",
+                ),
+            );
+            if (
+                unresolved &&
+                modelResponses.length > 0 &&
+                consultedResponses.size === 0
+            )
+                throw new CampaignReviewFormatError(
+                    `A failed or inconclusive check must be explained from the model's own decision. Read the dispatched request and the raw model response of the decisive call listed in modelExchanges (${modelResponses.join(", ")}), quote the model's stated reason and the instruction or tool result that led to it, then attribute the failure. Do not declare a missing observation for a file present in the evidence index`,
+                );
+            return { review };
+        } catch (error) {
+            if (!(error instanceof CampaignReviewFormatError)) throw error;
+            return { rejection: error };
+        }
+    };
     let prompt =
         "Investigate the captured evaluation using its required frozen context and assessment template.";
     let invalid = false;
@@ -2226,70 +2305,38 @@ export async function runPiCampaignReview(options: {
                         : {}),
                 };
             }
-            const text = session.getLastAssistantText();
-            if (!text || Buffer.byteLength(text) > REVIEW_REPORT_MAX_BYTES)
+            const text = session.getLastAssistantText() ?? "";
+            if (text && Buffer.byteLength(text) > REVIEW_REPORT_MAX_BYTES)
                 return { status: "pending" as const, reason: "invalid_review" };
-            try {
-                const marker = "\n## Assessment";
-                const found = text.lastIndexOf(marker);
-                const heading =
-                    found >= 0
-                        ? found + 1
-                        : text.startsWith("## Assessment")
-                          ? 0
-                          : -1;
-                if (heading <= 0 || !text.slice(0, heading).trim())
-                    throw new CampaignReviewFormatError(
-                        "A Markdown developer handoff followed by ## Assessment and its fenced JSON appendix is required",
+            const reply = parseAssessment(text);
+            if ("review" in reply)
+                return { status: "completed" as const, review: reply.review };
+            let rejection = reply.rejection;
+            // The fallback stays silent and runs only when the reply made no
+            // assessment attempt, so an invalid reply is corrected on its own
+            // terms. Both sources go through the same parser and validators.
+            if (assessmentHeading(text) < 0 && latestHandoff) {
+                const handoff = parseAssessment(latestHandoff.content);
+                if ("review" in handoff) {
+                    assert(reportRoot);
+                    // The accepted handoff, not the pointer reply, is the
+                    // canonical bound report.
+                    retainCampaignReviewReport(
+                        reportRoot,
+                        template,
+                        latestHandoff.content,
+                        latestHandoff.attempt,
+                        { contentAddressed: true, complete: true },
                     );
-                let input: unknown;
-                try {
-                    const appendix = text
-                        .slice(heading + "## Assessment".length)
-                        .trim();
-                    const opening = appendix.indexOf("\n");
-                    const closing = appendix.lastIndexOf("\n```");
-                    if (
-                        opening < 0 ||
-                        appendix.slice(0, opening).trim() !== "```json" ||
-                        closing <= opening ||
-                        appendix.slice(closing + 4).trim()
-                    )
-                        throw new Error("Assessment appendix required");
-                    input = JSON.parse(appendix.slice(opening + 1, closing));
-                } catch {
-                    throw new CampaignReviewFormatError(
-                        "Invalid assessment JSON; put one JSON object in a final fenced json block under ## Assessment",
-                    );
+                    return {
+                        status: "completed" as const,
+                        review: handoff.review,
+                    };
                 }
-                // The session is pinned to this template, so the runner owns identity; a transcription slip is not a stale review.
-                if (input && typeof input === "object" && !Array.isArray(input))
-                    for (const key of [
-                        "candidateHash",
-                        "batteryHash",
-                        "evidenceHash",
-                    ] as const)
-                        (input as Record<string, unknown>)[key] = template[key];
-                const review = validateCampaignReview(root, input);
-                const unresolved = review.cases.some((reviewed) =>
-                    Object.values(reviewed.checks).some(
-                        (verdict) => verdict !== "passed",
-                    ),
-                );
-                if (
-                    unresolved &&
-                    modelResponses.length > 0 &&
-                    consultedResponses.size === 0
-                )
-                    throw new CampaignReviewFormatError(
-                        `A failed or inconclusive check must be explained from the model's own decision. Read the dispatched request and the raw model response of the decisive call listed in modelExchanges (${modelResponses.join(", ")}), quote the model's stated reason and the instruction or tool result that led to it, then attribute the failure. Do not declare a missing observation for a file present in the evidence index`,
-                    );
-                return { status: "completed" as const, review };
-            } catch (error) {
-                if (!(error instanceof CampaignReviewFormatError)) throw error;
-                invalid = true;
-                prompt = `Assessment not accepted: ${error.message}. Keep the useful diagnostic report and its evidence. Return the report followed by ## Assessment and a fenced json block matching the original template. Allowed verdicts: ${campaignReviewVerdicts.join(", ")}. Do not change identities or repeat workflow effects.`;
+                rejection = handoff.rejection;
             }
+            invalid = true;
+            prompt = `Assessment not accepted: ${rejection.message}. Keep the useful diagnostic report and its evidence. Return the report followed by ${assessmentMarker} and a fenced json block matching the original template in your final reply. Allowed verdicts: ${campaignReviewVerdicts.join(", ")}. Do not change identities or repeat workflow effects.`;
         }
     } finally {
         await pendingSettlement;
