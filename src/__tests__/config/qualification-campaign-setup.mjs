@@ -50,9 +50,7 @@ const makeManifest = () => ({
     capability: "workbench",
     mode: "deterministic",
     batteryHash: sha256(
-        readFileSync(
-            "scripts/evaluations/qualification/browser-cases.json",
-        ),
+        readFileSync("scripts/evaluations/qualification/browser-cases.json"),
     ),
     expectations: [
         { id: "initial-framing", checks: ["proposed-framing-is-saved"] },

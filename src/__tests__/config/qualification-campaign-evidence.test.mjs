@@ -648,9 +648,7 @@ test("automated review rejects references absent from its frozen evidence revisi
 
 test("reviewer discovers indexed evidence and reads bounded windows of large verified files", async () => {
     const { listCampaignReviewEvidence, readCampaignReviewEvidenceWindow } =
-        await import(
-            "../../../scripts/evaluations/qualification/campaign.ts"
-        );
+        await import("../../../scripts/evaluations/qualification/campaign.ts");
     const root = mkdtempSync(join(tmpdir(), "campaign-review-windows-"));
     writeFileSync(
         join(root, "campaign-lot.json"),

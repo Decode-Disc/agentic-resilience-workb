@@ -292,9 +292,7 @@ const {
     qualificationDiagnostic,
     malformedOutcome,
     attemptMissions,
-} = await import(
-    "../../../scripts/evaluations/qualification/qualification.ts"
-);
+} = await import("../../../scripts/evaluations/qualification/qualification.ts");
 
 test("disk exhaustion cannot prevent any revocation, even when closing the browser also fails", async () => {
     const attempted = [];
