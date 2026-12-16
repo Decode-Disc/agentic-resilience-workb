@@ -128,7 +128,7 @@
             "responsibility": "Evaluation usage and dated judgments, not product acceptance."
         },
         {
-            "path": "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/README.md",
+            "path": "scripts/evaluations/qualification/fixtures/framing-dated-20261202/README.md",
             "role": "evidence",
             "wordWarning": null,
             "responsibility": "Dated framing replay provenance and qualification scope."

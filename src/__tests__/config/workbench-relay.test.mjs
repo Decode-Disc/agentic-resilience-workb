@@ -10,7 +10,7 @@ import {
     createQualificationRelay,
     readRelayContinuation,
     validateAndReserveRelayRequest,
-} from "../../../scripts/evaluations/workbench-browser/relay.mjs";
+} from "../../../scripts/evaluations/qualification/relay.mjs";
 
 function relayMissionState(id) {
     return (

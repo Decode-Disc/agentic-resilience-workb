@@ -253,7 +253,7 @@ for (const fault of [
         const { getFunctionName } = await import("convex/server");
         const { runCampaignReviewStage, retainCampaignReviewReport } =
             await import(
-                "../../../scripts/evaluations/workbench-browser/campaign.ts"
+                "../../../scripts/evaluations/qualification/campaign.ts"
             );
         const base = makeManifest();
         const models = base.configurations[0].models;
@@ -1339,7 +1339,7 @@ for (const fault of [
 
 test("automated review resumes an interrupted snapshot before dispatch", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-partial-snapshot-"));
     writeFileSync(
@@ -1382,7 +1382,7 @@ test("automated review resumes an interrupted snapshot before dispatch", async (
 
 test("snapshot recovery never writes through a replaced destination directory", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const { mkdirSync } = await import("node:fs");
     const root = mkdtempSync(join(tmpdir(), "campaign-snapshot-link-"));
@@ -1421,7 +1421,7 @@ test("snapshot recovery never writes through a replaced destination directory", 
 
 test("automated review rejects an invalid evidence revision before filesystem access", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-invalid-revision-"));
     await assert.rejects(
@@ -1437,7 +1437,7 @@ test("automated review rejects an invalid evidence revision before filesystem ac
 
 test("unavailable transport leaves evidence untouched and avoids creating a snapshot", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-no-transport-"));
     const evidenceHash = "a".repeat(64);
@@ -1461,7 +1461,7 @@ test("unavailable transport leaves evidence untouched and avoids creating a snap
 
 test("blocked automated review is retained as pending without changing mechanical result", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-auto-pending-"));
     writeFileSync(
@@ -1615,7 +1615,7 @@ for (const legacy of [false, true]) {
 test("a Sources protocol records lower search and acquisition allowances without claiming the maxima", () => {
     const battery = JSON.parse(
         readFileSync(
-            "scripts/evaluations/workbench-browser/sources-cases.json",
+            "scripts/evaluations/qualification/sources-cases.json",
             "utf8",
         ),
     );

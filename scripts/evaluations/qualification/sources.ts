@@ -28,7 +28,7 @@ import {
     verifyQualificationCandidate,
 } from "./protocol.ts";
 
-const casesPath = "scripts/evaluations/workbench-browser/sources-cases.json";
+const casesPath = "scripts/evaluations/qualification/sources-cases.json";
 const defaultCases = sourcesBatterySchema.parse(
     JSON.parse(readFileSync(casesPath, "utf8")),
 );

@@ -20,12 +20,12 @@ import {
     initialFixtureContent,
     initialFixtureIds,
 } from "@convex/qualificationInitialFixtures";
-import directedMaterial from "@evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json";
+import directedMaterial from "@evaluations/qualification/fixtures/directed-framing-20261118/material.json";
 import {
     compactFramingReplayDocuments,
     prepareFramingReplay,
-} from "@evaluations/workbench-browser/protocol";
-import { prepareCampaignScenarios } from "@evaluations/workbench-browser/scenarios";
+} from "@evaluations/qualification/protocol";
+import { prepareCampaignScenarios } from "@evaluations/qualification/scenarios";
 import { ConvexHttpClient } from "convex/browser";
 import {
     type FunctionArgs,
@@ -342,7 +342,7 @@ test("campaign coverage presets reach genuine Start pins on fresh dossiers", asy
 test("CCC Balanced campaign Start builds the plan from the saved conditional framing", async () => {
     const { scenarios } = JSON.parse(
         readFileSync(
-            "scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json",
+            "scripts/evaluations/qualification/fixtures/framing-attribution-20261130/manifest.json",
             "utf8",
         ),
     );
@@ -1142,7 +1142,7 @@ test.each([
     ["insufficientDatedSupport", "balanced"],
 ] as const)("bound campaign replay supplies actual framing operations without network (%s, %s)", async (replayCase, preset) => {
     const path = resolve(
-        "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
+        "scripts/evaluations/qualification/fixtures/directed-framing-20261118/material.json",
     );
     const replay = framingReplaySchema.parse(
         prepareFramingReplay({

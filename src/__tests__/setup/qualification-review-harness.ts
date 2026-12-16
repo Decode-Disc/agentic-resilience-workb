@@ -11,7 +11,7 @@ import schema from "@convex/schema";
 import {
     campaignReviewTemplate,
     runCampaignReviewStage,
-} from "@evaluations/workbench-browser/campaign";
+} from "@evaluations/qualification/campaign";
 import { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, makeFunctionReference } from "convex/server";
 import type { Value } from "convex/values";
@@ -142,7 +142,7 @@ export async function createDiagnosticReviewHarness(options: {
         options.modelRuntime ??
         (await qualificationReviewRuntime(options.runtimeProvider ?? "openai"));
     const { runAccountableCampaignReview } = await import(
-        "@evaluations/workbench-browser/campaign-review"
+        "@evaluations/qualification/campaign-review"
     );
     const stageOptions = {
         root: lotRoot,

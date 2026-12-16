@@ -236,7 +236,7 @@
     "unavailableCapabilities": [
         {
             "id": "conversation-continuity",
-            "reference": "scripts/evaluations/workbench/continuity-cases.json",
+            "reference": "scripts/evaluations/qualification/continuity-cases.json",
             "reason": "No retained executor for the role-bearing history and state/compaction matrix."
         }
     ]

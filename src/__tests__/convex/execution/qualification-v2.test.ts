@@ -15,7 +15,7 @@ import {
     readQualificationUsage,
     updateQualificationUsage,
 } from "@convex/qualificationUsage";
-import { compactFramingReplayDocuments } from "@evaluations/workbench-browser/protocol";
+import { compactFramingReplayDocuments } from "@evaluations/qualification/protocol";
 import { makeFunctionReference } from "convex/server";
 import { assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
@@ -51,7 +51,7 @@ test("four dossiers authorize one complete shared filing and reject changed or m
     const f = await seedWorkbench(true);
     const raw = manifest();
     const text = readFileSync(
-        "scripts/evaluations/workbench-browser/fixtures/documentary-operations-20261121/nvidia-annual-report.txt",
+        "scripts/evaluations/qualification/fixtures/documentary-operations-20261121/nvidia-annual-report.txt",
         "utf8",
     );
     const baseline = raw.scenarios[0];

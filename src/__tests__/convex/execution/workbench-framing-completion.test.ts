@@ -29,7 +29,7 @@ import {
     TEXT_FRAGMENT_CHARACTERS,
 } from "@convex/resourcePolicy";
 import { readResponseFacts } from "@convex/responseControlCore";
-import { readVerifiedQualificationText } from "@evaluations/workbench-browser/sources";
+import { readVerifiedQualificationText } from "@evaluations/qualification/sources";
 import { assert, expect, test, vi } from "vitest";
 import savedEvidence from "@/__tests__/setup/fixtures/nvidia-citation-review.json";
 import {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireConversationRequestKey } from "@convex/execution/conversations";
 import { campaignManifestSchema } from "@convex/qualificationCampaignPolicy";
-import { runCampaignScenarios } from "@evaluations/workbench-browser/scenarios";
+import { runCampaignScenarios } from "@evaluations/qualification/scenarios";
 import { ConvexHttpClient } from "convex/browser";
 import { afterEach, assert, expect, test } from "vitest";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
