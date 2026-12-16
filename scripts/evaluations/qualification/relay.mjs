@@ -131,7 +131,7 @@ export function readRelayContinuation(root) {
 }
 
 /** Retains observable provider facts even when the consumer closes after the terminal SSE frame. */
-function sseFacts(body) {
+export function sseFacts(body) {
     let usage, cost, generationId, provider;
     let terminal = false,
         done = false,

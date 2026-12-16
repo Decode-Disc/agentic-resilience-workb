@@ -565,6 +565,83 @@ test("a deliberate new preparation supersedes an interrupted one and fences its 
     ).toMatchObject({ label: "Replacement", status: "ready", enabled: false });
 });
 
+test("revisionSystem returns a superseded revision sharing the current calibration signature and null after deletion", async () => {
+    const { t, admin } = await setup();
+    const descriptor = {
+        contextWindow: 131072,
+        maxTokens: 8192,
+        reasoning: false,
+        inputPrice: 0.03,
+        outputPrice: 0.1,
+        cacheReadPrice: 0.01,
+        structuredOutputs: true,
+    };
+    const finish = {
+        descriptor,
+        profileCatalog: NATIVE_PROFILE_CATALOG,
+        profiles: [{ key: "retained-revision-profile", bytes: 1000 }],
+    };
+    const first = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model: "example/retained-revision",
+            provider: "example-provider",
+            label: "Retained revision",
+            requestKey: "prepare-retained-first",
+        },
+    );
+    await admin.mutation(internal.modelConfiguration.finishPreparation, {
+        catalogId: first.catalogId,
+        revision: first.revision,
+        ...finish,
+    });
+    const retainedId = (await admin.query(api.modelConfiguration.list, {}))
+        .models[0]?.currentRevisionId;
+    if (!retainedId) throw new Error("Retained revision unavailable");
+    const second = await admin.mutation(
+        internal.modelConfiguration.beginPreparation,
+        {
+            model: "example/retained-revision",
+            provider: "example-provider",
+            label: "Retained revision",
+            requestKey: "prepare-retained-second",
+            expectedRevision: first.revision,
+        },
+    );
+    await admin.mutation(internal.modelConfiguration.finishPreparation, {
+        catalogId: second.catalogId,
+        revision: second.revision,
+        ...finish,
+    });
+    const currentId = (await admin.query(api.modelConfiguration.list, {}))
+        .models[0]?.currentRevisionId;
+    expect(currentId).not.toBe(retainedId);
+    const grouped = await t.query(
+        internal.modelConfiguration.profileRevisionsSystem,
+        { catalogId: first.catalogId, cursor: null },
+    );
+    expect(grouped.page.map((revision) => revision._id)).toEqual([currentId]);
+    expect(
+        await t.query(internal.modelConfiguration.revisionSystem, {
+            revisionId: retainedId,
+        }),
+    ).toMatchObject({
+        revisionId: retainedId,
+        catalogId: first.catalogId,
+        model: "example/retained-revision",
+        provider: "example-provider",
+        descriptor,
+    });
+    await t.run(async (ctx) => {
+        await ctx.db.delete(retainedId);
+    });
+    expect(
+        await t.query(internal.modelConfiguration.revisionSystem, {
+            revisionId: retainedId,
+        }),
+    ).toBeNull();
+});
+
 test("a lost assignment acknowledgement replays its result even after catalogue disablement", async () => {
     const { admin } = await setup();
     const prepared = await admin.mutation(

@@ -222,7 +222,7 @@ function reviewerLocalEnv():
     };
 }
 
-function reviewerSetting(name: string): string | undefined {
+export function reviewerSetting(name: string): string | undefined {
     if (process.env[name] !== undefined) return process.env[name];
     const local = reviewerLocalEnv();
     if (!local) return undefined;

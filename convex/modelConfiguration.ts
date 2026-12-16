@@ -34,8 +34,8 @@ import {
     internalMutation,
     internalQuery,
     type MutationCtx,
-    type QueryCtx,
     mutation,
+    type QueryCtx,
     query,
 } from "./_generated/server";
 import { requireAdmin } from "./administrationAuthority";
@@ -486,6 +486,38 @@ export const profileRevisionsSystem = internalQuery({
     args: profileRevisionsArgs.fields,
     returns: profileRevisionsResult,
     handler: (ctx, args) => profileRevisionsImpl(ctx, args, true),
+});
+
+const revisionSystemResult = v.union(
+    v.null(),
+    v.object({
+        revisionId: v.id("modelRevisions"),
+        catalogId: v.id("modelCatalog"),
+        model: v.string(),
+        provider: v.optional(v.string()),
+        reasoningEffort: v.optional(reasoningEffort),
+        descriptor: modelDescriptor,
+    }),
+);
+
+/** Returns one retained revision by id, including revisions grouped away by profile refresh. */
+export const revisionSystem = internalQuery({
+    args: { revisionId: v.id("modelRevisions") },
+    returns: revisionSystemResult,
+    handler: async (ctx, args) => {
+        const revision = await ctx.db.get(args.revisionId);
+        if (!revision) return null;
+        return {
+            revisionId: revision._id,
+            catalogId: revision.catalogId,
+            model: revision.model,
+            ...(revision.provider ? { provider: revision.provider } : {}),
+            ...(revision.reasoningEffort
+                ? { reasoningEffort: revision.reasoningEffort }
+                : {}),
+            descriptor: revision.descriptor,
+        };
+    },
 });
 
 /** Exact profile keys include route, descriptor, tools and installed serializer identity. */

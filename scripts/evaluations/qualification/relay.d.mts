@@ -21,6 +21,19 @@ export function readRelayContinuation(root: string): {
     reason: string | null;
 };
 
+/** Observable provider facts parsed from a retained OpenRouter SSE stream. */
+export type RelaySseFacts = {
+    usage: unknown;
+    cost: number | undefined;
+    generationId: string | undefined;
+    provider: string | undefined;
+    terminal: boolean;
+    done: boolean;
+    invalidFrame: boolean;
+    billingConflict: boolean;
+};
+export function sseFacts(body: string): RelaySseFacts;
+
 export function validateAndReserveRelayRequest(
     payload: Record<string, unknown>,
     route: import("../../../convex/integrations/modelRouting").ModelRoute,
