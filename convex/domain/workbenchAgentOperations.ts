@@ -430,7 +430,7 @@ const requestApprovalOperation: NamedAgentOperation<typeof REQUEST_APPROVAL> =
             requestApprovalResultValidator,
         ),
         description:
-            "Ask the person to approve a research action you inferred from their message. Nothing changes until they approve, unless the action is already allowed for this dossier. An exact pause or resume command applies immediately. If a request covering the same action is already pending, it is shown again.",
+            "Ask the person to approve a research action you inferred from their message. The requested action takes effect only once they approve it, unless it is already allowed for this dossier. An exact pause or resume command applies immediately. If a request covering the same action is already pending, it is shown again.",
     });
 
 const workbenchOperations: Record<string, AgentOperationDefinition> = {

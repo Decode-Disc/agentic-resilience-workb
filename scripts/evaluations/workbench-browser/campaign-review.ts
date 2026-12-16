@@ -237,7 +237,7 @@ function reviewerSetting(name: string): string | undefined {
     return value;
 }
 
-const DEFAULT_REVIEWER_MODEL = "opencode-go/hy4-flash";
+const DEFAULT_REVIEWER_MODEL = "opencode-go/deepseek-v4.1-flash";
 
 /** Resolve the default reviewer route like WORKBENCH_REVIEW_REASONING: process env, shared `.env.local`, built-in default. */
 function defaultReviewerRoute() {
