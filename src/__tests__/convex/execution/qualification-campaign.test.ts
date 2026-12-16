@@ -1670,3 +1670,81 @@ test.each([
         campaignManifestSchema.safeParse({ ...current, ...attempts }).success,
     ).toBe(false);
 });
+
+test("an expired reserved Sources receipt is settled at its reservation so the lot reconciles", async () => {
+    const f = await seedWorkbench(true);
+    const { catalogId } = await installModel(f.t, WORKBENCH_MODEL_ROUTE);
+    const campaignId = await f.t.mutation(authorize, {
+        manifest: {
+            ...manifest(),
+            mode: "live",
+            configurations: [
+                {
+                    id: "current",
+                    purpose: "harness_stress",
+                    models: {
+                        workbench: {
+                            model: WORKBENCH_MODEL_ROUTE.model,
+                            reasoning: "recommended",
+                        },
+                    },
+                },
+            ],
+            perLot: { model: 2, search: 0, acquisition: 0, costUsd: 0.5 },
+            total: { model: 3, search: 0, acquisition: 0, costUsd: 0.8 },
+        },
+    });
+    const lotId = await f.t.mutation(admit, {
+        campaignId,
+        key: "stuck",
+        candidateHash: "b".repeat(64),
+        changedPaths: [],
+    });
+    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
+    assert(run?.browserTestContextId);
+    const contextId = run.browserTestContextId;
+    await f.t.mutation(bind, { lotId, contextId });
+    const receiptId = await f.t.run(async (ctx) => {
+        const catalog = await ctx.db.get(catalogId);
+        assert(catalog?.currentRevisionId);
+        await ctx.db.patch(contextId, {
+            status: "closed",
+            paidQualification: {
+                runId: f.runId,
+                modelRevisionId: catalog.currentRevisionId,
+                maximumRequests: 2,
+                maximumCostUsd: 0.5,
+                authorizedAt: 1,
+            },
+        });
+        await ctx.db.patch(f.runId, { executionStatus: "cancelled" });
+        return ctx.db.insert("providerCalls", {
+            runId: f.runId,
+            service: "model",
+            operation: "agent_reasoning",
+            operationKey: "stuck-source-call",
+            status: "started",
+            attempt: 1,
+            qualificationReservationUsd: 0.4,
+            leaseExpiresAt: Date.now() - 1,
+            createdAt: 1,
+        });
+    });
+    expect(
+        await f.t.mutation(reconcile, { lotId, cleanupCompleted: true }),
+    ).toMatchObject({
+        reconciled: true,
+        usage: { model: 1, costUsd: 0.4 },
+    });
+    const settled = await f.t.run((ctx) => ctx.db.get(receiptId));
+    expect(settled).toMatchObject({
+        status: "failed",
+        errorCode: "attempt_outcome_unknown",
+    });
+    expect(settled?.dispatchOutcome).toBeUndefined();
+    expect((await f.t.run((ctx) => ctx.db.get(lotId)))?.status).toBe("review");
+    const allocated = (await f.t.run((ctx) => ctx.db.get(campaignId)))
+        ?.allocated;
+    expect(allocated).toMatchObject({ model: 1, search: 0, acquisition: 0 });
+    expect(allocated?.costUsd).toBeCloseTo(0.4, 10);
+});

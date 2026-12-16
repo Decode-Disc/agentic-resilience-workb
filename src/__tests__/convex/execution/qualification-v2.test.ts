@@ -2092,3 +2092,155 @@ test("dispatched company index receipts are technical and a proven refusal resto
         }
     });
 });
+
+async function closeQualificationContext(
+    f: Awaited<ReturnType<typeof liveQualificationFixture>>,
+) {
+    await f.t.mutation(internal.runWorkspace.closeBrowserTestContext, {
+        slotKey: "analyst-4",
+        contextKey: "native-workbench",
+    });
+}
+
+function reconcileLot(f: Awaited<ReturnType<typeof liveQualificationFixture>>) {
+    return f.t.mutation(internal.qualificationCampaigns.reconcile, {
+        lotId: f.lotId,
+        cleanupCompleted: true,
+    });
+}
+
+test("a cancelled reserved model attempt reconciles at its reservation instead of staying started", async () => {
+    const f = await liveQualificationFixture(2);
+    const admitted = await recordFixtureAttempt(f.t, await f.attempt(0));
+    const reserved = await f.t.run((ctx) =>
+        ctx.db.get(admitted.providerCallId),
+    );
+    const reservation = reserved?.qualificationReservationUsd;
+    assert(reservation !== undefined && reservation > 0);
+    await f.client.mutation(api.workflowControls.cancel, { runId: f.runId });
+    await closeQualificationContext(f);
+    await f.t.mutation(internal.qualificationCampaigns.beginCleanup, {
+        lotId: f.lotId,
+    });
+    expect(await reconcileLot(f)).toMatchObject({
+        reconciled: true,
+        usage: { model: 1, costUsd: reservation },
+    });
+    const settled = await f.t.run((ctx) => ctx.db.get(admitted.providerCallId));
+    expect(settled).toMatchObject({
+        status: "failed",
+        errorCode: "attempt_outcome_unknown",
+    });
+    expect(settled?.dispatchOutcome).toBeUndefined();
+    expect(settled?.reportedCost).toBeUndefined();
+    for (const runId of [undefined, f.runId])
+        expect(
+            await f.t.run((ctx) =>
+                readQualificationUsage(ctx, f.contextId, runId),
+            ),
+        ).toMatchObject({
+            pending: 0,
+            unknown: 0,
+            overruns: 0,
+            usage: { model: 1, costUsd: reservation },
+        });
+    expect((await f.t.run((ctx) => ctx.db.get(f.lotId)))?.status).toBe(
+        "review",
+    );
+    const allocated = (await f.t.run((ctx) => ctx.db.get(f.campaignId)))
+        ?.allocated;
+    expect(allocated).toMatchObject({ model: 1, search: 0, acquisition: 0 });
+    expect(allocated?.costUsd).toBeCloseTo(reservation, 10);
+});
+
+test("an already-expired reserved attempt on a cancelled mission is settled by reconciliation", async () => {
+    const f = await liveQualificationFixture(2);
+    const args = await f.attempt(0);
+    const admitted = await recordFixtureAttempt(f.t, args);
+    const reserved = await f.t.run((ctx) =>
+        ctx.db.get(admitted.providerCallId),
+    );
+    const reservation = reserved?.qualificationReservationUsd;
+    assert(reservation !== undefined && reservation > 0);
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(admitted.providerCallId, {
+            leaseExpiresAt: Date.now() - 1,
+        });
+        await ctx.db.patch(args.missionId, {
+            status: "cancelled",
+            blockCode: "run_cancelled",
+        });
+        await ctx.db.patch(f.contextId, { status: "closed" });
+    });
+    await f.t.mutation(internal.qualificationCampaigns.beginCleanup, {
+        lotId: f.lotId,
+    });
+    expect(await reconcileLot(f)).toMatchObject({
+        reconciled: true,
+        usage: { model: 1, costUsd: reservation },
+    });
+    expect(
+        await f.t.run((ctx) => ctx.db.get(admitted.providerCallId)),
+    ).toMatchObject({
+        status: "failed",
+        errorCode: "attempt_outcome_unknown",
+    });
+    expect((await f.t.run((ctx) => ctx.db.get(f.lotId)))?.status).toBe(
+        "review",
+    );
+});
+
+test("a live reserved attempt with an unexpired lease keeps reconciliation blocked", async () => {
+    const f = await liveQualificationFixture(2);
+    const admitted = await recordFixtureAttempt(f.t, await f.attempt(0));
+    await f.t.run((ctx) => ctx.db.patch(f.contextId, { status: "closed" }));
+    await f.t.mutation(internal.qualificationCampaigns.beginCleanup, {
+        lotId: f.lotId,
+    });
+    expect(await reconcileLot(f)).toMatchObject({ reconciled: false });
+    expect(
+        await f.t.run((ctx) => ctx.db.get(admitted.providerCallId)),
+    ).toMatchObject({ status: "started" });
+    expect(
+        await f.t.run((ctx) => readQualificationUsage(ctx, f.contextId)),
+    ).toMatchObject({ pending: 1 });
+    expect((await f.t.run((ctx) => ctx.db.get(f.lotId)))?.status).toBe(
+        "closing",
+    );
+});
+
+test("a late billed cost above the reservation still blocks reconciliation", async () => {
+    const f = await liveQualificationFixture(2);
+    const args = await f.attempt(0);
+    const admitted = await recordFixtureAttempt(f.t, args);
+    const reserved = await f.t.run((ctx) =>
+        ctx.db.get(admitted.providerCallId),
+    );
+    const reservation = reserved?.qualificationReservationUsd;
+    assert(reservation !== undefined && reservation > 0);
+    const overrun = reservation + 0.5;
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(admitted.providerCallId, {
+            leaseExpiresAt: Date.now() - 1,
+        });
+        await ctx.db.patch(args.missionId, { status: "cancelled" });
+        await ctx.db.patch(f.contextId, { status: "closed" });
+    });
+    await recordFixtureAttempt(f.t, {
+        ...args,
+        status: "succeeded",
+        dispatchOutcome: "response_received",
+        reportedCost: overrun,
+    });
+    await f.t.mutation(internal.qualificationCampaigns.beginCleanup, {
+        lotId: f.lotId,
+    });
+    expect(await reconcileLot(f)).toMatchObject({ reconciled: false });
+    expect(
+        await f.t.run((ctx) => readQualificationUsage(ctx, f.contextId)),
+    ).toMatchObject({
+        pending: 0,
+        overruns: 1,
+        usage: { model: 1, costUsd: overrun },
+    });
+});

@@ -23,11 +23,13 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
     internalMutation,
     internalQuery,
+    type MutationCtx,
     type QueryCtx,
 } from "./_generated/server";
 import { sha256Hex, stableStringify } from "./domain/sourcePassages";
 import { getAgentDefinition } from "./execution/agentCatalog";
 import { agentToolSchemas } from "./execution/agentDefinition";
+import { settleAbandonedProviderAttempt } from "./execution/providerCallReceipts";
 import { piInputProfileKey } from "./integrations/modelInput";
 import {
     modelConfigurationKey,
@@ -810,6 +812,16 @@ export const settleAnalysis = internalMutation({
         return null;
     },
 });
+async function runReceipts(ctx: MutationCtx, runId: Id<"researchRuns">) {
+    const receipts = await ctx.db
+        .query("providerCalls")
+        .withIndex("by_run", (q) => q.eq("runId", runId))
+        .take(MAX_SOURCES_QUALIFICATION_RECEIPTS + 1);
+    if (receipts.length > MAX_SOURCES_QUALIFICATION_RECEIPTS)
+        throw new Error("Campaign receipt capacity exceeded");
+    return receipts;
+}
+
 export const reconcile = internalMutation({
     args: { lotId: v.id("qualificationLots"), cleanupCompleted: v.boolean() },
     returns: v.object({
@@ -829,6 +841,17 @@ export const reconcile = internalMutation({
         const context = lot.contextId ? await ctx.db.get(lot.contextId) : null;
         if (!args.cleanupCompleted || (context && context.status !== "closed"))
             return { reconciled: false, usage: lotUsageSnapshot };
+        const paid = context?.paidQualification;
+        const runIds =
+            paid?.sourcesLot ??
+            paid?.scenarios?.map((entry) => entry.runId) ??
+            (paid ? [paid.runId] : []);
+        // Cleanup has revoked dispatch; a reservation whose lease expired or whose
+        // owner was cancelled can only be accounted at its conservative reservation.
+        const now = Date.now();
+        for (const runId of runIds)
+            for (const call of await runReceipts(ctx, runId))
+                await settleAbandonedProviderAttempt(ctx, call, now);
         const usage = emptyCampaignLimits();
         if (context?.paidQualification?.scenarios) {
             const retained = await readQualificationUsage(ctx, context._id);
@@ -841,18 +864,8 @@ export const reconcile = internalMutation({
                 return { reconciled: false, usage: lotUsageSnapshot };
             Object.assign(usage, retained.usage);
         } else {
-            const runIds =
-                context?.paidQualification?.sourcesLot ??
-                (context?.paidQualification
-                    ? [context.paidQualification.runId]
-                    : []);
             for (const runId of runIds) {
-                const receipts = await ctx.db
-                    .query("providerCalls")
-                    .withIndex("by_run", (q) => q.eq("runId", runId))
-                    .take(MAX_SOURCES_QUALIFICATION_RECEIPTS + 1);
-                if (receipts.length > MAX_SOURCES_QUALIFICATION_RECEIPTS)
-                    throw new Error("Campaign receipt capacity exceeded");
+                const receipts = await runReceipts(ctx, runId);
                 for (const call of receipts) {
                     if (isUndispatchedFilingIndexReceipt(call)) continue;
                     if (

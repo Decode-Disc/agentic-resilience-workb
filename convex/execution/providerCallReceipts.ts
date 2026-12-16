@@ -21,6 +21,7 @@ import {
     readWorkbenchQualificationDeadline,
 } from "@convex/qualificationAccess";
 import {
+    ACCOUNTED_UNKNOWN_OUTCOME,
     assertQualificationAllowance,
     patchQualificationReceipt,
     qualificationCategory,
@@ -584,6 +585,47 @@ export async function insertProviderReceipt(
     };
 }
 
+/**
+ * Settles a reservation whose owner can no longer dispatch it. Without an observed
+ * dispatch boundary the reservation remains the conservative accounted cost.
+ */
+export async function settleAbandonedProviderAttempt(
+    ctx: MutationCtx,
+    call: Doc<"providerCalls">,
+    now: number,
+) {
+    if (
+        call.status !== "started" ||
+        call.dispatchOutcome !== undefined ||
+        call.errorCode !== undefined
+    )
+        return false;
+    const mission = call.missionId ? await ctx.db.get(call.missionId) : null;
+    const run = call.runId ? await ctx.db.get(call.runId) : null;
+    const cancelled =
+        mission?.status === "cancelled" ||
+        run?.executionStatus === "cancelled" ||
+        run?.withdrawnAt !== undefined;
+    if (!cancelled) {
+        if (call.leaseExpiresAt === undefined || call.leaseExpiresAt > now)
+            return false;
+        const dispatchable = mission
+            ? mission.status !== "cancelled" && mission.status !== "completed"
+            : run !== null &&
+              run.executionStatus !== "cancelled" &&
+              run.executionStatus !== "completed" &&
+              run.withdrawnAt === undefined;
+        if (dispatchable) return false;
+    }
+    await patchQualificationReceipt(ctx, call, {
+        status: "failed",
+        errorCode: ACCOUNTED_UNKNOWN_OUTCOME,
+        retryable: false,
+        completedAt: now,
+    });
+    return true;
+}
+
 export async function existingProviderAttempt(
     ctx: MutationCtx,
     args: ProviderAttempt,
@@ -598,7 +640,7 @@ export async function existingProviderAttempt(
         if (args.service === "sec" || args.preparationId || args.missionId) {
             await patchQualificationReceipt(ctx, existing, {
                 status: "failed",
-                errorCode: "attempt_outcome_unknown",
+                errorCode: ACCOUNTED_UNKNOWN_OUTCOME,
                 retryable: false,
                 completedAt: now,
             });
@@ -606,7 +648,7 @@ export async function existingProviderAttempt(
                 providerCallId: existing._id,
                 shouldExecute: false,
                 status: "failed" as const,
-                errorCode: "attempt_outcome_unknown",
+                errorCode: ACCOUNTED_UNKNOWN_OUTCOME,
             };
         }
         const leaseExpiresAt =

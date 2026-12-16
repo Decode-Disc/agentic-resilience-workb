@@ -70,15 +70,47 @@ export function qualificationAttemptReservationUsd(
           : 0.001;
 }
 
-/** An unknown outcome leaves accounting open only when the attempt could have been billed. */
+/** The error recorded when a reserved attempt ends without any observed dispatch boundary. */
+export const ACCOUNTED_UNKNOWN_OUTCOME = "attempt_outcome_unknown";
+
+/**
+ * A settled attempt with no dispatch outcome is bounded by the reservation already
+ * charged for it, so its cost is accounted even though it cannot be priced exactly.
+ */
+function qualificationReservationAccounted(
+    call: Pick<
+        Doc<"providerCalls">,
+        | "status"
+        | "errorCode"
+        | "dispatchOutcome"
+        | "qualificationReservationUsd"
+    >,
+) {
+    return (
+        call.status === "failed" &&
+        call.errorCode === ACCOUNTED_UNKNOWN_OUTCOME &&
+        call.dispatchOutcome === undefined &&
+        (call.qualificationReservationUsd ?? 0) > 0
+    );
+}
+
+/** An unknown outcome leaves accounting open only when the attempt could have been billed and is not already bounded by its reservation. */
 export function qualificationOutcomeUnknown(
     call: Pick<QualificationCall, "service"> &
-        Parameters<typeof preparationFailureClass>[0],
+        Parameters<typeof preparationFailureClass>[0] &
+        Pick<
+            Doc<"providerCalls">,
+            | "status"
+            | "errorCode"
+            | "dispatchOutcome"
+            | "qualificationReservationUsd"
+        >,
 ) {
     return (
         call.status !== "started" &&
         billedQualificationCall(call) &&
-        preparationFailureClass(call) === "unknown"
+        preparationFailureClass(call) === "unknown" &&
+        !qualificationReservationAccounted(call)
     );
 }
 
