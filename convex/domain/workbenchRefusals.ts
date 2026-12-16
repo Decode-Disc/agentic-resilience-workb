@@ -10,6 +10,12 @@ const framingEventBasisDiagnostic =
 
 /** Workbench-specific framing, approval and source-request refusal codes. */
 export const workbenchRefusals = defineRefusalCatalog({
+    paid_work_disabled: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "Paid external work is not enabled for this dossier, so no public search was performed. This is a configuration state, not evidence that no public sources exist. Do not retry in this turn; continue with saved material and tell the analyst that public search is not enabled here.",
+    },
     framing_public_context_required: {
         defaultKind: "refused",
         nature: "permanent",

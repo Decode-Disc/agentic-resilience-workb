@@ -241,6 +241,21 @@ describe("refusal catalogs", () => {
         );
     });
 
+    it("explains disabled paid public search as configuration, not documentary absence", () => {
+        type Outcome = Parameters<typeof modelOperationOutcome>[1];
+        const rendered = JSON.parse(
+            modelOperationOutcome(workbenchDefinition, {
+                kind: "unavailable",
+                code: "paid_work_disabled",
+            } as Outcome),
+        ) as { diagnostic?: string };
+        expect(rendered.diagnostic).not.toBe(GENERIC_FALLBACK);
+        expect(rendered.diagnostic).toContain("not evidence");
+        expect(workbenchRefusals.entry("paid_work_disabled")?.nature).toBe(
+            "permanent",
+        );
+    });
+
     it("renders per-field repair diagnostics for invalid_operation_input instead of the catalog entry", () => {
         type Outcome = Parameters<typeof modelOperationOutcome>[1];
         const rendered = JSON.parse(
