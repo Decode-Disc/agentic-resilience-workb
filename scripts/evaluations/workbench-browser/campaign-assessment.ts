@@ -909,7 +909,7 @@ export function retainCampaignReviewReport(
     template: ReturnType<typeof campaignReviewTemplate>,
     text: string,
     attempt: number,
-    options: { complete?: boolean; provisional?: boolean } = {},
+    options: { complete?: boolean; contentAddressed?: boolean } = {},
 ) {
     assert(
         Number.isSafeInteger(attempt) &&
@@ -920,7 +920,7 @@ export function retainCampaignReviewReport(
     const reportHash = sha256(text);
     const retained = join(
         root,
-        options.provisional
+        options.contentAddressed
             ? `automated-review-report-${attempt}-${reportHash}.md`
             : `automated-review-report-${attempt}.md`,
     );
@@ -939,7 +939,7 @@ export function retainCampaignReviewReport(
         evidenceHash: template.evidenceHash,
         reportHash,
         attempt,
-        complete: !options.provisional && options.complete !== false,
+        complete: options.complete ?? true,
         summary: text.trim().startsWith("{")
             ? "Structured diagnostic output retained; assessment pending."
             : (
