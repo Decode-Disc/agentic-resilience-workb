@@ -343,7 +343,10 @@ const v2 = z
             )
             .optional(),
         maximumLots: z.number().int().positive().safe(),
-        repetitionsPerCandidate: z.number().int().positive().safe(),
+        /** Historical attempts-until-first-pass allowance; fresh preparation uses `maximumAttempts`. */
+        repetitionsPerCandidate: z.number().int().positive().safe().optional(),
+        maximumAttempts: z.number().int().positive().safe().optional(),
+        requiredPasses: z.number().int().positive().safe().optional(),
     })
     .strict();
 export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
@@ -393,6 +396,25 @@ export const configurableCampaignManifestSchema = v2.superRefine((m, ctx) => {
         issue("Duplicate scenario or configuration");
     if (m.maximumLots < m.configurations.length)
         issue("Lot allowance cannot cover declared configurations");
+    if (
+        (m.repetitionsPerCandidate === undefined) ===
+        (m.maximumAttempts === undefined)
+    )
+        issue(
+            "Declare exactly one attempt allowance: maximumAttempts (or historical repetitionsPerCandidate)",
+        );
+    if (m.requiredPasses !== undefined && m.maximumAttempts === undefined)
+        issue("requiredPasses requires maximumAttempts");
+    if (
+        m.requiredPasses !== undefined &&
+        m.maximumAttempts !== undefined &&
+        m.requiredPasses > m.maximumAttempts
+    )
+        issue("requiredPasses cannot exceed maximumAttempts");
+    if (m.maximumLots < m.configurations.length * (m.requiredPasses ?? 1))
+        issue(
+            "Lot allowance cannot cover the required passes of every configuration",
+        );
     if (
         m.expectations.length !== m.scenarios.length ||
         m.scenarios.some((s) => !m.expectations.some((e) => e.id === s.id)) ||
@@ -861,6 +883,8 @@ export const analysisMandateSchema = z
             )
             .min(1)
             .max(2),
+        /** Why a fresh mandate pins a reviewer route instead of the configured default. */
+        routeOverrideReason: z.string().trim().min(1).max(500).optional(),
         perLot: analysisAllowanceSchema,
         total: analysisAllowanceSchema,
         maxRequestCostMicros: z.number().int().positive().safe().optional(),
@@ -1114,6 +1138,17 @@ export function campaignConfigurations(
     m: CampaignManifest,
 ): QualificationConfiguration[] {
     return m.configurations;
+}
+/**
+ * Per configuration and candidate: lots are admitted while fewer than `requiredPasses` consecutive
+ * lots have passed and fewer than `maximumAttempts` lots were admitted. A historical
+ * `repetitionsPerCandidate` mandate keeps its meaning: attempts until the first pass.
+ */
+export function campaignAttemptPolicy(m: CampaignManifest) {
+    const maximumAttempts = m.maximumAttempts ?? m.repetitionsPerCandidate;
+    if (maximumAttempts === undefined)
+        throw new Error("Campaign attempt allowance unavailable");
+    return { maximumAttempts, requiredPasses: m.requiredPasses ?? 1 };
 }
 export function campaignConfiguration(
     m: CampaignManifest,

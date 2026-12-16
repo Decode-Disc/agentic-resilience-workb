@@ -2128,3 +2128,65 @@ test("version 4 requires one defined criterion per check id and preserves versio
         );
     }
 });
+
+function prepareDraft(prefix, draft) {
+    const root = mkdtempSync(join(tmpdir(), prefix));
+    const input = join(root, "input.json");
+    writeFileSync(input, JSON.stringify(draft));
+    return {
+        root,
+        prepare: () => runCampaign("prepare", root, { manifest: input }),
+        prepared: () =>
+            JSON.parse(readFileSync(join(root, "campaign.json"), "utf8"))
+                .manifest,
+    };
+}
+
+test("fresh preparation refuses the historical repetition field and names its replacement", async () => {
+    const { maximumAttempts: _current, ...draft } = configurableCampaign();
+    const campaign = prepareDraft("qualification-legacy-repetition-", {
+        ...draft,
+        repetitionsPerCandidate: 2,
+    });
+    await assert.rejects(campaign.prepare(), /maximumAttempts/);
+    assert.equal(existsSync(join(campaign.root, "campaign.json")), false);
+});
+
+test("preparation infers Sources capability from research steps and reuses the Workbench model for Sources", async () => {
+    const { capability: _capability, ...draft } = configurableCampaign();
+    draft.configurations = draft.configurations.map(
+        ({ models: { workbench }, ...configuration }) => ({
+            ...configuration,
+            models: { workbench },
+        }),
+    );
+    const campaign = prepareDraft("qualification-inferred-sources-", draft);
+    await campaign.prepare();
+    const manifest = campaign.prepared();
+    assert.equal(manifest.capability, "sources");
+    for (const configuration of manifest.configurations)
+        assert.deepEqual(
+            configuration.models.sources,
+            configuration.models.workbench,
+        );
+});
+
+test("preparation infers Workbench capability for framing-only scenarios without adding a Sources model", async () => {
+    const { capability: _capability, ...draft } = configurableCampaign();
+    draft.scenarios = draft.scenarios.map((scenario) => ({
+        ...scenario,
+        steps: [{ id: "frame", action: "save_framing" }],
+    }));
+    draft.configurations = draft.configurations.map(
+        ({ models: { workbench }, ...configuration }) => ({
+            ...configuration,
+            models: { workbench },
+        }),
+    );
+    const campaign = prepareDraft("qualification-inferred-workbench-", draft);
+    await campaign.prepare();
+    const manifest = campaign.prepared();
+    assert.equal(manifest.capability, "workbench");
+    for (const configuration of manifest.configurations)
+        assert.equal(configuration.models.sources, undefined);
+});

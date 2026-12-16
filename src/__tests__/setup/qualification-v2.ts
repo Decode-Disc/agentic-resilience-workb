@@ -57,7 +57,7 @@ export function configurableCampaign() {
         })),
         correctionPaths: ["convex", "scripts/evaluations/workbench-browser"],
         maximumLots: 4,
-        repetitionsPerCandidate: 2,
+        maximumAttempts: 2,
         expiresAt: Date.now() + 3600000,
         perLot: { model: 60, search: 6, acquisition: 18, costUsd: 3 },
         total: { model: 120, search: 12, acquisition: 36, costUsd: 6 },

@@ -748,7 +748,9 @@ test("backend execution surface is retained in the immutable authorization and c
         t.mutation(internal.qualificationCampaigns.authorize, {
             manifest: input,
         }),
-    ).rejects.toThrow("Campaign authorization conflict");
+    ).rejects.toMatchObject({
+        data: { code: "campaign_authorization_conflict" },
+    });
 });
 
 test("future policy settles a final known cost and retains reservations for unknown or partial observations", async () => {

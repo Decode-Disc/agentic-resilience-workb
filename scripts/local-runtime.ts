@@ -14,6 +14,7 @@ import { parseEnv } from "node:util";
 import {
     GIT_METADATA_TIMEOUT_MS,
     LOCAL_RUNTIME_POLICY,
+    QUALIFICATION_TOOLING_POLICY,
 } from "../convex/resourcePolicy.ts";
 import {
     findLocalInvocationProcesses,
@@ -344,6 +345,33 @@ export async function inspectLocalRuntimeStartup(
         ready,
         conflicts: occupied.filter((entry) => !ready.has(entry.role)),
     };
+}
+
+/**
+ * The main working checkout as Git reports it (the first `git worktree list` entry), which owns the
+ * shared local settings every worktree reads. Refuses a bare repository.
+ */
+export function mainCheckoutDirectory(root = process.cwd()): string {
+    const git = spawnSync(
+        "git",
+        ["-C", root, "worktree", "list", "--porcelain", "-z"],
+        {
+            encoding: "utf8",
+            timeout: GIT_METADATA_TIMEOUT_MS,
+            maxBuffer:
+                QUALIFICATION_TOOLING_POLICY.worktreeLookupMaxBufferBytes,
+            stdio: ["ignore", "pipe", "pipe"],
+        },
+    );
+    if (git.error || git.status !== 0)
+        throw new LocalRuntimeError("Cannot locate the main worktree.");
+    const main = git.stdout.split("\0\0", 1)[0]?.split("\0") ?? [];
+    const directory = main[0]?.startsWith("worktree ")
+        ? main[0].slice(9)
+        : undefined;
+    if (!directory || main.includes("bare"))
+        throw new LocalRuntimeError("A main working checkout is required.");
+    return directory;
 }
 
 /** Resolve a canonical Git worktree identity for this checkout. */

@@ -224,6 +224,67 @@ type CampaignBoundaries = {
     archive?: (root: string, name: string) => CampaignArchive | undefined;
 };
 
+const LOCAL_INVITATION_FILE = "invitation-otp-codes.local";
+const LOCAL_BOOTSTRAP_REQUIRED =
+    "This checkout's local deployment is not ready for qualification (deployment, auth keys or invitation material); run pnpm dev:bootstrap and follow its next step";
+const RESEARCH_STEP_ACTIONS = new Set([
+    "start_research",
+    "pause_research",
+    "resume_research",
+]);
+
+/**
+ * Resolves the fresh-draft defaults that were frequent operator errors: capability follows the
+ * declared research steps, Sources reuses the Workbench model as production does, and the
+ * historical attempts field is refused so every new mandate states `maximumAttempts`.
+ */
+function resolveFreshCampaignDraft(values: Record<string, unknown>) {
+    assert(
+        values.repetitionsPerCandidate === undefined,
+        "Fresh preparation declares maximumAttempts (lots per configuration and candidate) and optional requiredPasses (consecutive passing lots); repetitionsPerCandidate is historical",
+    );
+    const scenarios = Array.isArray(values.scenarios)
+        ? (values.scenarios as Array<Record<string, unknown>>)
+        : [];
+    const capability =
+        values.capability ??
+        (scenarios.some(
+            (scenario) =>
+                scenario.initialFixture !== undefined ||
+                scenario.sourcesReplay !== undefined ||
+                (Array.isArray(scenario.steps) &&
+                    (scenario.steps as Array<{ action?: unknown }>).some(
+                        (step) =>
+                            typeof step.action === "string" &&
+                            RESEARCH_STEP_ACTIONS.has(step.action),
+                    )),
+        )
+            ? "sources"
+            : "workbench");
+    const configurations =
+        capability === "sources" && Array.isArray(values.configurations)
+            ? (values.configurations as Array<Record<string, unknown>>).map(
+                  (configuration) => {
+                      const models = configuration.models as
+                          | Record<string, unknown>
+                          | undefined;
+                      return models &&
+                          models.sources === undefined &&
+                          models.workbench !== undefined
+                          ? {
+                                ...configuration,
+                                models: {
+                                    ...models,
+                                    sources: models.workbench,
+                                },
+                            }
+                          : configuration;
+                  },
+              )
+            : values.configurations;
+    return { ...values, capability, configurations };
+}
+
 async function executeCampaign(
     action: string,
     output: string,
@@ -349,6 +410,7 @@ async function executeCampaign(
                             : {}),
                     }),
                 );
+            values = resolveFreshCampaignDraft(values);
             if (
                 values.analysis &&
                 typeof values.analysis === "object" &&
@@ -410,6 +472,11 @@ async function executeCampaign(
     const connection = boundaries.connect
         ? await boundaries.connect()
         : await (async () => {
+              assert(
+                  existsSync(".convex/local/default/config.json") &&
+                      existsSync(LOCAL_INVITATION_FILE),
+                  LOCAL_BOOTSTRAP_REQUIRED,
+              );
               const runtime = await resolveLocalRuntime(process.cwd(), {
                   requiredOrigins: ["convex"],
                   verificationScope: backend ? "required" : "all",
@@ -1114,9 +1181,18 @@ async function executeCampaign(
     const onSignal = () => {
         interrupted = true;
     };
-    const material = read("invitation-otp-codes.local") as {
+    const material = read(LOCAL_INVITATION_FILE) as {
+        invitationCodePepper?: string;
         invitations: Array<{ slotKey: string; code: string }>;
     };
+    if (action === "run" && !recovering)
+        assert(
+            previousFlags.JWT_PRIVATE_KEY?.trim() &&
+                previousFlags.JWKS?.trim() &&
+                material.invitationCodePepper ===
+                    previousFlags.INVITATION_CODE_PEPPER,
+            LOCAL_BOOTSTRAP_REQUIRED,
+        );
     const adminCode = material.invitations.find(
         (i) => i.slotKey === "admin",
     )?.code;

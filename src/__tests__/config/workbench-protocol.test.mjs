@@ -101,7 +101,15 @@ test("one failed prerequisite aborts sibling checks and blocks validation", asyn
                         });
                     },
                 ),
-            /prerequisite failed/,
+            (error) => {
+                const log =
+                    /prerequisite failed: protocol-tests; inspect (\S+)$/.exec(
+                        error.message,
+                    )?.[1];
+                assert.equal(log, join(f.root, "checks", "protocol-tests.log"));
+                assert.match(readFileSync(log, "utf8"), /diagnostic/);
+                return true;
+            },
         );
         assert.equal(siblingAborted, true);
         assert.equal(

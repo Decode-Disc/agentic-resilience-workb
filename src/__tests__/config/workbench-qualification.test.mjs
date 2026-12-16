@@ -401,6 +401,72 @@ test("diagnostics preserve the stage and known error code but discard arbitrary 
     assert.equal(JSON.stringify(safe).includes("secret"), false);
 });
 
+test("operator failure causes explain manifest issues and authored runner assertions only", async () => {
+    const { qualificationFailureCause } = await import(
+        "../../../scripts/evaluations/workbench-browser/qualification.ts"
+    );
+    const { campaignManifestSchema } = await import(
+        "../../../convex/qualificationCampaignPolicy.ts"
+    );
+    const manifest = campaignManifestSchema.safeParse({ version: 2 });
+    assert.equal(manifest.success, false);
+    const cause = qualificationFailureCause(manifest.error);
+    assert.match(cause, /^Manifest validation failed: /);
+    assert.match(cause, /key: /);
+    assert.match(
+        qualificationFailureCause(
+            new Error("Campaign stopped", {
+                cause: new assert.AssertionError({
+                    message:
+                        "Qualification prerequisite failed: lint; inspect /evidence/checks/lint.log",
+                }),
+            }),
+        ),
+        /prerequisite failed: lint; inspect \/evidence\/checks\/lint\.log$/,
+    );
+    const { LocalRuntimeError } = await import(
+        "../../../scripts/local-runtime.ts"
+    );
+    assert.equal(
+        qualificationFailureCause(
+            new LocalRuntimeError(
+                "The native local deployment is not configured.",
+            ),
+        ),
+        "The native local deployment is not configured.",
+    );
+    let generated;
+    try {
+        assert.equal("token=secret", "other");
+    } catch (error) {
+        generated = error;
+    }
+    assert.equal(qualificationFailureCause(generated), undefined);
+    assert.equal(
+        qualificationFailureCause(new Error("backend token=secret")),
+        undefined,
+    );
+});
+
+test("campaign admission refusals keep their typed code in operator output", () => {
+    for (const code of [
+        "campaign_authorization_conflict",
+        "campaign_closed_or_expired",
+        "campaign_lot_pending",
+        "campaign_objective_satisfied",
+        "campaign_attempts_exhausted",
+    ])
+        assert.equal(
+            qualificationDiagnostic(
+                "admit",
+                Object.assign(new Error(`backend ${code} token=secret`), {
+                    data: { code },
+                }),
+            ).code,
+            code,
+        );
+});
+
 test("typed configuration refusals remain actionable without logging backend exception text", () => {
     const error = Object.assign(
         new Error("backend diagnostic with token=secret"),
@@ -612,6 +678,9 @@ test("campaign preparation freezes retrieval material for a future real-model ma
             ),
         );
         input.mode = "live";
+        // The frozen evidence predates the current draft contract.
+        input.maximumAttempts = input.repetitionsPerCandidate;
+        delete input.repetitionsPerCandidate;
         input.expiresAt = Date.now() + 3600000;
         input.perLot = input.total = {
             model: 60,
@@ -757,5 +826,80 @@ test("dated CCC replay pins the corpus, preserves unknown dates, and rejects cha
         );
     } finally {
         rmSync(root, { recursive: true, force: true });
+    }
+});
+
+/** Runs the operator command as the CLI does and returns its exit code with what it printed on stderr. */
+async function runOperatorCommand(args, cwd = process.cwd()) {
+    const { runQualificationCommand } = await import(
+        "../../../scripts/evaluations/workbench-browser/qualify.ts"
+    );
+    const previousCwd = process.cwd();
+    const previousExitCode = process.exitCode;
+    const original = console.error;
+    const lines = [];
+    console.error = (...parts) => lines.push(parts.join(" "));
+    process.chdir(cwd);
+    try {
+        await runQualificationCommand(args);
+        return { exitCode: process.exitCode, stderr: lines.join("\n") };
+    } finally {
+        process.chdir(previousCwd);
+        console.error = original;
+        process.exitCode = previousExitCode;
+    }
+}
+
+test("an invalid campaign draft reports its schema issues without retaining a mandate", async () => {
+    const { configurableCampaign } = await import(
+        "../setup/qualification-v2.ts"
+    );
+    const root = mkdtempSync(join(tmpdir(), "qualification-invalid-draft-"));
+    const input = join(root, "input.json");
+    writeFileSync(
+        input,
+        JSON.stringify({
+            ...configurableCampaign(),
+            analysis: { scope: "evidence_review", timeoutMs: 1 },
+            version: 3,
+        }),
+    );
+    try {
+        const { exitCode, stderr } = await runOperatorCommand([
+            "--campaign",
+            "prepare",
+            "--manifest",
+            input,
+            "--output",
+            join(root, "campaign"),
+        ]);
+        assert.equal(exitCode, 1);
+        assert.match(stderr, /Workbench qualification failed/);
+        assert.match(stderr, /Manifest validation failed: .*analysis\.perLot/);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("a checkout without a bootstrapped local deployment is refused with its next step before any backend call", async () => {
+    const { makeManifest } = await import("./qualification-campaign-setup.mjs");
+    const checkout = mkdtempSync(
+        join(tmpdir(), "qualification-unbootstrapped-"),
+    );
+    const evidence = mkdtempSync(join(tmpdir(), "qualification-evidence-"));
+    writeFileSync(
+        join(evidence, "campaign.json"),
+        JSON.stringify({ manifest: makeManifest(), fingerprints: {} }),
+    );
+    try {
+        const { exitCode, stderr } = await runOperatorCommand(
+            ["--campaign", "status", "--output", evidence],
+            checkout,
+        );
+        assert.equal(exitCode, 1);
+        assert.match(stderr, /run pnpm dev:bootstrap/);
+    } finally {
+        rmSync(checkout, { recursive: true, force: true });
+        rmSync(evidence, { recursive: true, force: true });
     }
 });

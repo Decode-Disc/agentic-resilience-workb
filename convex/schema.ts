@@ -245,6 +245,8 @@ export default defineSchema({
         configurationId: v.string(),
         attempts: v.number(),
         passed: v.boolean(),
+        /** Consecutive passing lots; absent on historical rows, whose `passed` flag stands for one. */
+        passStreak: v.optional(v.number()),
     }).index("by_campaign_and_candidate_and_configuration", [
         "campaignId",
         "candidateHash",
