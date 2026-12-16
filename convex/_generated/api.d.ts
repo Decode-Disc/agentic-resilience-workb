@@ -243,7 +243,6 @@ import type * as integrations_sourceQualification from "../integrations/sourceQu
 import type * as integrations_sourceQualificationConfig from "../integrations/sourceQualificationConfig.js";
 import type * as integrations_websiteResolver from "../integrations/websiteResolver.js";
 import type * as invitations from "../invitations.js";
-import type * as migrations_unsetRetiredFields from "../migrations/unsetRetiredFields.js";
 import type * as modelConfiguration from "../modelConfiguration.js";
 import type * as modelConfigurationActions from "../modelConfigurationActions.js";
 import type * as modelConfigurationSchema from "../modelConfigurationSchema.js";
@@ -544,7 +543,6 @@ declare const fullApi: ApiFromModules<{
   "integrations/sourceQualificationConfig": typeof integrations_sourceQualificationConfig;
   "integrations/websiteResolver": typeof integrations_websiteResolver;
   invitations: typeof invitations;
-  "migrations/unsetRetiredFields": typeof migrations_unsetRetiredFields;
   modelConfiguration: typeof modelConfiguration;
   modelConfigurationActions: typeof modelConfigurationActions;
   modelConfigurationSchema: typeof modelConfigurationSchema;
