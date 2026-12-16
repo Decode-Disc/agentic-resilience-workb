@@ -2190,6 +2190,69 @@ test("an already-expired reserved attempt on a cancelled mission is settled by r
     );
 });
 
+test("more settled receipts than the Sources capacity do not block a scenario reconciliation", async () => {
+    const f = await liveQualificationFixture(2);
+    const admitted = await recordFixtureAttempt(f.t, await f.attempt(0));
+    await f.t.run(async (ctx) => {
+        for (let index = 0; index < 129; index++)
+            await ctx.db.insert("providerCalls", {
+                runId: f.runId,
+                service: "model",
+                operation: "agent_reasoning",
+                operationKey: `settled-${index}`,
+                status: "succeeded",
+                attempt: 1,
+                dispatchOutcome: "response_received",
+                qualificationReservationUsd: 0.001,
+                reportedCost: 0.001,
+                createdAt: Date.now(),
+            });
+        await ctx.db.patch(admitted.providerCallId, {
+            leaseExpiresAt: Date.now() - 1,
+        });
+        await ctx.db.patch(f.contextId, { status: "closed" });
+    });
+    await f.t.mutation(internal.qualificationCampaigns.beginCleanup, {
+        lotId: f.lotId,
+    });
+    expect(await reconcileLot(f)).toMatchObject({
+        reconciled: true,
+        usage: { model: 1 },
+    });
+});
+
+test.each([
+    "running",
+    "blocked",
+    "completed",
+] as const)("an expired reserved attempt settles when its mission is %s", async (status) => {
+    const f = await liveQualificationFixture(2);
+    const args = await f.attempt(0);
+    const admitted = await recordFixtureAttempt(f.t, args);
+    const reserved = await f.t.run((ctx) =>
+        ctx.db.get(admitted.providerCallId),
+    );
+    const reservation = reserved?.qualificationReservationUsd;
+    assert(reservation !== undefined && reservation > 0);
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch(admitted.providerCallId, {
+            leaseExpiresAt: Date.now() - 1,
+        });
+        await ctx.db.patch(args.missionId, { status });
+        await ctx.db.patch(f.contextId, { status: "closed" });
+    });
+    await f.t.mutation(internal.qualificationCampaigns.beginCleanup, {
+        lotId: f.lotId,
+    });
+    expect(await reconcileLot(f)).toMatchObject({
+        reconciled: true,
+        usage: { model: 1, costUsd: reservation },
+    });
+    expect(
+        await f.t.run((ctx) => ctx.db.get(admitted.providerCallId)),
+    ).toMatchObject({ status: "failed", errorCode: "attempt_outcome_unknown" });
+});
+
 test("a live reserved attempt with an unexpired lease keeps reconciliation blocked", async () => {
     const f = await liveQualificationFixture(2);
     const admitted = await recordFixtureAttempt(f.t, await f.attempt(0));
@@ -2209,7 +2272,7 @@ test("a live reserved attempt with an unexpired lease keeps reconciliation block
     );
 });
 
-test("a late billed cost above the reservation still blocks reconciliation", async () => {
+async function settledLot() {
     const f = await liveQualificationFixture(2);
     const args = await f.attempt(0);
     const admitted = await recordFixtureAttempt(f.t, args);
@@ -2218,7 +2281,6 @@ test("a late billed cost above the reservation still blocks reconciliation", asy
     );
     const reservation = reserved?.qualificationReservationUsd;
     assert(reservation !== undefined && reservation > 0);
-    const overrun = reservation + 0.5;
     await f.t.run(async (ctx) => {
         await ctx.db.patch(admitted.providerCallId, {
             leaseExpiresAt: Date.now() - 1,
@@ -2226,21 +2288,108 @@ test("a late billed cost above the reservation still blocks reconciliation", asy
         await ctx.db.patch(args.missionId, { status: "cancelled" });
         await ctx.db.patch(f.contextId, { status: "closed" });
     });
+    await f.t.mutation(internal.qualificationCampaigns.beginCleanup, {
+        lotId: f.lotId,
+    });
+    expect(await reconcileLot(f)).toMatchObject({ reconciled: true });
+    return { f, args, admitted, reservation };
+}
+
+test("an assessment refuses usage that a late overrun reopened after reconciliation", async () => {
+    const { f, args, reservation } = await settledLot();
+    expect((await f.t.run((ctx) => ctx.db.get(f.lotId)))?.status).toBe(
+        "review",
+    );
     await recordFixtureAttempt(f.t, {
         ...args,
         status: "succeeded",
         dispatchOutcome: "response_received",
-        reportedCost: overrun,
+        reportedCost: reservation + 0.5,
     });
-    await f.t.mutation(internal.qualificationCampaigns.beginCleanup, {
-        lotId: f.lotId,
+    expect(
+        await f.t.run((ctx) => readQualificationUsage(ctx, f.contextId)),
+    ).toMatchObject({ overruns: 1, usage: { model: 1 } });
+    await expect(
+        f.t.mutation(internal.qualificationCampaigns.assess, {
+            lotId: f.lotId,
+            assessmentHash: "e".repeat(64),
+            verdict: "failed",
+        }),
+    ).rejects.toThrow("Campaign usage is unresolved");
+    expect((await f.t.run((ctx) => ctx.db.get(f.lotId)))?.status).toBe(
+        "review",
+    );
+});
+
+test("a late success within the reservation stays accounted after settlement", async () => {
+    const { f, args, admitted, reservation } = await settledLot();
+    const actual = reservation / 2;
+    await recordFixtureAttempt(f.t, {
+        ...args,
+        status: "succeeded",
+        dispatchOutcome: "response_received",
+        reportedCost: actual,
     });
-    expect(await reconcileLot(f)).toMatchObject({ reconciled: false });
+    expect(
+        await f.t.run((ctx) => ctx.db.get(admitted.providerCallId)),
+    ).toMatchObject({
+        status: "succeeded",
+        dispatchOutcome: "response_received",
+        reportedCost: actual,
+    });
     expect(
         await f.t.run((ctx) => readQualificationUsage(ctx, f.contextId)),
     ).toMatchObject({
         pending: 0,
-        overruns: 1,
-        usage: { model: 1, costUsd: overrun },
+        unknown: 0,
+        overruns: 0,
+        usage: { model: 1, costUsd: actual },
+    });
+});
+
+test("a late timeout with an unknown dispatch cannot overwrite the accounted settlement", async () => {
+    const { f, args, admitted, reservation } = await settledLot();
+    await expect(
+        recordFixtureAttempt(f.t, {
+            ...args,
+            status: "failed",
+            errorCode: "request_timeout",
+            dispatchOutcome: "unknown",
+        }),
+    ).rejects.toThrow("attempt_result_conflict");
+    const receipt = await f.t.run((ctx) => ctx.db.get(admitted.providerCallId));
+    expect(receipt).toMatchObject({
+        status: "failed",
+        errorCode: "attempt_outcome_unknown",
+    });
+    expect(receipt?.dispatchOutcome).toBeUndefined();
+    expect(
+        await f.t.run((ctx) => readQualificationUsage(ctx, f.contextId)),
+    ).toMatchObject({
+        pending: 0,
+        unknown: 0,
+        usage: { model: 1, costUsd: reservation },
+    });
+});
+
+test("an expired-lease replay settles accounted and admits the next attempt", async () => {
+    const f = await liveQualificationFixture(2);
+    const first = await f.attempt(0);
+    const admitted = await recordFixtureAttempt(f.t, first);
+    await f.t.run((ctx) =>
+        ctx.db.patch(admitted.providerCallId, {
+            leaseExpiresAt: Date.now() - 1,
+        }),
+    );
+    expect(await recordFixtureAttempt(f.t, first)).toMatchObject({
+        shouldExecute: false,
+        status: "failed",
+        errorCode: "attempt_outcome_unknown",
+    });
+    expect(
+        await f.t.run((ctx) => readQualificationUsage(ctx, f.contextId)),
+    ).toMatchObject({ pending: 0, unknown: 0 });
+    expect(await recordFixtureAttempt(f.t, await f.attempt(1))).toMatchObject({
+        shouldExecute: true,
     });
 });

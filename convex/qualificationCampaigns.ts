@@ -812,14 +812,58 @@ export const settleAnalysis = internalMutation({
         return null;
     },
 });
-async function runReceipts(ctx: MutationCtx, runId: Id<"researchRuns">) {
-    const receipts = await ctx.db
-        .query("providerCalls")
-        .withIndex("by_run", (q) => q.eq("runId", runId))
-        .take(MAX_SOURCES_QUALIFICATION_RECEIPTS + 1);
-    if (receipts.length > MAX_SOURCES_QUALIFICATION_RECEIPTS)
-        throw new Error("Campaign receipt capacity exceeded");
-    return receipts;
+function lotRunIds(context: Doc<"browserTestContexts"> | null) {
+    const paid = context?.paidQualification;
+    return (
+        paid?.sourcesLot ??
+        paid?.scenarios?.map((entry) => entry.runId) ??
+        (paid ? [paid.runId] : [])
+    );
+}
+
+/** The lot's accounted usage, or null while a projection or receipt remains unresolved. */
+async function settledLotUsage(
+    ctx: MutationCtx,
+    context: Doc<"browserTestContexts"> | null,
+) {
+    const usage = emptyCampaignLimits();
+    if (context?.paidQualification?.scenarios) {
+        const retained = await readQualificationUsage(ctx, context._id);
+        if (
+            !retained ||
+            retained.pending ||
+            retained.unknown ||
+            retained.overruns
+        )
+            return null;
+        Object.assign(usage, retained.usage);
+        return usage;
+    }
+    for (const runId of lotRunIds(context)) {
+        const receipts = await ctx.db
+            .query("providerCalls")
+            .withIndex("by_run", (q) => q.eq("runId", runId))
+            .take(MAX_SOURCES_QUALIFICATION_RECEIPTS + 1);
+        if (receipts.length > MAX_SOURCES_QUALIFICATION_RECEIPTS)
+            throw new Error("Campaign receipt capacity exceeded");
+        for (const call of receipts) {
+            if (isUndispatchedFilingIndexReceipt(call)) continue;
+            if (
+                call.status === "started" ||
+                qualificationOutcomeUnknown(call) ||
+                (call.reportedCost ?? 0) >
+                    (call.qualificationReservationUsd ?? 0)
+            )
+                return null;
+            const category = qualificationCategory(call);
+            if (category !== "technical") usage[category]++;
+            usage.costUsd += Math.max(
+                call.qualificationReservationUsd ?? 0,
+                call.reportedCost ?? 0,
+            );
+        }
+    }
+    return usage;
 }
 
 export const reconcile = internalMutation({
@@ -841,49 +885,21 @@ export const reconcile = internalMutation({
         const context = lot.contextId ? await ctx.db.get(lot.contextId) : null;
         if (!args.cleanupCompleted || (context && context.status !== "closed"))
             return { reconciled: false, usage: lotUsageSnapshot };
-        const paid = context?.paidQualification;
-        const runIds =
-            paid?.sourcesLot ??
-            paid?.scenarios?.map((entry) => entry.runId) ??
-            (paid ? [paid.runId] : []);
         // Cleanup has revoked dispatch; a reservation whose lease expired or whose
         // owner was cancelled can only be accounted at its conservative reservation.
         const now = Date.now();
-        for (const runId of runIds)
-            for (const call of await runReceipts(ctx, runId))
+        for (const runId of lotRunIds(context)) {
+            const started = await ctx.db
+                .query("providerCalls")
+                .withIndex("by_run_and_status_and_created_at", (q) =>
+                    q.eq("runId", runId).eq("status", "started"),
+                )
+                .take(MAX_SOURCES_QUALIFICATION_RECEIPTS);
+            for (const call of started)
                 await settleAbandonedProviderAttempt(ctx, call, now);
-        const usage = emptyCampaignLimits();
-        if (context?.paidQualification?.scenarios) {
-            const retained = await readQualificationUsage(ctx, context._id);
-            if (
-                !retained ||
-                retained.pending ||
-                retained.unknown ||
-                retained.overruns
-            )
-                return { reconciled: false, usage: lotUsageSnapshot };
-            Object.assign(usage, retained.usage);
-        } else {
-            for (const runId of runIds) {
-                const receipts = await runReceipts(ctx, runId);
-                for (const call of receipts) {
-                    if (isUndispatchedFilingIndexReceipt(call)) continue;
-                    if (
-                        call.status === "started" ||
-                        qualificationOutcomeUnknown(call) ||
-                        (call.reportedCost ?? 0) >
-                            (call.qualificationReservationUsd ?? 0)
-                    )
-                        return { reconciled: false, usage: lotUsageSnapshot };
-                    const category = qualificationCategory(call);
-                    if (category !== "technical") usage[category]++;
-                    usage.costUsd += Math.max(
-                        call.qualificationReservationUsd ?? 0,
-                        call.reportedCost ?? 0,
-                    );
-                }
-            }
         }
+        const usage = await settledLotUsage(ctx, context);
+        if (!usage) return { reconciled: false, usage: lotUsageSnapshot };
         const allocated = { ...campaign.allocated };
         for (const key of keys) {
             const reserved = lot.allocation[key];
@@ -922,6 +938,9 @@ export const assess = internalMutation({
         }
         if (lot.status !== "review")
             throw new Error("Campaign reconciliation required");
+        const context = lot.contextId ? await ctx.db.get(lot.contextId) : null;
+        if (!(await settledLotUsage(ctx, context)))
+            throw new Error("Campaign usage is unresolved");
         await ctx.db.patch(lot._id, {
             status: "finished",
             assessmentHash: args.assessmentHash,

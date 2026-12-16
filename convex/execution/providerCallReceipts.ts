@@ -6,6 +6,7 @@ import {
     type QueryCtx,
 } from "@convex/_generated/server";
 import {
+    ACCOUNTED_UNKNOWN_OUTCOME,
     isOneShotPreparationOperation,
     preparationBudgetBlock,
     readPreparationBudget,
@@ -21,7 +22,6 @@ import {
     readWorkbenchQualificationDeadline,
 } from "@convex/qualificationAccess";
 import {
-    ACCOUNTED_UNKNOWN_OUTCOME,
     assertQualificationAllowance,
     patchQualificationReceipt,
     qualificationCategory,
@@ -585,6 +585,15 @@ export async function insertProviderReceipt(
     };
 }
 
+function accountedUnknownSettlement(now: number) {
+    return {
+        status: "failed" as const,
+        errorCode: ACCOUNTED_UNKNOWN_OUTCOME,
+        retryable: false,
+        completedAt: now,
+    };
+}
+
 /**
  * Settles a reservation whose owner can no longer dispatch it. Without an observed
  * dispatch boundary the reservation remains the conservative accounted cost.
@@ -594,11 +603,7 @@ export async function settleAbandonedProviderAttempt(
     call: Doc<"providerCalls">,
     now: number,
 ) {
-    if (
-        call.status !== "started" ||
-        call.dispatchOutcome !== undefined ||
-        call.errorCode !== undefined
-    )
+    if (call.status !== "started" || call.dispatchOutcome !== undefined)
         return false;
     const mission = call.missionId ? await ctx.db.get(call.missionId) : null;
     const run = call.runId ? await ctx.db.get(call.runId) : null;
@@ -606,23 +611,10 @@ export async function settleAbandonedProviderAttempt(
         mission?.status === "cancelled" ||
         run?.executionStatus === "cancelled" ||
         run?.withdrawnAt !== undefined;
-    if (!cancelled) {
-        if (call.leaseExpiresAt === undefined || call.leaseExpiresAt > now)
-            return false;
-        const dispatchable = mission
-            ? mission.status !== "cancelled" && mission.status !== "completed"
-            : run !== null &&
-              run.executionStatus !== "cancelled" &&
-              run.executionStatus !== "completed" &&
-              run.withdrawnAt === undefined;
-        if (dispatchable) return false;
-    }
-    await patchQualificationReceipt(ctx, call, {
-        status: "failed",
-        errorCode: ACCOUNTED_UNKNOWN_OUTCOME,
-        retryable: false,
-        completedAt: now,
-    });
+    const expired =
+        call.leaseExpiresAt !== undefined && call.leaseExpiresAt <= now;
+    if (!cancelled && !expired) return false;
+    await patchQualificationReceipt(ctx, call, accountedUnknownSettlement(now));
     return true;
 }
 
@@ -638,12 +630,11 @@ export async function existingProviderAttempt(
         existing.leaseExpiresAt <= now
     ) {
         if (args.service === "sec" || args.preparationId || args.missionId) {
-            await patchQualificationReceipt(ctx, existing, {
-                status: "failed",
-                errorCode: ACCOUNTED_UNKNOWN_OUTCOME,
-                retryable: false,
-                completedAt: now,
-            });
+            await patchQualificationReceipt(
+                ctx,
+                existing,
+                accountedUnknownSettlement(now),
+            );
             return {
                 providerCallId: existing._id,
                 shouldExecute: false,

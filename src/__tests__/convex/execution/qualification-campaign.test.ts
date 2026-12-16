@@ -1115,9 +1115,9 @@ test("reconciliation and a bound review allow two corrected candidates without a
     ).rejects.toThrow("satisfied");
 });
 
-test("known receipts retain conservative consumption and prevent a second allocation above the total", async () => {
+async function seedLiveCampaignLot() {
     const f = await seedWorkbench(true);
-    await installModel(f.t, WORKBENCH_MODEL_ROUTE);
+    const { catalogId } = await installModel(f.t, WORKBENCH_MODEL_ROUTE);
     const campaignId = await f.t.mutation(authorize, {
         manifest: {
             ...manifest(),
@@ -1148,44 +1148,27 @@ test("known receipts retain conservative consumption and prevent a second alloca
     assert(run?.browserTestContextId);
     const contextId = run.browserTestContextId;
     await f.t.mutation(bind, { lotId, contextId });
-    // Fixture records the production receipt format; no provider is invoked.
     await f.t.run(async (ctx) => {
-        const revision = await ctx.db.insert("modelRevisions", {
-            catalogId: await ctx.db.insert("modelCatalog", {
-                model: "fixture",
-                label: "fixture",
-                revision: 1,
-                enabled: true,
-                workbenchSelectable: true,
-                status: "ready",
-                preparationKey: "fixture",
-                preparationHash: "fixture",
-                updatedAt: 1,
-            }),
-            revision: 1,
-            model: "fixture",
-            descriptor: {
-                contextWindow: 100,
-                maxTokens: 10,
-                reasoning: false,
-                inputPrice: 0,
-                outputPrice: 0,
-                cacheReadPrice: 0,
-                structuredOutputs: true,
-            },
-            preparationHash: "fixture",
-            createdAt: 1,
-        });
+        const catalog = await ctx.db.get(catalogId);
+        assert(catalog?.currentRevisionId);
         await ctx.db.patch(contextId, {
             status: "closed",
             paidQualification: {
                 runId: f.runId,
-                modelRevisionId: revision,
+                modelRevisionId: catalog.currentRevisionId,
                 maximumRequests: 2,
                 maximumCostUsd: 0.5,
                 authorizedAt: 1,
             },
         });
+    });
+    return { f, campaignId, lotId, contextId };
+}
+
+test("known receipts retain conservative consumption and prevent a second allocation above the total", async () => {
+    const { f, campaignId, lotId } = await seedLiveCampaignLot();
+    // Fixture records the production receipt format; no provider is invoked.
+    await f.t.run(async (ctx) => {
         await ctx.db.insert("providerCalls", {
             runId: f.runId,
             service: "sec",
@@ -1671,53 +1654,9 @@ test.each([
     ).toBe(false);
 });
 
-test("an expired reserved Sources receipt is settled at its reservation so the lot reconciles", async () => {
-    const f = await seedWorkbench(true);
-    const { catalogId } = await installModel(f.t, WORKBENCH_MODEL_ROUTE);
-    const campaignId = await f.t.mutation(authorize, {
-        manifest: {
-            ...manifest(),
-            mode: "live",
-            configurations: [
-                {
-                    id: "current",
-                    purpose: "harness_stress",
-                    models: {
-                        workbench: {
-                            model: WORKBENCH_MODEL_ROUTE.model,
-                            reasoning: "recommended",
-                        },
-                    },
-                },
-            ],
-            perLot: { model: 2, search: 0, acquisition: 0, costUsd: 0.5 },
-            total: { model: 3, search: 0, acquisition: 0, costUsd: 0.8 },
-        },
-    });
-    const lotId = await f.t.mutation(admit, {
-        campaignId,
-        key: "stuck",
-        candidateHash: "b".repeat(64),
-        changedPaths: [],
-    });
-    const run = await f.t.run((ctx) => ctx.db.get(f.runId));
-    assert(run?.browserTestContextId);
-    const contextId = run.browserTestContextId;
-    await f.t.mutation(bind, { lotId, contextId });
+test("an expired reserved receipt is settled at its reservation so the lot reconciles", async () => {
+    const { f, campaignId, lotId } = await seedLiveCampaignLot();
     const receiptId = await f.t.run(async (ctx) => {
-        const catalog = await ctx.db.get(catalogId);
-        assert(catalog?.currentRevisionId);
-        await ctx.db.patch(contextId, {
-            status: "closed",
-            paidQualification: {
-                runId: f.runId,
-                modelRevisionId: catalog.currentRevisionId,
-                maximumRequests: 2,
-                maximumCostUsd: 0.5,
-                authorizedAt: 1,
-            },
-        });
-        await ctx.db.patch(f.runId, { executionStatus: "cancelled" });
         return ctx.db.insert("providerCalls", {
             runId: f.runId,
             service: "model",
