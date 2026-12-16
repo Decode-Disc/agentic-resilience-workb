@@ -15,6 +15,13 @@ import {
 } from "@convex/domain/workbenchContracts";
 import { readOperationCause } from "@convex/execution/authority";
 import { executionError } from "@convex/execution/errors";
+import {
+    ACQUIRE_DOCUMENT,
+    ADJUST_FRAMING,
+    READ_IN_CONTEXT,
+    READ_PUBLIC_CONTEXT,
+    SEARCH_PUBLIC_CONTEXT,
+} from "@convex/execution/operationNames";
 import { validate } from "convex-helpers/validators";
 import {
     type ChronologyLead,
@@ -43,12 +50,14 @@ export function appendChronologyEvidence(
 ) {
     const kind = row.input.kind;
     if (
-        ![
-            "search_public_context",
-            "read_public_context",
-            "read_in_context",
-            "acquire_document",
-        ].includes(kind) ||
+        !(
+            [
+                SEARCH_PUBLIC_CONTEXT,
+                READ_PUBLIC_CONTEXT,
+                READ_IN_CONTEXT,
+                ACQUIRE_DOCUMENT,
+            ] as readonly string[]
+        ).includes(kind) ||
         framingObservationRefusal(row, authority) ||
         row.outcome?.kind !== "success"
     )
@@ -245,7 +254,7 @@ export async function readFramingChronology(
                       issues: [
                           {
                               path: "framing",
-                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedLeads.length} unread or undated competing leads before replying. Update adjust_framing only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
+                              expected: `Reconcile ${newPostSaveUrls.length} subsequent documentary reads and ${unreadOrUndatedLeads.length} unread or undated competing leads before replying. Update ${ADJUST_FRAMING} only if they change the event or program; keep non-workflow financial or valuation commentary out of eventBasis candidates. If the saved program still applies, explain why in your reply.${newerSummary}`,
                           },
                       ],
                   },

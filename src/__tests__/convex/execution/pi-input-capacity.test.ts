@@ -1,6 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
+import type { Doc } from "@convex/_generated/dataModel";
+import type { WorkbenchOperationAdmission } from "@convex/domain/workbenchContracts";
 import { projectWorkbenchOperationAdmission } from "@convex/domain/workbenchAgent";
+import { skillPackage } from "@convex/execution/agentSkills";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
@@ -9,6 +12,8 @@ import {
     type AgentDefinition,
     agentToolSchemas,
 } from "@convex/execution/agentDefinition";
+import * as operationNames from "@convex/execution/operationNames";
+import { SKILL_READ } from "@convex/execution/operationNames";
 import {
     operationResultKey,
     operationResultValidator,
@@ -322,72 +327,64 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
                 { revision: 1, fixed: true, scope: "Fixed workflow" },
             ])
                 for (const controlAvailable of [false, true])
-                    for (const material of [false, true])
-                        for (const single of [false, true])
-                            for (const text of [
-                                "",
-                                "Pause research.",
-                                "Resume research.",
-                                "Keep the saved program unchanged.",
-                            ])
-                                for (const secondText of single
-                                    ? [""]
-                                    : [
-                                          "",
-                                          "Pause research.",
-                                          "Resume research.",
-                                          "Keep the saved program unchanged.",
-                                      ])
-                                    snapshots.push({
-                                        framing,
-                                        research: { controlAvailable },
-                                        availableMaterials: material
-                                            ? [{}]
-                                            : [],
-                                        conversationInstructions: {
-                                            messages: single
-                                                ? [{ messageId: "one", text }]
-                                                : [
-                                                      {
-                                                          messageId: "one",
-                                                          text,
-                                                      },
-                                                      {
-                                                          messageId: "two",
-                                                          text: secondText,
-                                                      },
-                                                  ],
-                                        },
-                                    });
-        if (canonical.id === "workbench_v1")
-            for (const controlAvailable of [false, true])
-                for (const material of [false, true])
-                    for (const fixed of [false, true])
-                        for (const prepared of [false, true])
-                            for (const single of [false, true])
+                    for (const single of [false, true])
+                        for (const text of [
+                            "",
+                            "Pause research.",
+                            "Resume research.",
+                            "Keep the saved program unchanged.",
+                        ])
+                            for (const secondText of single
+                                ? [""]
+                                : [
+                                      "",
+                                      "Pause research.",
+                                      "Resume research.",
+                                      "Keep the saved program unchanged.",
+                                  ])
                                 snapshots.push({
-                                    framing: fixed
-                                        ? {
-                                              revision: 1,
-                                              fixed: true,
-                                              scope: "Fixed workflow",
-                                          }
-                                        : null,
+                                    framing,
                                     research: { controlAvailable },
-                                    availableMaterials: material ? [{}] : [],
-                                    documentaryPreparation: prepared
-                                        ? { settledNeedIds: ["fixture"] }
-                                        : null,
+                                    availableMaterials: [],
                                     conversationInstructions: {
                                         messages: single
-                                            ? [{ messageId: "one", text: "" }]
-                                            : [],
+                                            ? [{ messageId: "one", text }]
+                                            : [
+                                                  {
+                                                      messageId: "one",
+                                                      text,
+                                                  },
+                                                  {
+                                                      messageId: "two",
+                                                      text: secondText,
+                                                  },
+                                              ],
                                     },
                                 });
+        if (canonical.id === "workbench_v1")
+            for (const controlAvailable of [false, true])
+                for (const fixed of [false, true])
+                    for (const single of [false, true])
+                        snapshots.push({
+                            framing: fixed
+                                ? {
+                                      revision: 1,
+                                      fixed: true,
+                                      scope: "Fixed workflow",
+                                  }
+                                : null,
+                            research: { controlAvailable },
+                            availableMaterials: [],
+                            conversationInstructions: {
+                                messages: single
+                                    ? [{ messageId: "one", text: "" }]
+                                    : [],
+                            },
+                        });
         const runtimeTools = snapshots.map((snapshot) =>
             agentToolSchemas(
                 canonical,
-                canonical.id === "workbench_v1" && canonical.version >= 21
+                canonical.id === "workbench_v1" && canonical.version >= 22
                     ? projectWorkbenchOperationAdmission(snapshot)
                     : snapshot,
             ),
@@ -530,6 +527,123 @@ test("native required-input profiles match the installed SDK and escaped JSON wi
     ).rejects.toThrow("model_input_profile_unavailable");
     // Exhaustive SDK serialization across retained versions and four v20 projections.
 }, 120000);
+
+test("model-visible text never names an operation absent from the same admission", () => {
+    const run = {
+        fixedFramingRevisionId: undefined,
+    } as unknown as Doc<"researchRuns">;
+    const allOperationNames = Object.values(operationNames);
+    const mentionedOperations = (text: string): string[] => {
+        const names = allOperationNames.filter(
+            (name) =>
+                name !== SKILL_READ &&
+                new RegExp(`(?<![a-z0-9_])${name}(?![a-z0-9_])`).test(text),
+        );
+        if (/`read`|\bread tool\b/.test(text)) names.push(SKILL_READ);
+        return names;
+    };
+    const boundSkillTexts = (definition: AgentDefinition): string[] => {
+        if (!definition.skills) return [];
+        const { pkg, skill } = skillPackage(definition.skills);
+        return pkg.resources
+            .filter((resource) => skill.paths.includes(resource.path))
+            .map((resource) => resource.content);
+    };
+    const assertAvailable = (
+        label: string,
+        offered: ReadonlySet<string>,
+        texts: readonly (readonly [string, string])[],
+    ) => {
+        for (const [source, text] of texts)
+            for (const name of mentionedOperations(text))
+                expect(
+                    offered.has(name),
+                    `${label}: ${source} mentions unoffered ${name}`,
+                ).toBe(true);
+    };
+
+    const workbench = getAgentDefinition("workbench_v1");
+    type Availability = NonNullable<
+        WorkbenchOperationAdmission["toolAvailability"]
+    >;
+    const availabilities: (Availability | null)[] = [null];
+    for (const single of [false, true]) {
+        const framing: Availability = {
+            single,
+            approvals: false,
+            framing: "established",
+            sourceRequest: null,
+        };
+        const launched: Availability = { ...framing, framing: false };
+        availabilities.push(
+            framing,
+            { ...framing, framing: "initial" },
+            { ...launched, approvals: false },
+            { ...launched, approvals: false, sourceRequest: "modern" },
+            { ...launched, approvals: true },
+            { ...launched, approvals: true, sourceRequest: "modern" },
+        );
+    }
+    const nativeSignatures = new Set(
+        (workbench.nativeToolSets?.(workbench.operations) ?? []).map(
+            (variant) => JSON.stringify(Object.keys(variant).sort()),
+        ),
+    );
+    for (const [index, toolAvailability] of availabilities.entries()) {
+        const admission: WorkbenchOperationAdmission = {
+            toolAvailability,
+            messageIds: [],
+            settledNeedIds: [],
+        };
+        const schemas = agentToolSchemas(workbench, admission);
+        const offered = new Set(Object.keys(schemas));
+        expect(
+            nativeSignatures.has(JSON.stringify([...offered].sort())),
+            `workbench variant ${index}`,
+        ).toBe(true);
+        assertAvailable(`workbench variant ${index}`, offered, [
+            ["instructions", workbench.instructions],
+            ["method", workbench.method?.(run, admission) ?? ""],
+            ...Object.entries(schemas).map(
+                ([name, schema]) =>
+                    [`description:${name}`, schema.description] as const,
+            ),
+            ...(offered.has(SKILL_READ)
+                ? boundSkillTexts(workbench).map(
+                      (text, skillIndex) =>
+                          [`skill:${skillIndex}`, text] as const,
+                  )
+                : []),
+        ]);
+    }
+
+    const sources = getAgentDefinition("sources_v1");
+    const sourcesSnapshots: unknown[] = [
+        { activeWork: { qualificationInputVersion: "observed_v1" } },
+        { activeWork: {} },
+    ];
+    const sourcesToolSets = sources.nativeToolSets?.(sources.operations) ?? [];
+    expect(sourcesToolSets.length).toBe(sourcesSnapshots.length);
+    for (const [index, variant] of sourcesToolSets.entries()) {
+        const snapshot = sourcesSnapshots[index];
+        const schemas = agentToolSchemas(sources, snapshot, variant);
+        const offered = new Set(Object.keys(schemas));
+        assertAvailable(`sources variant ${index}`, offered, [
+            ["instructions", sources.instructions],
+            ["method", sources.method?.(run, snapshot) ?? ""],
+            ...Object.entries(schemas).map(
+                ([name, schema]) =>
+                    [`description:${name}`, schema.description] as const,
+            ),
+            ...(offered.has(SKILL_READ)
+                ? boundSkillTexts(sources).map(
+                      (text, skillIndex) =>
+                          [`skill:${skillIndex}`, text] as const,
+                  )
+                : []),
+        ]);
+    }
+});
 
 test("native FIFO admission uses model context rather than the former 128 KiB envelope cap", async () => {
     const network = vi.fn(() => {

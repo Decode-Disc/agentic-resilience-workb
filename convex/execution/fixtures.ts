@@ -7,6 +7,7 @@ import {
     type MutationCtx,
     type QueryCtx,
 } from "@convex/_generated/server";
+import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import { REQUEST_APPROVAL_FIXTURE_CAUSE } from "@convex/domain/conversationValidationContracts";
 import {
     claimCorpusApprovedRunExecution,
@@ -15,7 +16,6 @@ import {
 import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import { upsertSourceReviewItem } from "@convex/domain/sourceReviewProjection";
 import { initializeSources } from "@convex/domain/sources";
-import { readEffectiveDeploymentSettings } from "@convex/deploymentSettingsEffective";
 import { INITIAL_FRAMING_MESSAGE_KEY } from "@convex/domain/workbenchContracts";
 import { SOURCE_READING_FIXTURE_TEXT } from "@convex/e2eFixtureSeeding";
 import { publishTurn } from "@convex/execution/conversationCore";

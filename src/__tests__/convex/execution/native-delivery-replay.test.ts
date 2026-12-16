@@ -677,7 +677,7 @@ test.each([
         undefined,
         undefined,
         undefined,
-        21,
+        undefined,
     );
     if (!editedPublication)
         await client.mutation(api.framing.save, {
@@ -1229,7 +1229,6 @@ test("native reopen and compaction preserve Sources assessment authorship and co
                 used: 2,
                 limit: 6,
                 blockCode: null,
-                operation: "discover_sources_for_need",
             },
         },
         documentaryAssessment: {

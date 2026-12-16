@@ -46,14 +46,28 @@ async function preparedConversation(control = false) {
             },
         }),
     ).toMatchObject({ kind: "completed" });
-    await f.t.run((ctx) =>
-        ctx.db.patch(f.runId, {
+    await f.t.run(async (ctx) => {
+        const framingRevisionId = await ctx.db.insert("framingRevisions", {
+            runId: f.runId,
+            revision: 1,
+            content: {
+                scope: "Prepared documentary workflow",
+                questions: [],
+            },
+            requestKey: "prepared-material-framing",
+            contentHash: "prepared-material-framing-hash",
+            origin: "analyst",
+            createdAt: 1,
+        });
+        await ctx.db.patch(f.runId, {
             startMode: "framed",
             agentExecutionVersion: 3,
             lifecycleState: "sources_prepared",
             executionStatus: "idle",
-        }),
-    );
+            currentFramingRevisionId: framingRevisionId,
+            fixedFramingRevisionId: framingRevisionId,
+        });
+    });
     await f.t.run((ctx) =>
         ctx.db.patch(f.preparationId, { status: "blocked" }),
     );

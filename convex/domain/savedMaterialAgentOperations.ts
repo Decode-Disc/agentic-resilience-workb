@@ -7,8 +7,21 @@ import {
     savedMaterialWireContract,
     searchAvailableMaterialResult,
 } from "@convex/domain/savedMaterialOperationResults";
-import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
+import { commonRefusals } from "@convex/execution/commonRefusals";
+import type {
+    AgentOperationDefinition,
+    NamedAgentOperation,
+} from "@convex/execution/executionProtocol";
+import {
+    defineOperation,
+    operationsRegistry,
+} from "@convex/execution/executionProtocol";
 import { operationReuseIdentity } from "@convex/execution/missionData";
+import {
+    ACQUIRE_DOCUMENT,
+    READ_IN_CONTEXT,
+    SEARCH_AVAILABLE_MATERIAL,
+} from "@convex/execution/operationNames";
 import { v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import {
@@ -16,6 +29,7 @@ import {
     resolveSourcesAcquisition,
     sourcesAcquisitionRetry,
 } from "./documentaryAccess";
+import { documentaryRefusals } from "./documentaryRefusals";
 import {
     executeReferencedMaterialOperation,
     resolveDocumentaryMaterialReference,
@@ -31,20 +45,22 @@ import {
     sourceMaterialReferenceValidator,
 } from "./sourceRetrievalPolicy";
 
-export const acquireDocumentOperation: AgentOperationDefinition = {
+export const acquireDocumentOperation: NamedAgentOperation<
+    typeof ACQUIRE_DOCUMENT
+> = defineOperation(ACQUIRE_DOCUMENT, {
     effectKind: "durable_effect",
     version: 1,
     description:
         "Acquire one observed public document. Use an issued acquisition reference or an exact URL from the active analyst's message. Use an issued refresh reference when a new representation is needed. Returns document metadata and a reading reference.",
     inputValidator: acquireDocumentInput,
     resultValidator: acquireDocumentResult,
-    unknownOutcome: { kind: "unavailable", code: "operation_outcome_unknown" },
+    unknownOutcome: commonRefusals.unavailable("operation_outcome_unknown"),
     identity: operationReuseIdentity,
     retryUnavailable: sourcesAcquisitionRetry,
     scheduledAction: internal.sourceCaptureActions.acquireDocument,
     async pin(ctx, mission, input) {
         if (input.kind !== "acquire_document")
-            return { kind: "unavailable", code: "operation_not_allowed" };
+            return commonRefusals.unavailable("operation_not_allowed");
         const { pin } =
             mission.definitionId === "sources_v1"
                 ? await resolveSourcesAcquisition(ctx, mission, input.reference)
@@ -95,10 +111,10 @@ export const acquireDocumentOperation: AgentOperationDefinition = {
                 }) ||
             ("captureId" in outcome && outcome.captureId !== value.captureId)
         )
-            return { kind: "refused", code: "capture_identity_conflict" };
+            return documentaryRefusals.refused("capture_identity_conflict");
         return outcome;
     },
-};
+});
 
 const savedMaterialOperationBehavior: Pick<
     Extract<
@@ -112,11 +128,11 @@ const savedMaterialOperationBehavior: Pick<
     async execute(ctx, args) {
         if (!validate(referencedSavedMaterialOperation, args.input))
             return {
-                outcome: { kind: "refused", code: "operation_not_allowed" },
+                outcome: commonRefusals.refused("operation_not_allowed"),
             };
         if (!args.requestId)
             return {
-                outcome: { kind: "refused", code: "request_unavailable" },
+                outcome: commonRefusals.refused("request_unavailable"),
             };
         return {
             outcome: await executeReferencedMaterialOperation(ctx, {
@@ -128,7 +144,7 @@ const savedMaterialOperationBehavior: Pick<
     },
     async validateOutcome(request, outcome, ctx) {
         if (request.pin?.kind !== "documentary_v1")
-            return { kind: "refused", code: "capture_identity_conflict" };
+            return documentaryRefusals.refused("capture_identity_conflict");
         if (outcome.kind !== "success") return outcome;
         const value: unknown = JSON.parse(outcome.valueJson);
         const wire = savedMaterialWireContract(request.input.kind);
@@ -149,12 +165,12 @@ const savedMaterialOperationBehavior: Pick<
             value.contentHash !== capture.contentHash ||
             ("captureId" in outcome && outcome.captureId !== value.captureId)
         )
-            return { kind: "refused", code: "capture_identity_conflict" };
+            return documentaryRefusals.refused("capture_identity_conflict");
         return outcome;
     },
     async pin(ctx: QueryCtx, mission: Doc<"agentMissions">, input) {
         if (!validate(referencedSavedMaterialOperation, input))
-            return { kind: "unavailable", code: "operation_not_allowed" };
+            return commonRefusals.unavailable("operation_not_allowed");
         const { pin } = await resolveDocumentaryMaterialReference(
             ctx,
             mission,
@@ -167,45 +183,51 @@ const savedMaterialOperationBehavior: Pick<
 const readingProvenanceGuidance =
     "The document field supplies recorded title, form and date metadata: dateKind distinguishes filing from publication, and null dates are unknown. Acquisition time is not a document date or reporting period. limitReached concerns the returned passage page, not a mission or reading allowance; use continuation for more passages. Saved-material reading does not consume external discovery allowance, but authority and overall execution limits still apply. Continuations are pagination data, not documentary evidence.";
 
-export const savedMaterialOperations: Record<string, AgentOperationDefinition> =
-    {
-        search_available_material: {
-            ...savedMaterialOperationBehavior,
-            materialRead: true,
-            version: 1,
-            description: `Search one authorized saved capture with a nonblank query. Returns exact quotations and passageOrder locators; only returned locators can be read. Empty matches do not prove documentary absence. Inspect capture completeness and response omissions before concluding coverage. Copy continuation unchanged with the same source and query to read the next page; it never restarts on another capture. ${readingProvenanceGuidance}`,
-            inputValidator: v
-                .object({
-                    sourceId: sourceMaterialReferenceValidator.fields.sourceId,
-                    query: v.string(),
-                    continuation: v.optional(v.string()),
-                })
-                .partial()
-                .extend({
-                    reference: v.optional(v.string()),
-                    query: v.string(),
-                }),
-            resultValidator: searchAvailableMaterialResult,
-        },
-        read_in_context: {
-            ...savedMaterialOperationBehavior,
-            materialRead: true,
-            version: 1,
-            description: `Read a passageOrder returned by saved-material search in the same capture. Returns an exact quotation with paged context; optionally request a range in capture character offsets that includes the focal passage, then copy continuation unchanged to continue that same range. Capture and response omissions are separate. Returns bounded context and current documentary-use permissions. Capture/index omissions differ from response truncation; an unavailable locator was not read. Search again rather than guessing an order. ${readingProvenanceGuidance}`,
-            inputValidator: v
-                .object({
-                    sourceId: sourceMaterialReferenceValidator.fields.sourceId,
-                    passageOrder: v.number(),
-                    continuation: v.optional(v.string()),
-                    range: v.optional(
-                        v.object({
-                            startOffset: v.number(),
-                            endOffset: v.number(),
-                        }),
-                    ),
-                })
-                .partial()
-                .extend({ reference: v.optional(v.string()) }),
-            resultValidator: readInContextResult,
-        },
-    };
+const searchAvailableMaterialOperation: NamedAgentOperation<
+    typeof SEARCH_AVAILABLE_MATERIAL
+> = defineOperation(SEARCH_AVAILABLE_MATERIAL, {
+    ...savedMaterialOperationBehavior,
+    materialRead: true,
+    version: 1,
+    description: `Search one authorized saved capture with a nonblank query. Returns exact quotations and passageOrder locators; only returned locators can be read with ${READ_IN_CONTEXT}. Empty matches do not prove documentary absence. Inspect capture completeness and response omissions before concluding coverage. Copy continuation unchanged with the same source and query to read the next page; it never restarts on another capture. ${readingProvenanceGuidance}`,
+    inputValidator: v
+        .object({
+            sourceId: sourceMaterialReferenceValidator.fields.sourceId,
+            query: v.string(),
+            continuation: v.optional(v.string()),
+        })
+        .partial()
+        .extend({
+            reference: v.optional(v.string()),
+            query: v.string(),
+        }),
+    resultValidator: searchAvailableMaterialResult,
+});
+
+const readInContextOperation: NamedAgentOperation<typeof READ_IN_CONTEXT> =
+    defineOperation(READ_IN_CONTEXT, {
+        ...savedMaterialOperationBehavior,
+        materialRead: true,
+        version: 1,
+        description: `Read a passageOrder returned by ${SEARCH_AVAILABLE_MATERIAL} in the same capture. Returns an exact quotation with paged context; optionally request a range in capture character offsets that includes the focal passage, then copy continuation unchanged to continue that same range. Capture and response omissions are separate. Returns bounded context and current documentary-use permissions. Capture/index omissions differ from response truncation; an unavailable locator was not read. Search again rather than guessing an order. ${readingProvenanceGuidance}`,
+        inputValidator: v
+            .object({
+                sourceId: sourceMaterialReferenceValidator.fields.sourceId,
+                passageOrder: v.number(),
+                continuation: v.optional(v.string()),
+                range: v.optional(
+                    v.object({
+                        startOffset: v.number(),
+                        endOffset: v.number(),
+                    }),
+                ),
+            })
+            .partial()
+            .extend({ reference: v.optional(v.string()) }),
+        resultValidator: readInContextResult,
+    });
+
+export const savedMaterialOperations = operationsRegistry([
+    searchAvailableMaterialOperation,
+    readInContextOperation,
+]);

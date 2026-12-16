@@ -4,7 +4,6 @@ import { internal } from "@convex/_generated/api";
 import { type ActionCtx, internalAction } from "@convex/_generated/server";
 import { isSourcesDomainRefusalCode } from "@convex/domain/sources";
 import {
-    buildOperationRefusal,
     executionFailureCode,
     executionFailureIssues,
 } from "@convex/execution/errors";
@@ -12,6 +11,7 @@ import {
     operationOutcomeValidator,
     scheduledOperationArgs,
 } from "@convex/execution/executionProtocol";
+import { boundedOperationIssues } from "@convex/execution/operationContracts";
 import { executeScheduledOperation } from "@convex/execution/operations";
 import { nodeActionGenerationDeadline } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
@@ -70,8 +70,15 @@ async function executeSourcesOperation(
     } catch (error) {
         const code = executionFailureCode(error);
         if (!code) throw error;
-        if (isSourcesDomainRefusalCode(code)) return { kind: "refused", code };
+        if (isSourcesDomainRefusalCode(code))
+            return { kind: "refused" as const, code };
         const issues = executionFailureIssues(error);
-        return buildOperationRefusal("unavailable", code, issues);
+        return {
+            kind: "unavailable" as const,
+            code,
+            ...(issues?.length
+                ? { issues: boundedOperationIssues(issues, code) }
+                : {}),
+        };
     }
 }

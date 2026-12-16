@@ -19,6 +19,7 @@ import type {
     operationPinValidator,
 } from "./agentSchemas";
 import { skillResource } from "./agentSkills";
+import { commonRefusals } from "./commonRefusals";
 import { executionError, refusalIssues } from "./errors";
 import type {
     AgentGenerationInput,
@@ -32,12 +33,13 @@ import {
     repairDiagnostic,
     visibleCompletionFeedback,
 } from "./operationContracts";
+import { SUBMIT_COMPLETION_TOOL } from "./operationNames";
 import {
     operationResultKey,
     operationResultValidator,
 } from "./operationResults";
 
-export const SUBMIT_COMPLETION_TOOL = "submit_completion";
+export { SUBMIT_COMPLETION_TOOL };
 export type CompletionTransport = "native_tool";
 const SUBMIT_COMPLETION_DESCRIPTION =
     "Submit the mission's final structured completion proposal once all required work is finished. Call this tool alone (never combined with other tool calls or repeated in the same turn).";
@@ -96,7 +98,7 @@ export type AgentDefinition = {
     executionScope: ExecutionScope;
     nativeConversation?: true;
     /** Trusted phase instructions selected from server-owned state, outside domain observations. */
-    method?(run: Doc<"researchRuns">): string;
+    method?(run: Doc<"researchRuns">, admission?: unknown): string;
     /** Omitted on retained definitions whose historical envelopes must stay exact. */
     contextRendering?: "separated_v1";
     /** Native tool transport for structured completions; omitted on retained definitions. */
@@ -370,7 +372,7 @@ export function renderCompletionToolRefusal(
 ): string {
     const diagnostic =
         code === "completion_correction_required"
-            ? "The completion proposal was refused. Review the correction issues and current required state, then call submit_completion alone with a corrected proposal."
+            ? `The completion proposal was refused. Review the correction issues and current required state, then call ${SUBMIT_COMPLETION_TOOL} alone with a corrected proposal.`
             : code === "mission_context_changed"
               ? "The completion proposal was not adopted because required mission context changed. Inspect the current required state before completing."
               : code === "stale_instructions"
@@ -386,6 +388,14 @@ export function renderCompletionToolRefusal(
     });
 }
 
+const ENGINE_PRECEDENCE_CODES = new Set([
+    "operation_adoption_failed",
+    "operation_effect_receipt_missing",
+    "operation_outcome_unknown",
+    "history_cursor_invalid",
+    "completion_must_be_sole_call",
+]);
+
 /** Keep the canonical outcome intact in Convex while giving the native model readable result data. */
 function serializeModelOperationOutcome(
     definition: AgentDefinition,
@@ -395,6 +405,17 @@ function serializeModelOperationOutcome(
         "issues" in outcome || "validation" in outcome
             ? refusalIssues(outcome)
             : [];
+    const code = "code" in outcome ? outcome.code : undefined;
+    const diagnostic =
+        code === undefined
+            ? undefined
+            : ENGINE_PRECEDENCE_CODES.has(code)
+              ? commonRefusals.diagnostic(code)
+              : issues.length
+                ? issues.map(repairDiagnostic).join("\n")
+                : (commonRefusals.diagnostic(code) ??
+                  definition.operationDiagnostic?.(code) ??
+                  "This result cannot advance the mission. Inspect recorded state and the reported prerequisite before choosing another action.");
     const rendered =
         outcome.kind === "success"
             ? JSON.stringify({
@@ -428,32 +449,7 @@ function serializeModelOperationOutcome(
                   ...outcome,
                   ...("validation" in outcome ? { validation: undefined } : {}),
                   ...(issues.length ? { issues } : {}),
-                  ...("code" in outcome
-                      ? {
-                            diagnostic:
-                                outcome.code === "operation_adoption_failed" ||
-                                outcome.code ===
-                                    "operation_effect_receipt_missing"
-                                    ? "The observed result was retained, but could not be adopted. Do not repeat the operation or infer non-execution; inspect confirmed effects and wait for authorized recovery."
-                                    : outcome.code ===
-                                        "operation_outcome_unknown"
-                                      ? "The operation outcome is unconfirmed. Do not repeat it or claim success or non-execution. Inspect retained state and wait for authorized recovery."
-                                      : outcome.code ===
-                                          "history_cursor_invalid"
-                                        ? "No history page was read. Omit cursor to start at the first page; for later pages copy only continueCursor returned by the same history operation. A null result cursor ends pagination. Use consult_conversation for prior analyst exchanges; consult_mission_state reads only the current mission."
-                                        : outcome.code ===
-                                            "completion_must_be_sole_call"
-                                          ? "Completion cannot be combined with other tool calls or submitted more than once in the same turn. Review the executed operation results and current required state, then call submit_completion alone when work is finished."
-                                          : issues.length
-                                            ? issues
-                                                  .map(repairDiagnostic)
-                                                  .join("\n")
-                                            : (definition.operationDiagnostic?.(
-                                                  outcome.code,
-                                              ) ??
-                                              "This result cannot advance the mission. Inspect recorded state and the reported prerequisite before choosing another action."),
-                        }
-                      : {}),
+                  ...(code !== undefined ? { diagnostic } : {}),
               });
     return rendered;
 }

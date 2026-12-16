@@ -16,10 +16,13 @@ import { acquireDocument } from "@convex/sourceCaptureActions";
 import { framingProviderInputHash } from "@convex/workbenchPublicContext";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import {
+    dispatchLookup,
     enqueueLookup,
     providerReceipts,
 } from "@/__tests__/setup/framing-lookup";
 import {
+    secFiling,
+    secSubmissions,
     simulatePublisher,
     simulateSilentPublisher,
 } from "@/__tests__/setup/framing-publisher";
@@ -803,4 +806,181 @@ test("Sources deduplicates repeated publication tags before applying capture cap
             captureId: saved.capture?._id,
         },
     ]);
+});
+
+function expectRetryAfterAt(retryAfterAt: number | undefined, before: number) {
+    expect(retryAfterAt).toBeGreaterThanOrEqual(before + 3_600_000);
+    expect(retryAfterAt).toBeLessThanOrEqual(Date.now() + 3_600_000 + 60_000);
+}
+
+test.each([
+    ["HTTP 429", 429, "sec_rate_limit", true],
+    ["HTTP 500", 500, "source_read_unavailable", false],
+] as const)("framing SEC filing failure on %s persists httpStatus and retryAfterAt", async (_label, status, code, hasRetry) => {
+    simulatePublisher((target) => {
+        if (target === secSubmissions)
+            return Response.json({
+                cik: "1818201",
+                name: "Fixture issuer",
+                tickers: ["FIX"],
+                exchanges: ["NYSE"],
+                filings: {
+                    recent: {
+                        accessionNumber: ["0000950170-25-000001"],
+                        form: ["8-K"],
+                        filingDate: ["2025-04-15"],
+                        primaryDocument: ["filing.htm"],
+                    },
+                },
+            });
+        expect(target).toBe(secFiling);
+        return new Response(null, {
+            status,
+            headers: hasRetry ? { "retry-after": "3600" } : {},
+        });
+    });
+    const f = await enqueueLookup(secFiling, 2, "search_public_context");
+    const requestId = await f.t.mutation(
+        internal.execution.operations.enqueue,
+        {
+            missionId: f.missionId,
+            expectedGeneration: 1,
+            cause: "acquire-sec-filing",
+            input: { kind: "acquire_document", reference: secFiling },
+        },
+    );
+    expect(
+        await dispatchFixtureOperation(f.t, {
+            requestId,
+            expectedGeneration: 1,
+        }),
+    ).toMatchObject({ kind: "waiting" });
+    const before = Date.now();
+    const result = await f.t.action(
+        internal.sourceCaptureActions.acquireDocument,
+        { requestId, expectedGeneration: 1, epoch: 1 },
+    );
+    expect(result).toMatchObject({ kind: "unavailable", code });
+    const failed = (await providerReceipts(f)).filter(
+        (receipt) =>
+            receipt.stepKey === "sec_filing" && receipt.status === "failed",
+    );
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({
+        httpStatus: status,
+        errorCode: code,
+        dispatchOutcome: "response_received",
+    });
+    if (hasRetry) expectRetryAfterAt(failed[0]?.retryAfterAt, before);
+    else expect(failed[0]?.retryAfterAt).toBeUndefined();
+});
+
+test.each([
+    {
+        label: "429 publisher_refused",
+        response: () =>
+            new Response(null, {
+                status: 429,
+                headers: { "retry-after": "3600" },
+            }),
+        errorCode: "publisher_refused",
+        httpStatus: 429,
+        hasRetry: true,
+    },
+    {
+        label: "500 publisher_refused",
+        response: () => new Response(null, { status: 500 }),
+        errorCode: "publisher_refused",
+        httpStatus: 500,
+        hasRetry: false,
+    },
+    {
+        label: "304 source_read_unavailable",
+        response: () => new Response(null, { status: 304 }),
+        errorCode: "source_read_unavailable",
+        httpStatus: 304,
+        hasRetry: false,
+    },
+    {
+        label: "redirect without location",
+        response: () => new Response(null, { status: 302 }),
+        errorCode: "source_redirect_unavailable",
+        httpStatus: 302,
+        hasRetry: false,
+    },
+    {
+        label: "unsupported media type",
+        response: () =>
+            new Response("PDF", {
+                headers: { "content-type": "application/pdf" },
+            }),
+        errorCode: "unsupported_representation",
+        httpStatus: 200,
+        hasRetry: false,
+    },
+] as const)("framing direct publisher failure ($label) persists httpStatus and retryAfterAt", async ({
+    response,
+    errorCode,
+    httpStatus,
+    hasRetry,
+}) => {
+    vi.stubEnv("EXA_API_KEY", "");
+    simulatePublisher(response);
+    const f = await framingPage();
+    const before = Date.now();
+    await f.execute();
+    const failed = (await providerReceipts(f)).filter(
+        (receipt) =>
+            receipt.stepKey === "reading_direct" && receipt.status === "failed",
+    );
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({
+        httpStatus,
+        errorCode,
+        dispatchOutcome: "response_received",
+    });
+    if (hasRetry) expectRetryAfterAt(failed[0]?.retryAfterAt, before);
+    else expect(failed[0]?.retryAfterAt).toBeUndefined();
+});
+
+test.each([
+    [429, true],
+    [500, false],
+] as const)("framing Exa search failure on HTTP %s persists httpStatus and retryAfterAt", async (status, hasRetry) => {
+    vi.stubEnv("EXA_API_KEY", "fixture-only");
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            Response.json(
+                {},
+                {
+                    status,
+                    headers: hasRetry ? { "retry-after": "3600" } : {},
+                },
+            ),
+        ),
+    );
+    const f = await enqueueLookup(
+        "recent announcement",
+        1,
+        "search_public_context",
+    );
+    const before = Date.now();
+    expect(await dispatchLookup(f)).toMatchObject({
+        kind: "unavailable",
+        code: "framing_provider_failed",
+    });
+    const failed = (await providerReceipts(f)).filter(
+        (receipt) =>
+            receipt.operation === "framing_context_search" &&
+            receipt.status === "failed",
+    );
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({
+        httpStatus: status,
+        errorCode: `http_${status}`,
+        dispatchOutcome: "response_received",
+    });
+    if (hasRetry) expectRetryAfterAt(failed[0]?.retryAfterAt, before);
+    else expect(failed[0]?.retryAfterAt).toBeUndefined();
 });

@@ -8,9 +8,19 @@ import {
     requireRunAuthority,
     requireSettlementAuthority,
 } from "@convex/execution/authority";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import { operationHistoryReference } from "@convex/execution/journal";
 import { missionObjectiveKey } from "@convex/execution/missionData";
+import {
+    ACQUIRE_DOCUMENT,
+    CONSULT_PREPARED_MATERIAL,
+    DISCOVER_SOURCES_FOR_NEED,
+    READ_IN_CONTEXT,
+    REQUEST_DOCUMENTARY_CHECK,
+    SEARCH_AVAILABLE_MATERIAL,
+    SUBMIT_DOCUMENTARY_QUALIFICATION,
+} from "@convex/execution/operationNames";
 import {
     CONVEX_MAX_DOCUMENT_BYTES,
     DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
@@ -65,12 +75,14 @@ import {
     type sourcesCompletionValidator,
     type sourcesCoverage,
 } from "./sourcesContracts";
+import { sourcesRefusals } from "./sourcesRefusals";
 import {
     admittedDocumentaryReading,
     documentaryContributionEvidenceAvailable,
 } from "./sourceUsage";
 import { isDocumentaryResearchPhase } from "./transitions";
 import type { sourcesPhaseValidator } from "./validators";
+import { workbenchRefusals } from "./workbenchRefusals";
 
 const SOURCES_RESOURCE_LIMIT_CODES = {
     searches: "sources_discovery_limit",
@@ -112,7 +124,7 @@ export function sourcesResourceStatus(data: SourcesPreparation) {
                     ? data.envelope.initialSearches
                     : data.envelope.complementSearches,
             ),
-            operation: "discover_sources_for_need" as const,
+            operation: DISCOVER_SOURCES_FOR_NEED,
         },
         acquisitions: {
             ...capacity(
@@ -120,13 +132,13 @@ export function sourcesResourceStatus(data: SourcesPreparation) {
                 data.acquisitions,
                 data.envelope.acquisitions,
             ),
-            operation: "acquire_document" as const,
+            operation: ACQUIRE_DOCUMENT,
         },
         controls: {
             ...capacity("controls", data.controls, data.envelope.controls),
             operations: [
-                "submit_documentary_qualification",
-                "request_documentary_check",
+                SUBMIT_DOCUMENTARY_QUALIFICATION,
+                REQUEST_DOCUMENTARY_CHECK,
             ],
         },
         work: capacity("work", data.work.length, SOURCES_WORK_ENTRY_CAPACITY),
@@ -607,7 +619,7 @@ export function summarizeSourcesPreparation(
                 gapPreview: preview(result?.gap, 160),
                 gapPreviewComplete:
                     !result?.gap || Array.from(result.gap).length <= 160,
-                detailOperation: "consult_prepared_material",
+                detailOperation: CONSULT_PREPARED_MATERIAL,
             };
         }),
         work: {
@@ -761,25 +773,16 @@ export async function readPreparedNeed(
         ? await ctx.db.get(run.sourcePreparationId)
         : null;
     if (!preparation?.sourcesMission || preparation.runId !== run._id)
-        return {
-            kind: "unavailable" as const,
-            code: "prepared_material_unavailable",
-        };
+        return workbenchRefusals.unavailable("prepared_material_unavailable");
     const prepared = projectPreparedMaterial(preparation);
     if (!prepared?.material)
-        return {
-            kind: "unavailable" as const,
-            code: "prepared_material_unavailable",
-        };
+        return workbenchRefusals.unavailable("prepared_material_unavailable");
     const need = prepared.needs.find((entry) => entry.id === needId);
     const outcome = prepared.material.needs.find(
         (entry) => entry.needId === needId,
     );
     if (!need || !outcome)
-        return {
-            kind: "unavailable" as const,
-            code: "documentary_need_unavailable",
-        };
+        return sourcesRefusals.unavailable("documentary_need_unavailable");
     const qualifications = new Set(
         outcome.contributions.map((entry) => entry.qualificationTaskId),
     );
@@ -859,10 +862,7 @@ export async function readPreparedNeed(
         new TextEncoder().encode(JSON.stringify(value)).length >
         MAX_OPERATION_RESULT_BYTES
     )
-        return {
-            kind: "unavailable" as const,
-            code: "operation_result_capacity",
-        };
+        return commonRefusals.unavailable("operation_result_capacity");
     return {
         kind: "available" as const,
         value,
@@ -1084,7 +1084,7 @@ export async function sourcesReadingReferenceWindow(
     const pages = reads
         ? await reads.readingRequests(mission._id, limit)
         : await Promise.all(
-              (["search_available_material", "read_in_context"] as const).map(
+              ([SEARCH_AVAILABLE_MATERIAL, READ_IN_CONTEXT] as const).map(
                   (kind) =>
                       ctx.db
                           .query("agentOperationRequests")
@@ -1633,8 +1633,10 @@ export async function prepareSourcesMaterial(
                     !!admittedDocumentaryReading(request, request, data);
                 if (
                     !request ||
-                    !["search_available_material", "read_in_context"].includes(
-                        request.input.kind,
+                    ![SEARCH_AVAILABLE_MATERIAL, READ_IN_CONTEXT].includes(
+                        request.input.kind as
+                            | typeof SEARCH_AVAILABLE_MATERIAL
+                            | typeof READ_IN_CONTEXT,
                     ) ||
                     !readingBelongsToPreparation
                 )
@@ -1723,10 +1725,12 @@ export async function prepareSourcesMaterial(
                 if (!request || !recoveredSubmission(request))
                     unfinishedRequestIds.push(requestId);
             } else if (
-                [
-                    "discover_sources_for_need",
-                    "search_available_material",
-                ].includes(request?.input.kind ?? "") &&
+                (
+                    [
+                        DISCOVER_SOURCES_FOR_NEED,
+                        SEARCH_AVAILABLE_MATERIAL,
+                    ] as readonly string[]
+                ).includes(request?.input.kind ?? "") &&
                 request &&
                 "query" in request.input &&
                 request.input.query.trim().length > 0

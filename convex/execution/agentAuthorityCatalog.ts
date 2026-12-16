@@ -110,8 +110,8 @@ const executionValidation: Authority = {
 };
 
 export const currentVersions = {
-    workbench_v1: 21,
-    sources_v1: 11,
+    workbench_v1: 22,
+    sources_v1: 12,
     saved_material_inspection_v1: 5,
     conversation_validation_v1: 3,
     execution_validation_v1: 3,

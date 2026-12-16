@@ -1,3 +1,8 @@
+import {
+    ACQUIRE_DOCUMENT,
+    READ_IN_CONTEXT,
+    SEARCH_AVAILABLE_MATERIAL,
+} from "@convex/execution/operationNames";
 import { operationResultValidator } from "@convex/execution/operationResults";
 import { v } from "convex/values";
 import {
@@ -16,7 +21,7 @@ import {
 } from "./sourcesContracts";
 export const acquireDocumentResult = operationResultValidator(
     v.object({
-        kind: v.literal("acquire_document"),
+        kind: v.literal(ACQUIRE_DOCUMENT),
         ...sourceMaterialReferenceValidator.fields,
         canonicalUrl: v.string(),
         document: modelSourceDocumentMetadataValidator,
@@ -37,7 +42,7 @@ const displayedMaterial = {
 
 export const referencedSearchResult = v.object({
     ...displayedMaterial,
-    kind: v.literal("search_available_material"),
+    kind: v.literal(SEARCH_AVAILABLE_MATERIAL),
     passages: v.array(
         v.object({
             reference: v.string(),
@@ -53,7 +58,7 @@ export const referencedSearchResult = v.object({
 
 const retainedReferencedContextResult = v.object({
     ...displayedMaterial,
-    kind: v.literal("read_in_context"),
+    kind: v.literal(READ_IN_CONTEXT),
     reference: v.string(),
     nextReference: v.optional(v.string()),
     readKind: v.union(v.literal("beginning"), v.literal("context")),
@@ -96,8 +101,7 @@ export const readInContextResult = operationResultValidator(
 );
 
 const searchWire = {
-    description:
-        "Search one saved document using an issued reference and a nonblank query. Returns exact displayed quotations, their references and indexed passage orders. Use a quotation's reference with read_in_context to open the match. Copy continuation with the same reference and query to see more matches. Empty results establish no documentary absence.",
+    description: `Search one saved document using an issued reference and a nonblank query. Returns exact displayed quotations, their references and indexed passage orders. Use a quotation's reference with ${READ_IN_CONTEXT} to open the match. Copy continuation with the same reference and query to see more matches. Empty results establish no documentary absence.`,
     inputValidator: referencedSearchInput,
     resultValidator: operationResultValidator(referencedSearchResult),
 };
@@ -112,11 +116,10 @@ export function savedMaterialWireContract(
     name: string,
     scopedExamination = false,
 ) {
-    if (name === "read_in_context" && scopedExamination)
-        return scopedContextWire;
-    return name === "search_available_material"
+    if (name === READ_IN_CONTEXT && scopedExamination) return scopedContextWire;
+    return name === SEARCH_AVAILABLE_MATERIAL
         ? searchWire
-        : name === "read_in_context"
+        : name === READ_IN_CONTEXT
           ? contextWire
           : undefined;
 }

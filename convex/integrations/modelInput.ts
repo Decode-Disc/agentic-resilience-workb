@@ -2,6 +2,7 @@ import { sha256Hex, stableStringify } from "@convex/domain/sourcePassages";
 import type { CompletionTransport } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
 import type { AgentOperationDefinition } from "@convex/execution/executionProtocol";
+import { SUBMIT_COMPLETION_TOOL } from "@convex/execution/operationNames";
 import { operationResultKey } from "@convex/execution/operationResults";
 import { nativeOutputPolicy } from "@convex/modelRequestPolicy";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
@@ -18,8 +19,7 @@ import inputProfiles from "./piInputProfiles.json";
 export const PI_MISSION_EXTENSION = "workbench";
 export const PI_MISSION_INPUT =
     "Continue the authorized mission using its current required state. Return its domain completion JSON when its work is complete.";
-export const PI_NATIVE_COMPLETION_MISSION_INPUT =
-    "Continue the authorized mission using its current required state. Call submit_completion alone when its work is complete.";
+export const PI_NATIVE_COMPLETION_MISSION_INPUT = `Continue the authorized mission using its current required state. Call ${SUBMIT_COMPLETION_TOOL} alone when its work is complete.`;
 
 export function piMissionInput(completionTransport?: CompletionTransport) {
     return completionTransport === "native_tool"

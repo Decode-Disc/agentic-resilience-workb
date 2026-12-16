@@ -20,6 +20,7 @@ import {
 import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { requireMissionAuthority } from "./authority";
+import { commonRefusals } from "./commonRefusals";
 import { executionError, executionFailureCode } from "./errors";
 import {
     type AgentOperationDefinition,
@@ -109,17 +110,16 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
     retained,
 ) => {
     const source = historySourceFor(input.kind);
-    if (!source) return { kind: "unavailable", code: "mission_required" };
+    if (!source) return commonRefusals.unavailable("mission_required");
     if (retained?.kind === "history_read") {
         if (retained.source !== source)
             throw executionError("history_receipt_invalid");
         if (retained.source === "mission" && retained.reference) {
             const event = await ctx.db.get(retained.reference);
             if (event?.kind === "invocation_request_recorded")
-                return {
-                    kind: "unavailable",
-                    code: "history_reference_unavailable",
-                };
+                return commonRefusals.unavailable(
+                    "history_reference_unavailable",
+                );
         }
         return { kind: "available", pin: retained };
     }
@@ -131,7 +131,7 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
             source !== "mission" ||
             ("cursor" in input && input.cursor !== undefined)
         )
-            return { kind: "unavailable", code: "history_reference_invalid" };
+            return commonRefusals.unavailable("history_reference_invalid");
         const event = await ctx.db.get(input.reference);
         if (
             !event ||
@@ -140,10 +140,7 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
             event.runId !== mission.runId ||
             !event.sequence
         )
-            return {
-                kind: "unavailable",
-                code: "history_reference_unavailable",
-            };
+            return commonRefusals.unavailable("history_reference_unavailable");
         return {
             kind: "available",
             pin: {
@@ -169,10 +166,9 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
             if (resolved?.reference) {
                 const event = await ctx.db.get(resolved.reference);
                 if (event?.kind === "invocation_request_recorded")
-                    return {
-                        kind: "unavailable",
-                        code: "history_reference_unavailable",
-                    };
+                    return commonRefusals.unavailable(
+                        "history_reference_unavailable",
+                    );
             }
             if (resolved)
                 return {
@@ -195,7 +191,7 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
     let frontier: Frontier;
     if (source === "mission") {
         if (!mission.historyProjection?.ready)
-            return { kind: "unavailable", code: "history_index_pending" };
+            return commonRefusals.unavailable("history_index_pending");
         const last = await ctx.db
             .query("agentExecutionEvents")
             .withIndex("by_mission_and_history_source", (q) =>
@@ -217,7 +213,7 @@ export const pinHistoryRead: AgentOperationDefinition["pin"] = async (
             .withIndex("by_run", (q) => q.eq("runId", mission.runId))
             .unique();
         if (!conversation)
-            return { kind: "unavailable", code: "conversation_unavailable" };
+            return commonRefusals.unavailable("conversation_unavailable");
         const last = await ctx.db
             .query("agentMessageDeliveries")
             .withIndex("by_run_and_status", (q) =>
@@ -691,7 +687,7 @@ export async function readHistoryPage(
         args.expectedGeneration,
     );
     if (!resolved)
-        return { outcome: { kind: "refused", code: "history_cursor_invalid" } };
+        return { outcome: commonRefusals.refused("history_cursor_invalid") };
     const { frontier, position, reference } = resolved;
     const entries: HistoryEntry[] = [];
     const fragmentIds: string[] = [];
@@ -723,10 +719,9 @@ export async function readHistoryPage(
                 referenced.kind === "invocation_request_recorded")
         )
             return {
-                outcome: {
-                    kind: "refused",
-                    code: "history_reference_unavailable",
-                },
+                outcome: commonRefusals.refused(
+                    "history_reference_unavailable",
+                ),
             };
         if (referenced && referenced.historySourceSequence === undefined)
             restorable = false;
@@ -847,10 +842,9 @@ export async function readHistoryPage(
             });
             if (fitted.kind === "none")
                 return {
-                    outcome: {
-                        kind: "unavailable",
-                        code: "history_result_capacity",
-                    },
+                    outcome: commonRefusals.unavailable(
+                        "history_result_capacity",
+                    ),
                 };
             entries.push(buildEntry(fitted.content));
             fragmentIds.push(
@@ -879,14 +873,11 @@ export async function readHistoryPage(
         );
         if (result && "capacity" in result)
             return {
-                outcome: { kind: "unavailable", code: "history_scan_capacity" },
+                outcome: commonRefusals.unavailable("history_scan_capacity"),
             };
         if (result && "resultCapacity" in result)
             return {
-                outcome: {
-                    kind: "unavailable",
-                    code: "history_result_capacity",
-                },
+                outcome: commonRefusals.unavailable("history_result_capacity"),
             };
         if (result) {
             entries.push(result.entry);
@@ -897,7 +888,7 @@ export async function readHistoryPage(
     const valueJson = pageJson(pin.source, entries, next, request._id, state);
     if (utf8Bytes(valueJson) > MAX_OPERATION_RESULT_BYTES)
         return {
-            outcome: { kind: "unavailable", code: "history_result_capacity" },
+            outcome: commonRefusals.unavailable("history_result_capacity"),
         };
     return {
         outcome: { kind: "success", valueJson },

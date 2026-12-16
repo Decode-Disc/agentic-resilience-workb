@@ -5,6 +5,10 @@ import {
 } from "@convex/execution/agentDefinition";
 import { executionError } from "@convex/execution/errors";
 import { missionScope, missionState } from "@convex/execution/missionData";
+import {
+    CHECK_FIXTURE_VALUE,
+    SUBMIT_COMPLETION_TOOL,
+} from "@convex/execution/operationNames";
 import { validate } from "convex-helpers/validators";
 import {
     validationCompletionValidator,
@@ -13,6 +17,7 @@ import {
     validationStateValidator,
 } from "./executionValidationContracts";
 import { validationOperations } from "./executionValidationOperations";
+import { validationRefusals } from "./validationRefusals";
 
 /** The single active execution-validation binding. */
 export const executionValidationDefinition: AgentDefinition & {
@@ -25,13 +30,13 @@ export const executionValidationDefinition: AgentDefinition & {
     contextRendering: "separated_v1",
     executionScope: "research",
     authority: "local_fixture_validation_only",
-    instructions:
-        "Simulation only. Check each supplied fixture value, then call submit_completion alone with their total.",
+    instructions: `Simulation only. Check each supplied fixture value, then call ${SUBMIT_COMPLETION_TOOL} alone with their total.`,
     scopeValidator: validationScopeValidator,
     stateValidator: validationStateValidator,
     resultValidator: validationResultValidator,
     completionValidator: validationCompletionValidator,
     operations: validationOperations,
+    operationDiagnostic: validationRefusals.diagnostic,
     initialState(scope) {
         if (
             scope.kind !== "execution_validation_v1" ||
@@ -130,7 +135,7 @@ export const executionValidationDefinition: AgentDefinition & {
                 requests: [
                     {
                         callId: `check-${index}`,
-                        name: "check_fixture_value",
+                        name: CHECK_FIXTURE_VALUE,
                         inputJson: JSON.stringify({ index }),
                     },
                 ],

@@ -6,6 +6,7 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { PINNED_PUBLIC_RETRIEVAL_VERSION } from "@convex/domain/documentaryAccess";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     type DateEvidence,
     providerDateEvidence,
@@ -32,8 +33,10 @@ import {
     isTransientProviderHttpStatus,
     type ObserveProviderDispatch,
     preparationFailureCode,
+    providerRetryAfterAt,
     sourcesReadingDeadline,
 } from "@convex/domain/sourcePreparationAuthority";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import type { PiDispatchLease } from "@convex/execution/piSession";
 import type { providerAttemptValidator } from "@convex/execution/providerReceiptValidators";
@@ -116,6 +119,7 @@ export async function observeFramingDocumentaryProvider<T>(
     dispatch: (
         signal: AbortSignal,
         observeDispatch: ObserveProviderDispatch,
+        telemetry: AdapterTelemetry,
     ) => Promise<FramingProviderObservation<T>>,
     batchUrls?: string[],
 ) {
@@ -165,14 +169,11 @@ export async function observeFramingDocumentaryProvider<T>(
             code === "qualification_budget_exhausted" ||
             code === "provider_publication_held"
         )
-            return { kind: "unavailable" as const, code };
+            return documentaryRefusals.unavailable(code);
         throw error;
     }
     if (!admitted.shouldExecute)
-        return {
-            kind: "unavailable" as const,
-            code: "operation_outcome_unknown",
-        };
+        return commonRefusals.unavailable("operation_outcome_unknown");
     const startedAt = Date.now();
     const available = Math.min(deadlineAt, authority.deadlineAt) - startedAt;
     if (available <= 0) {
@@ -183,34 +184,40 @@ export async function observeFramingDocumentaryProvider<T>(
             retryable: false,
             dispatchOutcome: "not_dispatched",
         });
-        return { kind: "unavailable" as const, code: "execution_deadline" };
+        return commonRefusals.unavailable("execution_deadline");
     }
     const attemptObservation: {
         outcome: "not_dispatched" | "unknown" | "response_received";
     } = { outcome: "not_dispatched" };
     let observation: FramingProviderObservation<T>;
+    const telemetry: AdapterTelemetry = {};
     try {
         observation = await dispatch(
             AbortSignal.timeout(Math.min(available, timeout)),
             (outcome) => {
                 attemptObservation.outcome = outcome;
             },
+            telemetry,
         );
     } catch (error) {
         const code =
             documentaryProviderFailureCode(error) ?? "framing_provider_failed";
+        if (error instanceof DiscoveryRequestError) {
+            telemetry.httpStatus ??= error.httpStatus;
+            telemetry.retryAfterAt ??= error.retryAfterAt;
+        }
         await ctx.runMutation(internal.providerCalls.recordAttempt, {
             ...attempt,
             status: "failed",
             errorCode: code,
             retryable: false,
+            httpStatus: telemetry.httpStatus,
+            retryAfterAt: telemetry.retryAfterAt,
+            diagnostic: telemetry.diagnostic,
             dispatchOutcome: attemptObservation.outcome,
             latencyMs: Date.now() - startedAt,
         });
-        return {
-            kind: "unavailable" as const,
-            code,
-        };
+        return { kind: "unavailable" as const, code };
     }
     await ctx.runMutation(internal.providerCalls.recordAttempt, {
         ...attempt,
@@ -352,8 +359,7 @@ export function framingReadingAuthority(
                 input.hashInput,
                 deadlineAt,
                 input.timeoutMs,
-                async (signal, observeDispatch) => {
-                    const telemetry: AdapterTelemetry = {};
+                async (signal, observeDispatch, telemetry) => {
                     const value = await dispatch(
                         signal,
                         (outcome) => {
@@ -425,10 +431,9 @@ export function sourcesReadingAuthority(
             dispatch: ReadDispatch<T>,
         ): Promise<ReadingOutcome<T>> {
             if (input.url === undefined)
-                return {
-                    kind: "unavailable",
-                    code: "attempt_identity_conflict",
-                };
+                return documentaryRefusals.unavailable(
+                    "attempt_identity_conflict",
+                );
             const reading = readingStepIdentity(scope, step, input.url);
             const inputHash = sourcesReadingInputHash(
                 step,
@@ -462,13 +467,17 @@ export function sourcesReadingAuthority(
                         }))
                     )
                         continue;
-                    return (
-                        previousFailure ?? {
-                            kind: "unavailable",
-                            code: plan.errorCode ?? "retrieval_unavailable",
-                            dispatchOutcome: plan.dispatchOutcome,
-                        }
-                    );
+                    if (previousFailure) return previousFailure;
+                    return plan.errorCode
+                        ? {
+                              kind: "unavailable" as const,
+                              code: plan.errorCode,
+                              dispatchOutcome: plan.dispatchOutcome,
+                          }
+                        : documentaryRefusals.unavailable(
+                              "retrieval_unavailable",
+                              { dispatchOutcome: plan.dispatchOutcome },
+                          );
                 }
                 const attempt = { ...ledger, attempt: plan.attempt };
                 const admitted = await ctx.runMutation(
@@ -478,11 +487,16 @@ export function sourcesReadingAuthority(
                         status: "started",
                     },
                 );
-                if (!admitted.shouldExecute)
-                    return {
-                        kind: "unavailable",
-                        code: admitted.errorCode ?? "attempt_already_recorded",
-                    };
+                if (!admitted.shouldExecute) {
+                    return admitted.errorCode
+                        ? {
+                              kind: "unavailable" as const,
+                              code: admitted.errorCode,
+                          }
+                        : documentaryRefusals.unavailable(
+                              "retrieval_unavailable",
+                          );
+                }
                 const startedAt = Date.now();
                 const remaining = Math.min(
                     deadlineAt - startedAt,
@@ -523,7 +537,7 @@ export function sourcesReadingAuthority(
                         },
                     );
                     previousFailure = {
-                        kind: "unavailable",
+                        kind: "unavailable" as const,
                         code,
                         dispatchOutcome: telemetry.dispatchOutcome,
                     };
@@ -601,7 +615,7 @@ async function resolvePublicReadingUrl(
             error instanceof PublicSourceUrlError
                 ? publicSourceUrlFailureCode(error)
                 : executionFailureCode(error);
-        if (code) return { kind: "unavailable", code };
+        if (code) return { kind: "unavailable" as const, code };
         throw error;
     } finally {
         clearTimeout(timer);
@@ -613,6 +627,7 @@ async function readPinnedPublisher(
     url: string,
     signal: AbortSignal,
     observeDispatch: ObserveProviderDispatch,
+    telemetry: AdapterTelemetry,
 ) {
     let current = url;
     for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
@@ -623,6 +638,8 @@ async function readPinnedPublisher(
         if (!address) throw executionError("source_url_not_public");
         await authority.check();
         signal.throwIfAborted();
+        telemetry.httpStatus = undefined;
+        telemetry.retryAfterAt = undefined;
         const response = await requestPinnedPublicSource(
             destination.canonicalUrl,
             address,
@@ -641,6 +658,7 @@ async function readPinnedPublisher(
             );
         });
         if ([301, 302, 303, 307, 308].includes(response.status)) {
+            telemetry.httpStatus = response.status;
             const location = response.headers.get("location");
             await response.body?.cancel();
             if (!location) throw executionError("source_redirect_unavailable");
@@ -652,6 +670,11 @@ async function readPinnedPublisher(
             ?.split(";")[0]
             ?.trim();
         if (!response.ok) {
+            telemetry.httpStatus = response.status;
+            telemetry.retryAfterAt = providerRetryAfterAt(
+                response.headers.get("retry-after"),
+                Date.now(),
+            );
             await response.body?.cancel();
             throw executionError(
                 response.status >= 400
@@ -664,9 +687,11 @@ async function readPinnedPublisher(
                 mediaType ?? "",
             )
         ) {
+            telemetry.httpStatus = response.status;
             await response.body?.cancel();
             throw executionError("unsupported_representation");
         }
+        telemetry.httpStatus = response.status;
         return {
             url: destination.canonicalUrl,
             text: await response.text(),
@@ -707,8 +732,7 @@ export async function validateDocumentarySearchCandidates<
     deadlineAt: number,
 ): Promise<ReadingOutcome<Candidate[]>> {
     const remaining = deadlineAt - Date.now();
-    if (remaining <= 0)
-        return { kind: "unavailable", code: "execution_deadline" };
+    if (remaining <= 0) return commonRefusals.unavailable("execution_deadline");
     const validated = await validateExaCandidates(
         candidates,
         resolvePublicDocumentAddresses,
@@ -724,7 +748,7 @@ async function readExaBatch(
     target: DocumentBatchTarget,
 ): Promise<ReadingOutcome<ReadingOutcome<DocumentReading>[]>> {
     const client = configuredExaContentsClient();
-    if (!client) return { kind: "unavailable", code: "missing_configuration" };
+    if (!client) return commonRefusals.unavailable("missing_configuration");
     await authority.check();
     const validated = await validateDocumentarySearchCandidates(
         target.candidates,
@@ -742,7 +766,7 @@ async function readExaBatch(
 
     const [step] = readingPlan(target);
     if (step !== "exa_contents_batch")
-        return { kind: "unavailable", code: "attempt_identity_conflict" };
+        return documentaryRefusals.unavailable("attempt_identity_conflict");
     const input = readingStepInput(step, {
         urls: [...dateEvidenceByUrl.keys()],
     });
@@ -754,14 +778,23 @@ async function readExaBatch(
             timeoutMs: DEFAULT_EXA_CONTENTS_TIMEOUT_MS,
         },
         async (signal, observeDispatch, telemetry) => {
-            const response = await client.getContents(
-                input.urls,
-                input.options,
-                {
+            let response: Awaited<ReturnType<typeof client.getContents>>;
+            try {
+                response = await client.getContents(input.urls, input.options, {
                     signal,
                     observeDispatch,
-                },
-            );
+                });
+            } catch (error) {
+                if (error instanceof DiscoveryRequestError) {
+                    telemetry.httpStatus = error.httpStatus;
+                    telemetry.retryAfterAt = error.retryAfterAt;
+                } else if (error instanceof ExaContentsError) {
+                    telemetry.retryAfterAt = error.retryAfterAt;
+                    const status = /^http_(\d+)$/u.exec(error.errorCode);
+                    if (status) telemetry.httpStatus = Number(status[1]);
+                }
+                throw error;
+            }
             telemetry.reportedCost = response.costDollars?.total;
             return Array.from(
                 dateEvidenceByUrl,
@@ -789,15 +822,16 @@ async function readExaBatch(
                         };
                     } catch (error) {
                         if (!(error instanceof ExaContentsError)) throw error;
-                        return { kind: "unavailable", code: error.errorCode };
+                        return {
+                            kind: "unavailable" as const,
+                            code: error.errorCode,
+                        };
                     }
                 },
             );
         },
     );
-    return result.kind === "unavailable"
-        ? { kind: "unavailable", code: result.code }
-        : result;
+    return result;
 }
 
 /** Executes the admitted channel and returns its representation before caller-specific storage. */
@@ -834,10 +868,9 @@ export async function readDocument(
     if (target.frozen) {
         const frozen = target.frozenDocument;
         if (!frozen)
-            return {
-                kind: "unavailable",
-                code: "source_reference_not_observed",
-            };
+            return documentaryRefusals.unavailable(
+                "source_reference_not_observed",
+            );
         return {
             kind: "observed",
             value: {
@@ -860,10 +893,10 @@ export async function readDocument(
     if (plan.includes("sec_filing_read")) {
         const sec = target.sec;
         if (!sec)
-            return { kind: "unavailable", code: "source_read_unavailable" };
+            return documentaryRefusals.unavailable("source_read_unavailable");
         const resolvedUrl = secReadingUrl(target);
         if (!resolvedUrl)
-            return { kind: "unavailable", code: "source_read_unavailable" };
+            return documentaryRefusals.unavailable("source_read_unavailable");
         const facts = await ctx.runQuery(internal.secFilingIndex.filingFacts, {
             cik: sec.cik,
             accessionNumber: sec.accession,
@@ -876,7 +909,7 @@ export async function readDocument(
               }
             : await findSecFiling(ctx, authority, sec);
         if (lookup.status === "unavailable")
-            return { kind: "unavailable", code: lookup.code };
+            return { kind: "unavailable" as const, code: lookup.code };
         const filingDate =
             lookup.status === "found"
                 ? providerDateEvidence(lookup.filing.filingDate, "filing", {
@@ -997,6 +1030,7 @@ export async function readDocument(
                     url,
                     signal,
                     observeDispatch,
+                    telemetry,
                 );
                 const originalBytes = Buffer.byteLength(page.text, "utf8");
                 const examinePublicationTags =
@@ -1031,10 +1065,10 @@ export async function readDocument(
             !plan.includes("reading_exa_fallback") ||
             !qualifiesForExaFallback(initial.dispatchOutcome, initial.code)
         )
-            return { kind: "unavailable", code: initial.code };
+            return initial;
         await authority.check();
         if (Date.now() >= authority.deadlineAt)
-            return { kind: "unavailable", code: "execution_deadline" };
+            return commonRefusals.unavailable("execution_deadline");
     }
     if (
         plan.includes("exa_contents") ||
@@ -1044,8 +1078,7 @@ export async function readDocument(
             ? "reading_exa_fallback"
             : "exa_contents";
         const client = configuredExaContentsClient();
-        if (!client)
-            return { kind: "unavailable", code: "missing_configuration" };
+        if (!client) return commonRefusals.unavailable("missing_configuration");
         const resolved = await resolvePublicReadingUrl(url, authority);
         if (resolved.kind === "unavailable") return resolved;
         const exaUrl = step === "exa_contents" ? resolved.value : url;
@@ -1082,9 +1115,7 @@ export async function readDocument(
                 return exaDocumentReading(exaUrl, contents, copiedDateEvidence);
             },
         );
-        return result.kind === "unavailable"
-            ? { kind: "unavailable", code: result.code }
-            : result;
+        return result;
     }
-    return { kind: "unavailable", code: "source_read_unavailable" };
+    return documentaryRefusals.unavailable("source_read_unavailable");
 }

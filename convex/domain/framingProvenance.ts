@@ -6,6 +6,11 @@ import {
     executionFailureCode,
     executionFailureIssues,
 } from "@convex/execution/errors";
+import {
+    READ_IN_CONTEXT,
+    READ_PUBLIC_CONTEXT,
+    VERIFY_PUBLIC_CONTEXT,
+} from "@convex/execution/operationNames";
 import type { Infer } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { documentDatesAtUrl, unambiguousDocumentTime } from "./documentDates";
@@ -246,8 +251,7 @@ async function requireFreshDocumentaryReferences(
                 throw executionError("framing_public_context_required", [
                     {
                         path: `${path}[${index}]`,
-                        expected:
-                            "Read the document with read_in_context and cite the displayed passage reference returned by that reading.",
+                        expected: `Read the document with ${READ_IN_CONTEXT} and cite the displayed passage reference returned by that reading.`,
                     },
                 ]);
             associations.push(documentaryAssociation(reference, passage));
@@ -344,9 +348,7 @@ async function requireFreshReadings(
             (reading) =>
                 !reading ||
                 reading.input.kind !==
-                    (directed
-                        ? "read_public_context"
-                        : "verify_public_context"),
+                    (directed ? READ_PUBLIC_CONTEXT : VERIFY_PUBLIC_CONTEXT),
         )
     )
         throw executionError(
@@ -359,8 +361,8 @@ async function requireFreshReadings(
                         ? "eventBasis.readIds"
                         : "eventBasis.lookupRequestId",
                     expected: directed
-                        ? "The readIds of adopted read_public_context passages for this active message and instruction authority."
-                        : "The requestId of the adopted verify_public_context result for this active message and instruction authority.",
+                        ? `The readIds of adopted ${READ_PUBLIC_CONTEXT} passages for this active message and instruction authority.`
+                        : `The requestId of the adopted ${VERIFY_PUBLIC_CONTEXT} result for this active message and instruction authority.`,
                 },
             ],
         );

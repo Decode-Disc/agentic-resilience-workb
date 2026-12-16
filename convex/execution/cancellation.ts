@@ -2,6 +2,7 @@ import { internal } from "@convex/_generated/api";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import { internalMutation, type MutationCtx } from "@convex/_generated/server";
 import { recordMissionEvent } from "@convex/execution/authority";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import {
     CANCELLATION_MISSION_BATCH,
     CANCELLATION_REQUEST_BATCH,
@@ -195,7 +196,7 @@ async function cancelMission(
                 ? { status: "unknown" }
                 : {
                       status: "completed",
-                      outcome: { kind: "refused", code: "run_cancelled" },
+                      outcome: commonRefusals.refused("run_cancelled"),
                       completedAt: cancelledAt,
                   },
         );
