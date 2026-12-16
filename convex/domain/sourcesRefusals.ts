@@ -157,6 +157,23 @@ export const sourcesRefusals = defineRefusalCatalog({
         diagnostic:
             "The Sources completion is invalid and was not adopted. Use the reported validation feedback and current activeWork observations before resubmitting.",
     },
+    documentary_target_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "No documentary check was requested. Each target must name a qualification task of this run and a contribution id and version observed in it, the proposition must repeat that contribution's statement exactly, and any target needId must equal the request needId and belong to that contribution. Do not resubmit the same targets; correct them from current qualification observations or request the check without targets.",
+    },
+    documentary_check_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic: `No documentary check was requested. Supply a nonblank proposition and targets within the tool limits, with 1–${SOURCES_MAX_EVIDENCE_REFERENCES} exact evidence references.`,
+    },
+    documentary_need_unknown: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "No work was admitted because a needId is not one of this preparation's needs. Select need identifiers from the current preparation observations.",
+    },
     prepared_material_version_conflict: {
         defaultKind: "unavailable",
         nature: "permanent",

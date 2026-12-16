@@ -214,6 +214,33 @@ describe("refusal catalogs", () => {
         }
     });
 
+    it("explains Sources documentary-check input refusals instead of the generic fallback", () => {
+        type Outcome = Parameters<typeof modelOperationOutcome>[1];
+        const render = (code: string) =>
+            JSON.parse(
+                modelOperationOutcome(sourcesDefinition, {
+                    kind: "refused",
+                    code,
+                } as Outcome),
+            ) as { diagnostic?: string };
+        for (const code of [
+            "documentary_target_invalid",
+            "documentary_check_invalid",
+            "documentary_need_unknown",
+        ]) {
+            expect(sourcesRefusals.entry(code as never)?.nature, code).toBe(
+                "permanent",
+            );
+            expect(render(code).diagnostic, code).not.toBe(GENERIC_FALLBACK);
+        }
+        expect(render("documentary_target_invalid").diagnostic).toContain(
+            "exactly",
+        );
+        expect(render("documentary_target_invalid").diagnostic).toContain(
+            "Do not resubmit the same targets",
+        );
+    });
+
     it("renders per-field repair diagnostics for invalid_operation_input instead of the catalog entry", () => {
         type Outcome = Parameters<typeof modelOperationOutcome>[1];
         const rendered = JSON.parse(
