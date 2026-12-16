@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
@@ -37,7 +36,6 @@ import {
     newAnalysisFailureSchema,
 } from "../../../convex/qualificationCampaignPolicy.ts";
 import {
-    GIT_METADATA_TIMEOUT_MS,
     MODEL_NON_STREAMING_RESPONSE_MAX_BYTES,
     RESOURCE_POLICY_VERSION,
     REVIEW_EVIDENCE_POLICY,
@@ -45,6 +43,7 @@ import {
     resolveGenerationAuthority,
     QUALIFICATION_TOOLING_POLICY as TOOLING_POLICY,
 } from "../../../convex/resourcePolicy.ts";
+import { mainCheckoutDirectory } from "../../local-runtime.ts";
 import {
     CAMPAIGN_REVIEW_REPORT_PATH,
     CampaignReviewFormatError,
@@ -193,24 +192,15 @@ function readReviewJson<S extends z.ZodType>(
 function reviewerLocalEnv():
     | { values: Record<string, string>; raw: string }
     | undefined {
-    const git = spawnSync("git", ["worktree", "list", "--porcelain", "-z"], {
-        encoding: "utf8",
-        timeout: GIT_METADATA_TIMEOUT_MS,
-        maxBuffer: TOOLING_POLICY.worktreeLookupMaxBufferBytes,
-        stdio: ["ignore", "pipe", "pipe"],
-    });
-    if (git.error || git.status !== 0)
-        throw new Error(
-            "Cannot locate the main worktree for reviewer configuration",
-        );
-    const main = git.stdout.split("\0\0", 1)[0]?.split("\0") ?? [];
-    const directory = main[0]?.startsWith("worktree ")
-        ? main[0].slice(9)
-        : undefined;
-    if (!directory || main.includes("bare"))
+    let directory: string;
+    try {
+        directory = mainCheckoutDirectory();
+    } catch (error) {
         throw new Error(
             "Reviewer configuration requires a main working checkout or explicit environment setting",
+            { cause: error },
         );
+    }
     let content: string;
     try {
         content = readFileSync(join(directory, ".env.local"), "utf8");
@@ -334,7 +324,14 @@ export async function completeDefaultReviewerAnalysis(
     analysis: Record<string, unknown>,
     runtime?: ModelRuntime,
 ) {
-    if (analysis.routes !== undefined) return analysis;
+    if (analysis.routes !== undefined) {
+        assert(
+            typeof analysis.routeOverrideReason === "string" &&
+                analysis.routeOverrideReason.trim(),
+            `An explicit reviewer route requires analysis.routeOverrideReason; omit analysis.routes to use the default reviewer (WORKBENCH_REVIEW_MODEL, else ${DEFAULT_REVIEWER_MODEL})`,
+        );
+        return analysis;
+    }
     const { provider, model: modelId } = defaultReviewerRoute();
     if (
         analysis.accounting === "native_subscription" &&

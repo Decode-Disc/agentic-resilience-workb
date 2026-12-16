@@ -1534,3 +1534,139 @@ test("cleanup fences a running lot before context cleanup and retains its unreso
         await t.mutation(reconcile, { lotId, cleanupCompleted: false }),
     ).toMatchObject({ reconciled: false });
 });
+
+const repeatedPassManifest = (attempts: {
+    maximumAttempts: number;
+    requiredPasses?: number;
+}) => {
+    const { repetitionsPerCandidate: _legacy, ...current } = manifest();
+    return campaignManifestSchema.parse({
+        ...current,
+        maximumLots: 4,
+        ...attempts,
+    });
+};
+
+async function admissionRefusalCode(admission: Promise<unknown>) {
+    const error = await admission.then(
+        () => undefined,
+        (failure: unknown) => failure,
+    );
+    expect(error).toBeDefined();
+    return (error as { data?: { code?: string } }).data?.code;
+}
+
+async function finishLot(
+    t: Awaited<ReturnType<typeof seedWorkbench>>["t"],
+    campaignId: Id<"qualificationCampaigns">,
+    key: string,
+    verdict: "passed" | "failed",
+) {
+    const lotId = await t.mutation(admit, {
+        campaignId,
+        key,
+        candidateHash: "b".repeat(64),
+        changedPaths: [],
+    });
+    await t.mutation(reconcile, { lotId, cleanupCompleted: true });
+    await t.mutation(assess, {
+        lotId,
+        assessmentHash: sha256Hex(key),
+        verdict,
+    });
+}
+
+test("a campaign requiring two passes admits a second lot after the first pass and stops once both pass", async () => {
+    const { t } = await seedWorkbench(true);
+    const campaignId = await t.mutation(authorize, {
+        manifest: repeatedPassManifest({
+            maximumAttempts: 3,
+            requiredPasses: 2,
+        }),
+    });
+    await finishLot(t, campaignId, "first", "passed");
+    await finishLot(t, campaignId, "second", "passed");
+    expect(
+        await admissionRefusalCode(
+            t.mutation(admit, {
+                campaignId,
+                key: "third",
+                candidateHash: "b".repeat(64),
+                changedPaths: [],
+            }),
+        ),
+    ).toBe("campaign_objective_satisfied");
+});
+
+test("re-authorizing a closed campaign is refused with a typed code", async () => {
+    const { t } = await seedWorkbench(true);
+    const manifest = repeatedPassManifest({ maximumAttempts: 1 });
+    const campaignId = await t.mutation(authorize, { manifest });
+    await t.mutation(close, { campaignId });
+    expect(
+        await admissionRefusalCode(t.mutation(authorize, { manifest })),
+    ).toBe("campaign_closed_or_expired");
+});
+
+test("a failed lot resets the pass streak and the attempt allowance bounds further lots", async () => {
+    const { t } = await seedWorkbench(true);
+    const campaignId = await t.mutation(authorize, {
+        manifest: repeatedPassManifest({
+            maximumAttempts: 3,
+            requiredPasses: 2,
+        }),
+    });
+    await finishLot(t, campaignId, "first", "passed");
+    await finishLot(t, campaignId, "second", "failed");
+    await finishLot(t, campaignId, "third", "passed");
+    expect(
+        await admissionRefusalCode(
+            t.mutation(admit, {
+                campaignId,
+                key: "fourth",
+                candidateHash: "b".repeat(64),
+                changedPaths: [],
+            }),
+        ),
+    ).toBe("campaign_attempts_exhausted");
+});
+
+test("a legacy repetition mandate still stops after its first passing lot with a typed refusal", async () => {
+    const { t } = await seedWorkbench(true);
+    const legacy = manifest();
+    expect(legacy.repetitionsPerCandidate).toBe(1);
+    const campaignId = await t.mutation(authorize, { manifest: legacy });
+    await finishLot(t, campaignId, "first", "passed");
+    expect(
+        await admissionRefusalCode(
+            t.mutation(admit, {
+                campaignId,
+                key: "second",
+                candidateHash: "b".repeat(64),
+                changedPaths: [],
+            }),
+        ),
+    ).toBe("campaign_objective_satisfied");
+});
+
+test.each([
+    ["both attempt fields", { repetitionsPerCandidate: 1, maximumAttempts: 1 }],
+    ["no attempt field", {}],
+    [
+        "required passes on a legacy repetition",
+        { repetitionsPerCandidate: 2, requiredPasses: 2 },
+    ],
+    [
+        "more required passes than attempts",
+        { maximumAttempts: 1, requiredPasses: 2 },
+    ],
+    [
+        "lots below configurations times passes",
+        { maximumAttempts: 3, requiredPasses: 3, maximumLots: 2 },
+    ],
+])("the manifest attempt policy refuses %s", (_case, attempts) => {
+    const { repetitionsPerCandidate: _legacy, ...current } = manifest();
+    expect(
+        campaignManifestSchema.safeParse({ ...current, ...attempts }).success,
+    ).toBe(false);
+});

@@ -50,6 +50,8 @@ test("fresh preparation keeps a declared subscription route when a shared API ke
                         routes: [
                             { provider: "openai-codex", model: "gpt-6.1-sol" },
                         ],
+                        routeOverrideReason:
+                            "Review under the Codex subscription quota",
                         perLot: { requests: 2 },
                         total: { requests: 2 },
                         timeoutMs: 10000,
@@ -69,6 +71,10 @@ test("fresh preparation keeps a declared subscription route when a shared API ke
             const recorded = readFileSync(join(root, "campaign.json"), "utf8");
             const saved = JSON.parse(recorded).manifest;
             assert.equal(saved.analysis.routes[0].provider, "openai-codex");
+            assert.equal(
+                saved.analysis.routeOverrideReason,
+                "Review under the Codex subscription quota",
+            );
             assert.equal(saved.analysis.accounting, "native_subscription");
             assert.equal(recorded.includes("sk-synthetic"), false);
             assert.equal(process.env.OPENAI_API_KEY, undefined);
@@ -170,6 +176,7 @@ for (const condition of [
                                   model: "gpt-6.1-sol",
                               },
                           ],
+                          routeOverrideReason: "Frozen reviewer fixture route",
                           perLot: { requests: 2 },
                           total: { requests: 2 },
                           timeoutMs: 10000,
@@ -841,6 +848,10 @@ for (const version of [3, 4])
         );
         const input = JSON.parse(readFileSync(manifestPath, "utf8"));
         input.version = version;
+        // The frozen evidence predates the current draft contract.
+        input.maximumAttempts = input.repetitionsPerCandidate;
+        delete input.repetitionsPerCandidate;
+        input.analysis.routeOverrideReason = "Frozen reviewer fixture route";
         if (version === 4) {
             const dated = JSON.parse(
                 readFileSync(
@@ -1220,4 +1231,47 @@ test("fresh preparation resolves the default reviewer route from the shared .env
     ]);
     assert.equal(saved.analysis.pricing.pricingSource, "pi_runtime");
     assert.equal(saved.analysis.pricing.model, "gpt-5.6-luna");
+});
+
+test("fresh preparation refuses an explicit reviewer route without an override reason", async () => {
+    const { configurableCampaign } = await import(
+        "../setup/qualification-v2.ts"
+    );
+    const runtime = await qualificationReviewRuntime("openai-codex");
+    await withReviewerReasoningProject(
+        async () => {
+            const root = mkdtempSync(
+                join(tmpdir(), "reviewer-route-without-reason-"),
+            );
+            const input = join(root, "input.json");
+            writeFileSync(
+                input,
+                JSON.stringify({
+                    ...configurableCampaign(),
+                    version: 3,
+                    analysis: {
+                        scope: "evidence_review",
+                        accounting: "native_subscription",
+                        routes: [
+                            { provider: "openai-codex", model: "gpt-6.1-sol" },
+                        ],
+                        perLot: { requests: 2 },
+                        total: { requests: 2 },
+                        timeoutMs: 10000,
+                    },
+                }),
+            );
+            await assert.rejects(
+                runCampaign(
+                    "prepare",
+                    root,
+                    { manifest: input },
+                    { modelRuntime: runtime },
+                ),
+                /routeOverrideReason.*omit analysis\.routes/,
+            );
+            assert.equal(existsSync(join(root, "campaign.json")), false);
+        },
+        { linked: true },
+    );
 });

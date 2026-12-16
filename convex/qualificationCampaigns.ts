@@ -39,6 +39,7 @@ import {
     analysisReceiptSchema,
     analysisUsageChargeMicros,
     type CampaignManifest,
+    campaignAttemptPolicy,
     campaignConfiguration,
     campaignConfigurations,
     campaignLimitsSchema,
@@ -273,17 +274,19 @@ export const authorize = internalMutation({
         const manifestHash = hash(manifest);
         if (previous) {
             if (previous.manifestHash !== manifestHash)
-                throw new Error("Campaign authorization conflict");
+                throw new ConvexError({
+                    code: "campaign_authorization_conflict",
+                });
             if (
                 previous.status !== "active" ||
                 previous.manifest.expiresAt <= Date.now()
             )
-                throw new Error("Campaign closed or expired");
+                throw new ConvexError({ code: "campaign_closed_or_expired" });
             return previous._id;
         }
         newCampaignManifestSchema.parse(manifest);
         if (manifest.expiresAt <= Date.now())
-            throw new Error("Campaign expired");
+            throw new ConvexError({ code: "campaign_closed_or_expired" });
         const configurationHashes: { id: string; hash: string }[] = [];
         if (manifest.mode === "live")
             for (const profile of campaignConfigurations(manifest)) {
@@ -328,7 +331,7 @@ export const admit = internalMutation({
         if (campaign.resourcePolicy !== RESOURCE_POLICY_VERSION)
             throw new Error("resource_policy_unsupported");
         if (campaign.status !== "active" || m.expiresAt <= Date.now())
-            throw new Error("Campaign closed or expired");
+            throw new ConvexError({ code: "campaign_closed_or_expired" });
         if (
             !/^[a-z0-9-]{1,80}$/.test(args.key) ||
             !/^[a-f0-9]{64}$/.test(args.candidateHash) ||
@@ -353,7 +356,7 @@ export const admit = internalMutation({
             return previous._id;
         }
         if (campaign.activeLotId)
-            throw new Error("Campaign lot pending reconciliation or review");
+            throw new ConvexError({ code: "campaign_lot_pending" });
         let configurationId: string | undefined;
         let coverage: Doc<"qualificationCoverage"> | null | undefined;
         const entries = await Promise.all(
@@ -372,8 +375,9 @@ export const admit = internalMutation({
                     .unique(),
             })),
         );
+        const { maximumAttempts } = campaignAttemptPolicy(m);
         if (entries.every((e) => e.coverage?.passed))
-            throw new Error("Campaign objective already satisfied");
+            throw new ConvexError({ code: "campaign_objective_satisfied" });
         const selected = args.configurationId
             ? entries.find(
                   (e) =>
@@ -383,14 +387,14 @@ export const admit = internalMutation({
             : entries.find(
                   (e) =>
                       !e.coverage?.passed &&
-                      (e.coverage?.attempts ?? 0) < m.repetitionsPerCandidate,
+                      (e.coverage?.attempts ?? 0) < maximumAttempts,
               );
         if (!selected)
-            throw new Error("Candidate repetition allowance exhausted");
+            throw new ConvexError({ code: "campaign_attempts_exhausted" });
         configurationId = selected.configuration.id;
         coverage = selected.coverage;
-        if ((coverage?.attempts ?? 0) >= m.repetitionsPerCandidate)
-            throw new Error("Candidate repetition allowance exhausted");
+        if ((coverage?.attempts ?? 0) >= maximumAttempts)
+            throw new ConvexError({ code: "campaign_attempts_exhausted" });
         if (
             campaign.lots &&
             campaign.lastCandidateHash !== args.candidateHash &&
@@ -922,8 +926,15 @@ export const assess = internalMutation({
                 )
                 .unique();
             if (!coverage) throw new Error("Campaign coverage unavailable");
+            const passStreak =
+                args.verdict === "passed"
+                    ? (coverage.passStreak ?? (coverage.passed ? 1 : 0)) + 1
+                    : 0;
             await ctx.db.patch(coverage._id, {
-                passed: args.verdict === "passed",
+                passStreak,
+                passed:
+                    passStreak >=
+                    campaignAttemptPolicy(campaign.manifest).requiredPasses,
             });
         }
         if (campaign.activeLotId === lot._id)

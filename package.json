@@ -44,6 +44,7 @@
         "design:check": "pnpm design:sync --check",
         "workbench-ui:dev": "vite --config workbench-ui.vite.config.ts",
         "workbench-ui:check": "playwright test --config workbench-ui.playwright.config.ts",
+        "dev:bootstrap": "node --experimental-strip-types scripts/bootstrap-worktree.ts",
         "dev:urls": "node --experimental-strip-types scripts/local-runtime.ts",
         "dev:ports": "node --experimental-strip-types scripts/local-runtime.ts --ports",
         "dev:status": "node --experimental-strip-types scripts/local-dev.ts dev:status",

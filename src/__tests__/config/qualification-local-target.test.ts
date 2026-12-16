@@ -61,15 +61,29 @@ vi.mock("../../../scripts/local-runtime.ts", () => ({
         origins: { convex: "http://127.0.0.1:3216" },
     }),
 }));
+/** The deployment settings `pnpm dev:bootstrap` leaves; the runner refuses a checkout without them. */
+const BOOTSTRAPPED_DEPLOYMENT = {
+    JWT_PRIVATE_KEY: "fixture-only",
+    JWKS: "fixture-only",
+    INVITATION_CODE_PEPPER: "fixture-pepper",
+};
 vi.mock("node:fs", async (original) => {
     const real = await original<typeof import("node:fs")>();
+    const bootstrappedFiles = new Set([
+        ".convex/local/default/config.json",
+        "invitation-otp-codes.local",
+    ]);
     return {
         ...real,
+        existsSync: (path: Parameters<typeof real.existsSync>[0]) =>
+            (typeof path === "string" && bootstrappedFiles.has(path)) ||
+            real.existsSync(path),
         readFileSync: (...args: Parameters<typeof real.readFileSync>) =>
             args[0] === ".convex/local/default/config.json"
                 ? JSON.stringify({ adminKey: "test-local-admin-key" })
                 : args[0] === "invitation-otp-codes.local"
                   ? JSON.stringify({
+                        invitationCodePepper: "fixture-pepper",
                         invitations: [
                             {
                                 slotKey: "analyst-4",
@@ -128,10 +142,14 @@ test.each([
         status: args.includes("env") && args.includes("set") ? 1 : 0,
         stdout:
             args.includes("env") && args.includes("list")
-                ? ["OPENROUTER_API_KEY", "EXA_API_KEY", "SEC_USER_AGENT"]
-                      .filter((name) => name !== missing)
-                      .map((name) => `${name}=fixture-only`)
-                      .join("\n")
+                ? [
+                      ...["OPENROUTER_API_KEY", "EXA_API_KEY", "SEC_USER_AGENT"]
+                          .filter((name) => name !== missing)
+                          .map((name) => `${name}=fixture-only`),
+                      ...Object.entries(BOOTSTRAPPED_DEPLOYMENT).map(
+                          ([name, value]) => `${name}=${value}`,
+                      ),
+                  ].join("\n")
                 : "",
         stderr: "",
     }));
@@ -271,7 +289,9 @@ test.each([
         return { first, originalIndex };
     };
     const prior = recovery ? previousEvidence() : undefined;
-    const flags = new Map<string, string>();
+    const flags = new Map<string, string>(
+        Object.entries(BOOTSTRAPPED_DEPLOYMENT),
+    );
     cli.mockImplementation((_binary, args: string[]) => {
         if (args[0] === "evaluation:archive") {
             const recordDirIndex = args.indexOf("--record-dir");
@@ -550,7 +570,7 @@ test.each([
         readFileSync(join(directory, "review-template.json"), "utf8"),
     );
     expect(campaignReviewTemplate(directory)).toEqual(latest);
-    expect(flags.size).toBe(0);
+    expect(Object.fromEntries(flags)).toEqual(BOOTSTRAPPED_DEPLOYMENT);
     expect(paths.includes("qualificationCampaigns:admit")).toBe(!recovery);
     expect(paths.indexOf("qualificationCampaigns:beginCleanup")).toBeLessThan(
         paths.indexOf("runWorkspace:closeBrowserTestContext"),

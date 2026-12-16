@@ -91,7 +91,7 @@ const makeManifest = () => ({
     ],
     correctionPaths: ["convex/execution"],
     maximumLots: 2,
-    repetitionsPerCandidate: 1,
+    maximumAttempts: 1,
     expiresAt: Date.now() + 60000,
     perLot: { model: 0, search: 0, acquisition: 0, costUsd: 0 },
     total: { model: 0, search: 0, acquisition: 0, costUsd: 0 },

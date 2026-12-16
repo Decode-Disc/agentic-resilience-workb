@@ -1,3 +1,4 @@
+import { AssertionError } from "node:assert";
 import type { FunctionReturnType } from "convex/server";
 import type { internal } from "../../../convex/_generated/api.js";
 export type Snapshot = FunctionReturnType<
@@ -43,6 +44,68 @@ export function qualificationFailureCode(error: unknown) {
     );
 }
 
+type SchemaIssue = {
+    code?: string;
+    path?: PropertyKey[];
+    message?: string;
+    errors?: SchemaIssue[][];
+};
+
+/** Unions report one opaque issue; descend into the branch whose declared version matched. */
+function schemaIssueLines(issues: SchemaIssue[], prefix: PropertyKey[] = []) {
+    return issues.flatMap((issue): string[] => {
+        const path = [...prefix, ...(issue.path ?? [])];
+        if (issue.code === "invalid_union" && issue.errors?.length) {
+            const branch =
+                issue.errors.find(
+                    (candidate) =>
+                        !candidate.some(
+                            (inner) =>
+                                inner.path?.length === 1 &&
+                                inner.path[0] === "version",
+                        ),
+                ) ??
+                [...issue.errors].sort((a, b) => a.length - b.length)[0] ??
+                [];
+            return schemaIssueLines(branch, path);
+        }
+        return [
+            `${path.length ? path.map(String).join(".") : "manifest"}: ${issue.message}`,
+        ];
+    });
+}
+
+/**
+ * Explains an operator-correctable failure for terminal output only. Manifest schema issues and
+ * messages authored in runner assertions are code-owned; backend exception text and generated
+ * assertion messages, which can embed arbitrary values, are never returned.
+ */
+export function qualificationFailureCause(error: unknown): string | undefined {
+    const seen = new Set<object>();
+    let current = error;
+    while (current && typeof current === "object" && !seen.has(current)) {
+        seen.add(current);
+        if (
+            current instanceof Error &&
+            current.name === "ZodError" &&
+            "issues" in current &&
+            Array.isArray(current.issues)
+        ) {
+            const issues = [
+                ...new Set(schemaIssueLines(current.issues as SchemaIssue[])),
+            ];
+            return `Manifest validation failed: ${issues.slice(0, 12).join("; ")}${issues.length > 12 ? `; ${issues.length - 12} more` : ""}`;
+        }
+        if (
+            (current instanceof AssertionError && !current.generatedMessage) ||
+            (current instanceof Error && current.name === "LocalRuntimeError")
+        )
+            return current.message;
+        current = "cause" in current ? current.cause : undefined;
+    }
+    return undefined;
+}
+
 /** Retains actionable classifications without persisting arbitrary exception text or credentials. */
 export function qualificationDiagnostic(
     step: string,
@@ -54,6 +117,11 @@ export function qualificationDiagnostic(
         "model_not_compatible",
         "qualification_budget_exhausted",
         "qualification_prerequisite_unfunded",
+        "campaign_authorization_conflict",
+        "campaign_closed_or_expired",
+        "campaign_lot_pending",
+        "campaign_objective_satisfied",
+        "campaign_attempts_exhausted",
         "evaluation_dossier_not_authorized",
         "missing_configuration",
         "paid_work_disabled",

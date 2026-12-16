@@ -1,7 +1,7 @@
 /// <reference types="node" />
-import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { generateLocalAuthKeys } from "../scripts/bootstrap-worktree.ts";
 
 import { chromium, expect, type FullConfig } from "@playwright/test";
 import { admitAdministrator } from "./support/admission";
@@ -29,19 +29,9 @@ function pickUnusedCode(used: Set<string>, start: number): string {
 export default async function globalSetup(config: FullConfig) {
     // Each Actions shard owns a fresh loopback deployment and disposable keys.
     if (process.env.GITHUB_ACTIONS === "true") {
-        const { privateKey, publicKey } = generateKeyPairSync("rsa", {
-            modulusLength: 2048,
-        });
         await setConvexEnvironment({
             E2E_MODEL_METADATA_FIXTURE: "true",
-            JWT_PRIVATE_KEY: privateKey
-                .export({ type: "pkcs8", format: "pem" })
-                .toString()
-                .trimEnd()
-                .replace(/\n/g, " "),
-            JWKS: JSON.stringify({
-                keys: [{ use: "sig", ...publicKey.export({ format: "jwk" }) }],
-            }),
+            ...generateLocalAuthKeys(),
         });
     }
     const material = JSON.parse(

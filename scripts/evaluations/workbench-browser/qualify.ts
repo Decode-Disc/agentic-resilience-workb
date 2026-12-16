@@ -34,6 +34,7 @@ import {
     malformedOutcome,
     qualificationDecision,
     qualificationDiagnostic,
+    qualificationFailureCause,
     qualificationFailureCode,
 } from "./qualification.ts";
 
@@ -1139,6 +1140,8 @@ export async function runQualificationCommand(args: string[]) {
         console.error(
             `Workbench qualification failed: ${qualificationFailureCode(error)}`,
         );
+        const cause = qualificationFailureCause(error);
+        if (cause) console.error(cause);
         process.exitCode = 1;
     }
 }

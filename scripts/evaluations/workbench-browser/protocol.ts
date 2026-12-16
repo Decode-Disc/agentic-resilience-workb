@@ -731,7 +731,7 @@ export async function verifyQualificationCandidate(
                 });
                 if (result.status !== 0 || result.error)
                     throw new assert.AssertionError({
-                        message: `Qualification prerequisite failed: ${check.id}`,
+                        message: `Qualification prerequisite failed: ${check.id}; inspect ${join(root, "checks", `${check.id}.log`)}`,
                     });
                 verify();
                 outcomes.set(check.id, "passed");
