@@ -55,7 +55,7 @@ export function configurableCampaign() {
             id,
             checks: ["documentary-handoff"],
         })),
-        correctionPaths: ["convex", "scripts/evaluations/workbench-browser"],
+        correctionPaths: ["convex", "scripts/evaluations/qualification"],
         maximumLots: 4,
         maximumAttempts: 2,
         expiresAt: Date.now() + 3600000,

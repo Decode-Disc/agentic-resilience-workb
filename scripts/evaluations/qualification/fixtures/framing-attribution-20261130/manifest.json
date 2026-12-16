@@ -106,7 +106,7 @@
     "correctionPaths": [
         "convex/execution",
         "convex/domain",
-        "scripts/evaluations/workbench-browser"
+        "scripts/evaluations/qualification"
     ],
     "maximumLots": 1,
     "repetitionsPerCandidate": 1,

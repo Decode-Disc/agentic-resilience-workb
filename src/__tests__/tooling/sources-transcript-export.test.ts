@@ -6,7 +6,7 @@ import type { FunctionArgs, FunctionReturnType } from "convex/server";
 
 const { collectSourcesTranscripts } = await import(
     /* @vite-ignore */ pathToFileURL(
-        resolve("scripts/evaluations/workbench-browser/sources.ts"),
+        resolve("scripts/evaluations/qualification/sources.ts"),
     ).href
 );
 type ReadPage = (

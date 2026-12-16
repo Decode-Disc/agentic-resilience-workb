@@ -345,7 +345,7 @@ for (const pinChange of [
 ])
     test(`retained reviewer pin with ${pinChange.label} blocks continuation without rewriting evidence or dispatching`, async () => {
         const { runPiCampaignReview } = await import(
-            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+            "../../../scripts/evaluations/qualification/campaign-review.ts"
         );
         const fixture = await reviewerReasoningFixture();
         await withReviewerReasoningProject(async () => {
@@ -377,7 +377,7 @@ for (const pinChange of [
 
 test("reviewer reasoning defaults to high in the native Codex request", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const fixture = await reviewerReasoningFixture();
     await withReviewerReasoningProject(async () => {
@@ -401,7 +401,7 @@ test("reviewer reasoning defaults to high in the native Codex request", async ()
 
 test("reviewer reasoning defaults with an unrelated shared setting without loading it", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const fixture = await reviewerReasoningFixture();
     const previous = process.env.UNRELATED_REVIEWER_SETTING;
@@ -423,7 +423,7 @@ test("reviewer reasoning defaults with an unrelated shared setting without loadi
 
 test("reviewer reasoning uses process configuration before the shared file", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const fixture = await reviewerReasoningFixture();
     await withReviewerReasoningProject(
@@ -441,7 +441,7 @@ test("reviewer reasoning uses process configuration before the shared file", asy
 
 test("the native Codex reviewer sends GPT-6.2 Sol with the authorized medium effort", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const fixture = await reviewerReasoningFixture(
         "openai-codex",
@@ -471,7 +471,7 @@ test("the native Codex reviewer sends GPT-6.2 Sol with the authorized medium eff
 
 test("reviewer reasoning reads the shared main-worktree file from a linked checkout", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const fixture = await reviewerReasoningFixture();
     await withReviewerReasoningProject(
@@ -489,7 +489,7 @@ test("reviewer reasoning reads the shared main-worktree file from a linked check
 
 test("reviewer reasoning reports shared configuration I/O failure without dispatch", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const fixture = await reviewerReasoningFixture();
     await withReviewerReasoningProject(async (project) => {
@@ -516,7 +516,7 @@ test("reviewer reasoning reports shared configuration I/O failure without dispat
 for (const invalid of ["", "hgh", "off"])
     test(`reviewer reasoning blocks invalid or unsupported selection ${JSON.stringify(invalid)}`, async () => {
         const { runPiCampaignReview } = await import(
-            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+            "../../../scripts/evaluations/qualification/campaign-review.ts"
         );
         const fixture = await reviewerReasoningFixture();
         await withReviewerReasoningProject(
@@ -545,7 +545,7 @@ for (const invalid of ["", "hgh", "off"])
 for (const provider of ["openai", "openai-codex"])
     test(`investigator receives its mission and searches archived source through Pi (${provider})`, async () => {
         const { runPiCampaignReview } = await import(
-            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+            "../../../scripts/evaluations/qualification/campaign-review.ts"
         );
         const { qualificationReviewPayload } = await import(
             "../setup/qualification-review.ts"
@@ -682,7 +682,7 @@ test("Pi reviewer does not continue after settlement fails", async () => {
     const pi = await import("@earendil-works/pi-coding-agent");
 
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-pi-settlement-"));
     writeFileSync(
@@ -734,7 +734,7 @@ test("Pi reviewer fails closed when a later model reservation is denied", async 
     const pi = await import("@earendil-works/pi-coding-agent");
 
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-pi-reservation-"));
     writeFileSync(
@@ -787,7 +787,7 @@ test("Pi reviewer fails closed when a later model reservation is denied", async 
 
 test("automated reviewer context carries each scenario's declared checks", async () => {
     const { reviewerScenarioContext } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const company = (id) => ({
         cik: String(1000000 + id),
@@ -841,12 +841,12 @@ test("automated reviewer context carries each scenario's declared checks", async
 for (const version of [3, 4])
     test(`the version ${version} reviewer request carries each scenario's declared checks`, async () => {
         const { runPiCampaignReview } = await import(
-            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+            "../../../scripts/evaluations/qualification/campaign-review.ts"
         );
         const root = mkdtempSync(join(tmpdir(), "campaign-checks-"));
         const manifestPath = join(
             process.cwd(),
-            "scripts/evaluations/workbench-browser/fixtures/framing-attribution-20261130/manifest.json",
+            "scripts/evaluations/qualification/fixtures/framing-attribution-20261130/manifest.json",
         );
         const input = JSON.parse(readFileSync(manifestPath, "utf8"));
         input.version = version;
@@ -857,7 +857,7 @@ for (const version of [3, 4])
         if (version === 4) {
             const dated = JSON.parse(
                 readFileSync(
-                    "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/manifest.json",
+                    "scripts/evaluations/qualification/fixtures/framing-dated-20261202/manifest.json",
                     "utf8",
                 ),
             );
@@ -965,7 +965,7 @@ test("investigator must read the model response before a failed or inconclusive 
     const pi = await import("@earendil-works/pi-coding-agent");
 
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-model-exchange-"));
     writeFileSync(
@@ -1045,7 +1045,7 @@ test("the runner owns review identity so a mistyped hash cannot abort the campai
     const pi = await import("@earendil-works/pi-coding-agent");
 
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-review-identity-"));
     writeFileSync(
@@ -1098,7 +1098,7 @@ test("the runner owns review identity so a mistyped hash cannot abort the campai
 /** Script one reviewer session over the standard fixture; the script receives the fixture. */
 async function runScriptedReviewerSession(script, { reserve } = {}) {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const fixture = await reviewerReasoningFixture();
     const responses = script(fixture);
@@ -1301,7 +1301,7 @@ test("the per-request host note cannot be read as an evidence reference", async 
 
 test("a transient reviewer dispatch is charged separately before retrying the same Pi call", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const fixture = await reviewerReasoningFixture();
     const original = fixture.options.transport.fetch;

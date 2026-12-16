@@ -449,7 +449,7 @@
             },
             "coveragePreset": "balanced",
             "sourcesReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/native-task-methods-20261119/sources-partial-reading.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/native-task-methods-20261119/sources-partial-reading.json",
                 "materialHash": "897aa08bdf6479660ba2506443719452142255547b08fd40abdc4bdeadac077f"
             },
             "steps": [
@@ -495,7 +495,7 @@
             },
             "coveragePreset": "balanced",
             "sourcesReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/native-task-methods-20261119/sources-attribution-independence.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/native-task-methods-20261119/sources-attribution-independence.json",
                 "materialHash": "57bc0b9464140221264999e371d7ca14e287e753dd76a5dfca63bad040383b50"
             },
             "steps": [
@@ -541,7 +541,7 @@
             },
             "coveragePreset": "balanced",
             "sourcesReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/native-task-methods-20261119/sources-counterevidence-scope.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/native-task-methods-20261119/sources-counterevidence-scope.json",
                 "materialHash": "2e46b4f9364d1b163cf9539d5196054a9d8d4d677dd14738d10b3a31bd9179fe"
             },
             "steps": [
@@ -587,7 +587,7 @@
             },
             "coveragePreset": "balanced",
             "sourcesReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/native-task-methods-20261119/sources-interrupted-preparation.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/native-task-methods-20261119/sources-interrupted-preparation.json",
                 "materialHash": "8100f92079a82f67b201ab5f14ff604c38f5cbaf0924d24c7849aef4e77fe17a"
             },
             "steps": [

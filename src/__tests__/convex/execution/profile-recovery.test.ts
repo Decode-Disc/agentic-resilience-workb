@@ -2,7 +2,7 @@ import { api, internal } from "@convex/_generated/api";
 import { currentVersions } from "@convex/execution/agentAuthorityCatalog";
 import { buildMissionContext } from "@convex/execution/context";
 import { Harness } from "@earendil-works/pi-durable";
-import { prepareQualificationModel } from "@evaluations/workbench-browser/model-preparation";
+import { prepareQualificationModel } from "@evaluations/qualification/model-preparation";
 import { ConvexHttpClient } from "convex/browser";
 import { convexToJson, type Value } from "convex/values";
 import { afterEach, assert, expect, test, vi } from "vitest";

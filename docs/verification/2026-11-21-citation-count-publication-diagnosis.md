@@ -57,7 +57,7 @@ The existing semantic coherence mechanism is the relevant owner for broader word
 
 The old assertion compared `sources.coveragePolicy.preset` with optional `scenario.coveragePreset`. The seed owner correctly resolves an omitted preset to `balanced`; the actual terminal snapshot contains `balanced` on both the dossier and Sources. Its fixed framing ID also matches. Thus neither a lost Sources preset nor a wrong framing snapshot caused the failure.
 
-The [scenario runner](../../scripts/evaluations/workbench-browser/scenarios.ts) now compares an explicit requested preset when supplied, otherwise the dossier's persisted preset. It reuses the resolved owner instead of duplicating the `balanced` default. Genuine mismatches remain failures.
+The [scenario runner](../../scripts/evaluations/qualification/scenarios.ts) now compares an explicit requested preset when supplied, otherwise the dossier's persisted preset. It reuses the resolved owner instead of duplicating the `balanced` default. Genuine mismatches remain failures.
 
 The original complete NVIDIA scenario was additionally replayed through the corrected runner using the retained before-Start and completed-Sources backend responses, with network access replaced by a failing boundary. It verified the actual seven-question framing, eight needs, `balanced` coverage and submission of the exact previously unsent analyst request. That deterministic caller replay passed; it does not retroactively qualify the live post-Start answer that the paid lot never generated.
 

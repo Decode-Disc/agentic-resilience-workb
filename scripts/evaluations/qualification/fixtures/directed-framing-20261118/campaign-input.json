@@ -365,7 +365,7 @@
             ]
         }
     ],
-    "correctionPaths": ["convex", "scripts/evaluations/workbench-browser"],
+    "correctionPaths": ["convex", "scripts/evaluations/qualification"],
     "maximumLots": 1,
     "repetitionsPerCandidate": 1,
     "expiresAt": 1797552000000,

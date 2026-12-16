@@ -253,7 +253,7 @@ describe("evidenceNormalization", () => {
 
 test("SEC HTML normalization retains the analyst page fixture's content hash", () => {
     const html = readFileSync(
-        "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/nvidia-h20.html",
+        "scripts/evaluations/qualification/fixtures/directed-framing-20261118/nvidia-h20.html",
         "utf8",
     );
     expect(normalizeSecHtml(html).contentHash).toBe(

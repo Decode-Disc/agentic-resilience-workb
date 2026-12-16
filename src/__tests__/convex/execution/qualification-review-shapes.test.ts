@@ -424,7 +424,7 @@ test("runner reconciles an api_cost google-generative-ai review", async () => {
 
 test("wire-shape extractors reject inconsistent counters for every known shape", async () => {
     const { extractorForShape } = await import(
-        "@evaluations/workbench-browser/wire-shape-extractors"
+        "@evaluations/qualification/wire-shape-extractors"
     );
     expect(extractorForShape).toBeTypeOf("function");
     // openai-completions: cached tokens exceed prompt tokens.
@@ -802,7 +802,7 @@ test("runner settles a non-fetch transport as unobserved unverified reservation"
 
 test("extractors take the last valid usage frame and Pi fallback placements", async () => {
     const { extractorForShape } = await import(
-        "@evaluations/workbench-browser/wire-shape-extractors"
+        "@evaluations/qualification/wire-shape-extractors"
     );
     const completions = extractorForShape("openai-completions");
     const completionsAcc = completions.createAccumulator();

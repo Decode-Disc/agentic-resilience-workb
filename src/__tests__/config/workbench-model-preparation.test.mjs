@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import * as campaignConfiguration from "../../../scripts/evaluations/workbench-browser/campaign-configuration.ts";
-import { prepareQualificationModel } from "../../../scripts/evaluations/workbench-browser/model-preparation.ts";
+import * as campaignConfiguration from "../../../scripts/evaluations/qualification/campaign-configuration.ts";
+import { prepareQualificationModel } from "../../../scripts/evaluations/qualification/model-preparation.ts";
 import { configurableCampaign } from "../setup/qualification-v2.ts";
 
 function catalogue(compatible) {

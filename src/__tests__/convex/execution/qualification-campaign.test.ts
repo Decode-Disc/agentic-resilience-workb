@@ -1321,7 +1321,7 @@ import { join } from "node:path";
 import {
     configureCampaign,
     restoreCampaignConfiguration,
-} from "@evaluations/workbench-browser/campaign-configuration";
+} from "@evaluations/qualification/campaign-configuration";
 
 test("temporary reasoning changes restore through the real configuration owner and preserve concurrent edits", async () => {
     const f = await seedWorkbench(true);

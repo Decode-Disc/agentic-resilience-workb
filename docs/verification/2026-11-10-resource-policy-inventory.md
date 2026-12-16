@@ -14,7 +14,7 @@ No production refactor, environment change, service operation or application/eva
 
 ### Reviewer context admission substitutes bytes for token capacity
 
-`scripts/evaluations/workbench-browser/campaign-review.ts:707` measures `Buffer.byteLength(JSON.stringify(context))`; line 708 compares it directly with `limits.maxInputTokens`. The mandate names that quantity in tokens (`convex/qualificationCampaignPolicy.ts:449`), and startup also uses it alongside model token capacities. The byte check is a conservative proxy, not a measurement of consumed model tokens. Earlier retained evaluations demonstrate that this local admission check can stop investigation before another dispatch. They do not establish the exact token count of the rejected context.
+`scripts/evaluations/qualification/campaign-review.ts:707` measures `Buffer.byteLength(JSON.stringify(context))`; line 708 compares it directly with `limits.maxInputTokens`. The mandate names that quantity in tokens (`convex/qualificationCampaignPolicy.ts:449`), and startup also uses it alongside model token capacities. The byte check is a conservative proxy, not a measurement of consumed model tokens. Earlier retained evaluations demonstrate that this local admission check can stop investigation before another dispatch. They do not establish the exact token count of the rejected context.
 
 The source-approach runner repeats the same dimensional substitution: `scripts/evaluations/source-selection/sources-approach-runner.ts:196` adds request bytes to output tokens before comparing against `profile.contextLength`. Its reservation also multiplies bytes by an input-token price. That is conservative reserved exposure, not evidence of actual overbilling. Neither location should be repaired with an invented universal bytes-per-token ratio. Separate serialized-payload safety, model context accounting and financial reservation explicitly, using the installed native capabilities where applicable.
 
@@ -22,13 +22,13 @@ The source-approach runner repeats the same dimensional substitution: `scripts/e
 
 Ordinary generation is configured at 60,000 ms in `convex/integrations/modelRouting.ts:86`. Documentary control has a separate 300,000 ms setting at line 87. Provider model leases already derive from timeout plus 10,000 ms grace in `convex/providerCalls.ts:157`; documentary leases also account for remaining preparation authority. Preserve this existing relationship rather than adding another independent lease knob.
 
-The qualification relay independently uses `AbortSignal.timeout(60000)` at `scripts/evaluations/workbench-browser/relay.mjs:374`, a 131,072-byte request bound at line 153 and a 1,048,576-byte response bound at line 398. Increasing the application timeout does not change these relay checks. Their applicability must be traced by route: `prepareCampaignScenarios` passes an optional relay origin, while `convex/execution/fixtures.ts:896` rejects a relay origin for Sources lots. The relay is therefore not established as the cause of the recent Sources interruption merely because its timeout has the same value.
+The qualification relay independently uses `AbortSignal.timeout(60000)` at `scripts/evaluations/qualification/relay.mjs:374`, a 131,072-byte request bound at line 153 and a 1,048,576-byte response bound at line 398. Increasing the application timeout does not change these relay checks. Their applicability must be traced by route: `prepareCampaignScenarios` passes an optional relay origin, while `convex/execution/fixtures.ts:896` rejects a relay origin for Sources lots. The relay is therefore not established as the cause of the recent Sources interruption merely because its timeout has the same value.
 
 A documented 60-second or five-minute value is not proof that it fits a responsive reasoning workload. The report does not endorse either number as sufficient, invent a replacement, or assume model descriptors advertise request-duration limits.
 
 ### Native context management exists, but reviewer accounting needs its own integration
 
-Application Pi Durable missions enable native compaction and bypass the legacy fixed input-byte check (`convex/integrations/piMission.ts`; `convex/execution/invokeAgentModel.ts:179`). The campaign reviewer separately disables compaction at `scripts/evaluations/workbench-browser/campaign-review.ts:661` and meters calls by wrapping `session.agent.streamFunction`.
+Application Pi Durable missions enable native compaction and bypass the legacy fixed input-byte check (`convex/integrations/piMission.ts`; `convex/execution/invokeAgentModel.ts:179`). The campaign reviewer separately disables compaction at `scripts/evaluations/qualification/campaign-review.ts:661` and meters calls by wrapping `session.agent.streamFunction`.
 
 Reuse native context management rather than building another transcript-shortening system. However, simply enabling reviewer compaction is not yet a safe implementation recommendation: prove that its model calls pass through the same reservation, journal, settlement, cancellation and unknown-outcome controls. The inventory did not establish that coverage. Hidden retries and cache-warming calls must not be introduced as a side effect.
 
@@ -48,7 +48,7 @@ Likewise, a 512 KiB inline commit threshold fragments larger native commits; it 
 
 `convex/domain/researchPlan.ts:26` derives the maximum research-plan question count from `ASSESSMENT_DIMENSION_KEYS.length + 1`. `convex/policyEvaluations.ts:73` and `convex/evidenceMatrix.ts:28` independently hardcode 11. These consumers should share the existing derived domain rule rather than gain another tunable number.
 
-Legacy context cleanup at `scripts/evaluations/workbench-browser/qualify.ts:884` stops after 25 pages and explicitly throws `Context cancellation did not finish`. It does not silently report success. The campaign cleanup path instead continues until `done`, requiring cursor advancement. Query page size should not become a total cleanup allowance; reuse that existing continuation contract where applicable.
+Legacy context cleanup at `scripts/evaluations/qualification/qualify.ts:884` stops after 25 pages and explicitly throws `Context cancellation did not finish`. It does not silently report success. The campaign cleanup path instead continues until `done`, requiring cursor advancement. Query page size should not become a total cleanup allowance; reuse that existing continuation contract where applicable.
 
 ## Disposition definitions
 

@@ -7,8 +7,8 @@ import {
     campaignManifestSchema,
     type QualificationScenario,
 } from "@convex/qualificationCampaignPolicy";
-import { sha256 } from "@evaluations/workbench-browser/protocol";
-import { runCampaignScenarios } from "@evaluations/workbench-browser/scenarios";
+import { sha256 } from "@evaluations/qualification/protocol";
+import { runCampaignScenarios } from "@evaluations/qualification/scenarios";
 import { ConvexHttpClient } from "convex/browser";
 import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";

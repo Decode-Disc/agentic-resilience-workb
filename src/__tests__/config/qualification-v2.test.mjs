@@ -3,14 +3,14 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { runCampaign } from "../../../scripts/evaluations/workbench-browser/campaign.ts";
+import { runCampaign } from "../../../scripts/evaluations/qualification/campaign.ts";
 
 import { configurableCampaign } from "../setup/qualification-v2.ts";
 
 test("preparation stores one complete filing for four independent scenarios", async () => {
     const root = mkdtempSync(join(tmpdir(), "qualification-shared-filing-"));
     const text = readFileSync(
-        "scripts/evaluations/workbench-browser/fixtures/documentary-operations-20261121/nvidia-annual-report.txt",
+        "scripts/evaluations/qualification/fixtures/documentary-operations-20261121/nvidia-annual-report.txt",
         "utf8",
     );
     const draft = configurableCampaign();
@@ -153,12 +153,12 @@ import { getFunctionName } from "convex/server";
 import { api } from "../../../convex/_generated/api.js";
 import { campaignManifestSchema } from "../../../convex/qualificationCampaignPolicy.ts";
 import { initialFixtureContent } from "../../../convex/qualificationInitialFixtures.ts";
-import { sha256 } from "../../../scripts/evaluations/workbench-browser/protocol.ts";
+import { sha256 } from "../../../scripts/evaluations/qualification/protocol.ts";
 import {
     inspectCampaignScenarios,
     prepareCampaignScenarios,
     runCampaignScenarios,
-} from "../../../scripts/evaluations/workbench-browser/scenarios.ts";
+} from "../../../scripts/evaluations/qualification/scenarios.ts";
 
 test("prepare freezes an explicitly selected documentary starting fixture without changing ordinary scenarios", async () => {
     const root = mkdtempSync(join(tmpdir(), "qualification-initial-fixture-"));
@@ -837,7 +837,7 @@ test("unsupported fault combinations and executable configuration are refused be
 import {
     configureCampaign,
     restoreCampaignConfiguration,
-} from "../../../scripts/evaluations/workbench-browser/campaign-configuration.ts";
+} from "../../../scripts/evaluations/qualification/campaign-configuration.ts";
 
 test("the selected shared-model profile changes one catalogue default and restores it once", async () => {
     const root = mkdtempSync(join(tmpdir(), "qualification-shared-profile-"));
@@ -903,7 +903,7 @@ test("the selected shared-model profile changes one catalogue default and restor
 
 test("campaign cleanup follows every owned context page beyond the legacy 25-page loop", async () => {
     const { closeCampaignContext } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     assert.equal(typeof closeCampaignContext, "function");
     let pages = 0;
@@ -927,7 +927,7 @@ test("campaign cleanup follows every owned context page beyond the legacy 25-pag
 });
 test("campaign cleanup refuses a stalled backend cursor instead of looping silently", async () => {
     const { closeCampaignContext } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     assert.equal(typeof closeCampaignContext, "function");
     let pages = 0;
@@ -1134,7 +1134,7 @@ for (const withInitialFixture of [false, true])
         );
     });
 
-import { withQualificationAdministrator } from "../../../scripts/evaluations/workbench-browser/model-preparation.ts";
+import { withQualificationAdministrator } from "../../../scripts/evaluations/qualification/model-preparation.ts";
 
 test("backend admission uses real public auth and invitation APIs and signs out after a failed callback", async (t) => {
     const paths = [];
@@ -2096,7 +2096,7 @@ for (const { name, requested, resolved, prepared, rejects } of [
 test("version 4 requires one defined criterion per check id and preserves version 3", () => {
     const historical = JSON.parse(
         readFileSync(
-            "scripts/evaluations/workbench-browser/fixtures/framing-product-aligned-20261201/manifest.json",
+            "scripts/evaluations/qualification/fixtures/framing-product-aligned-20261201/manifest.json",
             "utf8",
         ),
     );

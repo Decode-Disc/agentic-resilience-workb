@@ -40,8 +40,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCampaign } from "../../../scripts/evaluations/workbench-browser/campaign.ts";
-import { sha256 } from "../../../scripts/evaluations/workbench-browser/protocol.ts";
+import { runCampaign } from "../../../scripts/evaluations/qualification/campaign.ts";
+import { sha256 } from "../../../scripts/evaluations/qualification/protocol.ts";
 
 const makeManifest = () => ({
     version: 2,
@@ -51,7 +51,7 @@ const makeManifest = () => ({
     mode: "deterministic",
     batteryHash: sha256(
         readFileSync(
-            "scripts/evaluations/workbench-browser/browser-cases.json",
+            "scripts/evaluations/qualification/browser-cases.json",
         ),
     ),
     expectations: [
@@ -102,7 +102,7 @@ import {
     assessCampaignLot,
     campaignReviewTemplate,
     validateCampaignReview,
-} from "../../../scripts/evaluations/workbench-browser/campaign.ts";
+} from "../../../scripts/evaluations/qualification/campaign.ts";
 
 async function reviewerReasoningFixture(
     provider = "openai-codex",
@@ -248,7 +248,7 @@ async function withReviewerReasoningProject(
     }
 }
 
-import { sourcesBatterySchema } from "../../../scripts/evaluations/workbench-browser/protocol.ts";
+import { sourcesBatterySchema } from "../../../scripts/evaluations/qualification/protocol.ts";
 
 export {
     acquireCampaignLock,

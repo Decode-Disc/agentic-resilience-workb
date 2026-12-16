@@ -8,11 +8,11 @@ This is partial live evidence for the shared documentary engine, not acceptance 
 
 ## Evaluator corrections
 
-[Model preparation](../../scripts/evaluations/workbench-browser/model-preparation.ts) now calls the existing bounded profile-refresh owner even when the catalogue reports global compatibility. That flag did not establish coverage of the exact current native binding. Existing cached entries are reused; model revisions, role assignments and price policy are checked for concurrent changes. No inference is needed to prepare profiles.
+[Model preparation](../../scripts/evaluations/qualification/model-preparation.ts) now calls the existing bounded profile-refresh owner even when the catalogue reports global compatibility. That flag did not establish coverage of the exact current native binding. Existing cached entries are reused; model revisions, role assignments and price policy are checked for concurrent changes. No inference is needed to prepare profiles.
 
-[Scenario observation](../../scripts/evaluations/workbench-browser/scenarios.ts) now reports a paused queue's admission failure before waiting for native settlement. Previously it recognized blocked missions only after a turn existed, so a refusal before turn creation could leave the evaluator waiting until expiry.
+[Scenario observation](../../scripts/evaluations/qualification/scenarios.ts) now reports a paused queue's admission failure before waiting for native settlement. Previously it recognized blocked missions only after a turn existed, so a refusal before turn creation could leave the evaluator waiting until expiry.
 
-After the paid rerun exposed another missing prerequisite, [campaign preflight](../../scripts/evaluations/workbench-browser/campaign.ts) was extended to require the presence of `SOURCES_PREPARATION_WINDOW_MINUTES` for live scenarios that Start research. This last correction was tested locally after the lot and has not itself undergone another paid run. It checks presence, not every possible malformed deployment setting.
+After the paid rerun exposed another missing prerequisite, [campaign preflight](../../scripts/evaluations/qualification/campaign.ts) was extended to require the presence of `SOURCES_PREPARATION_WINDOW_MINUTES` for live scenarios that Start research. This last correction was tested locally after the lot and has not itself undergone another paid run. It checks presence, not every possible malformed deployment setting.
 
 ## Live documentary observations
 

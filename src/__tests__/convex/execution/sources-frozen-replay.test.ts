@@ -515,7 +515,7 @@ for (const caseId of [
         );
         const raw = JSON.parse(
             readFileSync(
-                `scripts/evaluations/workbench-browser/fixtures/native-task-methods-20261119/${caseId}.json`,
+                `scripts/evaluations/qualification/fixtures/native-task-methods-20261119/${caseId}.json`,
                 "utf8",
             ),
         );
@@ -526,7 +526,7 @@ for (const caseId of [
             scenarios: Array<Pick<QualificationScenario, "id" | "framing">>;
         } = JSON.parse(
             readFileSync(
-                "scripts/evaluations/workbench-browser/fixtures/native-task-methods-20261119/cases.json",
+                "scripts/evaluations/qualification/fixtures/native-task-methods-20261119/cases.json",
                 "utf8",
             ),
         );

@@ -52,7 +52,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/ccc-material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/framing-dated-20261202/ccc-material.json",
                 "materialHash": "69de5e612b4ea8dddd45d626ea28cbfa65622495506068d406eb0b4091aca5f4",
                 "case": "ccc"
             }
@@ -187,7 +187,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/ccc-material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/framing-dated-20261202/ccc-material.json",
                 "materialHash": "69de5e612b4ea8dddd45d626ea28cbfa65622495506068d406eb0b4091aca5f4",
                 "case": "ccc"
             }
@@ -322,7 +322,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/ccc-material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/framing-dated-20261202/ccc-material.json",
                 "materialHash": "69de5e612b4ea8dddd45d626ea28cbfa65622495506068d406eb0b4091aca5f4",
                 "case": "ccc"
             }
@@ -883,7 +883,7 @@
     "correctionPaths": [
         "convex/execution",
         "convex/domain",
-        "scripts/evaluations/workbench-browser"
+        "scripts/evaluations/qualification"
     ],
     "maximumLots": 1,
     "repetitionsPerCandidate": 1,

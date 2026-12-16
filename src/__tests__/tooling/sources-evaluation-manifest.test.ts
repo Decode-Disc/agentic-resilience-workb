@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
-import { sourcesBatterySchema } from "@evaluations/workbench-browser/protocol";
+import { sourcesBatterySchema } from "@evaluations/qualification/protocol";
 import { expect, test } from "vitest";
 
 test("a Sources quality lot freezes recommended effort separately for each model role", () => {
     const previous = JSON.parse(
         readFileSync(
-            "scripts/evaluations/workbench-browser/sources-cases.json",
+            "scripts/evaluations/qualification/sources-cases.json",
             "utf8",
         ),
     );

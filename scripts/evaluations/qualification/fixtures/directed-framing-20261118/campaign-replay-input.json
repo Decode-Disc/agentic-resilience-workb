@@ -65,7 +65,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/directed-framing-20261118/material.json",
                 "materialHash": "48943261ddef51ecca75da8b315ddd7ad2f0fb712838cf5df87abd6fe19c5be6",
                 "case": "nvidia"
             }
@@ -112,7 +112,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/directed-framing-20261118/material.json",
                 "materialHash": "48943261ddef51ecca75da8b315ddd7ad2f0fb712838cf5df87abd6fe19c5be6",
                 "case": "nvidia"
             }
@@ -159,7 +159,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/directed-framing-20261118/material.json",
                 "materialHash": "48943261ddef51ecca75da8b315ddd7ad2f0fb712838cf5df87abd6fe19c5be6",
                 "case": "ccc"
             }
@@ -206,7 +206,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/directed-framing-20261118/material.json",
                 "materialHash": "48943261ddef51ecca75da8b315ddd7ad2f0fb712838cf5df87abd6fe19c5be6",
                 "case": "ccc"
             }
@@ -253,7 +253,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/directed-framing-20261118/material.json",
                 "materialHash": "48943261ddef51ecca75da8b315ddd7ad2f0fb712838cf5df87abd6fe19c5be6",
                 "case": "ccc"
             }
@@ -291,7 +291,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/directed-framing-20261118/material.json",
                 "materialHash": "48943261ddef51ecca75da8b315ddd7ad2f0fb712838cf5df87abd6fe19c5be6",
                 "case": "lookupUnavailable"
             }
@@ -329,7 +329,7 @@
                 }
             ],
             "framingReplay": {
-                "materialPath": "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
+                "materialPath": "scripts/evaluations/qualification/fixtures/directed-framing-20261118/material.json",
                 "materialHash": "48943261ddef51ecca75da8b315ddd7ad2f0fb712838cf5df87abd6fe19c5be6",
                 "case": "insufficientDatedSupport"
             }
@@ -400,7 +400,7 @@
             ]
         }
     ],
-    "correctionPaths": ["convex", "scripts/evaluations/workbench-browser"],
+    "correctionPaths": ["convex", "scripts/evaluations/qualification"],
     "maximumLots": 1,
     "repetitionsPerCandidate": 1,
     "expiresAt": 1797552000000,

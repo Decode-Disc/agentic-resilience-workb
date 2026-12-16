@@ -52,7 +52,7 @@ These were observed on the merged `main` at `ef43aed7`.
 - a 15-minute window;
 - `lexical` retrieval.
 
-The preparation and candidate limits are unset everywhere, so the code defaults already apply. All three enable flags are `true` wherever work happens. Only the browser and unit test harnesses impose different values, through [global-setup.ts](../../e2e/global-setup.ts) and `vi.stubEnv`. The qualification protocol also allow-lists `SOURCES_PREPARATION_WINDOW_MINUTES` and `SOURCES_MISSION_ENABLED` in [protocol.ts](../../scripts/evaluations/workbench-browser/protocol.ts).
+The preparation and candidate limits are unset everywhere, so the code defaults already apply. All three enable flags are `true` wherever work happens. Only the browser and unit test harnesses impose different values, through [global-setup.ts](../../e2e/global-setup.ts) and `vi.stubEnv`. The qualification protocol also allow-lists `SOURCES_PREPARATION_WINDOW_MINUTES` and `SOURCES_MISSION_ENABLED` in [protocol.ts](../../scripts/evaluations/qualification/protocol.ts).
 
 **Governing rule.** [AGENTS](../../AGENTS.md#resource-policy-and-adaptive-execution) requires legitimate tunable limits to have one canonical owner and unsupported limits to be removed.
 

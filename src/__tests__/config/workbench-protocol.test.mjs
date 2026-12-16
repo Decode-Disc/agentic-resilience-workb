@@ -23,7 +23,7 @@ import {
     sha256,
     sourcesBatterySchema,
     verifyQualificationCandidate,
-} from "../../../scripts/evaluations/workbench-browser/protocol.ts";
+} from "../../../scripts/evaluations/qualification/protocol.ts";
 
 test("candidate identity includes authored policy enforcement and generated preview policy", () => {
     const fingerprints = qualificationFingerprints();
@@ -238,7 +238,7 @@ const {
     qualificationReviewTemplate,
     assessQualification,
     browserBatteryPath,
-} = await import("../../../scripts/evaluations/workbench-browser/protocol.ts");
+} = await import("../../../scripts/evaluations/qualification/protocol.ts");
 const { dirname } = await import("node:path");
 function preservedRun() {
     const root = mkdtempSync(join(tmpdir(), "qualification-review-"));
@@ -365,7 +365,7 @@ test("repeated validation of identical source bytes and tools reuses its success
 test("Sources simulation requires an explicit zero-provider battery; live defaults cannot accept zero allowances", () => {
     const base = JSON.parse(
         readFileSync(
-            "scripts/evaluations/workbench-browser/sources-cases.json",
+            "scripts/evaluations/qualification/sources-cases.json",
             "utf8",
         ),
     );
@@ -392,7 +392,7 @@ test("Sources simulation requires an explicit zero-provider battery; live defaul
     );
 });
 
-import { collectSourcesTranscripts } from "../../../scripts/evaluations/workbench-browser/sources.ts";
+import { collectSourcesTranscripts } from "../../../scripts/evaluations/qualification/sources.ts";
 
 test("zero paid attempts still permit bounded inspection of simulated invocations", async () => {
     const invocation = { _id: "simulated-invocation" };
@@ -730,7 +730,7 @@ test("preflight runs and lints every split campaign suite and extracted support 
             "src/__tests__/config/qualification-v2.test.mjs",
         ];
         const support = [
-            "scripts/evaluations/workbench-browser/campaign-assessment.ts",
+            "scripts/evaluations/qualification/campaign-assessment.ts",
             "src/__tests__/config/qualification-campaign-setup.mjs",
             "convex/execution/fixtureQualificationInspection.ts",
             "convex/execution/fixtureRunScope.ts",

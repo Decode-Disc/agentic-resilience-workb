@@ -88,7 +88,7 @@ test("automated assessments identify their reviewer and reject evidence outside 
 async function frozenSnapshotLot() {
     const { appendFileSync } = await import("node:fs");
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-manual-frozen-"));
     writeFileSync(
@@ -165,7 +165,7 @@ test("manual assessment refuses evidence outside the frozen index", async () => 
 
 test("retained automated review survives cleanup updating current evidence", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-auto-revision-"));
     writeFileSync(
@@ -212,7 +212,7 @@ test("retained automated review survives cleanup updating current evidence", asy
 
 test("retained automated review rejects changed frozen snapshot evidence", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-snapshot-change-"));
     writeFileSync(
@@ -256,10 +256,10 @@ test("Pi review stage resumes its retained result and completes reconciled asses
     const pi = await import("@earendil-works/pi-coding-agent");
 
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-pi-stage-"));
     writeFileSync(
@@ -327,7 +327,7 @@ test("Pi review stage resumes its retained result and completes reconciled asses
 
 test("assessment handoff rejects a retained receipt without a retained review", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-assessment-orphan-"));
     writeFileSync(
@@ -368,7 +368,7 @@ for (const mismatch of ["foreign-identity", "changed-assessment"])
     test(`report projection refuses mismatched acknowledged artifacts (${mismatch})`, async () => {
         const { campaignReviewReport, retainCampaignReviewReport } =
             await import(
-                "../../../scripts/evaluations/workbench-browser/campaign.ts"
+                "../../../scripts/evaluations/qualification/campaign.ts"
             );
         const root = mkdtempSync(join(tmpdir(), "campaign-report-projection-"));
         writeFileSync(
@@ -436,7 +436,7 @@ for (const mismatch of ["foreign-identity", "changed-assessment"])
 for (const variant of ["property-order", "extra-field"])
     test(`legacy assessment recovery preserves committed identity (${variant})`, async () => {
         const { runCampaignReviewStage } = await import(
-            "../../../scripts/evaluations/workbench-browser/campaign.ts"
+            "../../../scripts/evaluations/qualification/campaign.ts"
         );
         const root = mkdtempSync(join(tmpdir(), "campaign-legacy-identity-"));
         writeFileSync(
@@ -514,7 +514,7 @@ for (const variant of ["property-order", "extra-field"])
 
 test("assessment handoff retries the same retained assessment after interruption", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-assessment-retry-"));
     writeFileSync(
@@ -554,7 +554,7 @@ test("assessment handoff retries the same retained assessment after interruption
 
 test("automated review survives reconciliation delay and hands off only once", async () => {
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-auto-stage-"));
     writeFileSync(
@@ -649,7 +649,7 @@ test("automated review rejects references absent from its frozen evidence revisi
 test("reviewer discovers indexed evidence and reads bounded windows of large verified files", async () => {
     const { listCampaignReviewEvidence, readCampaignReviewEvidenceWindow } =
         await import(
-            "../../../scripts/evaluations/workbench-browser/campaign.ts"
+            "../../../scripts/evaluations/qualification/campaign.ts"
         );
     const root = mkdtempSync(join(tmpdir(), "campaign-review-windows-"));
     writeFileSync(
@@ -737,7 +737,7 @@ test("reviewer discovers indexed evidence and reads bounded windows of large ver
 
 test("investigator search finds archived source beyond the first inventory page", async () => {
     const campaign = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-search-"));
     writeFileSync(
@@ -806,7 +806,7 @@ test("newline-heavy evidence returns and resumes within a bounded search heap", 
     );
     const { evidenceHash } = campaignReviewTemplate(root);
     const script = `
-        const { searchCampaignReviewEvidence: search } = await import('./scripts/evaluations/workbench-browser/campaign.ts');
+        const { searchCampaignReviewEvidence: search } = await import('./scripts/evaluations/qualification/campaign.ts');
         const [root, evidenceHash] = process.argv.slice(1);
         const options = { path: 'large.txt', pattern: 'needle', limit: 1 };
         const first = search(root, evidenceHash, options);
@@ -846,7 +846,7 @@ test("newline-heavy evidence returns and resumes within a bounded search heap", 
 
 test("case-insensitive evidence search returns a read-ready Unicode byte locator", async () => {
     const { searchCampaignReviewEvidence } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-search-unicode-"));
     writeFileSync(
@@ -868,7 +868,7 @@ test("case-insensitive evidence search returns a read-ready Unicode byte locator
 
 test("investigator search excludes unindexed data and rejects changed, escaped or cancelled reads", async () => {
     const { searchCampaignReviewEvidence } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-search-integrity-"));
     writeFileSync(
@@ -931,7 +931,7 @@ test("investigator search excludes unindexed data and rejects changed, escaped o
 
 test("automated evidence reading permits only unchanged indexed files within its byte limit", async () => {
     const { readCampaignReviewEvidence } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-review-read-"));
     writeFileSync(
@@ -996,7 +996,7 @@ test("automated evidence reading permits only unchanged indexed files within its
 
 test("automated evidence reading rejects symlinked parent directories", async () => {
     const { readCampaignReviewEvidence } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const { mkdirSync, renameSync } = await import("node:fs");
     const root = mkdtempSync(join(tmpdir(), "campaign-parent-link-"));
@@ -1027,7 +1027,7 @@ test("automated evidence reading rejects symlinked parent directories", async ()
 
 test("automated evidence reading rejects a symlinked evidence root", async () => {
     const { readCampaignReviewEvidence } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-review-root-"));
     writeFileSync(
@@ -1059,7 +1059,7 @@ for (const changedEvidence of [false, true])
         const pi = await import("@earendil-works/pi-coding-agent");
 
         const { runPiCampaignReview } = await import(
-            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+            "../../../scripts/evaluations/qualification/campaign-review.ts"
         );
         const root = mkdtempSync(join(tmpdir(), "campaign-pi-review-"));
         writeFileSync(
@@ -1192,10 +1192,10 @@ for (const changedEvidence of [false, true])
 
 test("a rejected assessment retains a developer report while reconciliation is blocked", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const { runCampaignReviewStage } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-investigator-"));
     writeFileSync(
@@ -1274,7 +1274,7 @@ test("a rejected assessment retains a developer report while reconciliation is b
 for (const settlementLost of [false, true])
     test(`Pi publishes provisional findings before request exhaustion without accepting an assessment (settlementLost=${settlementLost})`, async (t) => {
         const { runPiCampaignReview } = await import(
-            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+            "../../../scripts/evaluations/qualification/campaign-review.ts"
         );
         const { rmSync } = await import("node:fs");
         const root = mkdtempSync(
@@ -1358,7 +1358,7 @@ for (const settlementLost of [false, true])
 
 test("Pi receives its original remaining request authority on every investigation call", async (t) => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const { configurableCampaign } = await import(
         "../setup/qualification-v2.ts"
@@ -1480,7 +1480,7 @@ test("Pi receives its original remaining request authority on every investigatio
 test("campaign review navigation classifies started and failure-artifact scenarios from frozen evidence", async (t) => {
     const { mkdirSync, rmSync } = await import("node:fs");
     const { campaignReviewNavigation } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const { configurableCampaign } = await import(
         "../setup/qualification-v2.ts"
@@ -1550,7 +1550,7 @@ test("campaign review navigation classifies started and failure-artifact scenari
     mkdirSync(join(root, second));
     const replyText = "The analyst retains the scope decision.";
     const { sha256 } = await import(
-        "../../../scripts/evaluations/workbench-browser/protocol.ts"
+        "../../../scripts/evaluations/qualification/protocol.ts"
     );
     writeFileSync(
         join(root, second, "published-backend.json"),
@@ -1620,7 +1620,7 @@ test("native report writes preserve revisions outside frozen evidence and refuse
     const { mkdirSync, readdirSync, rmSync } = await import("node:fs");
 
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-report-scope-"));
     const reportRoot = join(tmpdir(), `${basename(root)}-reports`);
@@ -1712,7 +1712,7 @@ test("native report writes preserve revisions outside frozen evidence and refuse
 
 test("retained investigator v1 keeps its read-only request contract and original deadline", async (t) => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const { rmSync } = await import("node:fs");
     const root = mkdtempSync(join(tmpdir(), "campaign-legacy-investigator-"));
@@ -1774,7 +1774,7 @@ test("retained investigator v1 keeps its read-only request contract and original
 
 test("a length-limited diagnostic remains available without accepting assessment", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-review-partial-"));
     writeFileSync(
@@ -1830,7 +1830,7 @@ test("a length-limited diagnostic remains available without accepting assessment
 
 test("a completed diagnostic survives a lost reviewer settlement acknowledgement without another call", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-report-settlement-"));
     writeFileSync(
@@ -1885,7 +1885,7 @@ test("a completed diagnostic survives a lost reviewer settlement acknowledgement
 
 test("report filesystem failure stays explicit and cannot prevent known usage settlement", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const { mkdirSync, renameSync } = await import("node:fs");
     const root = mkdtempSync(join(tmpdir(), "campaign-report-io-"));
@@ -1941,7 +1941,7 @@ test("report filesystem failure stays explicit and cannot prevent known usage se
 for (const shape of ["bare-json", "assessment-only"])
     test(`new investigator requires a developer handoff before accepting assessment (${shape})`, async () => {
         const { runPiCampaignReview } = await import(
-            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+            "../../../scripts/evaluations/qualification/campaign-review.ts"
         );
         const root = mkdtempSync(join(tmpdir(), "campaign-review-envelope-"));
         writeFileSync(
@@ -2012,7 +2012,7 @@ for (const shape of ["bare-json", "assessment-only"])
 
 test("malformed assessment formatting stays within its review deadline", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "campaign-review-whitespace-"));
     writeFileSync(
@@ -2067,7 +2067,7 @@ test("malformed assessment formatting stays within its review deadline", async (
 
 test("Pi corrects assessment format in its existing session without losing the original report", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const { qualificationReviewPayload } = await import(
         "../setup/qualification-review.ts"
@@ -2148,7 +2148,7 @@ test("Pi corrects assessment format in its existing session without losing the o
 
 test("Pi corrects annotated evidence filenames without losing its diagnostic or repeating workflow effects", async () => {
     const { runPiCampaignReview } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+        "../../../scripts/evaluations/qualification/campaign-review.ts"
     );
     const { qualificationReviewPayload } = await import(
         "../setup/qualification-review.ts"
@@ -2210,7 +2210,7 @@ test("Pi corrects annotated evidence filenames without losing its diagnostic or 
 for (const damage of ["changed", "missing"]) {
     test(`Pi never treats ${damage} indexed evidence as correctable model formatting`, async () => {
         const { runPiCampaignReview } = await import(
-            "../../../scripts/evaluations/workbench-browser/campaign-review.ts"
+            "../../../scripts/evaluations/qualification/campaign-review.ts"
         );
         const f = await reviewerReasoningFixture("openai");
         f.options.transport.fetch = () => async () => {

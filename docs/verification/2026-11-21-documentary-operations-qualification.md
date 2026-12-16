@@ -18,7 +18,7 @@ The original prepared mandate duplicated the complete filing three times and fai
 
 ### Native-profile preparation reports readiness without the required runtime key
 
-The prepared catalogue reported the GLM entry ready and compatible. `prepareQualificationModel` therefore skipped recalibration at [model-preparation.ts](../../scripts/evaluations/workbench-browser/model-preparation.ts). Its compatibility predicate comes from [modelConfiguration.ts](../../convex/modelConfiguration.ts), comparing status, serializer and the catalogue revision. It does not establish that every key required by the selected binding exists.
+The prepared catalogue reported the GLM entry ready and compatible. `prepareQualificationModel` therefore skipped recalibration at [model-preparation.ts](../../scripts/evaluations/qualification/model-preparation.ts). Its compatibility predicate comes from [modelConfiguration.ts](../../convex/modelConfiguration.ts), comparing status, serializer and the catalogue revision. It does not establish that every key required by the selected binding exists.
 
 The first dossier's native Workbench 11 admission failed at [modelInput.ts](../../convex/integrations/modelInput.ts): the exact input-profile lookup returned no overhead and raised `model_input_profile_unavailable`. The persisted conversation had `queuePaused: true`, one queued initial message, that admission failure, no active turn and no mission. Framing remained the empty initial revision. No provider call was recorded.
 
@@ -28,7 +28,7 @@ Correct readiness at the existing preparation boundary: verify coverage for the 
 
 ### The evaluator does not terminate on a pre-turn admission refusal
 
-The wait loop in [scenarios.ts](../../scripts/evaluations/workbench-browser/scenarios.ts) recognizes a blocked conversation mission only when an active turn and mission already exist. This refusal happened before both. The runner kept waiting for native settlement despite the persisted paused queue and admission failure. Parent inspection located that state; the task-owned runner was interrupted through SIGINT to perform its normal evidence capture and cleanup. The archive preserves the interruption separately from the earlier admission cause.
+The wait loop in [scenarios.ts](../../scripts/evaluations/qualification/scenarios.ts) recognizes a blocked conversation mission only when an active turn and mission already exist. This refusal happened before both. The runner kept waiting for native settlement despite the persisted paused queue and admission failure. Parent inspection located that state; the task-owned runner was interrupted through SIGINT to perform its normal evidence capture and cleanup. The archive preserves the interruption separately from the earlier admission cause.
 
 Handle `queuePaused` plus `admissionFailure` explicitly in the existing observation loop. Report the actual refusal instead of waiting for a mission that was never created. If preparation recovery is explicitly part of a future run, use the existing authenticated queue-resume operation through the runner's admitted session; do not patch state or impersonate the analyst. Cover the pre-turn refusal and cleanup through the runner integration boundary.
 

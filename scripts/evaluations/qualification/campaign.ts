@@ -332,7 +332,7 @@ async function executeCampaign(
             );
             if (!("scenarios" in values)) {
                 const sourceDefaults = read(
-                    "scripts/evaluations/workbench-browser/sources-cases.json",
+                    "scripts/evaluations/qualification/sources-cases.json",
                 ) as {
                     cases: Array<{
                         id: string;

@@ -17,8 +17,8 @@ import { campaignManifestSchema } from "@convex/qualificationCampaignPolicy";
 import {
     campaignReviewTemplate,
     runCampaign,
-} from "@evaluations/workbench-browser/campaign";
-import { runQualificationCommand } from "@evaluations/workbench-browser/qualify";
+} from "@evaluations/qualification/campaign";
+import { runQualificationCommand } from "@evaluations/qualification/qualify";
 import { afterEach, expect, test, vi } from "vitest";
 import { configurableCampaign } from "@/__tests__/setup/qualification-v2";
 

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openQualificationJournal } from "../../../scripts/evaluations/workbench-browser/journal.ts";
+import { openQualificationJournal } from "../../../scripts/evaluations/qualification/journal.ts";
 
 test("the qualification CLI emits a safe failure code without disclosing the exception", () => {
     const root = mkdtempSync(join(tmpdir(), "qualification-command-failure-"));
@@ -15,7 +15,7 @@ test("the qualification CLI emits a safe failure code without disclosing the exc
             process.execPath,
             [
                 "--experimental-strip-types",
-                "scripts/evaluations/workbench-browser/qualify.ts",
+                "scripts/evaluations/qualification/qualify.ts",
                 "--campaign",
                 "status",
                 "--output",
@@ -293,7 +293,7 @@ const {
     malformedOutcome,
     attemptMissions,
 } = await import(
-    "../../../scripts/evaluations/workbench-browser/qualification.ts"
+    "../../../scripts/evaluations/qualification/qualification.ts"
 );
 
 test("disk exhaustion cannot prevent any revocation, even when closing the browser also fails", async () => {
@@ -403,7 +403,7 @@ test("diagnostics preserve the stage and known error code but discard arbitrary 
 
 test("operator failure causes explain manifest issues and authored runner assertions only", async () => {
     const { qualificationFailureCause } = await import(
-        "../../../scripts/evaluations/workbench-browser/qualification.ts"
+        "../../../scripts/evaluations/qualification/qualification.ts"
     );
     const { campaignManifestSchema } = await import(
         "../../../convex/qualificationCampaignPolicy.ts"
@@ -479,7 +479,7 @@ test("typed configuration refusals remain actionable without logging backend exc
 });
 
 const { qualificationDecision } = await import(
-    "../../../scripts/evaluations/workbench-browser/qualification.ts"
+    "../../../scripts/evaluations/qualification/qualification.ts"
 );
 test("completed missions with unreviewed task outcomes cannot qualify the capability", () => {
     assert.equal(
@@ -590,7 +590,7 @@ test("dated fresh-framing mandates refuse scripted programs and documentary seed
 test("prepared directed-framing comparisons keep fresh requests, shared material and zero paid authority", async () => {
     const { createHash } = await import("node:crypto");
     const directory = new URL(
-        "../../../scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/",
+        "../../../scripts/evaluations/qualification/fixtures/directed-framing-20261118/",
         import.meta.url,
     );
     const manifest = campaignManifestSchema.parse(
@@ -657,12 +657,12 @@ test("campaign preparation freezes retrieval material for a future real-model ma
     const { createHash } = await import("node:crypto");
     const { resolve } = await import("node:path");
     const { runCampaign } = await import(
-        "../../../scripts/evaluations/workbench-browser/campaign.ts"
+        "../../../scripts/evaluations/qualification/campaign.ts"
     );
     const root = mkdtempSync(join(tmpdir(), "framing-replay-prepare-"));
     try {
         const materialPath = resolve(
-            "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/material.json",
+            "scripts/evaluations/qualification/fixtures/directed-framing-20261118/material.json",
         );
         const materialHash = createHash("sha256")
             .update(readFileSync(materialPath))
@@ -673,7 +673,7 @@ test("campaign preparation freezes retrieval material for a future real-model ma
         );
         const input = JSON.parse(
             readFileSync(
-                "scripts/evaluations/workbench-browser/fixtures/directed-framing-20261118/campaign-input.json",
+                "scripts/evaluations/qualification/fixtures/directed-framing-20261118/campaign-input.json",
                 "utf8",
             ),
         );
@@ -769,11 +769,11 @@ test("campaign preparation freezes retrieval material for a future real-model ma
 
 test("dated CCC replay pins the corpus, preserves unknown dates, and rejects changed bytes", async () => {
     const { prepareFramingReplay } = await import(
-        "../../../scripts/evaluations/workbench-browser/protocol.ts"
+        "../../../scripts/evaluations/qualification/protocol.ts"
     );
     const manifest = JSON.parse(
         readFileSync(
-            "scripts/evaluations/workbench-browser/fixtures/framing-dated-20261202/manifest.json",
+            "scripts/evaluations/qualification/fixtures/framing-dated-20261202/manifest.json",
             "utf8",
         ),
     );
@@ -832,7 +832,7 @@ test("dated CCC replay pins the corpus, preserves unknown dates, and rejects cha
 /** Runs the operator command as the CLI does and returns its exit code with what it printed on stderr. */
 async function runOperatorCommand(args, cwd = process.cwd()) {
     const { runQualificationCommand } = await import(
-        "../../../scripts/evaluations/workbench-browser/qualify.ts"
+        "../../../scripts/evaluations/qualification/qualify.ts"
     );
     const previousCwd = process.cwd();
     const previousExitCode = process.exitCode;

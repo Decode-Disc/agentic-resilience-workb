@@ -25,9 +25,9 @@ import {
     campaignReviewTemplate,
     runCampaign,
     runCampaignReviewStage,
-} from "@evaluations/workbench-browser/campaign";
-import { sha256 } from "@evaluations/workbench-browser/protocol";
-import { classifyProviderReviewError } from "@evaluations/workbench-browser/review-dispatch-diagnostic";
+} from "@evaluations/qualification/campaign";
+import { sha256 } from "@evaluations/qualification/protocol";
+import { classifyProviderReviewError } from "@evaluations/qualification/review-dispatch-diagnostic";
 import { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, makeFunctionReference } from "convex/server";
 import type { Value } from "convex/values";
@@ -565,7 +565,7 @@ for (const { subscription, compaction, fault } of [
             },
         };
         const { runAccountableCampaignReview } = await import(
-            "@evaluations/workbench-browser/campaign-review"
+            "@evaluations/qualification/campaign-review"
         );
         const modelRuntime = await qualificationReviewRuntime(
             subscription ? "openai-codex" : api ? "both" : "openai",
@@ -2034,7 +2034,7 @@ async function prepareOpencodeGo(
     env: Record<string, string>,
 ) {
     const { prepareCampaignReviewer } = await import(
-        "@evaluations/workbench-browser/campaign-review"
+        "@evaluations/qualification/campaign-review"
     );
     const runtime = await bareModelRuntime();
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
@@ -2224,7 +2224,7 @@ async function completeWithoutRoutes(
     runtime: Awaited<ReturnType<typeof qualificationReviewDefaultModelRuntime>>,
 ) {
     const { completeDefaultReviewerAnalysis } = await import(
-        "@evaluations/workbench-browser/campaign-review"
+        "@evaluations/qualification/campaign-review"
     );
     return (await completeDefaultReviewerAnalysis(
         analysis,
@@ -2362,7 +2362,7 @@ test("provider-reported cost is floored at the pinned-rate bound", () => {
 
 test("preparation never installs Pi ambient-auth markers as runtime API keys", async () => {
     const { prepareCampaignReviewer } = await import(
-        "@evaluations/workbench-browser/campaign-review"
+        "@evaluations/qualification/campaign-review"
     );
     const runtime = await bareModelRuntime();
     vi.stubEnv("AWS_PROFILE", "synthetic-profile");
