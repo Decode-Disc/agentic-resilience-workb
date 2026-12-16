@@ -6,6 +6,7 @@ import {
     type QueryCtx,
 } from "@convex/_generated/server";
 import {
+    ACCOUNTED_UNKNOWN_OUTCOME,
     isOneShotPreparationOperation,
     preparationBudgetBlock,
     readPreparationBudget,
@@ -584,6 +585,39 @@ export async function insertProviderReceipt(
     };
 }
 
+function accountedUnknownSettlement(now: number) {
+    return {
+        status: "failed" as const,
+        errorCode: ACCOUNTED_UNKNOWN_OUTCOME,
+        retryable: false,
+        completedAt: now,
+    };
+}
+
+/**
+ * Settles a reservation whose owner can no longer dispatch it. Without an observed
+ * dispatch boundary the reservation remains the conservative accounted cost.
+ */
+export async function settleAbandonedProviderAttempt(
+    ctx: MutationCtx,
+    call: Doc<"providerCalls">,
+    now: number,
+) {
+    if (call.status !== "started" || call.dispatchOutcome !== undefined)
+        return false;
+    const mission = call.missionId ? await ctx.db.get(call.missionId) : null;
+    const run = call.runId ? await ctx.db.get(call.runId) : null;
+    const cancelled =
+        mission?.status === "cancelled" ||
+        run?.executionStatus === "cancelled" ||
+        run?.withdrawnAt !== undefined;
+    const expired =
+        call.leaseExpiresAt !== undefined && call.leaseExpiresAt <= now;
+    if (!cancelled && !expired) return false;
+    await patchQualificationReceipt(ctx, call, accountedUnknownSettlement(now));
+    return true;
+}
+
 export async function existingProviderAttempt(
     ctx: MutationCtx,
     args: ProviderAttempt,
@@ -596,17 +630,16 @@ export async function existingProviderAttempt(
         existing.leaseExpiresAt <= now
     ) {
         if (args.service === "sec" || args.preparationId || args.missionId) {
-            await patchQualificationReceipt(ctx, existing, {
-                status: "failed",
-                errorCode: "attempt_outcome_unknown",
-                retryable: false,
-                completedAt: now,
-            });
+            await patchQualificationReceipt(
+                ctx,
+                existing,
+                accountedUnknownSettlement(now),
+            );
             return {
                 providerCallId: existing._id,
                 shouldExecute: false,
                 status: "failed" as const,
-                errorCode: "attempt_outcome_unknown",
+                errorCode: ACCOUNTED_UNKNOWN_OUTCOME,
             };
         }
         const leaseExpiresAt =

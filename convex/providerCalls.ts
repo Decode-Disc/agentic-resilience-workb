@@ -82,6 +82,7 @@ import { assertEvidenceExecutionFence } from "./domain/evidenceAuthority";
 import { manualSourceIntakeError } from "./domain/manualSourceIntake";
 import { sha256Hex, stableStringify } from "./domain/sourcePassages";
 import {
+    ACCOUNTED_UNKNOWN_OUTCOME,
     assertPreparationComparisonFence,
     assertPreparationExecutionFence,
     earliestRetryAt,
@@ -1532,7 +1533,7 @@ export const recordAttempt = internalMutation({
                 existing.status !== "started" &&
                 !(
                     args.missionId &&
-                    existing.errorCode === "attempt_outcome_unknown" &&
+                    existing.errorCode === ACCOUNTED_UNKNOWN_OUTCOME &&
                     args.dispatchOutcome === "response_received"
                 )
             ) {

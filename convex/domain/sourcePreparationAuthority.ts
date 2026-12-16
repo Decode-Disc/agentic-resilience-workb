@@ -199,6 +199,9 @@ export function isTransientProviderHttpStatus(status: number | undefined) {
     );
 }
 
+/** The error recorded when a reserved attempt ends without any observed dispatch boundary. */
+export const ACCOUNTED_UNKNOWN_OUTCOME = "attempt_outcome_unknown";
+
 /** A retry flag alone cannot prove that a dispatched request returned a failure. */
 export function preparationFailureClass(call: PreparationAttemptObservation) {
     if (
@@ -228,7 +231,7 @@ export function preparationFailureClass(call: PreparationAttemptObservation) {
         [
             "request_timeout",
             "cancelled",
-            "attempt_outcome_unknown",
+            ACCOUNTED_UNKNOWN_OUTCOME,
             "network_error",
             "TypeError",
             "SecTimeoutError",

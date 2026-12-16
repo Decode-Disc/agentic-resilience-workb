@@ -1,6 +1,7 @@
 import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
 import {
+    ACCOUNTED_UNKNOWN_OUTCOME,
     PREPARATION_BUDGET_VERSION,
     preparationBudgetOutcome,
     preparationFailureClass,
@@ -70,15 +71,35 @@ export function qualificationAttemptReservationUsd(
           : 0.001;
 }
 
-/** An unknown outcome leaves accounting open only when the attempt could have been billed. */
+type SettlementFacts = Pick<
+    Doc<"providerCalls">,
+    "status" | "errorCode" | "dispatchOutcome" | "qualificationReservationUsd"
+>;
+
+/**
+ * A settled attempt with no dispatch outcome is bounded by the reservation already
+ * charged for it, so its cost is accounted even though it cannot be priced exactly.
+ */
+function qualificationReservationAccounted(call: SettlementFacts) {
+    return (
+        call.status === "failed" &&
+        call.errorCode === ACCOUNTED_UNKNOWN_OUTCOME &&
+        call.dispatchOutcome === undefined &&
+        (call.qualificationReservationUsd ?? 0) > 0
+    );
+}
+
+/** An unknown outcome leaves accounting open only when the attempt could have been billed and is not already bounded by its reservation. */
 export function qualificationOutcomeUnknown(
     call: Pick<QualificationCall, "service"> &
-        Parameters<typeof preparationFailureClass>[0],
+        Parameters<typeof preparationFailureClass>[0] &
+        SettlementFacts,
 ) {
     return (
         call.status !== "started" &&
         billedQualificationCall(call) &&
-        preparationFailureClass(call) === "unknown"
+        preparationFailureClass(call) === "unknown" &&
+        !qualificationReservationAccounted(call)
     );
 }
 
