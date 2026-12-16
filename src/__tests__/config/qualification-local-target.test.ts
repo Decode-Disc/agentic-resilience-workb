@@ -69,8 +69,15 @@ const BOOTSTRAPPED_DEPLOYMENT = {
 };
 vi.mock("node:fs", async (original) => {
     const real = await original<typeof import("node:fs")>();
+    const bootstrappedFiles = new Set([
+        ".convex/local/default/config.json",
+        "invitation-otp-codes.local",
+    ]);
     return {
         ...real,
+        existsSync: (path: Parameters<typeof real.existsSync>[0]) =>
+            (typeof path === "string" && bootstrappedFiles.has(path)) ||
+            real.existsSync(path),
         readFileSync: (...args: Parameters<typeof real.readFileSync>) =>
             args[0] === ".convex/local/default/config.json"
                 ? JSON.stringify({ adminKey: "test-local-admin-key" })
