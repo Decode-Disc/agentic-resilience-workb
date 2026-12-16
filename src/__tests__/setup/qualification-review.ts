@@ -187,12 +187,12 @@ export async function qualificationReviewRuntime(
 }
 
 /**
- * Synthetic Pi 1.6.1-era `models.json` entry for opencode-go/hy4-flash, absent from the installed
- * catalogue. Not a live tariff recommendation.
+ * Synthetic Pi `models.json` override of the default reviewer model opencode-go/deepseek-v4.1-flash,
+ * with a pricing tier so preparation's copy of tiered cost is exercised. Not a live tariff.
  */
 export const qualificationReviewDefaultModel = {
-    id: "hy4-flash",
-    name: "HY4 Flash (fixture)",
+    id: "deepseek-v4.1-flash",
+    name: "DeepSeek V4.1 Flash (fixture)",
     api: "openai-completions",
     reasoning: true,
     input: ["text"],
@@ -215,7 +215,7 @@ export const qualificationReviewDefaultModel = {
     maxTokens: 128000,
 };
 
-/** Runtime with hy4-flash registered through a Pi models.json file beside the real catalogue. */
+/** Runtime with the default reviewer model overridden through a Pi models.json file beside the real catalogue. */
 export async function qualificationReviewDefaultModelRuntime() {
     const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
     const root = mkdtempSync(join(tmpdir(), "pi-default-review-fixture-"));

@@ -2260,11 +2260,11 @@ test("preparation defaults the reviewer route and derives pricing from Pi when r
             runtime,
         );
         expect(completed.routes).toEqual([
-            { provider: "opencode-go", model: "hy4-flash" },
+            { provider: "opencode-go", model: "deepseek-v4.1-flash" },
         ]);
         expect(completed.pricing).toMatchObject({
             provider: "opencode-go",
-            model: "hy4-flash",
+            model: "deepseek-v4.1-flash",
             api: "openai-completions",
             contextWindow: 1000000,
             maxTokens: 128000,
@@ -2303,7 +2303,7 @@ test("preparation resolves the default reviewer route from WORKBENCH_REVIEW_MODE
 });
 
 test("preparation refuses a malformed WORKBENCH_REVIEW_MODEL instead of falling back", async () => {
-    vi.stubEnv("WORKBENCH_REVIEW_MODEL", "hy4-flash");
+    vi.stubEnv("WORKBENCH_REVIEW_MODEL", "deepseek-v4.1-flash");
     const runtime = await qualificationReviewDefaultModelRuntime();
     await expect(
         completeWithoutRoutes(routelessApiAnalysis(), runtime),

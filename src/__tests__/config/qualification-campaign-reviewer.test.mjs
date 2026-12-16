@@ -1403,10 +1403,10 @@ async function prepareDefaultReviewerCampaign(t, sharedModel) {
 test("fresh preparation records the default reviewer route with Pi-derived pricing when routes are omitted", async (t) => {
     const saved = await prepareDefaultReviewerCampaign(t);
     assert.deepEqual(saved.analysis.routes, [
-        { provider: "opencode-go", model: "hy4-flash" },
+        { provider: "opencode-go", model: "deepseek-v4.1-flash" },
     ]);
     assert.equal(saved.analysis.pricing.provider, "opencode-go");
-    assert.equal(saved.analysis.pricing.model, "hy4-flash");
+    assert.equal(saved.analysis.pricing.model, "deepseek-v4.1-flash");
     assert.equal(saved.analysis.pricing.pricingSource, "pi_runtime");
     assert.equal(saved.analysis.pricing.sourceUrl, undefined);
     assert.deepEqual(saved.analysis.pricing.cost, {
