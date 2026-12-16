@@ -1200,9 +1200,9 @@ test("the per-request host note cannot be read as an evidence reference", async 
     ]);
     assert.equal(result.status, "completed", JSON.stringify(result));
     const wire = JSON.stringify(requests[0]);
-    const note = /Host pacing note:[^"]*/.exec(wire)?.[0] ?? "";
+    const note = /Host pacing note[^"]*/.exec(wire)?.[0] ?? "";
     assert.ok(note, "The host pacing note must reach the provider");
-    assert.doesNotMatch(note, /^Review request/);
+    assert.doesNotMatch(note, /Review request/);
     assert.match(note, /not an evidence reference/);
     assert.ok(wire.includes("Absolute analysis deadline:"));
     assert.ok(

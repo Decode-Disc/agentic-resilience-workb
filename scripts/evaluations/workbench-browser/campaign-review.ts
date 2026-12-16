@@ -1978,7 +1978,7 @@ export async function runPiCampaignReview(options: {
                                           true
                                           ? ("system" as const)
                                           : ("user" as const),
-                                  content: `Host pacing note: Review request ${attempt}. That label is the host's call counter, not an evidence reference. ${
+                                  content: `Host pacing note (not an evidence reference): this is reviewer call ${attempt}. ${
                                       requestLimit === undefined
                                           ? "No request ceiling was supplied in the captured mandate."
                                           : `Remaining calls under the original lot ceiling: ${Math.max(0, requestLimit - attempt)}.`

@@ -1464,7 +1464,7 @@ test("Pi receives its original remaining request authority on every investigatio
         assert.notEqual(payload.prompt_cache_options?.mode, "explicit");
         const text = JSON.stringify(payload);
         assert(
-            text.includes(`Review request ${index + 1}.`),
+            text.includes(`this is reviewer call ${index + 1}.`),
             "The actual request ordinal must reach the provider",
         );
         assert(
@@ -1768,7 +1768,7 @@ test("retained investigator v1 keeps its read-only request contract and original
     assert.equal(requests, 1);
     const wire = JSON.stringify(payloads[0]);
     assert.match(wire, /"name":"read"/);
-    assert.doesNotMatch(wire, /"name":"write"|Review request/);
+    assert.doesNotMatch(wire, /"name":"write"|Host pacing note/);
     assert.equal(readFileSync(path, "utf8"), retained);
 });
 
