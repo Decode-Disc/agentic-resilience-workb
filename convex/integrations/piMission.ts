@@ -147,13 +147,29 @@ function nativePreparation(
     let inputJson = section?.startsWith(prefix)
         ? section.slice(prefix.length)
         : undefined;
-    if (inputJson?.includes('"draftResponseHash"')) {
+    if (
+        inputJson !== undefined &&
+        (inputJson.includes('"draftResponseHash"') ||
+            inputJson.includes('"remainingMs"'))
+    ) {
         const snapshot = JSON.parse(inputJson);
+        let changed = false;
         const control = snapshot.domain?.responseControl;
         if (typeof control?.draftResponseHash === "string") {
             delete control.draft;
-            inputJson = JSON.stringify(snapshot);
+            changed = true;
         }
+        // remainingMs is render-time only; the hashed canonical input excludes it.
+        const constraints = snapshot.constraints;
+        if (
+            constraints &&
+            typeof constraints === "object" &&
+            "remainingMs" in constraints
+        ) {
+            delete constraints.remainingMs;
+            changed = true;
+        }
+        if (changed) inputJson = JSON.stringify(snapshot);
     }
     return {
         inputHash:
@@ -660,7 +676,7 @@ export async function runPiMission(
                                     definition.instructions,
                                     inputJson,
                                     [],
-                                    0,
+                                    Date.now(),
                                     definition.nativeConversation,
                                     definition.contextRendering,
                                 );

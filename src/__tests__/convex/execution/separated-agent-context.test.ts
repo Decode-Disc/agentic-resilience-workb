@@ -104,7 +104,8 @@ test("new definitions keep stable instructions at the root independently of conv
         expect(messages).toEqual([
             {
                 role: "system",
-                content: 'Required current mission state:\n{"domain":{}}',
+                content:
+                    'Current mission state, computed for this model call. It already includes the effects of every operation and observation in the conversation below; do not count them again.\nRequired current mission state:\n{"domain":{}}',
                 timestamp: 0,
             },
         ]);
@@ -121,6 +122,61 @@ test("new definitions keep stable instructions at the root independently of conv
             }),
         ).not.toBe(await piInputProfileKey(input));
     }
+});
+
+test("rendered mission state states its time order and carries the system-computed remaining time for this model call", async () => {
+    const f = await seedCapturedSources();
+    const mission = await f.t.run((ctx) => ctx.db.get(f.missionId));
+    assert(mission);
+    const context = await f.t.query(internal.execution.context.build, {
+        missionId: f.missionId,
+        expectedGeneration: mission.generation,
+        correctionAdmission: true,
+    });
+    assert(context.kind === "ready");
+    const canonical = JSON.parse(context.inputJson) as {
+        constraints: { deadlineAt: number; remainingMs?: number };
+    };
+    expect(canonical.constraints.deadlineAt).toBe(mission.deadlineAt);
+    const definition = getAgentDefinition("sources_v1");
+    const renderAt = (now: number) => {
+        const messages = piMissionMessages(
+            definition.instructions,
+            context.inputJson,
+            [],
+            now,
+            definition.nativeConversation,
+            definition.contextRendering,
+        );
+        const [first] = messages;
+        assert(first?.role === "system" && typeof first.content === "string");
+        return first.content;
+    };
+    const oneMillisecondLeft = renderAt(mission.deadlineAt - 1);
+    expect(oneMillisecondLeft).toContain(
+        "Current mission state, computed for this model call. It already includes the effects of every operation and observation in the conversation below; do not count them again.",
+    );
+    const parsedAtOneMs = JSON.parse(
+        oneMillisecondLeft.split("Required current mission state:\n")[1] ?? "",
+    ) as { constraints: { deadlineAt: number; remainingMs: number } };
+    expect(parsedAtOneMs.constraints.deadlineAt).toBe(mission.deadlineAt);
+    expect(parsedAtOneMs.constraints.remainingMs).toBe(1);
+    // A later model call in the same invocation renders a smaller remaining time.
+    const earlier = JSON.parse(
+        renderAt(mission.deadlineAt - 60_000).split(
+            "Required current mission state:\n",
+        )[1] ?? "",
+    ) as { constraints: { remainingMs: number } };
+    expect(earlier.constraints.remainingMs).toBe(60_000);
+    expect(earlier.constraints.remainingMs).toBeGreaterThan(
+        parsedAtOneMs.constraints.remainingMs,
+    );
+    const afterDeadline = JSON.parse(
+        renderAt(mission.deadlineAt + 5).split(
+            "Required current mission state:\n",
+        )[1] ?? "",
+    ) as { constraints: { remainingMs: number } };
+    expect(afterDeadline.constraints.remainingMs).toBe(0);
 });
 
 test("current Sources context exposes task obligations rather than its persistence record", async () => {
