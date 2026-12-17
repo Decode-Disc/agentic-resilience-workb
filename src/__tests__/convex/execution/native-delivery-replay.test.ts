@@ -533,6 +533,7 @@ test("a reopened current worker completes a retained read with its admitted mode
 
 test("an analyst edit during read continuation is delivered before the next provider request", async () => {
     const requests: NativeWireRequest[] = [];
+    const startedAt = Date.now();
     vi.stubEnv("OPENROUTER_API_KEY", "offline-fixture-only");
     vi.stubGlobal(
         "fetch",
@@ -616,6 +617,11 @@ test("an analyst edit during read continuation is delivered before the next prov
                     "Required current mission state:\n".length,
             )
             .split("\n\n")[0] ?? "",
+    );
+    // Rendered when this provider request was prepared, after the test started.
+    expect(state.constraints.remainingMs).toBeGreaterThan(0);
+    expect(state.constraints.remainingMs).toBeLessThanOrEqual(
+        state.constraints.deadlineAt - startedAt,
     );
     expect(state.domain.framing).toMatchObject({
         revision: 2,

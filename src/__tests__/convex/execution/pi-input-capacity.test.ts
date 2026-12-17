@@ -112,7 +112,7 @@ test("required mission state keeps the newline-delimited journal boundary", () =
         {
             role: "system",
             content:
-                'Instructions\n\nCurrent mission state, computed for this model call. It already includes the effects of every operation and observation in the conversation below; do not count them again.\nRequired current mission state:\n{"question":"Exact original"}',
+                'Instructions\n\nThe state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again.\nRequired current mission state:\n{"question":"Exact original"}',
             timestamp: 0,
         },
     ]);
