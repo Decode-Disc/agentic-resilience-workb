@@ -1,4 +1,5 @@
 import { api, internal } from "@convex/_generated/api";
+import { getAgentDefinition } from "@convex/execution/agentCatalog";
 import { afterEach, expect, test, vi } from "vitest";
 import { seedInspectedEvidence } from "@/__tests__/setup/source-preparation";
 import { seedCapturedSources } from "@/__tests__/setup/sources-mission";
@@ -41,7 +42,9 @@ test("direct admission refuses the retired backend and defaults new work to Pi",
             input,
         );
         expect(await t.run((ctx) => ctx.db.get(missionId))).toMatchObject({
-            definitionVersion: 5,
+            definitionVersion: getAgentDefinition(
+                "saved_material_inspection_v1",
+            ).version,
             executionRuntime: "pi-durable",
             generationBackend: { id: "pi-durable", version: 1 },
         });
