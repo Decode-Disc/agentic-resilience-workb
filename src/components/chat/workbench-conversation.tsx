@@ -419,11 +419,6 @@ function ConversationComposerContent({
                     }
                 />
             )}
-            {onCancel && (
-                <div className="chat-composer-mode">
-                    <span>{label}</span>
-                </div>
-            )}
             <ConversationQueue />
             <ComposerPrimitive.Root
                 data-slot="prompt-composer"
@@ -443,10 +438,14 @@ function ConversationComposerContent({
                           }
                 }>
                 <ComposerSurface
+                    context={
+                        onCancel ? (
+                            <span className="chat-composer-mode">{label}</span>
+                        ) : undefined
+                    }
                     foldable={
                         !text.trim() &&
                         !isRunning &&
-                        !submission &&
                         !actionLabel &&
                         !onCancel &&
                         !failed &&
@@ -993,6 +992,7 @@ export function ConversationPendingPanel({
     children,
     footer,
     composer,
+    composerInset = false,
     headerAction,
     open: controlledOpen,
     onOpenChange,
@@ -1006,6 +1006,8 @@ export function ConversationPendingPanel({
     children?: ReactNode;
     footer?: ReactNode;
     composer?: ReactNode;
+    /** A question answered in place holds its composer inside the card; other pending actions keep the conversation composer docked beneath. */
+    composerInset?: boolean;
     headerAction?: ReactNode;
 }) {
     const [expanded, setExpanded] = useControllableState({
@@ -1028,6 +1030,7 @@ export function ConversationPendingPanel({
         <section
             ref={panelRef}
             data-slot="conversation-pending-panel"
+            data-composer-inset={composerInset || undefined}
             data-expanded={expanded}>
             {children && expanded && (
                 // biome-ignore lint/a11y/useSemanticElements: a focusable window splitter; an hr cannot take focus or keys.

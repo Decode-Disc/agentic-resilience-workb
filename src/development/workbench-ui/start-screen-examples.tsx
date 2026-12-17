@@ -16,9 +16,11 @@ import {
     PopoverTitle,
     PopoverTrigger,
 } from "@/components/ui/popover";
+import { PreviewApproval } from "./approval-examples";
 import { usePreviewModelSelector } from "./preview-model-selector";
 import "./preview-controls.css";
 import {
+    ConversationApprovalProvider,
     ConversationComposer,
     ConversationContext,
     ConversationReference,
@@ -545,10 +547,9 @@ function FramingExample({
                 state.launched
                     ? "Ask about the sources"
                     : needsContext
-                      ? "Or describe a different scope…"
+                      ? "Or describe another scope…"
                       : "Refine the framing in your own words"
             }
-            actionLabel={needsContext ? "Continue" : undefined}
             pending={conversation.sending}
             failed={conversation.failed}
             submission={
@@ -616,7 +617,6 @@ function FramingExample({
                 </PreviewTools>
             </PreviewControls>
             <StartFramingScreen
-                dockWidth={!state.launched && needsContext ? "wide" : undefined}
                 context={
                     <PreviewResearchContext
                         missions={state.missions}
@@ -715,17 +715,6 @@ function FramingExample({
                             clarification={
                                 needsContext ? (
                                     <FramingClarification
-                                        selection={{
-                                            value: state.contextDraft?.trim()
-                                                ? ""
-                                                : contextChoice,
-                                            onChange: (value) =>
-                                                update({
-                                                    contextChoice: value,
-                                                    contextDraft: "",
-                                                }),
-                                        }}
-                                        pending={conversation.sending}
                                         question={{
                                             ...activityClarification,
                                             reason:
@@ -735,7 +724,19 @@ function FramingExample({
                                                     : "Adjust the activity or boundary if the proposed scope does not match your intention.",
                                             proposedValue: proposedScopeValue,
                                         }}
-                                        onAnswer={submitScope}
+                                        value={
+                                            state.contextDraft?.trim()
+                                                ? ""
+                                                : contextChoice
+                                        }
+                                        onChange={(value) =>
+                                            update({
+                                                contextChoice: value,
+                                                contextDraft: "",
+                                            })
+                                        }
+                                        onContinue={submitScope}
+                                        pending={conversation.sending}
                                     />
                                 ) : undefined
                             }
@@ -967,6 +968,23 @@ function ResearchExample({
                                         }>
                                         Interrupt illustrative work
                                     </Button>
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() =>
+                                            controller.showApprovals([
+                                                {
+                                                    id: "preview-time-limit",
+                                                    text: "Preparation reached its time limit with two coverage gaps open.",
+                                                },
+                                                {
+                                                    id: "preview-pause",
+                                                    text: "You asked to pause research.",
+                                                },
+                                            ])
+                                        }>
+                                        Show approval requests
+                                    </Button>
                                     {done && (
                                         <Button
                                             variant="ghost"
@@ -981,7 +999,12 @@ function ResearchExample({
                             }
                         </PreviewTools>
                     </PreviewControls>
-                    {history}
+                    <ConversationApprovalProvider
+                        renderApproval={(requestId) => (
+                            <PreviewApproval requestId={requestId} />
+                        )}>
+                        {history}
+                    </ConversationApprovalProvider>
                 </>
             }
             conversationComposer={

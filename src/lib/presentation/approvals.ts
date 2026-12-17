@@ -7,10 +7,9 @@ import type {
     ApprovalChoice,
     ApprovalRequestView,
 } from "@convex/execution/approvalContracts";
-import {
-    type ApprovalCardChoice,
-    type ApprovalCardState,
-    DEFAULT_APPROVAL_CHOICES,
+import type {
+    ApprovalCardOption,
+    ApprovalCardState,
 } from "@/components/chat/approval-card";
 
 export const APPROVAL_STALE_COPY =
@@ -80,33 +79,33 @@ function cardStateForRequest(
     }
 }
 
-/** Derives neutral ApprovalCard props solely from typed approval copy without action-specific branching. */
+/**
+ * Derives neutral ApprovalCard props solely from typed approval copy without action-specific branching.
+ * Outcomes are listed as alternative then requested action, or requested action then decline; only the
+ * requested action can become a standing permission, offered beside it and never as an outcome of its own.
+ */
 export function approvalCardPresentation(view: ApprovalRequestView): {
     title: string;
-    description: string;
-    details: readonly { label: string; value: string }[];
     state: ApprovalCardState;
     statusLabel?: string;
-    choices: ApprovalCardChoice<ApprovalChoice>[];
+    options: ApprovalCardOption<ApprovalChoice>[];
 } {
     const actionCopy = approvalActionCopy[view.action];
     const alternativeCopy = view.alternative
         ? approvalActionCopy[view.alternative]
         : null;
-    const state = cardStateForRequest(view.status);
     const disabledReason =
         view.status === "pending" && view.block
             ? approvalBlockCopy(view.block)
             : undefined;
-
-    const title = alternativeCopy
-        ? (actionCopy.systemTitle ?? actionCopy.label)
-        : actionCopy.label;
-    const description = alternativeCopy
-        ? `${actionCopy.consequence} ${alternativeCopy.consequence}`
-        : actionCopy.consequence;
-
-    const choices: ApprovalCardChoice<ApprovalChoice>[] =
+    const requested: ApprovalCardOption<ApprovalChoice> = {
+        value: "once",
+        label: actionCopy.label,
+        consequence: actionCopy.consequence,
+        standing: { value: "always", label: actionCopy.alwaysLabel },
+        ...(disabledReason ? { disabledReason } : {}),
+    };
+    const options: ApprovalCardOption<ApprovalChoice>[] =
         view.status !== "pending"
             ? []
             : alternativeCopy
@@ -114,36 +113,27 @@ export function approvalCardPresentation(view: ApprovalRequestView): {
                     {
                         value: "alternative",
                         label: alternativeCopy.label,
-                        variant: "outline",
+                        consequence: alternativeCopy.consequence,
                     },
-                    {
-                        value: "once",
-                        label: actionCopy.onceLabel,
-                        variant: "outline",
-                        ...(disabledReason ? { disabledReason } : {}),
-                    },
-                    {
-                        // A standing permission is never the emphasized default between two outcomes.
-                        value: "always",
-                        label: actionCopy.alwaysLabel,
-                        variant: "outline",
-                        ...(disabledReason ? { disabledReason } : {}),
-                    },
+                    requested,
                 ]
-              : DEFAULT_APPROVAL_CHOICES.map((choice) =>
-                    choice.value !== "deny" && disabledReason
-                        ? { ...choice, disabledReason }
-                        : { ...choice },
-                );
+              : [
+                    requested,
+                    {
+                        value: "deny",
+                        label: actionCopy.declineLabel,
+                        consequence: actionCopy.declineConsequence,
+                    },
+                ];
 
     return {
-        title,
-        description,
-        details: [],
-        state,
+        title: alternativeCopy
+            ? (actionCopy.systemTitle ?? actionCopy.label)
+            : `${actionCopy.label}?`,
+        state: cardStateForRequest(view.status),
         ...(view.status !== "pending"
             ? { statusLabel: approvalOutcomeText(view) }
             : {}),
-        choices,
+        options,
     };
 }

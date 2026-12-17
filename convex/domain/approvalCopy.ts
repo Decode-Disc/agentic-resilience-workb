@@ -8,8 +8,10 @@ import type {
 export type ApprovalActionCopy = {
     label: string;
     consequence: string;
-    onceLabel: string;
     alwaysLabel: string;
+    /** The outcome of declining a request that names no alternative, stated as what stays true. */
+    declineLabel: string;
+    declineConsequence: string;
     grantedLabel: string;
     /** System notice title, also used by cards presenting alternative actions. */
     systemTitle: string | null;
@@ -21,8 +23,9 @@ export const approvalActionCopy: Record<ApprovalAction, ApprovalActionCopy> = {
         label: "Pause research",
         consequence:
             "Suspends research progression after any in-flight step settles while keeping the conversation open.",
-        onceLabel: "Pause once",
         alwaysLabel: "Always pause",
+        declineLabel: "Keep research running",
+        declineConsequence: "Nothing changes; research continues as it is.",
         grantedLabel: "Pause research automatically",
         systemTitle: null,
     },
@@ -30,8 +33,9 @@ export const approvalActionCopy: Record<ApprovalAction, ApprovalActionCopy> = {
         label: "Resume research",
         consequence:
             "Continues paused research from the saved state while preserving prior decisions.",
-        onceLabel: "Resume once",
         alwaysLabel: "Always resume",
+        declineLabel: "Keep research paused",
+        declineConsequence: "Research stays paused at its saved state.",
         grantedLabel: "Resume research automatically",
         systemTitle: null,
     },
@@ -39,8 +43,9 @@ export const approvalActionCopy: Record<ApprovalAction, ApprovalActionCopy> = {
         label: "Continue preparation",
         consequence:
             "Keeps gathering sources in another preparation window, using more of this dossier's research capacity.",
-        onceLabel: "Continue once",
         alwaysLabel: "Always continue",
+        declineLabel: "Don't continue",
+        declineConsequence: "No further sources are gathered for now.",
         grantedLabel: "Continue preparation automatically",
         systemTitle: `The ${agentName("sources")} reached its time limit`,
     },
@@ -48,8 +53,9 @@ export const approvalActionCopy: Record<ApprovalAction, ApprovalActionCopy> = {
         label: "Use what's prepared",
         consequence:
             "Finishes preparation with the sources already captured and records what it did not cover.",
-        onceLabel: "Use once",
         alwaysLabel: "Always use what's prepared",
+        declineLabel: "Not yet",
+        declineConsequence: "The prepared material is not handed off for now.",
         grantedLabel: "Use what's prepared automatically",
         systemTitle: `The ${agentName("sources")} needs a decision`,
     },
@@ -84,7 +90,7 @@ export function approvalOutcomeText(view: ApprovalRequestView): string {
         case "superseded":
             return `Superseded: ${label} was not applied.`;
         case "denied":
-            return `Denied: ${label} was not applied.`;
+            return `Not applied: ${label}.`;
         case "approved": {
             if (view.decision?.outcome.kind === "applied") {
                 const appliedLabel =

@@ -1,10 +1,10 @@
-import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
 import type { internal } from "@convex/_generated/api";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { FunctionReturnType } from "convex/server";
+import { collectPageErrors } from "@/__tests__/helpers/browser-observations";
+import { admitAnalyst } from "../../../e2e/support/analyst-admission";
 import { browserTestSlot, test } from "../../../e2e/support/browser-workspace";
 import { runConvexJson } from "../../../e2e/support/convex-admin";
-import { admitAnalyst } from "../../../e2e/support/analyst-admission";
 
 const scratch =
     process.env.SOURCES_TIME_LIMIT_SCREENSHOTS ?? "/tmp/sources-time-limit";
@@ -14,9 +14,22 @@ const raw =
 const CARD_TITLE = "The Sources Agent reached its time limit";
 const TIME_LIMIT_CHOICES = [
     "Use what's prepared",
-    "Continue once",
-    "Always continue",
+    "Continue preparation",
 ] as const;
+
+/** Chooses one outcome on an approval card, optionally as a standing permission, then confirms it. */
+async function confirmOutcome(
+    card: Locator,
+    outcome: string,
+    { standing = false }: { standing?: boolean } = {},
+) {
+    await card.getByRole("button", { name: outcome, exact: true }).click();
+    if (standing)
+        await card
+            .getByRole("checkbox", { name: "Don’t ask again for this dossier" })
+            .check();
+    await card.getByRole("button", { name: /^Confirm: / }).click();
+}
 
 async function fixture(name: string, runId: string, fixtureKey: string) {
     await runConvexJson(`execution/fixtures:${name}`, { runId, fixtureKey });
@@ -63,7 +76,7 @@ async function openTimeLimitDossier(page: Page, outcome: string) {
             }),
     ).toBeVisible({ timeout: 60000 });
     await fixture("reachSourcesTimeLimit", runId, fixtureKey);
-    const card = conversation.getByRole("group", { name: CARD_TITLE });
+    const card = conversation.getByRole("region", { name: CARD_TITLE });
     const openDecision = progress.getByRole("button", {
         name: "Open decision",
     });
@@ -72,7 +85,9 @@ async function openTimeLimitDossier(page: Page, outcome: string) {
         await expect(card.getByRole("button", { name: label })).toBeEnabled();
     }
     // The decision is made once, in the conversation; the progress header only points to it.
-    await expect(progress.getByRole("group")).toHaveCount(0);
+    await expect(progress.locator('[data-slot="approval-card"]')).toHaveCount(
+        0,
+    );
     await expect(
         page.getByRole("button", { name: "Resume research" }),
     ).toHaveCount(0);
@@ -112,7 +127,7 @@ test("a standing grant continues a later limit and can be revoked at 1440px", as
     await expect(
         page.getByText("Decision needed", { exact: false }).first(),
     ).toBeVisible();
-    await expect(page.getByRole("group", { name: CARD_TITLE })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: CARD_TITLE })).toHaveCount(0);
     await expectNoRawBodyCopy(page);
     await page.screenshot({
         path: `${scratch}-sources-1440.png`,
@@ -123,12 +138,14 @@ test("a standing grant continues a later limit and can be revoked at 1440px", as
     await expect(page).toHaveURL(/section=overview/);
     await expect(openDecision).toBeVisible({ timeout: 30000 });
     await expect(card).toBeVisible({ timeout: 30000 });
-    await card.getByRole("button", { name: "Always continue" }).click();
-    await expect(card.getByText("Applied: Continue preparation.")).toBeVisible({
+    await confirmOutcome(card, "Continue preparation", { standing: true });
+    await expect(
+        conversation.getByText("Applied: Continue preparation."),
+    ).toBeVisible({
         timeout: 30000,
     });
     await expect(
-        card.getByRole("button", { name: "Stop allowing" }),
+        conversation.getByRole("button", { name: "Stop allowing" }),
     ).toBeVisible();
     await expect(
         progress.getByRole("button", { name: "Pause research" }),
@@ -140,8 +157,9 @@ test("a standing grant continues a later limit and can be revoked at 1440px", as
     await expect(
         progress.getByRole("button", { name: "Pause research" }),
     ).toBeVisible({ timeout: 30000 });
+    // No new pending decision appears: only decided receipts remain in the thread.
     await expect(
-        page.getByRole("button", { name: "Always continue" }),
+        page.locator('section[data-slot="approval-card"]'),
     ).toHaveCount(0);
 
     // Revoke the grant from the Commands picker so the next limit asks again.
@@ -161,10 +179,10 @@ test("a standing grant continues a later limit and can be revoked at 1440px", as
     await fixture("reachSourcesTimeLimit", runId, fixtureKey);
     await expect(openDecision).toBeVisible({ timeout: 30000 });
     const pendingCard = conversation
-        .getByRole("group", { name: CARD_TITLE })
+        .getByRole("region", { name: CARD_TITLE })
         .last();
     await expect(
-        pendingCard.getByRole("button", { name: "Always continue" }),
+        pendingCard.getByRole("button", { name: "Continue preparation" }),
     ).toBeEnabled();
     await expectNoRawBodyCopy(page);
     expect(errors).toEqual([]);
@@ -177,12 +195,14 @@ test("continuing once applies one continuation and keeps asking later at 1440px"
     const errors = collectPageErrors(page, "console");
 
     await page.setViewportSize({ width: 1440, height: 844 });
-    const { runId, fixtureKey, progress, card, openDecision } =
+    const { runId, fixtureKey, conversation, progress, card, openDecision } =
         await openTimeLimitDossier(page, "once");
 
     await openDecision.click();
-    await card.getByRole("button", { name: "Continue once" }).click();
-    await expect(card.getByText("Applied: Continue preparation.")).toBeVisible({
+    await confirmOutcome(card, "Continue preparation");
+    await expect(
+        conversation.getByText("Applied: Continue preparation."),
+    ).toBeVisible({
         timeout: 30000,
     });
     await expect(
@@ -190,13 +210,13 @@ test("continuing once applies one continuation and keeps asking later at 1440px"
     ).toBeVisible({ timeout: 30000 });
     // A single continuation never becomes a standing dossier permission.
     await expect(
-        card.getByRole("button", { name: "Stop allowing" }),
+        conversation.getByRole("button", { name: "Stop allowing" }),
     ).toHaveCount(0);
 
     await fixture("reachSourcesTimeLimit", runId, fixtureKey);
     await expect(openDecision).toBeVisible({ timeout: 30000 });
     await expect(
-        card.getByRole("button", { name: "Continue once" }).last(),
+        card.getByRole("button", { name: "Continue preparation" }).last(),
     ).toBeEnabled();
     await expectNoRawBodyCopy(page);
     expect(errors).toEqual([]);
@@ -214,7 +234,7 @@ test("using what's prepared settles a limited run without a grant at 1440px", as
 
     await openDecision.click();
     await expect(card).toBeVisible({ timeout: 30000 });
-    await card.getByRole("button", { name: "Use what's prepared" }).click();
+    await confirmOutcome(card, "Use what's prepared");
     await expect(openDecision).toHaveCount(0, { timeout: 30000 });
     await fixture("settleSourcesFixture", runId, fixtureKey);
     await expect(
@@ -268,7 +288,9 @@ test("the Sources time-limit card works at 390px with reduced motion", async ({
         name: "Open decision",
     });
     await expect(openDecision).toBeVisible({ timeout: 30000 });
-    await expect(progress.getByRole("group")).toHaveCount(0);
+    await expect(progress.locator('[data-slot="approval-card"]')).toHaveCount(
+        0,
+    );
     await expectNoRawBodyCopy(page);
     await page.screenshot({
         path: `${scratch}-research-390.png`,
@@ -277,7 +299,7 @@ test("the Sources time-limit card works at 390px with reduced motion", async ({
 
     // On a phone the pointer opens the conversation with focus on the decision.
     await openDecision.click();
-    const conversationTimeLimitCard = conversation.getByRole("group", {
+    const conversationTimeLimitCard = conversation.getByRole("region", {
         name: CARD_TITLE,
     });
     await expect(conversationTimeLimitCard).toBeVisible({ timeout: 30000 });
@@ -304,7 +326,7 @@ test("the Sources time-limit card works at 390px with reduced motion", async ({
     await expect(
         page.getByText("Decision needed", { exact: false }).first(),
     ).toBeVisible();
-    await expect(page.getByRole("group", { name: CARD_TITLE })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: CARD_TITLE })).toHaveCount(0);
     await expectNoRawBodyCopy(page);
     await page.screenshot({
         path: `${scratch}-sources-390.png`,
@@ -316,11 +338,9 @@ test("the Sources time-limit card works at 390px with reduced motion", async ({
     await expect(openDecision).toBeVisible({ timeout: 30000 });
     await openDecision.click();
     await expect(conversationTimeLimitCard).toBeVisible({ timeout: 30000 });
-    await conversationTimeLimitCard
-        .getByRole("button", { name: "Continue once" })
-        .click();
+    await confirmOutcome(conversationTimeLimitCard, "Continue preparation");
     await expect(
-        conversationTimeLimitCard.getByText("Applied: Continue preparation."),
+        conversation.getByText("Applied: Continue preparation."),
     ).toBeVisible({ timeout: 30000 });
     await page.getByRole("button", { name: "Back to progress" }).click();
     try {
@@ -409,20 +429,20 @@ test("the Workbench approval card supports keyboard navigation and denial at 390
             { exact: false },
         ),
     ).toBeVisible({ timeout: 30000 });
-    const pauseCard = conversation.getByRole("group", {
-        name: "Pause research",
+    const pauseCard = conversation.getByRole("region", {
+        name: "Pause research?",
     });
     await expect(pauseCard).toBeVisible({ timeout: 30000 });
-    const defaultChoices = ["Deny", "Always allow", "Allow once"] as const;
+    const defaultChoices = ["Pause research", "Keep research running"] as const;
     for (const label of defaultChoices) {
         await expect(
             pauseCard.getByRole("button", { name: label }),
         ).toBeEnabled();
     }
     await expectChoiceTabOrder(page, pauseCard, defaultChoices);
-    await pauseCard.getByRole("button", { name: "Deny" }).click();
+    await confirmOutcome(pauseCard, "Keep research running");
     await expect(
-        pauseCard.getByText("Denied: Pause research was not applied."),
+        conversation.getByText("Not applied: Pause research."),
     ).toBeVisible({ timeout: 30000 });
     await page.getByRole("button", { name: "Back to progress" }).click();
 

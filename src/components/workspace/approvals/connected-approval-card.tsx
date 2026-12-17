@@ -7,9 +7,9 @@ import { useState } from "react";
 import { ApprovalCard } from "@/components/chat/approval-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-    approvalDecisionFeedback,
     approvalBlockCopy,
     approvalCardPresentation,
+    approvalDecisionFeedback,
 } from "@/lib/presentation/approvals";
 
 function refusalCode(error: unknown) {
@@ -41,24 +41,30 @@ export function ConnectedApprovalCard({
     const [feedback, setFeedback] = useState<string | null>(null);
 
     if (view === undefined) {
+        // Mirrors the pending card: header band, two numbered outcomes and the confirmation row.
         return (
             <div
                 id={approvalCardElementId(requestId)}
                 role="status"
                 aria-label="Loading approval request"
-                className="rounded-xl border border-divider bg-card p-3.5">
-                <div className="flex items-start gap-2.5">
+                className="overflow-hidden rounded-xl border border-divider bg-card">
+                <div className="flex items-center gap-2 border-b border-divider px-3 py-2">
                     <Skeleton className="size-4 shrink-0" />
-                    <div className="flex min-w-0 flex-1 flex-col gap-2">
-                        <Skeleton className="h-4 w-3/4" />
-                        <Skeleton className="h-3 w-full" />
-                        <Skeleton className="h-3 w-2/3" />
-                    </div>
+                    <Skeleton className="h-4 w-1/2" />
                 </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                    <Skeleton className="h-8 w-28" />
-                    <Skeleton className="h-8 w-24" />
-                    <Skeleton className="h-8 w-28" />
+                <div className="flex flex-col gap-3 p-3.5">
+                    {[0, 1].map((row) => (
+                        <div key={row} className="flex gap-2.5">
+                            <Skeleton className="size-[18px] shrink-0" />
+                            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                                <Skeleton className="h-3.5 w-1/3" />
+                                <Skeleton className="h-3 w-5/6" />
+                            </div>
+                        </div>
+                    ))}
+                </div>
+                <div className="flex justify-end border-t border-divider px-3 py-2">
+                    <Skeleton className="h-8 w-40" />
                 </div>
             </div>
         );
@@ -114,13 +120,11 @@ export function ConnectedApprovalCard({
         <div id={approvalCardElementId(requestId)} className={className}>
             <ApprovalCard
                 title={presentation.title}
-                description={presentation.description}
-                details={presentation.details}
                 state={pending ? "running" : presentation.state}
                 statusLabel={
                     pending ? "Applying choice..." : presentation.statusLabel
                 }
-                choices={presentation.choices}
+                options={presentation.options}
                 onChoose={(choice) => void handleChoose(choice)}
                 receiptAction={
                     canRevoke

@@ -23,16 +23,6 @@ import {
     useState,
 } from "react";
 import type { GroupImperativeHandle, Layout } from "react-resizable-panels";
-import {
-    AgentQuestion,
-    AgentQuestionDescription,
-    AgentQuestionFooter,
-    AgentQuestionItem,
-    AgentQuestionOption,
-    AgentQuestionOptions,
-    AgentQuestionOther,
-    AgentQuestionTitle,
-} from "@/components/chat/agent-question";
 import { WORKBENCH_AGENT } from "@/components/chat/conversation-agent";
 import {
     ConversationThread,
@@ -65,6 +55,7 @@ import {
     DialogTitle as LinearDialogTitle,
     DialogTrigger as LinearDialogTrigger,
 } from "@/components/ui/linear-modal";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
     ResizableHandle,
     ResizablePanel,
@@ -644,84 +635,92 @@ export interface StartFramingContextQuestion {
     choices: readonly { value: string; label: string; description?: string }[];
     proposedValue: string;
 }
-/** Collects a supplied scope clarification; the caller decides when it is useful and updates the framing. */
+/**
+ * Asks which activity bounds the research as one question over light rows: only the chosen row explains
+ * itself, and number keys choose a row. The conversation composer carries the answer, either the chosen
+ * activity or a scope written in the analyst's own words, so this list holds no submit control.
+ */
 export function FramingClarification({
     question,
-    onAnswer,
+    value,
+    onChange,
+    onContinue,
     pending = false,
-    selection,
 }: {
-    selection?: { value: string; onChange: (value: string) => void };
     question: StartFramingContextQuestion;
-    onAnswer: (answer: string) => void;
+    /** The chosen activity; empty while the analyst writes another scope in the composer. */
+    value: string;
+    onChange: (value: string) => void;
+    /** Enter on a row continues with it, as the composer's `Continue` would. */
+    onContinue: () => void;
     pending?: boolean;
 }) {
+    const id = useId();
     return (
-        <AgentQuestion
-            key={question.id + question.proposedValue}
+        <section
             aria-label="Clarify research context"
-            status={pending ? "submitting" : "asking"}
-            value={
-                selection
-                    ? { [question.id]: selection.value || "other" }
-                    : undefined
-            }
-            onValueChange={
-                selection
-                    ? (answers) => {
-                          const value = answers[question.id];
-                          if (typeof value === "string")
-                              selection.onChange(value);
-                      }
-                    : undefined
-            }
-            defaultValue={{
-                [question.id]: question.choices.some(
-                    (c) => c.value === question.proposedValue,
-                )
-                    ? question.proposedValue
-                    : "other",
-                [`${question.id}:other`]: question.proposedValue,
-            }}
-            onSubmit={(answers) => {
-                const value =
-                    answers[question.id] === "other"
-                        ? answers[`${question.id}:other`]
-                        : answers[question.id];
-                if (typeof value === "string" && value.trim())
-                    onAnswer(value.trim());
-            }}>
-            <AgentQuestionItem id={question.id} required>
-                <AgentQuestionTitle>{question.prompt}</AgentQuestionTitle>
-                <AgentQuestionDescription>
-                    {question.reason}
-                </AgentQuestionDescription>
-                <AgentQuestionOptions>
-                    {question.choices.map((choice) => (
-                        <AgentQuestionOption
-                            key={choice.value}
+            className={styles.scopeChoices}>
+            <div id={`${id}-prompt`} className={styles.scopePrompt}>
+                {question.prompt}
+            </div>
+            <div id={`${id}-reason`} className={styles.scopeReason}>
+                {question.reason}
+            </div>
+            <RadioGroup
+                aria-labelledby={`${id}-prompt`}
+                aria-describedby={`${id}-reason`}
+                value={value}
+                disabled={pending}
+                onValueChange={(next) => onChange(String(next))}
+                onKeyDown={(event) => {
+                    if (pending) return;
+                    if (event.key === "Enter" && value) {
+                        event.preventDefault();
+                        onContinue();
+                        return;
+                    }
+                    const choice = question.choices[Number(event.key) - 1];
+                    if (!choice) return;
+                    event.preventDefault();
+                    onChange(choice.value);
+                }}
+                className={styles.scopeOptions}>
+                {question.choices.map((choice, index) => (
+                    // biome-ignore lint/a11y/noLabelWithoutControl: the radio item renders the control inside the label.
+                    <label className={styles.scopeOption} key={choice.value}>
+                        <RadioGroupItem
                             value={choice.value}
-                            shortcutPosition="start"
-                            label={choice.label}
-                            description={
-                                choice.value === question.proposedValue
-                                    ? choice.description
-                                        ? `Suggested · ${choice.description}`
-                                        : "Suggested"
-                                    : choice.description
+                            aria-labelledby={`${id}-choice-${index}`}
+                            aria-describedby={
+                                choice.description
+                                    ? `${id}-detail-${index}`
+                                    : undefined
                             }
                         />
-                    ))}
-                    {!selection && (
-                        <AgentQuestionOther
-                            label="Another activity or boundary"
-                            placeholder="Describe the scope you have in mind…"
-                        />
-                    )}
-                </AgentQuestionOptions>
-            </AgentQuestionItem>
-            {!selection && <AgentQuestionFooter />}
-        </AgentQuestion>
+                        <span className={styles.scopeOptionLabel}>
+                            <span id={`${id}-choice-${index}`}>
+                                {choice.label}
+                            </span>
+                            {choice.value === question.proposedValue && (
+                                <span className={styles.scopeSuggested}>
+                                    Suggested
+                                </span>
+                            )}
+                        </span>
+                        <span aria-hidden="true" className={styles.scopeKey}>
+                            {index + 1}
+                        </span>
+                        {choice.description && (
+                            <span
+                                id={`${id}-detail-${index}`}
+                                className={styles.scopeOptionDetail}>
+                                {choice.description}
+                            </span>
+                        )}
+                    </label>
+                ))}
+            </RadioGroup>
+        </section>
     );
 }
 /** Wording longer than this can exceed the two lines a phone shows before Read more. */
@@ -1426,7 +1425,8 @@ export function FramingProposal({
                         ) : undefined
                     }
                     footer={footer}
-                    composer={composer}>
+                    composer={composer}
+                    composerInset={Boolean(clarification)}>
                     {emptyProgram ? null : body}
                 </ConversationPendingPanel>
             ) : (

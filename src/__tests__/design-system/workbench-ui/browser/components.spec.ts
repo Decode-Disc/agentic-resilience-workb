@@ -289,7 +289,7 @@ test("START freeform context is reflected in the scope and retained when reopene
         .getByRole("button", { name: "Company only", exact: true })
         .click();
     const context = page.getByRole("textbox", {
-        name: "Or describe a different scope…",
+        name: "Or describe another scope…",
         exact: true,
     });
     await context.fill("Claims intake");
