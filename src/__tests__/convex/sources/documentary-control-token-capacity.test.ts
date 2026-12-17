@@ -67,7 +67,7 @@ test("genuine model-context overflow is refused as context_capacity before dispa
                         period: "undated",
                         modality: "publisher statement",
                         attribution: "ServiceNow",
-                        kind: "context",
+                        kind: "context" as const,
                         evidence: Array.from({ length: 8 }, (_, offset) => ({
                             readRequestId,
                             passageOrder: contribution * 8 + offset,

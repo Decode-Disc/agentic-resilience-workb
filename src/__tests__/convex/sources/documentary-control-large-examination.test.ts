@@ -82,7 +82,7 @@ test("a documentary examination above the former 128 KiB proxy is controlled and
                         period: "undated",
                         modality: "publisher statement",
                         attribution: "ServiceNow",
-                        kind: "context",
+                        kind: "context" as const,
                         evidence: Array.from({ length: 8 }, (_, offset) => ({
                             readRequestId,
                             passageOrder: contribution * 8 + offset,
