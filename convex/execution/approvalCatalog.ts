@@ -12,13 +12,14 @@ import {
 } from "@convex/execution/researchControlCore";
 import type { ApprovalAction, AuditActor } from "./approvalContracts";
 import { executionError } from "./errors";
+import type { ExecutionErrorCode } from "./refusalCodes";
 
 export type ApprovalActionDefinition = {
     readonly exclusiveWith: readonly ApprovalAction[];
     availability(
         ctx: QueryCtx,
         run: Doc<"researchRuns">,
-    ): Promise<string | null>;
+    ): Promise<ExecutionErrorCode | null>;
     apply(
         ctx: MutationCtx,
         args: { run: Doc<"researchRuns">; actor: AuditActor },
@@ -28,7 +29,7 @@ export type ApprovalActionDefinition = {
 async function resumeResearchAvailability(
     ctx: QueryCtx,
     run: Doc<"researchRuns">,
-): Promise<string | null> {
+): Promise<ExecutionErrorCode | null> {
     const readiness = await readResearchControlReadiness(ctx, run, "resume");
     if (readiness.block) return readiness.block;
     if (readiness.transition === "renew_window")
@@ -39,7 +40,7 @@ async function resumeResearchAvailability(
 async function continueSourcesPreparationAvailability(
     ctx: QueryCtx,
     run: Doc<"researchRuns">,
-): Promise<string | null> {
+): Promise<ExecutionErrorCode | null> {
     const readiness = await readResearchControlReadiness(ctx, run, "resume");
     if (readiness.transition === null && readiness.block)
         return readiness.block;

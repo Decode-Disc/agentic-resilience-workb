@@ -13,6 +13,7 @@ import {
 import { materializeDocumentaryEvidence } from "@convex/domain/sourceUsage";
 import {
     executionError,
+    persistedExecutionError,
     requireMissionAuthority,
     researchSlotBlock,
 } from "@convex/execution/authority";
@@ -446,7 +447,8 @@ export const settle = internalMutation({
                 provenance: "simulation",
             },
         );
-        if (begun.kind === "blocked") throw executionError(begun.code);
+        if (begun.kind === "blocked")
+            throw persistedExecutionError(begun.code, "mission_blocked");
         await ctx.runMutation(internal.execution.invocations.finish, {
             invocationId: begun.invocationId,
             expectedGeneration: run.executionGeneration,

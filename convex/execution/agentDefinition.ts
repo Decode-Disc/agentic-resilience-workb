@@ -38,6 +38,7 @@ import {
     operationResultKey,
     operationResultValidator,
 } from "./operationResults";
+import type { CatalogRefusalCode } from "./refusalCodes";
 
 export { SUBMIT_COMPLETION_TOOL };
 export type CompletionTransport = "native_tool";
@@ -65,7 +66,7 @@ export type AgentProgress = {
     state?: AgentState;
     facts?: readonly string[];
     obligations?: string[];
-    blockCode?: string;
+    blockCode?: CatalogRefusalCode;
 };
 
 type WithoutAccounting<T> = T extends unknown
@@ -462,6 +463,16 @@ export function renderedOutcomeFits(
         new TextEncoder().encode(
             serializeModelOperationOutcome(definition, outcome),
         ).length <= MAX_MODEL_OPERATION_OUTPUT_BYTES
+    );
+}
+
+export function isAdmittedRefusalCode(
+    definition: AgentDefinition,
+    code: string,
+): code is CatalogRefusalCode {
+    return (
+        commonRefusals.has(code) ||
+        definition.operationDiagnostic?.(code) !== undefined
     );
 }
 

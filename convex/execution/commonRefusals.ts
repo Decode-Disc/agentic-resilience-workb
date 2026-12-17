@@ -218,4 +218,118 @@ export const commonRefusals = defineRefusalCatalog({
         diagnostic:
             "The run was cancelled, so this operation cannot proceed. Inspect the final retained state instead of retrying.",
     },
+    active_turn_required: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "This operation requires an active analyst turn, which is no longer active. Inspect current state and wait for a new authorized turn.",
+    },
+    execution_not_running: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "Execution is not currently running, so this operation cannot proceed. Inspect current execution state and wait for an authorized resume.",
+    },
+    execution_interrupted: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "Execution was interrupted before this operation could settle. Inspect retained state before deciding whether to retry.",
+    },
+    mission_cancelled: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The mission was cancelled, so this operation cannot proceed. Inspect the final retained state instead of retrying.",
+    },
+    mission_completed: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The mission is already completed, so no further operation can be admitted. Inspect the completed state instead of retrying.",
+    },
+    mission_blocked: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "The mission is blocked and cannot run this operation. Inspect the blocking state and wait for authorized resolution.",
+    },
+    operation_version_conflict: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The operation version no longer matches the active execution state. Inspect current retained state before retrying.",
+    },
+    stale_instructions: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The analyst changed the active instructions. Read the current state before choosing another action.",
+    },
+    resource_limit: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "The mission reached its authorized resource limit, so this operation cannot proceed. Preserve retained work and explain the limit.",
+    },
+    resource_policy_unsupported: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "This operation's resource policy version is unsupported in the current execution scope, so no work was dispatched.",
+    },
+    operation_correlation_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The operation request correlation is invalid, so no result was adopted. Inspect current retained state before choosing another action.",
+    },
+    execution_time_limit: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "The execution time limit for this mission has been reached, so no further operation can run. Preserve retained work and explain the time limit.",
+    },
+    working_memory_capacity: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "Working memory reached its retained capacity, so this operation cannot proceed. Preserve retained work and wait for authorized recovery.",
+    },
+    context_capacity: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "The mission context reached its retained capacity, so this operation cannot be adopted. Preserve retained work and wait for authorized recovery.",
+    },
+    paid_work_disabled: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "Paid external work is not enabled for this dossier, so no external search or fallback read was performed. This is a configuration state, not evidence that no public sources exist. Continue with saved material and explain that paid external work is disabled.",
+    },
+    configuration_unavailable: {
+        defaultKind: "unavailable",
+        nature: "permanent",
+        diagnostic:
+            "Required model or provider configuration is unavailable right now, so this operation could not run. Preserve retained work and explain the unavailable configuration.",
+    },
+    explicit_recovery_required: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "Previous work for this operation requires explicit recovery before another attempt can proceed. Inspect current retained state instead of replaying automatically.",
+    },
+    request_timeout: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "The external request timed out before completing, so no result was adopted. This establishes nothing about the underlying material; retry later or continue with other authorized work.",
+    },
+    observable_reply_unavailable: {
+        defaultKind: "unavailable",
+        nature: "temporary",
+        diagnostic:
+            "The model reply could not be observed or retained, so no result was adopted. Inspect current retained state before choosing another action.",
+    },
 });

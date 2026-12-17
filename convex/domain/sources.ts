@@ -21,6 +21,7 @@ import {
     SEARCH_AVAILABLE_MATERIAL,
     SUBMIT_DOCUMENTARY_QUALIFICATION,
 } from "@convex/execution/operationNames";
+import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
     CONVEX_MAX_DOCUMENT_BYTES,
     DOCUMENTARY_SEARCH_QUERY_MAX_CHARS,
@@ -35,6 +36,7 @@ import {
 import { getConvexSize, getDocumentSize, type Infer } from "convex/values";
 import { agentName } from "./agentIdentities";
 import { reusableFramingCaptureIds } from "./documentaryAccess";
+import { documentaryRefusals } from "./documentaryRefusals";
 import {
     controlledDocumentaryUses,
     documentaryFindingFor,
@@ -75,7 +77,6 @@ import {
     type sourcesCompletionValidator,
     type sourcesCoverage,
 } from "./sourcesContracts";
-import { sourcesRefusals } from "./sourcesRefusals";
 import {
     admittedDocumentaryReading,
     documentaryContributionEvidenceAvailable,
@@ -782,7 +783,7 @@ export async function readPreparedNeed(
         (entry) => entry.needId === needId,
     );
     if (!need || !outcome)
-        return sourcesRefusals.unavailable("documentary_need_unavailable");
+        return documentaryRefusals.unavailable("documentary_need_unavailable");
     const qualifications = new Set(
         outcome.contributions.map((entry) => entry.qualificationTaskId),
     );
@@ -1351,8 +1352,12 @@ export function sourcesCompletionAccounting(
         "requestId"
     >[] = data.work,
 ) {
-    const issues: { path: string; expected: string; code: string }[] = [];
-    const add = (path: string, expected: string, code: string) =>
+    const issues: {
+        path: string;
+        expected: string;
+        code: ExecutionErrorCode;
+    }[] = [];
+    const add = (path: string, expected: string, code: ExecutionErrorCode) =>
         issues.push({ path, expected, code });
     if (response.needsRevision !== data.needsRevision)
         add(
@@ -1569,7 +1574,7 @@ export async function prepareSourcesMaterial(
     const issues = [...accounting.issues];
     const invalid = (
         outcome: (typeof response.needs)[number],
-        code: string,
+        code: ExecutionErrorCode,
         expected: string,
     ) =>
         issues.push({

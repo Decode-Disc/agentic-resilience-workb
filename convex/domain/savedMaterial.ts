@@ -904,7 +904,11 @@ export async function executeReferencedMaterialOperation(
                 authority,
             );
             if (imported.status === "unavailable")
-                return { kind: "unavailable", code: imported.reason };
+                return documentaryRefusals.has(imported.reason)
+                    ? documentaryRefusals.unavailable(imported.reason)
+                    : commonRefusals.has(imported.reason)
+                      ? commonRefusals.unavailable(imported.reason)
+                      : documentaryRefusals.unavailable("capture_unavailable");
         }
         const { capture, mayAcquireObservedDestinations } = await ctx.runQuery(
             internal.sourceRetrieval.documentaryCaptureForOperation,
@@ -954,7 +958,11 @@ export async function executeReferencedMaterialOperation(
             },
         );
         if (reading.status !== "ready")
-            return { kind: "unavailable", code: reading.reason };
+            return documentaryRefusals.has(reading.reason)
+                ? documentaryRefusals.unavailable(reading.reason)
+                : commonRefusals.has(reading.reason)
+                  ? commonRefusals.unavailable(reading.reason)
+                  : documentaryRefusals.unavailable("capture_unavailable");
         if (reading.kind === "context") {
             const examination = await ctx.runQuery(
                 internal.sourcesMission.inspectCaptureExamination,
@@ -1159,9 +1167,6 @@ function failedOutcome(
             "stale_execution",
             "corpus_not_approved",
             "source_not_approved",
-            "mission_unavailable",
-            "definition_version_conflict",
-            "execution_slot_unavailable",
             "execution_deadline",
             "history_cursor_invalid",
             "retrieval_query_invalid",

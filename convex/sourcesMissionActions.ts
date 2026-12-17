@@ -2,7 +2,10 @@
 
 import { internal } from "@convex/_generated/api";
 import { type ActionCtx, internalAction } from "@convex/_generated/server";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import { isSourcesDomainRefusalCode } from "@convex/domain/sources";
+import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import {
     executionFailureCode,
     executionFailureIssues,
@@ -72,6 +75,12 @@ async function executeSourcesOperation(
         if (!code) throw error;
         if (isSourcesDomainRefusalCode(code))
             return { kind: "refused" as const, code };
+        if (
+            !sourcesRefusals.has(code) &&
+            !documentaryRefusals.has(code) &&
+            !commonRefusals.has(code)
+        )
+            throw error;
         const issues = executionFailureIssues(error);
         return {
             kind: "unavailable" as const,

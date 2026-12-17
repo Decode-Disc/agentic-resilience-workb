@@ -17,6 +17,7 @@ import {
     insertAiTaskResult,
 } from "@convex/aiTaskResults";
 import { requireSourcesAcquisitionRequest } from "@convex/domain/documentaryAccess";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import {
     controlledDocumentaryUses,
     documentaryControlIssue,
@@ -81,6 +82,7 @@ import {
     requireRunAuthority,
     requireSettlementAuthority,
 } from "@convex/execution/authority";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import { executionError, executionFailureCode } from "@convex/execution/errors";
 import {
     operationHasStarted,
@@ -1207,10 +1209,14 @@ export const recoverScheduledControl = internalMutation({
         )
             return null;
         if (invocation.status === "blocked" && invocation.blockCode)
-            return {
-                kind: "unavailable" as const,
-                code: invocation.blockCode,
-            };
+            return sourcesRefusals.has(invocation.blockCode) ||
+                documentaryRefusals.has(invocation.blockCode) ||
+                commonRefusals.has(invocation.blockCode)
+                ? {
+                      kind: "unavailable" as const,
+                      code: invocation.blockCode,
+                  }
+                : sourcesRefusals.unavailable("documentary_control_unfinished");
         if (invocation.status !== "returned" || !invocation.inputJson)
             return null;
         const run = await ctx.db.get(runId);
@@ -1266,7 +1272,13 @@ export const recoverScheduledControl = internalMutation({
             );
         } catch (error) {
             const code = executionFailureCode(error);
-            if (!code) throw error;
+            if (
+                !code ||
+                (!sourcesRefusals.has(code) &&
+                    !documentaryRefusals.has(code) &&
+                    !commonRefusals.has(code))
+            )
+                throw error;
             return { kind: "refused" as const, code };
         }
     },

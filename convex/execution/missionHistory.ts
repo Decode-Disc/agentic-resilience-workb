@@ -5,6 +5,7 @@ import { sha256Hex } from "@convex/domain/sourcePassages";
 import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
 import { agentDefinitionIdValidator } from "./agentSchemas";
+import { commonRefusals } from "./commonRefusals";
 import { executionError } from "./errors";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -32,7 +33,9 @@ export async function readMissionState(
         correctionAdmission: nativeReference ? true : undefined,
     });
     if (context.kind === "blocked")
-        return { kind: "unavailable", code: context.code };
+        return commonRefusals.has(context.code)
+            ? commonRefusals.unavailable(context.code)
+            : commonRefusals.unavailable("mission_blocked");
     const input: unknown = JSON.parse(context.inputJson);
     if (
         !isRecord(input) ||

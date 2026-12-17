@@ -12,14 +12,17 @@ import { workbenchDefinition } from "@convex/domain/workbenchAgent";
 import { workbenchRefusals } from "@convex/domain/workbenchRefusals";
 import {
     type AgentDefinition,
+    isAdmittedRefusalCode,
     modelOperationOutcome,
 } from "@convex/execution/agentDefinition";
 import { commonRefusals } from "@convex/execution/commonRefusals";
+import { AUTHORITY_FAILURE_CODES } from "@convex/execution/errors";
 import {
     type AgentOperationDefinition,
     defineOperation,
     operationsRegistry,
 } from "@convex/execution/executionProtocol";
+import { INTERNAL_EXECUTION_CODES } from "@convex/execution/internalExecutionCodes";
 import * as operationNames from "@convex/execution/operationNames";
 import {
     ACQUIRE_DOCUMENT,
@@ -57,6 +60,22 @@ describe("refusal catalogs", () => {
             }
         }
         expect(seen.size).toBeGreaterThan(80);
+    });
+
+    it("keeps internal execution codes strictly disjoint from all refusal catalogs with non-empty reasons", () => {
+        const catalogCodes = new Set<string>();
+        for (const { catalog } of catalogs) {
+            for (const code of catalog.codes) catalogCodes.add(code);
+        }
+        const internalEntries = Object.entries(INTERNAL_EXECUTION_CODES);
+        expect(internalEntries.length).toBeGreaterThan(0);
+        for (const [code, reason] of internalEntries) {
+            expect(
+                catalogCodes.has(code),
+                `${code} cannot be both catalogued and internal`,
+            ).toBe(false);
+            expect(reason.trim().length, code).toBeGreaterThan(10);
+        }
     });
 
     it("gives every entry a valid nature, defaultKind and specific diagnostic", () => {
@@ -251,7 +270,7 @@ describe("refusal catalogs", () => {
         ) as { diagnostic?: string };
         expect(rendered.diagnostic).not.toBe(GENERIC_FALLBACK);
         expect(rendered.diagnostic).toContain("not evidence");
-        expect(workbenchRefusals.entry("paid_work_disabled")?.nature).toBe(
+        expect(commonRefusals.entry("paid_work_disabled")?.nature).toBe(
             "permanent",
         );
     });
@@ -287,6 +306,109 @@ describe("refusal catalogs", () => {
         expect(
             sourcesDefinition.operationDiagnostic?.("no_saved_material"),
         ).toContain(ACQUIRE_DOCUMENT);
+    });
+
+    it("renders a specific diagnostic for every dispatch authority failure code", () => {
+        type Outcome = Parameters<typeof modelOperationOutcome>[1];
+        expect(AUTHORITY_FAILURE_CODES.length).toBeGreaterThan(0);
+        for (const code of AUTHORITY_FAILURE_CODES) {
+            expect(commonRefusals.has(code), code).toBe(true);
+            const rendered = JSON.parse(
+                modelOperationOutcome(workbenchDefinition, {
+                    kind: "refused",
+                    code,
+                } as Outcome),
+            ) as { diagnostic?: string };
+            expect(rendered.diagnostic, code).toBeDefined();
+            expect(rendered.diagnostic, code).not.toBe(GENERIC_FALLBACK);
+        }
+    });
+
+    it("admits only common and owning-domain refusal codes per agent definition", () => {
+        expect(isAdmittedRefusalCode(sourcesDefinition, "not_authorized")).toBe(
+            true,
+        );
+        expect(
+            isAdmittedRefusalCode(
+                sourcesDefinition,
+                "documentary_target_invalid",
+            ),
+        ).toBe(true);
+        expect(
+            isAdmittedRefusalCode(sourcesDefinition, "framing_read_only"),
+        ).toBe(false);
+        expect(
+            isAdmittedRefusalCode(sourcesDefinition, "mission_unavailable"),
+        ).toBe(false);
+        expect(
+            isAdmittedRefusalCode(workbenchDefinition, "framing_read_only"),
+        ).toBe(true);
+        expect(
+            isAdmittedRefusalCode(
+                workbenchDefinition,
+                "documentary_target_invalid",
+            ),
+        ).toBe(false);
+        expect(
+            isAdmittedRefusalCode(
+                savedMaterialInspectionDefinition,
+                "capture_corrupt",
+            ),
+        ).toBe(true);
+        expect(
+            isAdmittedRefusalCode(
+                executionValidationDefinition,
+                "invalid_fixture",
+            ),
+        ).toBe(true);
+        expect(
+            isAdmittedRefusalCode(
+                conversationValidationDefinition,
+                "stale_instructions",
+            ),
+        ).toBe(true);
+    });
+
+    it("catalogues live discovery and documentary candidate codes in their admitting owners", () => {
+        expect(sourcesRefusals.has("discovery_unavailable")).toBe(true);
+        expect(
+            sourcesRefusals.entry("discovery_unavailable")?.defaultKind,
+        ).toBe("unavailable");
+        expect(
+            sourcesRefusals.diagnostic("discovery_unavailable")?.length,
+        ).toBeGreaterThan(20);
+        expect(
+            isAdmittedRefusalCode(sourcesDefinition, "discovery_unavailable"),
+        ).toBe(true);
+        expect(sourcesRefusals.has("source_candidate_limit")).toBe(false);
+        expect(
+            documentaryRefusals.entry("source_candidate_limit"),
+        ).toMatchObject({
+            defaultKind: "refused",
+            nature: "permanent",
+        });
+        expect(
+            documentaryRefusals.diagnostic("source_candidate_limit"),
+        ).toContain("candidate limit");
+        for (const code of [
+            "source_candidate_limit",
+            "no_prepared_capture",
+            "material_continuation_unavailable",
+        ] as const) {
+            expect(documentaryRefusals.has(code), code).toBe(true);
+            expect(documentaryRefusals.diagnostic(code), code).toBeDefined();
+            expect(
+                documentaryRefusals.diagnostic(code)?.length,
+                code,
+            ).toBeGreaterThan(20);
+            expect(isAdmittedRefusalCode(workbenchDefinition, code), code).toBe(
+                true,
+            );
+            expect(
+                isAdmittedRefusalCode(savedMaterialInspectionDefinition, code),
+                code,
+            ).toBe(true);
+        }
     });
 });
 

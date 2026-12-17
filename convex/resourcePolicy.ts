@@ -35,7 +35,7 @@ export function resolveGenerationAuthority(
     if (authority?.resourcePolicy !== RESOURCE_POLICY_VERSION)
         return {
             kind: "blocked" as const,
-            code: "resource_policy_unsupported",
+            code: "resource_policy_unsupported" as const,
         };
     const deadlineAt = authority.deadlineAt;
     if (
@@ -43,13 +43,19 @@ export function resolveGenerationAuthority(
         !Number.isSafeInteger(deadlineAt) ||
         deadlineAt <= now
     )
-        return { kind: "blocked" as const, code: "execution_deadline" };
+        return {
+            kind: "blocked" as const,
+            code: "execution_deadline" as const,
+        };
     if (
         executionDeadlineAt !== undefined &&
         (!Number.isSafeInteger(executionDeadlineAt) ||
             executionDeadlineAt <= now)
     )
-        return { kind: "blocked" as const, code: "node_action_deadline" };
+        return {
+            kind: "blocked" as const,
+            code: "node_action_deadline" as const,
+        };
     const effectiveDeadlineAt = Math.min(
         deadlineAt,
         executionDeadlineAt ?? Infinity,
