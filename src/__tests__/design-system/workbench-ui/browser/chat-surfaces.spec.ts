@@ -153,7 +153,8 @@ test("the analyst drags the question panel taller without covering the latest co
 test("on a short screen the questions scroll as one area under the wheel, with no resize handle", async ({
     page,
 }) => {
-    await openProgramBesideConversation(page, { width: 1280, height: 620 });
+    // Short enough that the questions overflow even beside the folded conversation composer.
+    await openProgramBesideConversation(page, { width: 1280, height: 540 });
     const program = page.locator('[data-slot="conversation-pending-panel"]');
     await expect(
         program.getByRole("separator", { name: /^Resize / }),

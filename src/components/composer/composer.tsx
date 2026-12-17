@@ -110,8 +110,8 @@ export function ComposerSurface({
 /**
  * True while the analyst works in the composer: from a press or focus inside it until one lands elsewhere.
  * A menu opened from the composer keeps it engaged, since its popup renders outside the card.
- * A press engages it only once its click has been delivered: unfolding moves the field, and on touch the click
- * would otherwise land on whichever tool now sits under the finger.
+ * A press settles engagement only once its click has been delivered: folding or unfolding moves the field and the
+ * dock around it, and the click would otherwise land on whatever now sits under the pointer.
  */
 function useComposerEngagement(surfaceRef: RefObject<HTMLDivElement | null>) {
     const [engaged, setEngaged] = useState(false);
@@ -120,22 +120,26 @@ function useComposerEngagement(surfaceRef: RefObject<HTMLDivElement | null>) {
         if (!surface) return;
         setEngaged(surface.contains(document.activeElement));
         let pressing = false;
-        const inside = (event: Event) =>
-            event.target instanceof Node && surface.contains(event.target);
-        const leave = () => {
-            if (!surface.querySelector("[data-popup-open]")) setEngaged(false);
+        // A choice in a list the composer opened (a slash command) returns focus to the field, so it keeps it open.
+        const settle = (event: Event) => {
+            if (
+                (event.target instanceof Node &&
+                    surface.contains(event.target)) ||
+                surface.contains(document.activeElement)
+            )
+                setEngaged(true);
+            else if (!surface.querySelector("[data-popup-open]"))
+                setEngaged(false);
         };
-        const onPointerDown = (event: Event) => {
-            pressing = inside(event);
-            if (!pressing) leave();
+        const onPointerDown = () => {
+            pressing = true;
         };
         const onFocusIn = (event: Event) => {
-            if (!inside(event)) leave();
-            else if (!pressing) setEngaged(true);
+            if (!pressing) settle(event);
         };
         const onClick = (event: Event) => {
-            if (pressing && inside(event)) setEngaged(true);
             pressing = false;
+            settle(event);
         };
         const onPointerCancel = () => {
             pressing = false;
