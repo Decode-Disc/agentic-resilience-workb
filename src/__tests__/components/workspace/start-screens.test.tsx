@@ -110,7 +110,7 @@ describe("Start presentation without backend providers", () => {
         fireEvent.click(
             screen.getByRole("radio", { name: "Repair network management" }),
         );
-        fireEvent.click(screen.getByRole("button", { name: "Update framing" }));
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
         expect(
             within(
                 screen.getByRole("region", { name: "Proposed research scope" }),
@@ -131,7 +131,7 @@ describe("Start presentation without backend providers", () => {
     it("accepts the system proposal without requiring a contextual answer", () => {
         const start = vi.fn();
         render(<FramingFixture needsContext onStart={start} />);
-        fireEvent.click(screen.getByRole("button", { name: "Update framing" }));
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
         expect(
             screen.queryByRole("region", { name: "Clarify research context" }),
         ).toBeNull();
@@ -152,16 +152,16 @@ describe("Start presentation without backend providers", () => {
     it("accepts a freeform scope and can reopen its context control", () => {
         render(<FramingFixture />);
         fireEvent.click(screen.getByRole("button", { name: "Adjust scope" }));
-        fireEvent.click(
-            screen.getByRole("radio", { name: "Another activity or boundary" }),
-        );
         fireEvent.change(
-            screen.getByRole("textbox", {
-                name: "Another activity or boundary",
-            }),
+            screen.getByRole("textbox", { name: "Or describe another scope" }),
             { target: { value: "Claims intake" } },
         );
-        fireEvent.click(screen.getByRole("button", { name: "Update framing" }));
+        expect(
+            screen
+                .getAllByRole("radio")
+                .some((radio) => radio.getAttribute("aria-checked") === "true"),
+        ).toBe(false);
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
         expect(
             within(
                 screen.getByRole("region", { name: "Proposed research scope" }),
@@ -288,6 +288,15 @@ function FramingFixture({
     needsContext?: boolean;
 }) {
     const [showContext, setShowContext] = useState(needsContext);
+    const [choice, setChoice] = useState("Photo-led claims");
+    const [draft, setDraft] = useState("");
+    const continueScope = () => {
+        const answer = draft.trim() || choice;
+        setScope(answer);
+        setContext({ question: "Activity to examine", answer });
+        setDraft("");
+        setShowContext(false);
+    };
     const [scope, setScope] = useState("Photo-led claims");
     const [context, setContext] = useState<{
         question: string;
@@ -331,15 +340,27 @@ function FramingFixture({
                                 },
                             ],
                         }}
-                        onAnswer={(answer) => {
-                            setScope(answer);
-                            setContext({
-                                question: "Activity to examine",
-                                answer,
-                            });
-                            setShowContext(false);
+                        value={draft.trim() ? "" : choice}
+                        onChange={(value) => {
+                            setChoice(value);
+                            setDraft("");
                         }}
+                        onContinue={continueScope}
                     />
+                ) : undefined
+            }
+            composer={
+                showContext ? (
+                    <div>
+                        <input
+                            aria-label="Or describe another scope"
+                            value={draft}
+                            onChange={(event) => setDraft(event.target.value)}
+                        />
+                        <button type="button" onClick={continueScope}>
+                            Continue
+                        </button>
+                    </div>
                 ) : undefined
             }
             onAdjustScope={() => setShowContext(true)}

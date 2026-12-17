@@ -55,28 +55,68 @@ function makeView(
     };
 }
 
-test("the time-limit request names both options in the agreed order", () => {
+test("the time-limit request offers the prepared material first and the standing permission only beside continuing", () => {
     const view = makeView({
         action: "continue_sources_preparation",
         alternative: "settle_sources_preparation",
         block: "execution_slot_unavailable",
     });
     const presentation = approvalCardPresentation(view);
-    expect(presentation.title).toBe(
-        approvalActionCopy.continue_sources_preparation.systemTitle,
-    );
+    const settle = approvalActionCopy.settle_sources_preparation;
+    const proceed = approvalActionCopy.continue_sources_preparation;
+    expect(presentation.title).toBe(proceed.systemTitle);
     expect(presentation.state).toBe("request");
-    expect(presentation.choices).toHaveLength(3);
     expect(
-        presentation.choices.map((c) => [c.value, c.label, c.variant]),
+        presentation.options.map((o) => [
+            o.value,
+            o.label,
+            o.consequence,
+            o.standing,
+        ]),
     ).toEqual([
-        ["alternative", "Use what's prepared", "outline"],
-        ["once", "Continue once", "outline"],
-        ["always", "Always continue", "outline"],
+        ["alternative", settle.label, settle.consequence, undefined],
+        [
+            "once",
+            proceed.label,
+            proceed.consequence,
+            { value: "always", label: proceed.alwaysLabel },
+        ],
     ]);
-    expect(presentation.choices[0]?.disabledReason).toBeUndefined();
-    expect(presentation.choices[1]?.disabledReason).toBeTruthy();
-    expect(presentation.choices[2]?.disabledReason).toBeTruthy();
+    expect(presentation.options[0]?.disabledReason).toBeUndefined();
+    expect(presentation.options[1]?.disabledReason).toBe(
+        approvalBlockCopy("execution_slot_unavailable"),
+    );
+});
+
+test("a request without an alternative asks the question and names what declining keeps", () => {
+    const presentation = approvalCardPresentation(makeView());
+    const pause = approvalActionCopy.pause_research;
+    expect(presentation.title).toBe("Pause research?");
+    expect(
+        presentation.options.map((o) => [
+            o.value,
+            o.label,
+            o.consequence,
+            o.standing,
+        ]),
+    ).toEqual([
+        [
+            "once",
+            pause.label,
+            pause.consequence,
+            { value: "always", label: pause.alwaysLabel },
+        ],
+        ["deny", pause.declineLabel, pause.declineConsequence, undefined],
+    ]);
+    expect(pause.declineLabel).toBe("Keep research running");
+});
+
+test("a decided request offers no options", () => {
+    const presentation = approvalCardPresentation(
+        makeView({ status: "superseded" }),
+    );
+    expect(presentation.options).toEqual([]);
+    expect(presentation.statusLabel).toBeTruthy();
 });
 
 test("approval copy never shows raw codes", () => {
@@ -120,11 +160,12 @@ test("approval copy never shows raw codes", () => {
             });
             const p = approvalCardPresentation(view);
             expect(p.title).not.toMatch(RAW_PATTERN);
-            expect(p.description ?? "").not.toMatch(RAW_PATTERN);
             expect(p.statusLabel ?? "").not.toMatch(RAW_PATTERN);
-            for (const c of p.choices) {
-                expect(c.label).not.toMatch(RAW_PATTERN);
-                expect(c.disabledReason ?? "").not.toMatch(RAW_PATTERN);
+            for (const o of p.options) {
+                expect(o.label).not.toMatch(RAW_PATTERN);
+                expect(o.consequence).not.toMatch(RAW_PATTERN);
+                expect(o.standing?.label ?? "").not.toMatch(RAW_PATTERN);
+                expect(o.disabledReason ?? "").not.toMatch(RAW_PATTERN);
             }
         }
     }

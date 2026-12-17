@@ -1049,3 +1049,68 @@
 .handoff > [role="status"] > span {
     @apply flex-wrap;
 }
+/* Scope clarification: one question line over light rows; only the chosen activity explains itself. */
+.scopeChoices {
+    display: grid;
+    min-width: 0;
+    padding: 2px 14px 10px;
+    color: var(--foreground);
+}
+.scopePrompt {
+    padding-inline: 10px;
+    font-size: var(--text-conversation);
+    line-height: var(--text-conversation--line-height);
+    font-weight: 600;
+}
+.scopeReason {
+    margin-bottom: 6px;
+    padding-inline: 10px;
+    color: var(--muted-foreground);
+    font-size: var(--text-conversation-sm);
+    line-height: var(--text-conversation-sm--line-height);
+}
+.scopeOptions {
+    gap: 0;
+}
+.scopeOption {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 10px;
+    row-gap: 2px;
+    align-items: center;
+    padding: 9px 10px;
+    border-radius: var(--radius-option);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--muted);
+    }
+    &:has([data-checked]) {
+        background: color-mix(in oklab, var(--muted) 70%, transparent);
+    }
+    &:has([data-disabled]) {
+        cursor: default;
+    }
+}
+.scopeOptionLabel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    font-weight: 500;
+}
+.scopeSuggested,
+.scopeKey {
+    color: var(--muted-foreground);
+    font-size: var(--text-conversation-sm);
+    font-weight: 400;
+}
+.scopeOptionDetail {
+    grid-column: 2 / -1;
+    color: var(--muted-foreground);
+    font-size: var(--text-conversation-sm);
+    line-height: var(--text-conversation-sm--line-height);
+}
+.scopeOption:not(:has([data-checked])) .scopeOptionDetail {
+    display: none;
+}

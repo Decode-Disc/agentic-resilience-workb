@@ -1490,13 +1490,14 @@ test("the progress header points to the conversation's decision instead of repea
         name: "Documentary progress",
     });
     expect(
-        screen.getAllByRole("group", {
+        screen.getAllByRole("region", {
             name: "The Sources Agent reached its time limit",
         }),
     ).toHaveLength(1);
-    expect(within(progress).queryByRole("group")).toBeNull();
     expect(
-        within(progress).queryByRole("button", { name: "Continue once" }),
+        within(progress).queryByRole("button", {
+            name: "Continue preparation",
+        }),
     ).toBeNull();
     fireEvent.click(
         within(progress).getByRole("button", { name: "Open decision" }),
@@ -1542,22 +1543,26 @@ test("a notice in the conversation renders its approval card", () => {
         .query(api.execution.approvals.get)
         .returns(timeLimitView());
     render(<ConnectedStartWorkspace runId={runId} />);
+    const card = screen.getByRole("region", {
+        name: "The Sources Agent reached its time limit",
+    });
     expect(
-        screen.getByRole("group", {
-            name: "The Sources Agent reached its time limit",
-        }),
-    ).toBeTruthy();
+        within(card)
+            .getAllByRole("button", { pressed: false })
+            .map((option) => option.textContent),
+    ).toEqual([
+        expect.stringContaining("Use what's prepared"),
+        expect.stringContaining("Continue preparation"),
+    ]);
     expect(
-        screen.getByRole("button", { name: "Use what's prepared" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Continue once" })).toBeTruthy();
-    expect(
-        screen.getByRole("button", { name: "Always continue" }),
-    ).toBeTruthy();
+        within(card).getByRole<HTMLButtonElement>("button", {
+            name: "Confirm",
+        }).disabled,
+    ).toBe(true);
     expect(document.body.textContent).not.toMatch(timeLimitRaw);
 });
 
-test("Continue once decides through approvals with the request id", async () => {
+test("continuing once is chosen, confirmed and decided through approvals with the request id", async () => {
     const decide = vi.fn().mockResolvedValue(timeLimitView());
     convexReactHarness.mutation(api.execution.approvals.decide).uses(decide);
     convexReactHarness
@@ -1571,14 +1576,20 @@ test("Continue once decides through approvals with the request id", async () => 
         .returns(timeLimitNotice());
     render(<ConnectedStartWorkspace runId={runId} />);
     expect(
-        screen.getByRole("group", {
+        screen.getByRole("region", {
             name: "The Sources Agent reached its time limit",
         }),
     ).toBeTruthy();
     expect(
         screen.queryByRole("button", { name: "Resume research" }),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Continue once" }));
+    fireEvent.click(
+        screen.getByRole("button", { name: "Continue preparation" }),
+    );
+    expect(decide).not.toHaveBeenCalled();
+    fireEvent.click(
+        screen.getByRole("button", { name: "Confirm: Continue preparation" }),
+    );
     await waitFor(() =>
         expect(decide).toHaveBeenCalledWith({
             requestId: approvalRequestId,
@@ -1599,11 +1610,11 @@ test("Continue preparation is disabled with its reason before any attempt, while
         .paginatedQuery(api.workbench.history)
         .returns(timeLimitNotice());
     render(<ConnectedStartWorkspace runId={runId} />);
-    const once = screen.getByRole("button", { name: "Continue once" });
-    const always = screen.getByRole("button", { name: "Always continue" });
-    expect(once).toHaveProperty("disabled", true);
-    expect(always).toHaveProperty("disabled", true);
-    expect(once.getAttribute("aria-describedby")).toBeTruthy();
+    const proceed = screen.getByRole("button", {
+        name: "Continue preparation",
+    });
+    expect(proceed).toHaveProperty("disabled", true);
+    expect(proceed.getAttribute("aria-describedby")).toBeTruthy();
     expect(
         screen.getByText(
             "Another of your analyses is running. Continue when it finishes, or use what's prepared now.",
@@ -1637,6 +1648,9 @@ test("a refused decision shows that it was already decided", async () => {
     render(<ConnectedStartWorkspace runId={runId} />);
     fireEvent.click(
         screen.getByRole("button", { name: "Use what's prepared" }),
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: "Confirm: Use what's prepared" }),
     );
     expect(
         await screen.findByText(
@@ -1770,10 +1784,11 @@ test("an unrecoverable Sources stop offers Use what's prepared through its decis
     fireEvent.click(
         within(progress).getByRole("button", { name: "Use what's prepared" }),
     );
-    const card = screen.getByRole("group", { name: "Use what's prepared" });
+    const card = screen.getByRole("region", { name: "Use what's prepared?" });
     expect(
-        within(card).getByRole("button", { name: "Allow once" }),
+        within(card).getByRole("button", { name: "Use what's prepared" }),
     ).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Not yet" })).toBeTruthy();
     await waitFor(() =>
         expect(usePrepared).toHaveBeenCalledWith({
             runId,

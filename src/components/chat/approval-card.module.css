@@ -1,0 +1,161 @@
+/* A pending decision stands apart from the thread: review-amber frame and header, numbered outcomes, one confirmation. */
+.card {
+    display: grid;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid color-mix(in oklab, var(--review) 70%, var(--border));
+    border-radius: calc(12px * var(--radius-scale));
+    background: var(--card);
+    box-shadow: var(--shadow-review);
+    color: var(--foreground);
+    font-size: 13px;
+    line-height: 1.4;
+}
+.head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid
+        color-mix(in oklab, var(--review) 40%, var(--border));
+    background: color-mix(in oklab, var(--review) 16%, var(--card));
+    font-weight: 600;
+
+    > svg {
+        color: var(--review-foreground);
+    }
+}
+.flag {
+    margin-inline-start: auto;
+    color: var(--review-foreground);
+    font-size: 11.5px;
+    font-weight: 500;
+}
+.options {
+    display: grid;
+    gap: 1px;
+    padding: 6px;
+}
+.option {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 1px;
+    align-items: baseline;
+    width: 100%;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: calc(8px * var(--radius-scale));
+    background: transparent;
+    color: var(--foreground);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: background-color 0.12s;
+
+    &:hover:not(:disabled) {
+        background: var(--muted);
+    }
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
+    }
+    &:disabled {
+        cursor: default;
+        color: var(--muted-foreground);
+    }
+    > .key {
+        display: inline-grid;
+        place-items: center;
+        width: 18px;
+        height: 18px;
+        border: 1px solid var(--border);
+        border-radius: calc(5px * var(--radius-scale));
+        background: var(--card);
+        color: var(--muted-foreground);
+        font: inherit;
+        font-size: 11px;
+    }
+    &[aria-pressed="true"] {
+        background: color-mix(in oklab, var(--foreground) 8%, var(--card));
+        box-shadow: inset 0 0 0 1px var(--foreground);
+
+        > .key {
+            border-color: var(--foreground);
+            background: var(--foreground);
+            color: var(--background);
+        }
+    }
+}
+.label {
+    font-weight: 500;
+}
+.consequence,
+.reason {
+    grid-column: 2;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    line-height: 1.45;
+    text-wrap: pretty;
+}
+.reason {
+    color: var(--review-foreground);
+}
+.foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+}
+.hint,
+.standing {
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+.standing {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+}
+/* A decided request keeps only what happened, framed so it still reads as a decision rather than thread prose. */
+.receipt {
+    --receipt-tone: var(--muted-foreground);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+    padding: 7px 8px 7px 10px;
+    border: 1px solid
+        color-mix(in oklab, var(--receipt-tone) 35%, var(--border));
+    border-radius: calc(10px * var(--radius-scale));
+    background: color-mix(in oklab, var(--receipt-tone) 8%, var(--card));
+    color: var(--foreground);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    outline: none;
+
+    &[data-state="done"] {
+        --receipt-tone: var(--approved);
+    }
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
+    > svg {
+        color: var(--receipt-tone);
+    }
+    > span {
+        flex: 1 1 12rem;
+        min-width: 0;
+    }
+}
+.foot > :last-child {
+    margin-inline-start: auto;
+}

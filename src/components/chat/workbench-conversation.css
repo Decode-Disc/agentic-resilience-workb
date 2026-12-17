@@ -107,7 +107,7 @@
         &:has(.chat-composer-mode) {
             --pending-body-max-height: 26cqh;
         }
-        &:has([data-slot="agent-question"]) {
+        &[data-composer-inset] {
             --pending-body-max-height: min(42dvh, 66cqh);
         }
     }
@@ -248,20 +248,6 @@
     cursor: pointer;
     font-size: 12.5px;
     font-weight: 500;
-}
-/* A contextual composer shares the outer border and appears before the footer. */
-[data-slot="conversation-pending-panel"]:has([data-composer-action]) {
-    border: var(--pending-border);
-    border-radius: var(--pending-radius);
-    background: var(--pending-surface);
-    > [data-slot="conversation-pending-details"],
-    > [data-slot="conversation-pending-footer"] {
-        border: 0;
-        background: transparent;
-    }
-    > [data-slot="conversation-pending-footer"] {
-        order: 3;
-    }
 }
 [data-slot="conversation-pending-details"] > summary::-webkit-details-marker {
     display: none;
@@ -1141,7 +1127,6 @@
         --composer-field-min-height: 48px;
         --composer-field-max-height: 84px;
         --composer-field-padding: 10px 12px;
-        margin-inline: 14px;
 
         .chat-composer-mode {
             padding: 0 0 6px;
@@ -1151,7 +1136,6 @@
             --composer-field-min-height: 44px;
             --composer-field-max-height: 72px;
             --composer-field-padding: 8px 10px;
-            margin-inline: 12px;
         }
     }
 
@@ -1168,10 +1152,6 @@
             }
         }
     }
-}
-[data-slot="conversation-pending-panel"]:has([data-slot="agent-question"])
-    > [data-composer-placement][data-composer-action] {
-    margin-bottom: 12px;
 }
 [data-slot="conversation-composer"][data-composer-placement="docked-program"] {
     &[data-composer-action] [data-slot="prompt-composer-submit"] {
@@ -1672,5 +1652,94 @@ summary:hover > .chat-pending-toggle {
 @media (prefers-reduced-motion: reduce) {
     [data-slot="conversation-jump-activity"] {
         animation: none;
+    }
+}
+
+/*
+ * A question answered in place holds its composer inside the card, inset by the composer's outer ring so the corners
+ * stay concentric; a research program keeps the conversation composer docked beneath it as a separate channel.
+ * Listed last above the folded row's specificity: the card carries the one border and surface whether folded or not.
+ */
+[data-slot="conversation-pending-panel"][data-composer-inset][data-expanded]:has(
+    > [data-slot="conversation-composer"]
+) {
+    --pending-composer-inset: 6px;
+    --pending-radius: calc(
+        16px *
+        var(--radius-scale) +
+        2px +
+        var(--pending-composer-inset)
+    );
+    border: var(--pending-border);
+    border-radius: var(--pending-radius);
+    background: var(--pending-surface);
+
+    > [data-slot="conversation-pending-details"],
+    > [data-slot="conversation-pending-summary"],
+    > [data-slot="conversation-pending-footer"] {
+        border: 0;
+        background: transparent;
+    }
+    > [data-slot="conversation-composer"] {
+        margin: 0 var(--pending-composer-inset) var(--pending-composer-inset);
+    }
+}
+
+/*
+ * A research program is a deliverable, not a prompt: its card closes on all sides and stands above the conversation
+ * composer, which docks beneath it as a separate channel.
+ */
+[data-slot="conversation-pending-panel"]:not(
+    [data-composer-inset]
+)[data-expanded]:has(> [data-slot="conversation-composer"]) {
+    --pending-card-radius: var(--pending-radius);
+    --pending-surface: var(--card);
+    border: 0;
+
+    > [data-slot="conversation-pending-details"],
+    > [data-slot="conversation-pending-summary"],
+    > [data-slot="conversation-pending-footer"] {
+        /* The raised token's ring would draw a seam between regions; the regions' borders already outline the card. */
+        box-shadow: 0 10px 22px -16px
+            color-mix(in oklab, var(--foreground) 40%, transparent);
+    }
+    background: transparent;
+    gap: 0;
+
+    > [data-slot="conversation-composer"] {
+        margin: 8px 0 0;
+    }
+    > :is(
+            [data-slot="conversation-pending-details"],
+            [data-slot="conversation-pending-summary"]
+        ):not(:has(~ [data-slot="conversation-pending-footer"])),
+    > [data-slot="conversation-pending-footer"] {
+        border-bottom: var(--pending-border);
+        border-radius: 0 0 var(--pending-card-radius) var(--pending-card-radius);
+    }
+    > :is(
+            [data-slot="conversation-pending-details"],
+            [data-slot="conversation-pending-summary"]
+        ):not(:has(~ [data-slot="conversation-pending-footer"])) {
+        border-radius: var(--pending-card-radius);
+    }
+    &[data-expanded="false"] {
+        > [data-slot="conversation-pending-details"] {
+            border: var(--pending-border);
+            border-right: 0;
+            border-radius: var(--pending-card-radius) 0 0
+                var(--pending-card-radius);
+            background: var(--pending-surface);
+        }
+        > [data-slot="conversation-pending-footer"] {
+            align-self: stretch;
+            display: flex;
+            align-items: center;
+            border: var(--pending-border);
+            border-left: 0;
+            border-radius: 0 var(--pending-card-radius)
+                var(--pending-card-radius) 0;
+            background: var(--pending-surface);
+        }
     }
 }

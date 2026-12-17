@@ -115,6 +115,8 @@ export type PreviewMessage = {
     status?: "running" | "interrupted";
     delivery?: "queued" | "steered" | "processed" | "removed";
     deliveryTurnId?: string;
+    /** An approval request the reply carries, rendered by the host's approval card. */
+    approvalRequestId?: string;
 };
 type PreviewHistoryEntry =
     | { kind: "message"; message: PreviewMessage }
@@ -580,7 +582,17 @@ function previewMessages(messages: PreviewMessage[]): ThreadMessageLike[] {
         .map((message) => ({
             id: message.id,
             role: message.from ?? "user",
-            content: message.text,
+            content: message.approvalRequestId
+                ? [
+                      { type: "text" as const, text: message.text },
+                      {
+                          type: "tool-call" as const,
+                          toolCallId: `${message.id}-approval`,
+                          toolName: "approval",
+                          args: { requestId: message.approvalRequestId },
+                      },
+                  ]
+                : message.text,
             createdAt: message.createdAt
                 ? new Date(message.createdAt)
                 : undefined,
@@ -1797,6 +1809,18 @@ export function useStartConversationPreview(
                       },
             );
         },
+        /** Adds illustrative replies that each carry an approval request. */
+        showApprovals: (requests: readonly { id: string; text: string }[]) =>
+            update({
+                messages: requests.map((request) => ({
+                    id: `approval-${request.id}`,
+                    from: "assistant" as const,
+                    agentId: "sources",
+                    createdAt: new Date().toISOString(),
+                    text: request.text,
+                    approvalRequestId: request.id,
+                })),
+            }),
         restartPreparation: () =>
             setState((current) =>
                 sourcePreparation(current).state === "running"
