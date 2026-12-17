@@ -318,7 +318,7 @@ test.each([
         const metadata = vi.spyOn(ctx.db.system, "get");
         const result = await completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: needs.map((n) => ({
                 needId: n.id,
                 unfinished: [],

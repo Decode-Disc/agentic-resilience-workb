@@ -241,7 +241,7 @@ async function recoveredSubmission(
         replacementId: replacement.requestId,
         completion: {
             kind: "complete" as const,
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",
@@ -527,7 +527,7 @@ test("capacity planning preserves independent qualification when earlier contrib
     const result = await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",
@@ -704,7 +704,7 @@ test.each([
     const result = await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",
@@ -843,7 +843,7 @@ test("controlled material is handed off partially with exact contribution versio
     const material = await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",
@@ -948,7 +948,7 @@ test("missing control configuration retains unfinished work and creates no quali
         f.t.run((ctx) =>
             completeSources(ctx, f.preparationId, {
                 kind: "complete",
-                needsRevision: 1,
+                needListRevision: 1,
                 needs: [
                     {
                         needId: "common-context",
@@ -1057,7 +1057,7 @@ test("need outcomes can reference canonical shared readings without duplicating 
     const material = await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",

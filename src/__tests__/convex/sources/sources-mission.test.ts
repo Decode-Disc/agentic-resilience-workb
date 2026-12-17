@@ -233,7 +233,7 @@ test("a need cannot be completed by a successful search that neither supplies ma
         f.t.run((ctx) =>
             completeSources(ctx, preparationId, {
                 kind: "complete",
-                needsRevision: 1,
+                needListRevision: 1,
                 needs: [
                     {
                         needId: "common-context",
@@ -247,7 +247,7 @@ test("a need cannot be completed by a successful search that neither supplies ma
     const examinedGap = await f.t.run((ctx) =>
         completeSources(ctx, preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",

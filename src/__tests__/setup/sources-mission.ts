@@ -21,12 +21,12 @@ import {
     claimFixtureOperation,
     dispatchFixtureOperation,
 } from "@/__tests__/setup/pi-mission";
+import { setDeploymentSettings } from "./deployment-settings";
 import { retainFixtureOutput } from "./pi-mission";
 import {
     seedInspectedEvidence,
     seedSourcePreparation,
 } from "./source-preparation";
-import { setDeploymentSettings } from "./deployment-settings";
 
 /** Declares an already-adopted referenced read for capacity/history fixtures; reading behavior tests dispatch the real operation. */
 export async function recordDocumentaryRead(
@@ -132,7 +132,8 @@ export async function recordDocumentaryRead(
             scope: {
                 kind: "sources",
                 preparationId: mission.scope.preparationId,
-                needsRevision: preparation?.sourcesMission?.needsRevision ?? 1,
+                needListRevision:
+                    preparation?.sourcesMission?.needListRevision ?? 1,
             },
             target: {
                 kind: "capture",

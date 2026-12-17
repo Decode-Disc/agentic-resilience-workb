@@ -145,7 +145,7 @@ export async function seedHistoricalResearchState(
     }
     const result = {
         version: 1 as const,
-        needsRevision: preparation.sourcesMission.needsRevision,
+        needListRevision: preparation.sourcesMission.needListRevision,
         outcome: options.outcome,
         documents,
         needs: preparation.sourcesMission.needs.map((need) => ({

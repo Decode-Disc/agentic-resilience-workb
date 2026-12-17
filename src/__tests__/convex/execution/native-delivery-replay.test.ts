@@ -1228,7 +1228,7 @@ test("native reopen and compaction preserve Sources assessment authorship and co
             searches: {
                 used: 2,
                 limit: 6,
-                blockCode: null,
+                exhaustedCode: null,
             },
         },
         documentaryAssessment: {
@@ -1752,7 +1752,7 @@ test("native Workbench consultation preserves captured and retained sets through
                             contentHash: document.contentHash,
                         },
                         retainedSnapshot: {
-                            needsRevision: frozen.needsRevision,
+                            needListRevision: frozen.needListRevision,
                             captureId: document.captureId,
                             contentHash: document.contentHash,
                             qualificationTaskId: document.qualificationTaskId,
@@ -1828,7 +1828,8 @@ test("native Workbench consultation preserves captured and retained sets through
         kind: "success",
         value: {
             preparationId: f.preparationId,
-            needsRevision: before.preparation?.sourcesMission?.needsRevision,
+            needListRevision:
+                before.preparation?.sourcesMission?.needListRevision,
             outcome: {
                 needId,
                 unfinished: [

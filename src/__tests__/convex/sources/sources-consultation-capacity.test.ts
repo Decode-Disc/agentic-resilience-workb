@@ -242,3 +242,60 @@ test.each([
     expect(snapshot.activeWork.contributionObservations).toHaveLength(count);
     expect(page.history.entries.length).toBeGreaterThan(0);
 });
+
+test("consultationContext reports trimming with Truncated keys and never exposes a Complete key", () => {
+    const consultationContext =
+        getAgentDefinition("sources_v1").consultationContext;
+    assert(consultationContext);
+    const contributionObservations = Array.from({ length: 40 }, (_, index) => ({
+        taskId: `task-${index}`,
+        captureId: `capture-${index}`,
+        contributions: [{ id: `contribution-${index}`, version: 1 }],
+    }));
+    const workOutcomes = Array.from({ length: 6 }, (_, index) => ({
+        requestId: `request-${index}`,
+        status: "completed",
+    }));
+    const snapshot = {
+        activeWork: { contributionObservations, workOutcomes },
+    };
+    const encoder = new TextEncoder();
+    const fullBytes = encoder.encode(JSON.stringify(snapshot)).byteLength;
+    const baseBytes = encoder.encode(
+        JSON.stringify({
+            activeWork: {
+                contributionObservations: [],
+                workOutcomes: [],
+                contributionObservationsTotal: contributionObservations.length,
+                contributionObservationsTruncated: false,
+                workOutcomesTotal: workOutcomes.length,
+                workOutcomesTruncated: false,
+            },
+        }),
+    ).byteLength;
+    const tightLimit = Math.floor((baseBytes + fullBytes) / 2);
+    expect(tightLimit).toBeGreaterThan(baseBytes);
+    expect(tightLimit).toBeLessThan(fullBytes);
+
+    const trimmed = consultationContext(snapshot, tightLimit);
+    const activeWork = trimmed.activeWork as Record<string, unknown>;
+    expect(
+        encoder.encode(JSON.stringify(trimmed)).byteLength,
+    ).toBeLessThanOrEqual(tightLimit);
+    expect(activeWork.contributionObservationsTotal).toBe(
+        contributionObservations.length,
+    );
+    expect(activeWork.contributionObservationsTruncated).toBe(true);
+    expect(activeWork).not.toHaveProperty("contributionObservationsComplete");
+    expect(activeWork).not.toHaveProperty("workOutcomesComplete");
+
+    const untrimmed = consultationContext(snapshot, fullBytes);
+    const untrimmedWork = untrimmed.activeWork as Record<string, unknown>;
+    expect(untrimmedWork).not.toHaveProperty(
+        "contributionObservationsTruncated",
+    );
+    expect(untrimmedWork).not.toHaveProperty("workOutcomesTruncated");
+    expect(untrimmedWork.contributionObservations).toEqual(
+        contributionObservations,
+    );
+});

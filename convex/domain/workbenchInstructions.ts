@@ -327,7 +327,7 @@ export async function processWorkbenchInstructions(
             const needId = `instruction:${request._id}`;
             const proposed = {
                 ...data,
-                needsRevision: data.needsRevision + 1,
+                needListRevision: data.needListRevision + 1,
                 needs: [
                     ...data.needs,
                     {

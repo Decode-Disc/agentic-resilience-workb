@@ -211,7 +211,8 @@ test("a revision refusal before worker start settles waiting work and permits th
         await ctx.db.patch(f.preparationId, {
             sourcesMission: {
                 ...preparation.sourcesMission,
-                needsRevision: preparation.sourcesMission.needsRevision + 1,
+                needListRevision:
+                    preparation.sourcesMission.needListRevision + 1,
             },
         });
     });

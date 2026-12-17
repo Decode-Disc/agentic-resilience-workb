@@ -459,7 +459,7 @@ test("invalid long need identifiers receive a bounded actionable summary", async
     const { ConvexError } = await import("convex/values");
     const response = {
         kind: "complete" as const,
-        needsRevision: 1,
+        needListRevision: 1,
         needs: Array.from({ length: 1 }, (_, i) => ({
             needId: `${i}:${"x".repeat(60000)}`,
             unfinished: ["Not examined"],
@@ -507,7 +507,7 @@ test("native completion refuses feedback that only fits before its tool wrapper"
         .run((ctx) =>
             completeSources(ctx, f.preparationId, {
                 kind: "complete",
-                needsRevision: 1,
+                needListRevision: 1,
                 needs: needs.map((need) => ({ ...need, workRequestIds: [] })),
             }),
         )
