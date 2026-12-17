@@ -17,7 +17,6 @@ import {
     examineDocumentaryContributions,
 } from "@convex/integrations/documentaryControl";
 import { isOpenRouterConfigured } from "@convex/integrations/openRouterConfiguration";
-import { MAX_CONTEXT_BYTES } from "@convex/resourcePolicy";
 import { simulatedDocumentaryControl } from "@convex/sourcesSimulation";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { Infer } from "convex/values";
@@ -128,16 +127,6 @@ export async function examineContributions(
             )
                 return sourcesRefusals.unavailable("documentary_quote_invalid");
             evidence.push(reading);
-            if (
-                new TextEncoder().encode(
-                    JSON.stringify({
-                        contributions,
-                        evidence,
-                        needs: needContext,
-                    }),
-                ).length > MAX_CONTEXT_BYTES
-            )
-                return sourcesRefusals.unavailable("model_input_capacity");
         }
     }
     const examination = { contributions, evidence, needs: needContext };

@@ -41,8 +41,8 @@ import { effectiveModelConfiguration } from "@convex/modelConfigurationSchema";
 import { readWorkbenchQualificationDeadline } from "@convex/qualificationAccess";
 import { patchQualificationReceipt } from "@convex/qualificationUsage";
 import {
+    CONVEX_MAX_DOCUMENT_BYTES,
     HISTORY_PAGE_SIZE,
-    MAX_CONTEXT_BYTES,
     MAX_OBSERVABLE_OUTPUT_BYTES,
     SOURCE_COMPARISON_MAX_OUTPUT_BYTES,
 } from "@convex/resourcePolicy";
@@ -50,7 +50,7 @@ import {
     paginationOptsValidator,
     paginationResultValidator,
 } from "convex/server";
-import { type Infer, v } from "convex/values";
+import { getDocumentSize, type Infer, type Value, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
 import { agentToolSchemas } from "./agentDefinition";
@@ -1281,8 +1281,6 @@ export const beginOneShot = internalMutation({
                 sourceId: receipt.sourceId,
                 now: Date.now(),
             });
-        if (new TextEncoder().encode(args.inputJson).length > MAX_CONTEXT_BYTES)
-            throw executionError("context_capacity");
         const runId = receipt.runId;
         const existing = await ctx.db
             .query("agentInvocations")
@@ -1298,23 +1296,31 @@ export const beginOneShot = internalMutation({
                 throw executionError("invocation_identity_conflict");
             return existing._id;
         }
-        const id = await ctx.db.insert("agentInvocations", {
+        const document = {
             generationBackend: AI_SDK_BACKEND,
-            journalVersion: 1,
+            journalVersion: 1 as const,
             runId: receipt.runId,
             corpusRevisionId: receipt.corpusRevisionId,
             generation: receipt.executionGeneration,
             definitionVersion: receipt.workflowVersion ?? 1,
             taskKey: receipt.operationKey,
-            provenance: "live",
-            status: "started",
+            provenance: "live" as const,
+            status: "started" as const,
             inputJson: args.inputJson,
             inputContentHash: sha256Hex(args.inputJson),
             preparationInputHash: receipt.inputHash,
             structuredOutputPolicy: receipt.structuredOutputPolicy,
             providerCallId: receipt._id,
             createdAt: Date.now(),
-        });
+        };
+        // The retained input is stored inline on the invocation document, so the real
+        // bound is Convex's document limit for the whole record, not a context proxy.
+        const storedDocument: Record<string, Value> = {};
+        for (const [key, value] of Object.entries(document))
+            if (value !== undefined) storedDocument[key] = value as Value;
+        if (getDocumentSize(storedDocument) > CONVEX_MAX_DOCUMENT_BYTES)
+            throw executionError("context_capacity");
+        const id = await ctx.db.insert("agentInvocations", document);
         await ctx.db.patch(receipt._id, { invocationId: id });
         const invocation = await ctx.db.get(id);
         if (!invocation) throw executionError("invocation_unavailable");

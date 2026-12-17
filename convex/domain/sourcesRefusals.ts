@@ -98,12 +98,6 @@ export const sourcesRefusals = defineRefusalCatalog({
         diagnostic:
             "This operation needs a valid Sources preparation scope, which the current request does not have. No change was applied.",
     },
-    model_input_capacity: {
-        defaultKind: "unavailable",
-        nature: "permanent",
-        diagnostic:
-            "The model input exceeds the retained capacity for this control. Narrow the submitted material and retry; no contribution was adopted.",
-    },
     source_not_owned: {
         defaultKind: "refused",
         nature: "permanent",

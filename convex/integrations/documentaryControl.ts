@@ -13,7 +13,6 @@ import type {
 } from "@convex/domain/sourcesContracts";
 import { sourcesDocumentaryMethod } from "@convex/execution/agentSkillContracts";
 import { skillResource } from "@convex/execution/agentSkills";
-import { MAX_CONTEXT_BYTES } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { z } from "zod";
 import {
@@ -50,24 +49,19 @@ export type DocumentaryControlAttempt = AttemptReceipt &
         | { status: "failed"; errorCode: string; retryable: boolean }
     );
 
-/** Feedback takes only the room the examination leaves, so it can never cost the retry it is meant to help. */
+/**
+ * Retry feedback is always attached in full. Model-context capacity is enforced by the
+ * transport against the routed model's real context window, never by a byte proxy here.
+ */
 function examinationPrompt(
     input: object,
     previousDiagnostic: Doc<"providerCalls">["diagnostic"],
 ): string {
-    const examination = JSON.stringify(input);
-    if (!previousDiagnostic) return examination;
-    const feedback = documentaryControlFeedback(previousDiagnostic);
-    const { reason, explanation } = feedback;
-    const prompts = [feedback, { reason, explanation }].map((retryFeedback) =>
-        JSON.stringify({ ...input, retryFeedback }),
-    );
-    return (
-        prompts.find(
-            (prompt) =>
-                new TextEncoder().encode(prompt).length <= MAX_CONTEXT_BYTES,
-        ) ?? examination
-    );
+    if (!previousDiagnostic) return JSON.stringify(input);
+    return JSON.stringify({
+        ...input,
+        retryFeedback: documentaryControlFeedback(previousDiagnostic),
+    });
 }
 
 /** Examines exact supplied evidence and preserves independently useful documentary contributions. */
