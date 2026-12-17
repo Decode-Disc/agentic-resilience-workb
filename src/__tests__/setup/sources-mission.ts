@@ -160,6 +160,18 @@ export async function recordDocumentaryRead(
     return requestId;
 }
 
+/** Deterministic multi-passage capture text whose cited readings serialize well above 128 KiB. */
+export function largeDocumentaryBlocks(count: number, blockCharacters = 3400) {
+    const quotations = Array.from({ length: count }, (_, index) => {
+        const sentence = `Segment ${index} describes workflow capability ${index} for the platform. `;
+        return sentence
+            .repeat(Math.ceil(blockCharacters / sentence.length))
+            .slice(0, blockCharacters)
+            .trim();
+    });
+    return { text: quotations.join("\n\n"), quotations };
+}
+
 export const sourcesTestEnvelope = {
     version: 1 as const,
     maxNeeds: 12,
