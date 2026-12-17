@@ -1315,10 +1315,10 @@ export const beginOneShot = internalMutation({
         };
         // The retained input is stored inline on the invocation document, so the real
         // bound is Convex's document limit for the whole record, not a context proxy.
-        const storedDocument: Record<string, Value> = {};
-        for (const [key, value] of Object.entries(document))
-            if (value !== undefined) storedDocument[key] = value as Value;
-        if (getDocumentSize(storedDocument) > CONVEX_MAX_DOCUMENT_BYTES)
+        const storedFields = Object.fromEntries(
+            Object.entries(document).filter(([, value]) => value !== undefined),
+        ) as Record<string, Value>;
+        if (getDocumentSize(storedFields) > CONVEX_MAX_DOCUMENT_BYTES)
             throw executionError("context_capacity");
         const id = await ctx.db.insert("agentInvocations", document);
         await ctx.db.patch(receipt._id, { invocationId: id });
