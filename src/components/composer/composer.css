@@ -1,28 +1,70 @@
-/* Layout contract: an ancestor may set --composer-surface-alpha to let content behind the composer show through. */
+/*
+ * Layout contract: an ancestor may set --composer-surface-alpha to let content behind the composer show through.
+ * A double shell: a hairline frame, a 2px card-coloured gap and a concentric quiet fill that clears to the card on
+ * focus while the hairline darkens and a faint halo fades in. The fill is the padding box, so its corners follow the
+ * frame's radius minus the gap.
+ */
 [data-slot="composer-surface"] {
     --composer-card: color-mix(
         in oklab,
         var(--card) var(--composer-surface-alpha, 100%),
         transparent
     );
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    --composer-fill: color-mix(
+        in oklab,
+        color-mix(in oklab, var(--card) 94%, var(--foreground))
+            var(--composer-surface-alpha, 100%),
+        transparent
+    );
+    --composer-gap: 2px;
+    --composer-inner-radius: calc(16px * var(--radius-scale));
+    --composer-hairline: color-mix(
+        in oklab,
+        var(--foreground) 14%,
+        transparent
+    );
+    /* A docked host sets --composer-content-align: flex-end so the toolbar stays put while the card springs. */
+    display: flex;
+    flex-direction: column;
+    justify-content: var(--composer-content-align, flex-start);
     min-width: 0;
     overflow: visible;
-    border: 1px solid var(--input-border);
-    border-radius: calc(16px * var(--radius-scale));
-    background: var(--composer-card);
-    box-shadow: var(--surface-shadow-raised);
-    transition: border-color 160ms ease-out;
+    border: var(--composer-gap) solid var(--composer-card);
+    border-radius: calc(var(--composer-inner-radius) + var(--composer-gap));
+    background: var(--composer-fill) padding-box;
+    box-shadow:
+        0 0 0 1px var(--composer-hairline),
+        var(--surface-shadow-raised);
+    transition:
+        background-color 220ms cubic-bezier(0.25, 1, 0.5, 1),
+        box-shadow 220ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 [data-slot="composer-surface"]:focus-within {
-    border-color: var(--ring);
+    --composer-fill: var(--composer-card);
+    --composer-hairline: color-mix(
+        in oklab,
+        var(--foreground) 30%,
+        transparent
+    );
+    box-shadow:
+        0 0 0 1px var(--composer-hairline),
+        0 0 0 4px color-mix(in oklab, var(--ring) 10%, transparent),
+        var(--surface-shadow-raised);
 }
 .composer-field {
     position: relative;
     min-width: 0;
-    border-radius: calc(15px * var(--radius-scale))
-        calc(15px * var(--radius-scale)) 0 0;
+    border-radius: var(--composer-inner-radius) var(--composer-inner-radius) 0 0;
+}
+.composer-content {
+    flex: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+}
+/* While the card springs taller, new content stays inside it instead of spilling past its edge. */
+[data-slot="composer-surface"][data-growing] {
+    overflow: clip;
 }
 .composer-field textarea {
     display: block;
@@ -39,17 +81,13 @@
     font-size: 15px;
     line-height: 24px;
     outline: none;
-    transition:
-        min-height 180ms ease-out,
-        padding 180ms ease-out;
 }
 .composer-field textarea::placeholder {
     color: var(--muted-foreground);
 }
 .composer-context {
     padding: 10px 14px 0;
-    border-radius: calc(15px * var(--radius-scale))
-        calc(15px * var(--radius-scale)) 0 0;
+    border-radius: var(--composer-inner-radius) var(--composer-inner-radius) 0 0;
 }
 .composer-context + .composer-field {
     border-radius: 0;
@@ -61,8 +99,18 @@
     gap: 8px;
     min-width: 0;
     padding: 4px 8px 8px;
-    border-radius: 0 0 calc(15px * var(--radius-scale))
-        calc(15px * var(--radius-scale));
+    border-radius: 0 0 var(--composer-inner-radius) var(--composer-inner-radius);
+}
+/* A brief press on the toolbar's controls; the shared button keeps its own colour and focus transitions. */
+[data-slot="composer-toolbar"] button {
+    transition-property:
+        color, background-color, border-color, box-shadow, opacity, translate,
+        scale;
+    transition-duration: 140ms;
+    transition-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
+}
+[data-slot="composer-toolbar"] button:active:not(:disabled) {
+    scale: 0.96;
 }
 .composer-toolbar-context {
     min-width: 0;
@@ -126,11 +174,94 @@
         gap: 2px;
     }
 }
-@media (prefers-reduced-motion: reduce) {
-    [data-slot="composer-surface"],
-    .composer-field textarea {
-        transition: none;
+/*
+ * A folded card is one row: the tools button, the one-line field and the send action. The model, the toolbar
+ * context and any card context return when the analyst works in it.
+ */
+[data-slot="composer-surface"][data-folded] {
+    cursor: text;
+}
+[data-slot="composer-surface"][data-folded] .composer-content {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+}
+[data-slot="composer-surface"][data-folded] .composer-field {
+    grid-area: 1 / 2;
+}
+[data-slot="composer-surface"][data-folded] [data-slot="composer-toolbar"],
+[data-slot="composer-surface"][data-folded] .composer-tools {
+    display: contents;
+}
+[data-slot="composer-surface"][data-folded] .composer-context,
+[data-slot="composer-surface"][data-folded] .composer-toolbar-context,
+[data-slot="composer-surface"][data-folded]
+    .composer-tools
+    > :not(.composer-plus) {
+    display: none;
+}
+[data-slot="composer-surface"][data-folded] .composer-plus {
+    grid-area: 1 / 1;
+    margin-left: 8px;
+}
+[data-slot="composer-surface"][data-folded] .composer-submit {
+    grid-area: 1 / 3;
+    margin-right: 6px;
+}
+[data-slot="composer-surface"][data-folded] .composer-field textarea {
+    padding-block: 13px;
+    padding-inline: 10px;
+}
+[data-slot="composer-surface"][data-folded]
+    .composer-content:not(:has(.composer-plus))
+    .composer-field
+    textarea {
+    padding-left: 16px;
+}
+[data-slot="composer-surface"][data-revealing]
+    .composer-tools
+    > :not(.composer-plus),
+[data-slot="composer-surface"][data-revealing] .composer-toolbar-context,
+[data-slot="composer-surface"][data-revealing] .composer-context {
+    animation: composer-reveal 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94) 80ms
+        both;
+}
+@keyframes composer-reveal {
+    from {
+        opacity: 0;
+        translate: 0 3px;
     }
+}
+@media (prefers-reduced-motion: reduce) {
+    [data-slot="composer-toolbar"] button:active:not(:disabled) {
+        scale: none;
+    }
+    [data-slot="composer-surface"][data-revealing]
+        .composer-tools
+        > :not(.composer-plus),
+    [data-slot="composer-surface"][data-revealing] .composer-toolbar-context,
+    [data-slot="composer-surface"][data-revealing] .composer-context {
+        animation: composer-reveal-fade 120ms ease-out both;
+    }
+}
+@keyframes composer-reveal-fade {
+    from {
+        opacity: 0;
+    }
+}
+/*
+ * Composer menus open from their trigger over the draft, so they read as a raised layer: the theme's floating
+ * shadow (hairline and deep shadow) in every theme, and a surface lighter than the composer in dark themes (the
+ * `dark` variant's selector).
+ */
+.composer-tools-menu,
+.composer-model-menu {
+    box-shadow: var(--shadow-float);
+}
+:is(.composer-tools-menu, .composer-model-menu):is(
+    .dark *,
+    .wb-ui[data-theme="dark"] *
+):not(.wb-ui[data-theme="light"] *) {
+    background: color-mix(in oklab, var(--popover) 88%, var(--foreground));
 }
 
 /* A fixed allowance: long model names truncate instead of pushing the other tools aside. */
