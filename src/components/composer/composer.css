@@ -1,28 +1,62 @@
-/* Layout contract: an ancestor may set --composer-surface-alpha to let content behind the composer show through. */
+/*
+ * Layout contract: an ancestor may set --composer-surface-alpha to let content behind the composer show through.
+ * A double shell: a hairline frame, a 2px card-coloured gap and a concentric quiet fill that clears to the card on
+ * focus while the hairline darkens and a faint halo fades in. The fill is the padding box, so its corners follow the
+ * frame's radius minus the gap.
+ */
 [data-slot="composer-surface"] {
     --composer-card: color-mix(
         in oklab,
         var(--card) var(--composer-surface-alpha, 100%),
         transparent
     );
+    --composer-fill: color-mix(
+        in oklab,
+        color-mix(in oklab, var(--card) 94%, var(--foreground))
+            var(--composer-surface-alpha, 100%),
+        transparent
+    );
+    --composer-gap: 2px;
+    --composer-inner-radius: calc(16px * var(--radius-scale));
+    --composer-hairline: color-mix(
+        in oklab,
+        var(--foreground) 14%,
+        transparent
+    );
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     min-width: 0;
     overflow: visible;
-    border: 1px solid var(--input-border);
-    border-radius: calc(16px * var(--radius-scale));
-    background: var(--composer-card);
-    box-shadow: var(--surface-shadow-raised);
-    transition: border-color 160ms ease-out;
+    border: var(--composer-gap) solid var(--composer-card);
+    border-radius: calc(var(--composer-inner-radius) + var(--composer-gap));
+    background: var(--composer-fill) padding-box;
+    box-shadow:
+        0 0 0 1px var(--composer-hairline),
+        var(--surface-shadow-raised);
+    transition:
+        background-color 220ms cubic-bezier(0.25, 1, 0.5, 1),
+        box-shadow 220ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 [data-slot="composer-surface"]:focus-within {
-    border-color: var(--ring);
+    --composer-fill: var(--composer-card);
+    --composer-hairline: color-mix(
+        in oklab,
+        var(--foreground) 30%,
+        transparent
+    );
+    box-shadow:
+        0 0 0 1px var(--composer-hairline),
+        0 0 0 4px color-mix(in oklab, var(--ring) 10%, transparent),
+        var(--surface-shadow-raised);
 }
 .composer-field {
     position: relative;
     min-width: 0;
-    border-radius: calc(15px * var(--radius-scale))
-        calc(15px * var(--radius-scale)) 0 0;
+    border-radius: var(--composer-inner-radius) var(--composer-inner-radius) 0 0;
+}
+/* While the field springs taller, the new line stays inside it instead of running over the toolbar. */
+.composer-field[data-growing] {
+    overflow: clip;
 }
 .composer-field textarea {
     display: block;
@@ -39,17 +73,13 @@
     font-size: 15px;
     line-height: 24px;
     outline: none;
-    transition:
-        min-height 180ms ease-out,
-        padding 180ms ease-out;
 }
 .composer-field textarea::placeholder {
     color: var(--muted-foreground);
 }
 .composer-context {
     padding: 10px 14px 0;
-    border-radius: calc(15px * var(--radius-scale))
-        calc(15px * var(--radius-scale)) 0 0;
+    border-radius: var(--composer-inner-radius) var(--composer-inner-radius) 0 0;
 }
 .composer-context + .composer-field {
     border-radius: 0;
@@ -61,8 +91,18 @@
     gap: 8px;
     min-width: 0;
     padding: 4px 8px 8px;
-    border-radius: 0 0 calc(15px * var(--radius-scale))
-        calc(15px * var(--radius-scale));
+    border-radius: 0 0 var(--composer-inner-radius) var(--composer-inner-radius);
+}
+/* A brief press on the toolbar's controls; the shared button keeps its own colour and focus transitions. */
+[data-slot="composer-toolbar"] button {
+    transition-property:
+        color, background-color, border-color, box-shadow, opacity, translate,
+        scale;
+    transition-duration: 140ms;
+    transition-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
+}
+[data-slot="composer-toolbar"] button:active:not(:disabled) {
+    scale: 0.96;
 }
 .composer-toolbar-context {
     min-width: 0;
@@ -127,9 +167,8 @@
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    [data-slot="composer-surface"],
-    .composer-field textarea {
-        transition: none;
+    [data-slot="composer-toolbar"] button:active:not(:disabled) {
+        scale: none;
     }
 }
 

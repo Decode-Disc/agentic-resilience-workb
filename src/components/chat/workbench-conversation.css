@@ -1114,8 +1114,8 @@
 }
 
 /*
- * The conversation composer is one card: the draft sits on the card itself above a footer of tools, with no inner
- * field colour or divider. It opens at one line and grows with the draft, never with focus alone.
+ * The conversation composer sizes the shared composer surface for a chat dock: it opens at one line and grows with
+ * the draft, never with focus alone.
  */
 [data-slot="conversation-composer"] {
     --composer-field-min-height: 48px;
