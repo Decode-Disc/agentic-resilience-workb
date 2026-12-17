@@ -1,5 +1,6 @@
 import { internal } from "@convex/_generated/api";
 import { domainSnapshot } from "@convex/execution/agentDefinition";
+import { commonRefusals } from "@convex/execution/commonRefusals";
 import type {
     AgentOperationDefinition,
     NamedAgentOperation,
@@ -50,7 +51,11 @@ const validationOperationBehavior: Pick<
             expectedGeneration: args.expectedGeneration,
         });
         if (context.kind !== "ready")
-            return { outcome: { kind: "unavailable", code: context.code } };
+            return {
+                outcome: commonRefusals.has(context.code)
+                    ? commonRefusals.unavailable(context.code)
+                    : commonRefusals.unavailable("mission_blocked"),
+            };
         const input = domainSnapshot(JSON.parse(context.inputJson));
         if (
             args.input.kind !== "check_fixture_value" ||

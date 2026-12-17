@@ -25,11 +25,13 @@ import { getAgentAuthority } from "./agentAuthorityCatalog";
 import {
     executionError,
     executionFailureCode,
+    persistedExecutionError,
     publicationControl,
     recordMissionEvent,
     requireDossierAuthority,
     requireMissionAuthority,
 } from "./authority";
+import type { ExecutionErrorCode } from "./refusalCodes";
 import { successfulAuxiliaryResponse } from "./auxiliaryResponse";
 import { analystTurnDeliveries } from "./conversationBodies";
 import { cancelPendingWake, scheduledJobIsOver } from "./executionProtocol";
@@ -535,7 +537,7 @@ async function nativeCompletionInvocation(
     options: { requireCompleted?: boolean; requireNoBlock?: boolean } = {},
 ) {
     const session = await requirePiWriter(ctx, lease, Date.now());
-    const invalid = (code: string) => {
+    const invalid = (code: ExecutionErrorCode) => {
         if (options.requireCompleted) return null;
         throw executionError(code);
     };
@@ -652,7 +654,7 @@ export async function loadVerifiedNativeCompletionInvocation(
     const current = await nativeCompletionInvocation(ctx, lease, options);
     if (!current) return null;
     const { mission, invocation } = current;
-    const invalid = (code: string) => {
+    const invalid = (code: ExecutionErrorCode) => {
         if (options.requireCompleted) return null;
         throw executionError(code);
     };
@@ -758,7 +760,10 @@ export const finishAuxiliary = internalMutation({
                 if (!args.recovered)
                     throw executionError("retained_response_invalid");
                 if (args.recovered.refusalCode !== undefined)
-                    throw executionError(args.recovered.refusalCode);
+                    throw persistedExecutionError(
+                        args.recovered.refusalCode,
+                        "retained_response_invalid",
+                    );
             }
         }
         await ctx.db.patch(invocation._id, {

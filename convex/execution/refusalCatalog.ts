@@ -44,6 +44,10 @@ export type RefusalCatalog<Entries extends Record<string, RefusalEntry>> = {
     ): RefusalOutcome<"refused", K>;
 };
 
+/** Extracts the literal refusal code union owned by a catalog. */
+export type RefusalCatalogCode<C> =
+    C extends RefusalCatalog<infer Entries> ? keyof Entries & string : never;
+
 /** Builds a closed, typed refusal catalog from literal entries. */
 export function defineRefusalCatalog<
     const Entries extends Record<string, RefusalEntry>,

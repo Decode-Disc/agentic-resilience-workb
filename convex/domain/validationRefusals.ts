@@ -26,4 +26,16 @@ export const validationRefusals = defineRefusalCatalog({
         diagnostic:
             "The validation result does not satisfy the fixture contract and was not adopted. Inspect the retained fixture state before retrying.",
     },
+    fixture_value_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The fixture value is outside the safe integer range allowed by the validation contract. Supply a valid fixture input.",
+    },
+    validation_scope_invalid: {
+        defaultKind: "refused",
+        nature: "permanent",
+        diagnostic:
+            "The delegated validation scope is outside the allowed fixture bounds, so no child mission was started. Supply a valid scope and retry.",
+    },
 });

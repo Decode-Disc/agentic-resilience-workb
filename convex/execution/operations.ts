@@ -34,6 +34,7 @@ import { type Infer, v } from "convex/values";
 import { validate } from "convex-helpers/validators";
 import { getAgentDefinition } from "./agentCatalog";
 import type { AgentProgress } from "./agentDefinition";
+import { isAdmittedRefusalCode } from "./agentDefinition";
 import {
     agentDefinitionIdValidator,
     operationPinValidator,
@@ -228,6 +229,40 @@ function declaredOperation(input: Input, mission: Doc<"agentMissions">) {
               .operations[input.kind];
 }
 
+function admittedInvalidRefusalCode(
+    definition: ReturnType<typeof getAgentDefinition>,
+    code: string | undefined,
+): import("./refusalCodes").CatalogRefusalCode {
+    return code && isAdmittedRefusalCode(definition, code)
+        ? code
+        : "invalid_operation_input";
+}
+
+function admittedOperationRefusalCode(
+    mission: Doc<"agentMissions">,
+    error: unknown,
+) {
+    const code = executionFailureCode(error);
+    if (!code) return undefined;
+    const definition = getAgentDefinition(
+        mission.definitionId,
+        mission.definitionVersion,
+    );
+    if (isAdmittedRefusalCode(definition, code)) return code;
+    if (
+        (mission.status === "blocked" ||
+            mission.status === "cancelled" ||
+            mission.status === "completed") &&
+        code === mission.blockCode
+    )
+        return mission.status === "cancelled"
+            ? "mission_cancelled"
+            : mission.status === "completed"
+              ? "mission_completed"
+              : "mission_blocked";
+    return undefined;
+}
+
 function operationFor(input: Input, mission: Doc<"agentMissions">) {
     const operation = declaredOperation(input, mission);
     if (!operation) throw executionError("operation_not_allowed");
@@ -323,6 +358,10 @@ async function authority(
             mission,
             admittedRequest.instructionVersion,
         );
+        const definition = getAgentDefinition(
+            mission.definitionId,
+            mission.definitionVersion,
+        );
         if (
             request.status !== "completed" ||
             !request.knownNotDispatched ||
@@ -332,7 +371,10 @@ async function authority(
                     request.outcome.code === "prepared_material_unavailable"
                 )) ||
             request.outcome.code !==
-                (request.input.refusalCode ?? "invalid_operation_input")
+                admittedInvalidRefusalCode(
+                    definition,
+                    request.input.refusalCode,
+                )
         )
             throw executionError("invalid_operation_input");
         return {
@@ -378,6 +420,10 @@ async function authority(
         );
     // Incident settlement must not re-run the pin whose uncoded failure caused it; every other authority check above still applies.
     if (options?.skipPin) return { mission, operation, runId, admittedRequest };
+    const definition = getAgentDefinition(
+        mission.definitionId,
+        mission.definitionVersion,
+    );
     const expectedPin = request.effect?.pin ?? request.pin;
     let pin: Awaited<ReturnType<typeof operation.pin>>;
     try {
@@ -392,10 +438,14 @@ async function authority(
         );
     } catch (error) {
         const code = executionFailureCode(error);
-        if (!code) throw error;
+        if (!code || !isAdmittedRefusalCode(definition, code)) throw error;
         throw operationPinRefusalError(code);
     }
-    if (pin.kind !== "available") throw operationPinRefusalError(pin.code);
+    if (pin.kind !== "available") {
+        if (!isAdmittedRefusalCode(definition, pin.code))
+            throw executionError("mission_contract_invalid");
+        throw operationPinRefusalError(pin.code);
+    }
     if (stableStringify(pin.pin) !== stableStringify(expectedPin))
         throw operationPinRefusalError("version_conflict");
     return { mission, operation, runId, admittedRequest };
@@ -502,11 +552,16 @@ export async function persistOperationRequest(
     let pin: import("./agentDefinition").OperationPin | undefined;
     let outcome: Infer<typeof operationRefusalValidator> | undefined;
     let operation: AgentOperationDefinition | undefined;
+    const definition = getAgentDefinition(
+        mission.definitionId,
+        mission.definitionVersion,
+    );
     try {
-        if (args.input.kind === "invalid")
+        if (args.input.kind === "invalid") {
             throw executionError(
-                args.input.refusalCode ?? "invalid_operation_input",
+                admittedInvalidRefusalCode(definition, args.input.refusalCode),
             );
+        }
         operation = operationFor(args.input, mission);
         if (operation.systemOnly && args.actor !== "system")
             throw executionError("operation_not_allowed");
@@ -517,10 +572,14 @@ export async function persistOperationRequest(
                 : mission;
         const scope = await operation.pin(ctx, pinMission, args.input, runId);
         if (scope.kind === "available") pin = scope.pin;
-        else outcome = scope;
+        else {
+            if (!isAdmittedRefusalCode(definition, scope.code))
+                throw executionError("mission_contract_invalid");
+            outcome = scope;
+        }
     } catch (error) {
         const code = executionFailureCode(error);
-        if (!code) throw error;
+        if (!code || !isAdmittedRefusalCode(definition, code)) throw error;
         const failureIssues =
             args.input.kind === "invalid"
                 ? refusalIssues(args.input)
@@ -827,7 +886,7 @@ async function claimOperationInTx(
     try {
         state = await authority(ctx, request, args.expectedGeneration);
     } catch (error) {
-        const code = executionFailureCode(error);
+        const code = admittedOperationRefusalCode(retainedMission, error);
         if (!code) throw error;
         // Known native effects still enter result observation; adoption below retains every authority fence.
         if (request.effect && !request.outcome)
@@ -1185,7 +1244,7 @@ export const wakeStructuredExecution = internalMutation({
         try {
             await authority(ctx, request, run.executionGeneration);
         } catch (error) {
-            const code = executionFailureCode(error);
+            const code = admittedOperationRefusalCode(mission, error);
             if (!code) throw error;
             return finish({ kind: "refused" as const, code });
         }
@@ -1227,7 +1286,15 @@ export const wakeStructuredExecution = internalMutation({
             return null;
         }
         if (!plan.attempt) {
-            const code = plan.errorCode ?? "documentary_control_unfinished";
+            const definition = getAgentDefinition(
+                mission.definitionId,
+                mission.definitionVersion,
+            );
+            const code =
+                plan.errorCode &&
+                isAdmittedRefusalCode(definition, plan.errorCode)
+                    ? plan.errorCode
+                    : "documentary_control_unfinished";
             const issues = call.diagnostic?.reason
                 ? [
                       {
@@ -1403,7 +1470,7 @@ async function recordResultInTx(
                 authorityOptions,
             );
         } catch (error) {
-            const code = executionFailureCode(error);
+            const code = admittedOperationRefusalCode(mission, error);
             if (!code) throw error;
             return { kind: "refused" as const, code };
         }
@@ -1439,7 +1506,7 @@ async function recordResultInTx(
                 authorityOptions,
             );
         } catch (error) {
-            const code = executionFailureCode(error);
+            const code = admittedOperationRefusalCode(mission, error);
             if (!code) throw error;
             return { kind: "refused" as const, code };
         }
@@ -1453,12 +1520,22 @@ async function recordResultInTx(
         return request.outcome;
     }
     const operation = operationFor(request.input, mission);
+    const definition = getAgentDefinition(
+        mission.definitionId,
+        mission.definitionVersion,
+    );
     if (
         request.effect &&
         stableStringify(request.effect.outcome) !==
             stableStringify(args.outcome)
     )
         throw executionError("operation_result_conflict");
+    if (
+        (args.outcome.kind === "refused" ||
+            args.outcome.kind === "unavailable") &&
+        !isAdmittedRefusalCode(definition, args.outcome.code)
+    )
+        throw executionError("operation_contract_invalid");
     let outcome = args.outcome;
     const missingEffectReceipt =
         operation.effectKind === "atomic_effect" &&
@@ -1486,8 +1563,11 @@ async function recordResultInTx(
                     validated.kind === "waiting")
             )
                 throw executionError("operation_contract_invalid");
-            if ("code" in validated) adoptionRefusalCode = validated.code;
-            else outcome = validated;
+            if ("code" in validated) {
+                if (!isAdmittedRefusalCode(definition, validated.code))
+                    throw executionError("operation_contract_invalid");
+                adoptionRefusalCode = validated.code;
+            } else outcome = validated;
         } catch (error) {
             // Preserve the known observation; only pure domain callbacks are guarded here.
             adoptionRefusalCode = "operation_adoption_failed";
@@ -1592,7 +1672,7 @@ async function recordResultInTx(
             authorityOptions,
         );
     } catch (error) {
-        const code = executionFailureCode(error);
+        const code = admittedOperationRefusalCode(mission, error);
         if (!code) throw error;
         let missionCode: string | undefined;
         try {
@@ -1618,10 +1698,6 @@ async function recordResultInTx(
     }
     await notifyPiOperationResult(ctx, request, mission);
     let advancedDomainProgress = false;
-    const definition = getAgentDefinition(
-        mission.definitionId,
-        mission.definitionVersion,
-    );
     let progress: AgentProgress = {};
     let accounting: ReturnType<typeof adoptProgress> = {
         kind: "ready",
@@ -1668,12 +1744,14 @@ async function recordResultInTx(
             diagnostic = protectedDiagnostic(error, "reduce_progress");
         }
     }
-    const code = missingEffectReceipt
+    let code = missingEffectReceipt
         ? "operation_effect_receipt_missing"
         : (adoptionRefusalCode ??
           (accounting.kind === "blocked"
               ? accounting.code
               : progress.blockCode));
+    if (code && !isAdmittedRefusalCode(definition, code))
+        code = "operation_adoption_failed";
     if (code) {
         await ctx.db.patch(mission._id, {
             status: "blocked",

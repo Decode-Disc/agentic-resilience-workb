@@ -97,6 +97,7 @@ import {
     readPreparationLimits,
     requireSecRetryAdmission,
     reservedSourcesCaptures,
+    persistedSourcePreparationError,
     sourcePreparationError,
 } from "./domain/sourcePreparationAuthority";
 import {
@@ -1270,8 +1271,9 @@ export const recordAttempt = internalMutation({
                 });
                 const plan = nextPreparationAttempt(calls, preparation, now);
                 if (plan.attempt !== args.attempt)
-                    throw sourcePreparationError(
-                        plan.errorCode ?? "qualification_attempt_invalid",
+                    throw persistedSourcePreparationError(
+                        plan.errorCode,
+                        "qualification_attempt_invalid",
                     );
                 if (args.attempt > INITIAL_PREPARATION_ATTEMPTS)
                     recoveryOfProviderCallId = [...calls].sort(

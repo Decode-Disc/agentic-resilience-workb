@@ -4,6 +4,7 @@ import { lookup } from "node:dns/promises";
 import { internal } from "@convex/_generated/api";
 import type { ActionCtx } from "@convex/_generated/server";
 import { documentaryProviderFailureCode } from "@convex/documentReading";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import {
     type ObserveProviderDispatch,
@@ -65,7 +66,8 @@ export async function discoverForNeed(
         discoveryLimit ?? 0,
         capacity?.discoveryLimit ?? 0,
     );
-    if (!searchLimit) return sourcesRefusals.refused("source_candidate_limit");
+    if (!searchLimit)
+        return documentaryRefusals.refused("source_candidate_limit");
     const claimed = frozen
         ? null
         : await ctx.runMutation(internal.providerCalls.recordAttempt, {
@@ -73,9 +75,13 @@ export async function discoverForNeed(
               status: "started",
           });
     if (claimed && !claimed.shouldExecute) {
-        return claimed.errorCode
+        if (!claimed.errorCode)
+            return commonRefusals.unavailable("operation_outcome_unknown");
+        return sourcesRefusals.has(claimed.errorCode) ||
+            documentaryRefusals.has(claimed.errorCode) ||
+            commonRefusals.has(claimed.errorCode)
             ? { kind: "unavailable" as const, code: claimed.errorCode }
-            : commonRefusals.unavailable("operation_outcome_unknown");
+            : sourcesRefusals.unavailable("discovery_unavailable");
     }
     const startedAt = Date.now();
     let responseReceived = false;
@@ -208,11 +214,21 @@ export async function discoverForNeed(
                 retryable: false,
                 dispatchOutcome,
             });
-            return { kind: "unavailable" as const, code };
+            return sourcesRefusals.has(code) ||
+                documentaryRefusals.has(code) ||
+                commonRefusals.has(code)
+                ? { kind: "unavailable" as const, code }
+                : sourcesRefusals.unavailable("discovery_unavailable");
         }
         const code =
             executionFailureCode(error) ?? preparationFailureCode(error);
-        if (code) return { kind: "unavailable" as const, code };
+        if (
+            code &&
+            (sourcesRefusals.has(code) ||
+                documentaryRefusals.has(code) ||
+                commonRefusals.has(code))
+        )
+            return { kind: "unavailable" as const, code };
         throw error;
     }
 }

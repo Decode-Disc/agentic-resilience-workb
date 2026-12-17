@@ -651,7 +651,10 @@ export async function readVerifiedCaptureText(
           byteCount: number;
           contentHash: string;
       }
-    | { status: "unavailable"; reason: string }
+    | {
+          status: "unavailable";
+          reason: "capture_unavailable" | "capture_corrupt";
+      }
 > {
     const blob = capture.storageId
         ? await ctx.storage.get(capture.storageId)

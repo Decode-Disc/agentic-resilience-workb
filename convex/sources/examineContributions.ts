@@ -3,6 +3,7 @@
 import { internal } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
+import { documentaryRefusals } from "@convex/domain/documentaryRefusals";
 import { sha256Hex } from "@convex/domain/sourcePassages";
 import { documentarySubmissionResult } from "@convex/domain/sourcesOperationResults";
 import { sourcesRefusals } from "@convex/domain/sourcesRefusals";
@@ -103,7 +104,11 @@ export async function examineContributions(
         );
         if (batch.status !== "ready" || batch.kind !== "contexts") {
             if (batch.status === "unavailable")
-                return { kind: "unavailable" as const, code: batch.reason };
+                return sourcesRefusals.has(batch.reason) ||
+                    documentaryRefusals.has(batch.reason) ||
+                    commonRefusals.has(batch.reason)
+                    ? { kind: "unavailable" as const, code: batch.reason }
+                    : documentaryRefusals.unavailable("capture_unavailable");
             return sourcesRefusals.unavailable("documentary_quote_invalid");
         }
         for (const reference of references.values()) {
@@ -210,11 +215,18 @@ export async function examineContributions(
                 "documentary_control_unfinished",
                 refusalIssues,
             );
-        return {
-            kind: "unavailable" as const,
-            code: outcome.reasonCode,
-            ...refusalIssues,
-        };
+        return sourcesRefusals.has(outcome.reasonCode) ||
+            documentaryRefusals.has(outcome.reasonCode) ||
+            commonRefusals.has(outcome.reasonCode)
+            ? {
+                  kind: "unavailable" as const,
+                  code: outcome.reasonCode,
+                  ...refusalIssues,
+              }
+            : sourcesRefusals.unavailable(
+                  "documentary_control_unfinished",
+                  refusalIssues,
+              );
     }
     if (outcome.result.status !== "succeeded")
         return sourcesRefusals.unavailable("documentary_control_unfinished");

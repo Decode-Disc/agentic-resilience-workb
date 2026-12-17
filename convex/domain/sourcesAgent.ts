@@ -14,7 +14,6 @@ import {
 import { sourcesDocumentaryMethod } from "@convex/execution/agentSkillContracts";
 import { commonRefusals } from "@convex/execution/commonRefusals";
 import {
-    buildOperationRefusal,
     executionError,
     executionFailureCode,
     executionFailureIssues,
@@ -205,7 +204,7 @@ const operation = <const Name extends OperationName>(
                     return documentaryRefusals.unavailable(code, extra);
                 if (commonRefusals.has(code))
                     return commonRefusals.unavailable(code, extra);
-                return buildOperationRefusal("unavailable", code, issues);
+                throw error;
             }
         },
         ...(structuredRecovery

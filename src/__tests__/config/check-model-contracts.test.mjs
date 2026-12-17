@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { API } from "typescript/unstable/sync";
 import {
+    checkErrorConstructorsInSource,
     checkModelContracts,
     checkOperationNamesInSource,
     checkRefusalCodesInSource,
@@ -44,14 +45,15 @@ function withSources(snippets, run) {
         }
         const snapshot = api.updateSnapshot({ openFiles: [...paths.values()] });
         const sources = new Map();
+        const checkers = new Map();
         for (const [name, path] of paths) {
-            const source = snapshot
-                .getDefaultProjectForFile(path)
-                ?.program.getSourceFile(path);
+            const project = snapshot.getDefaultProjectForFile(path);
+            const source = project?.program.getSourceFile(path);
             assert.ok(source, `cannot parse synthetic ${name}.ts`);
             sources.set(name, source);
+            if (project) checkers.set(name, project.checker);
         }
-        return run(sources);
+        return run(sources, checkers);
     } finally {
         api.close();
         rmSync(root, { recursive: true, force: true });
@@ -353,4 +355,283 @@ test("authoredContent rejects raw common and completion operations while allowin
         authoredContent("Read the document", skillPath),
         "Read the document",
     );
+});
+
+test("rule 3 rejects unchecked error-code casts, aliased imports, literal/template persistedExecutionError codes, and raw ConvexError outside owners", () => {
+    withSources(
+        {
+            castExecutionError:
+                "type ExecutionErrorCode = string; declare const raw: string; declare function executionError(code: ExecutionErrorCode): Error; export const e = executionError(raw as ExecutionErrorCode);",
+            castBuildRefusal:
+                'type CatalogRefusalCode = string; declare const raw: string; declare function buildOperationRefusal(kind: string, code: CatalogRefusalCode): unknown; export const r = buildOperationRefusal("refused", raw as CatalogRefusalCode);',
+            castNever:
+                "declare const raw: string; declare function sourcePreparationError(code: string): Error; export const e = sourcePreparationError(raw as never);",
+            castChained:
+                'declare const raw: string; declare function executionError(code: string): Error; export const e = executionError(raw as unknown as "stale_execution");',
+            castAngleBracket:
+                "type ExecutionErrorCode = string; declare const raw: string; declare function executionError(code: ExecutionErrorCode): Error; export const e = executionError(<ExecutionErrorCode>raw);",
+            castLocalVar:
+                "type ExecutionErrorCode = string; declare const raw: string; declare function executionError(code: ExecutionErrorCode): Error; const code = raw as ExecutionErrorCode; export const e = executionError(code);",
+            aliasedImportCast:
+                'import { executionError as executionFailure } from "@convex/execution/errors"; declare const raw: string; export const e = executionFailure(raw as "stale_execution");',
+            literalPersisted:
+                'declare function persistedExecutionError(code: string | undefined, fallback: string): Error; export const e = persistedExecutionError("uncatalogued_code", "mission_blocked");',
+            templatePersisted:
+                // biome-ignore lint/suspicious/noTemplateCurlyInString: synthetic source text under test
+                'declare const status: string; declare function persistedExecutionError(code: string | undefined, fallback: string): Error; export const e = persistedExecutionError(`mission_${status}`, "mission_blocked");',
+            fallbackCastPersisted:
+                'declare const raw: string | undefined; declare function persistedExecutionError(code: string | undefined, fallback: string): Error; export const e = persistedExecutionError(raw, raw as "mission_blocked");',
+            rawConvexError:
+                'declare class ConvexError extends Error { constructor(data: unknown); } export const e = new ConvexError({ code: "uncatalogued_code" });',
+            rawNonObjectConvexError:
+                'declare class ConvexError extends Error { constructor(data: unknown); } export const e = new ConvexError("uncatalogued_code");',
+            aliasedConvexError:
+                'import { ConvexError as CE } from "convex/values"; export const e = new CE({ code: "uncatalogued_code" });',
+            allowedOwner:
+                'declare class ConvexError extends Error { constructor(data: unknown); } export const e = new ConvexError({ code: "mission_blocked" });',
+            allowedDynamicPersisted:
+                'declare const raw: string | undefined; declare function persistedExecutionError(code: string | undefined, fallback: string): Error; export const e = persistedExecutionError(raw, "mission_blocked");',
+            allowedAsConst:
+                'declare function executionError(code: string): Error; export const e = executionError("stale_execution" as const);',
+        },
+        (sources) => {
+            for (const name of [
+                "castExecutionError",
+                "castBuildRefusal",
+                "castNever",
+                "castChained",
+                "castAngleBracket",
+                "castLocalVar",
+                "aliasedImportCast",
+                "fallbackCastPersisted",
+            ]) {
+                assert.equal(
+                    checkErrorConstructorsInSource(
+                        sources.get(name),
+                        "convex/domain/foo.ts",
+                    )[0]?.rule,
+                    "unchecked-error-code-cast",
+                    name,
+                );
+            }
+            for (const name of ["literalPersisted", "templatePersisted"]) {
+                assert.equal(
+                    checkErrorConstructorsInSource(
+                        sources.get(name),
+                        "convex/domain/foo.ts",
+                    )[0]?.rule,
+                    "persisted-error-literal-code",
+                    name,
+                );
+            }
+            for (const name of [
+                "rawConvexError",
+                "rawNonObjectConvexError",
+                "aliasedConvexError",
+            ]) {
+                assert.equal(
+                    checkErrorConstructorsInSource(
+                        sources.get(name),
+                        "convex/domain/foo.ts",
+                    )[0]?.rule,
+                    "raw-convex-error-code",
+                    name,
+                );
+            }
+            assert.deepEqual(
+                checkErrorConstructorsInSource(
+                    sources.get("allowedOwner"),
+                    "convex/execution/errors.ts",
+                ),
+                [],
+            );
+            assert.deepEqual(
+                checkErrorConstructorsInSource(
+                    sources.get("allowedDynamicPersisted"),
+                    "convex/domain/foo.ts",
+                ),
+                [],
+            );
+            assert.deepEqual(
+                checkErrorConstructorsInSource(
+                    sources.get("allowedAsConst"),
+                    "convex/domain/foo.ts",
+                ),
+                [],
+            );
+        },
+    );
+});
+
+test("rule 3 does not flag a clean same-name local in another function for a cast-bound local elsewhere", () => {
+    withSources(
+        {
+            crossFunction: [
+                "type ExecutionErrorCode = string;",
+                "declare const raw: string;",
+                "declare function executionError(code: ExecutionErrorCode): Error;",
+                "export function fromCast() { const code = raw as ExecutionErrorCode; return executionError(code); }",
+                'export function fromClean() { const code: ExecutionErrorCode = "stale_execution"; return executionError(code); }',
+            ].join("\n"),
+            ternaryCondition: [
+                "declare const raw: string;",
+                "declare function executionError(code: string): Error;",
+                "const flag = raw as unknown as boolean;",
+                'export const e = executionError(flag ? "stale_execution" : "not_authorized");',
+            ].join("\n"),
+            ternaryBranch: [
+                "type ExecutionErrorCode = string;",
+                "declare const raw: string;",
+                "declare function executionError(code: ExecutionErrorCode): Error;",
+                "declare const flag: boolean;",
+                'const code = raw as ExecutionErrorCode; export const e = executionError(flag ? code : "not_authorized");',
+            ].join("\n"),
+            propertyAccessName: [
+                "type ExecutionErrorCode = string;",
+                "declare const raw: string;",
+                "declare function executionError(code: ExecutionErrorCode): Error;",
+                "declare const holder: { code: ExecutionErrorCode };",
+                "const code = raw as ExecutionErrorCode; export const e = executionError(holder.code);",
+            ].join("\n"),
+        },
+        (sources, checkers) => {
+            for (const useChecker of [false, true]) {
+                const label = useChecker ? "checker" : "lexical";
+                const checkerFor = (name) =>
+                    useChecker ? checkers.get(name) : undefined;
+                const cross = checkErrorConstructorsInSource(
+                    sources.get("crossFunction"),
+                    "convex/domain/foo.ts",
+                    checkerFor("crossFunction"),
+                );
+                assert.equal(cross.length, 1, `crossFunction/${label}`);
+                assert.equal(
+                    cross[0].rule,
+                    "unchecked-error-code-cast",
+                    `crossFunction/${label}`,
+                );
+                assert.equal(cross[0].line, 4, `crossFunction/${label}`);
+                assert.deepEqual(
+                    checkErrorConstructorsInSource(
+                        sources.get("ternaryCondition"),
+                        "convex/domain/foo.ts",
+                        checkerFor("ternaryCondition"),
+                    ),
+                    [],
+                    `ternaryCondition/${label}`,
+                );
+                const branch = checkErrorConstructorsInSource(
+                    sources.get("ternaryBranch"),
+                    "convex/domain/foo.ts",
+                    checkerFor("ternaryBranch"),
+                );
+                assert.equal(branch.length, 1, `ternaryBranch/${label}`);
+                assert.equal(
+                    branch[0].rule,
+                    "unchecked-error-code-cast",
+                    `ternaryBranch/${label}`,
+                );
+                assert.deepEqual(
+                    checkErrorConstructorsInSource(
+                        sources.get("propertyAccessName"),
+                        "convex/domain/foo.ts",
+                        checkerFor("propertyAccessName"),
+                    ),
+                    [],
+                    `propertyAccessName/${label}`,
+                );
+            }
+        },
+    );
+});
+
+test("rule 3 flags literal codes behind ?? and || in persistedExecutionError", () => {
+    withSources(
+        {
+            nullishLiteral:
+                'declare const raw: string | undefined; declare function persistedExecutionError(code: string | undefined, fallback: string): Error; export const e = persistedExecutionError(raw ?? "uncatalogued_code", "mission_blocked");',
+            orLiteral:
+                'declare const raw: string; declare function persistedExecutionError(code: string | undefined, fallback: string): Error; export const e = persistedExecutionError(raw || "uncatalogued_code", "mission_blocked");',
+            nullishDynamic:
+                'declare const raw: string | undefined; declare const fallbackCode: string; declare function persistedExecutionError(code: string | undefined, fallback: string): Error; export const e = persistedExecutionError(raw ?? fallbackCode, "mission_blocked");',
+        },
+        (sources) => {
+            for (const name of ["nullishLiteral", "orLiteral"]) {
+                const findings = checkErrorConstructorsInSource(
+                    sources.get(name),
+                    "convex/domain/foo.ts",
+                );
+                assert.equal(findings.length, 1, name);
+                assert.equal(
+                    findings[0].rule,
+                    "persisted-error-literal-code",
+                    name,
+                );
+                assert.match(findings[0].message, /uncatalogued_code/, name);
+            }
+            assert.deepEqual(
+                checkErrorConstructorsInSource(
+                    sources.get("nullishDynamic"),
+                    "convex/domain/foo.ts",
+                ),
+                [],
+            );
+        },
+    );
+});
+
+test("checkModelContracts flags a defineRefusalCatalog file missing from refusalCodes.ts imports", () => {
+    const root = mkdtempSync(join(tmpdir(), "check-model-contracts-catalog-"));
+    try {
+        writeFileSync(
+            join(root, "tsconfig.json"),
+            JSON.stringify({
+                compilerOptions: {
+                    target: "ESNext",
+                    module: "ESNext",
+                    allowJs: true,
+                },
+                include: ["convex/**/*.ts"],
+            }),
+        );
+        const write = (file, text) => {
+            mkdirSync(join(root, file, ".."), { recursive: true });
+            writeFileSync(join(root, file), text);
+        };
+        write(
+            "convex/execution/operationNames.ts",
+            [
+                'export const READ_IN_CONTEXT = "read_in_context" as const;',
+                "export const OPERATION_NAME_VALUES = [READ_IN_CONTEXT] as const;",
+            ].join("\n"),
+        );
+        write(
+            "convex/domain/seenRefusals.ts",
+            "declare function defineRefusalCatalog(entries: Record<string, unknown>): unknown; export const seenCatalog = defineRefusalCatalog({});",
+        );
+        write(
+            "convex/domain/missingRefusals.ts",
+            "declare function defineRefusalCatalog(entries: Record<string, unknown>): unknown; export const missingCatalog = defineRefusalCatalog({});",
+        );
+        write(
+            "convex/execution/refusalCodes.ts",
+            [
+                'import type { seenCatalog } from "@convex/domain/seenRefusals";',
+                "export type SeenCatalog = typeof seenCatalog;",
+            ].join("\n"),
+        );
+        const findings = checkModelContracts(root);
+        const missing = findings.filter(
+            (finding) => finding.rule === "missing-refusal-catalog-import",
+        );
+        assert.equal(missing.length, 1, JSON.stringify(findings));
+        assert.equal(missing[0].file, "convex/execution/refusalCodes.ts");
+        assert.match(missing[0].message, /convex\/domain\/missingRefusals\.ts/);
+        assert.ok(
+            !missing.some((finding) => /seenRefusals/.test(finding.message)),
+            JSON.stringify(missing),
+        );
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });

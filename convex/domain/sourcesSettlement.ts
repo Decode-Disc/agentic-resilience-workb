@@ -3,6 +3,7 @@ import type { Doc } from "@convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "@convex/_generated/server";
 import type { AuditActor } from "@convex/execution/approvalContracts";
 import { executionError } from "@convex/execution/errors";
+import type { ExecutionErrorCode } from "@convex/execution/refusalCodes";
 import {
     notifyResearchControlWaits,
     recordResearchObservation,
@@ -12,7 +13,7 @@ import { isSourcesSettlementPause } from "./transitions";
 export async function sourcesSettlementBlock(
     ctx: QueryCtx,
     run: Doc<"researchRuns">,
-): Promise<string | null> {
+): Promise<ExecutionErrorCode | null> {
     if (!isSourcesSettlementPause(run) || !run.sourcePreparationId)
         return "stale_execution";
     const preparation = await ctx.db.get(run.sourcePreparationId);

@@ -5,9 +5,9 @@ import type { Doc, Id } from "@convex/_generated/dataModel";
 import type { ActionCtx } from "@convex/_generated/server";
 import { stableStringify } from "@convex/domain/sourcePassages";
 import {
+    persistedSourcePreparationError,
     preparationBudgetOutcome,
     preparationFailureCode,
-    sourcePreparationError,
 } from "@convex/domain/sourcePreparationAuthority";
 import { executionFailureCode } from "@convex/execution/errors";
 import { revisionRoute } from "@convex/execution/modelConfigurationCore";
@@ -245,7 +245,10 @@ export async function executePreparationModel<
                             },
                         );
                         if (retained.kind === "blocked")
-                            throw sourcePreparationError(retained.code);
+                            throw persistedSourcePreparationError(
+                                retained.code,
+                                "qualification_attempt_invalid",
+                            );
                         await ctx.runQuery(
                             internal.execution.invocationLifecycle
                                 .authorizeDispatch,

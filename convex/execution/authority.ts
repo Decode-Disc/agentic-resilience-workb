@@ -13,11 +13,15 @@ import { isAdmitted } from "@convex/domain/visitorAdmission";
 import { RESOURCE_POLICY_VERSION } from "@convex/resourcePolicy";
 import { validate } from "convex-helpers/validators";
 import { currentVersions, getAgentAuthority } from "./agentAuthorityCatalog";
-import { executionError } from "./errors";
+import { executionError, persistedExecutionError } from "./errors";
 import { retainExecutionEventPayload } from "./journalPayloads";
 import { missionScope, missionState } from "./missionData";
 
-export { executionError, executionFailureCode } from "./errors";
+export {
+    executionError,
+    executionFailureCode,
+    persistedExecutionError,
+} from "./errors";
 
 export function publicationControl(ctx: QueryCtx) {
     return ctx.db
@@ -207,8 +211,15 @@ async function requireMissionAccess(
     await definition.requireAuthority(ctx, mission, run);
     if (mission.deadlineAt <= Date.now())
         throw executionError("execution_deadline");
-    if (["blocked", "cancelled", "completed"].includes(mission.status))
-        throw executionError(mission.blockCode ?? `mission_${mission.status}`);
+    if (["blocked", "cancelled", "completed"].includes(mission.status)) {
+        const statusFallback =
+            mission.status === "cancelled"
+                ? "mission_cancelled"
+                : mission.status === "completed"
+                  ? "mission_completed"
+                  : "mission_blocked";
+        throw persistedExecutionError(mission.blockCode, statusFallback);
+    }
     return { mission, run };
 }
 

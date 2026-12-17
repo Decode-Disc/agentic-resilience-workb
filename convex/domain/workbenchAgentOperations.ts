@@ -36,6 +36,7 @@ import {
 } from "@convex/execution/operationResults";
 import { v } from "convex/values";
 import { validate } from "convex-helpers/validators";
+import { documentaryRefusals } from "./documentaryRefusals";
 import { isUnresolvedEvent } from "./framingCondition";
 import {
     FRAMING_RECEIPT_OPERATION_VERSION,
@@ -89,7 +90,8 @@ function recoverableWorkbenchRefusal(
         : undefined;
     if (workbenchRefusals.has(code))
         return workbenchRefusals.refused(code, extra);
-    if (code === "version_conflict") return commonRefusals.refused(code, extra);
+    if (code === "version_conflict" || code === "stale_instructions")
+        return commonRefusals.refused(code, extra);
     return undefined;
 }
 
@@ -336,7 +338,11 @@ const responseCoherenceOperation: Extract<
                             ? commonRefusals.unavailable(value.reason)
                             : workbenchRefusals.has(value.reason)
                               ? workbenchRefusals.unavailable(value.reason)
-                              : { kind: "unavailable", code: value.reason }
+                              : documentaryRefusals.has(value.reason)
+                                ? documentaryRefusals.unavailable(value.reason)
+                                : workbenchRefusals.unavailable(
+                                      "response_review_unavailable",
+                                  )
                         : { kind: "success", value },
             };
         },

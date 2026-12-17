@@ -184,7 +184,10 @@ test("default agentToolSchemas preserves authored inputZodSchema descriptions in
                 inputValidator: v.object({ target: v.string() }),
                 inputZodSchema,
                 resultValidator: z.strictObject({ ok: z.literal(true) }),
-                pin: async () => ({ kind: "unavailable", code: "unused" }),
+                pin: async () => ({
+                    kind: "unavailable",
+                    code: "operation_not_allowed",
+                }),
                 identity: () => "inspect_target",
                 validateOutcome: (_request, outcome) => outcome,
                 execute: async () => ({

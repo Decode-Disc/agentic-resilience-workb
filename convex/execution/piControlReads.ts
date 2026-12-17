@@ -4,6 +4,7 @@ import { SIMULATION_REPETITION_LIMITS } from "@convex/resourcePolicy";
 import { type Infer, v } from "convex/values";
 import {
     executionError,
+    persistedExecutionError,
     requireDossierAuthority,
     requireMissionAuthority,
 } from "./authority";
@@ -360,8 +361,9 @@ export const completionDisposition = internalQuery({
                     ? { correction: invocation.correction }
                     : {}),
             };
-        throw executionError(
-            invocation.blockCode ?? "completion_correlation_invalid",
+        throw persistedExecutionError(
+            invocation.blockCode,
+            "completion_correlation_invalid",
         );
     },
 });
