@@ -46,6 +46,11 @@ for (const screen of ["framing", "launched"] as const) {
                         exact: true,
                     })
                     .click();
+                // A long sent message folds to a few lines; show all of it so the transcript has room to scroll.
+                await page
+                    .getByRole("button", { name: "Show more", exact: true })
+                    .last()
+                    .click();
                 const viewport = page.getByRole("region", {
                     name: "Conversation scroll area",
                 });

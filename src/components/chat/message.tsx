@@ -281,9 +281,51 @@ export function MessageContent({
             {...props}
             ref={context.contentRef}
             id={`${context.id}-content`}>
-            {children}
+            {bubble ? (
+                <FoldedBubbleText>{children}</FoldedBubbleText>
+            ) : (
+                children
+            )}
             {context.streaming ? <StreamingCaret /> : null}
         </div>
+    );
+}
+
+/** A long sent message folds to six lines until the analyst shows all of it. */
+function FoldedBubbleText({ children }: { children: ReactNode }) {
+    const textRef = useRef<HTMLDivElement>(null);
+    const textId = useId();
+    const [expanded, setExpanded] = useState(false);
+    const [overflows, setOverflows] = useState(false);
+    useEffect(() => {
+        const text = textRef.current;
+        if (!text || expanded) return;
+        const measure = () =>
+            setOverflows(text.scrollHeight > text.clientHeight + 1);
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(text);
+        return () => observer.disconnect();
+    }, [expanded]);
+    return (
+        <>
+            <div
+                ref={textRef}
+                id={textId}
+                className={cn(!expanded && "line-clamp-6")}>
+                {children}
+            </div>
+            {(overflows || expanded) && (
+                <button
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={textId}
+                    className="mt-1 text-[12px]/[17px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+                    onClick={() => setExpanded((value) => !value)}>
+                    {expanded ? "Show less" : "Show more"}
+                </button>
+            )}
+        </>
     );
 }
 

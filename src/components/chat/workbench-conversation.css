@@ -481,28 +481,29 @@
     }
 }
 
-@supports (interpolate-size: allow-keywords) {
-    [data-slot="conversation-pending-details"] {
-        interpolate-size: allow-keywords;
-    }
+/* The panel springs its height (see the resizing rule below); the questions fade in as it unfolds. */
+[data-slot="conversation-pending-details"]::details-content {
+    opacity: 0;
+    /* No content-visibility transition: it would keep the questions out of layout for the panel's first measure. */
+    transition: opacity 180ms ease-out 60ms;
+}
+[data-slot="conversation-pending-details"][open]::details-content {
+    opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
     [data-slot="conversation-pending-details"]::details-content {
-        height: 0;
-        opacity: 0;
-        overflow: clip;
-        transition:
-            height 200ms cubic-bezier(0.16, 1, 0.3, 1),
-            opacity 120ms ease-out,
-            content-visibility 200ms allow-discrete;
+        transition: none;
     }
-    [data-slot="conversation-pending-details"][open]::details-content {
-        height: auto;
-        opacity: 1;
-    }
-    @media (prefers-reduced-motion: reduce) {
-        [data-slot="conversation-pending-details"]::details-content {
-            transition: none;
-        }
-    }
+}
+/*
+ * While its height springs, the panel clips vertically and keeps its content at the bottom edge, beside the
+ * composer; the composer's wider shell still overflows sideways.
+ */
+[data-slot="conversation-pending-panel"][data-resizing] {
+    overflow-x: visible;
+    overflow-y: clip;
+    justify-content: flex-end;
+    align-content: end;
 }
 
 @media (max-width: 640px) and (max-height: 560px) {
@@ -1118,6 +1119,7 @@
  * the draft, never with focus alone.
  */
 [data-slot="conversation-composer"] {
+    --composer-content-align: flex-end;
     --composer-field-min-height: 48px;
     --composer-field-max-height: 200px;
     --composer-field-padding: 14px 16px 4px;
@@ -1471,15 +1473,26 @@ summary:hover > .chat-pending-toggle {
     margin-bottom: 0.6em;
     line-height: 1.45;
 }
+/* The rendered Markdown sits in one wrapper, so its own first and last blocks drop their outer margins too. */
 [data-slot="conversation-thread"]
     [data-role="assistant"]
     [data-slot="message-content"]
+    > :first-child,
+[data-slot="conversation-thread"]
+    [data-role="assistant"]
+    [data-slot="message-content"]
+    > :first-child
     > :first-child {
     margin-top: 0;
 }
 [data-slot="conversation-thread"]
     [data-role="assistant"]
     [data-slot="message-content"]
+    > :last-child,
+[data-slot="conversation-thread"]
+    [data-role="assistant"]
+    [data-slot="message-content"]
+    > :last-child
     > :last-child {
     margin-bottom: 0;
 }
@@ -1590,8 +1603,10 @@ summary:hover > .chat-pending-toggle {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
+    /* The row's regions give up their surface and border, so the panel carries both, as it does when unfolded. */
     border: var(--pending-border);
     border-bottom: 0;
+    background: var(--pending-surface);
 
     > [data-slot="conversation-pending-details"],
     > [data-slot="conversation-pending-footer"] {

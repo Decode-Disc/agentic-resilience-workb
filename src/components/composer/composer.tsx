@@ -1,5 +1,11 @@
 import { animate, useReducedMotion } from "motion/react";
-import { type ReactNode, useEffect, useRef } from "react";
+import {
+    type ReactNode,
+    type RefObject,
+    useEffect,
+    useRef,
+    useState,
+} from "react";
 import "./composer.css";
 
 /** Damped with no overshoot: the card follows the draft without bouncing while the analyst types. */
@@ -8,71 +14,144 @@ const DRAFT_HEIGHT_SPRING = {
     visualDuration: 0.28,
     bounce: 0,
 } as const;
+/** Long enough for the toolbar's delayed reveal to finish. */
+const UNFOLD_REVEAL_MS = 320;
 
 /**
  * Shared field surface and action separation; consumers retain input and submission ownership.
- * The field follows its draft's height with a spring; reduced motion keeps the instant resize.
+ * The card follows its content's height with a spring; reduced motion keeps the instant resize.
+ * With `foldable`, the card rests as a single line until the analyst clicks or tabs into it and folds back once
+ * attention leaves it; the consumer decides when folding is safe (an empty, idle draft).
  */
 export function ComposerSurface({
     input,
     footer,
     context,
+    foldable = false,
 }: {
     input: ReactNode;
     footer: ReactNode;
     context?: ReactNode;
+    foldable?: boolean;
 }) {
-    const fieldRef = useRef<HTMLDivElement>(null);
-    const draftRef = useRef<HTMLDivElement>(null);
+    const surfaceRef = useRef<HTMLDivElement>(null);
+    const contentRef = useRef<HTMLDivElement>(null);
     const reduceMotion = useReducedMotion();
+    const engaged = useComposerEngagement(surfaceRef);
+    const folded = foldable && !engaged;
+    const [revealing, setRevealing] = useState(false);
+    const wasFolded = useRef(folded);
 
     useEffect(() => {
-        const field = fieldRef.current;
-        const draft = draftRef.current;
-        if (!field || !draft || reduceMotion) return;
-        let settled = draft.offsetHeight;
+        if (wasFolded.current === folded) return;
+        wasFolded.current = folded;
+        if (folded) return;
+        setRevealing(true);
+        const timeout = window.setTimeout(
+            () => setRevealing(false),
+            UNFOLD_REVEAL_MS,
+        );
+        return () => window.clearTimeout(timeout);
+    }, [folded]);
+
+    useEffect(() => {
+        const surface = surfaceRef.current;
+        const content = contentRef.current;
+        if (!surface || !content || reduceMotion) return;
+        const frame = surface.offsetHeight - surface.clientHeight;
+        let target = content.offsetHeight + frame;
         let running: ReturnType<typeof animate> | undefined;
-        // Runs after layout and before paint, so the field starts from its previous height without a visible jump.
+        // The card keeps an explicit height that springs toward its content, so a change in the draft never resizes
+        // the card (or the dock around it) inside this callback, and no frame shows the new height before the spring.
+        surface.style.height = `${target}px`;
         const observer = new ResizeObserver(() => {
-            const next = draft.offsetHeight;
-            if (next === settled) return;
-            const from = running ? field.offsetHeight : settled;
-            settled = next;
+            const next = content.offsetHeight + frame;
+            if (next === target) return;
+            const from = surface.offsetHeight;
+            target = next;
             running?.stop();
-            // Motion applies its first keyframe on the next frame; pinning the start now keeps this paint at `from`.
-            field.style.height = `${from}px`;
-            field.toggleAttribute("data-growing", next > from);
+            surface.toggleAttribute("data-growing", next > from);
             running = animate(
-                field,
+                surface,
                 { height: [from, next] },
                 {
                     ...DRAFT_HEIGHT_SPRING,
                     onComplete: () => {
-                        field.style.height = "";
-                        field.removeAttribute("data-growing");
+                        surface.removeAttribute("data-growing");
                         running = undefined;
                     },
                 },
             );
         });
-        observer.observe(draft);
+        observer.observe(content);
         return () => {
             observer.disconnect();
             running?.stop();
-            field.style.height = "";
-            field.removeAttribute("data-growing");
+            surface.style.height = "";
+            surface.removeAttribute("data-growing");
         };
     }, [reduceMotion]);
 
     return (
-        <div data-slot="composer-surface">
-            {context && <div className="composer-context">{context}</div>}
-            <div ref={fieldRef} className="composer-field">
-                <div ref={draftRef}>{input}</div>
+        <div
+            ref={surfaceRef}
+            data-slot="composer-surface"
+            data-folded={folded ? true : undefined}
+            data-revealing={revealing ? true : undefined}>
+            <div ref={contentRef} className="composer-content">
+                {context && <div className="composer-context">{context}</div>}
+                <div className="composer-field">{input}</div>
+                {footer}
             </div>
-            {footer}
         </div>
     );
+}
+
+/**
+ * True while the analyst works in the composer: from a press or focus inside it until one lands elsewhere.
+ * A menu opened from the composer keeps it engaged, since its popup renders outside the card.
+ * A press engages it only once its click has been delivered: unfolding moves the field, and on touch the click
+ * would otherwise land on whichever tool now sits under the finger.
+ */
+function useComposerEngagement(surfaceRef: RefObject<HTMLDivElement | null>) {
+    const [engaged, setEngaged] = useState(false);
+    useEffect(() => {
+        const surface = surfaceRef.current;
+        if (!surface) return;
+        setEngaged(surface.contains(document.activeElement));
+        let pressing = false;
+        const inside = (event: Event) =>
+            event.target instanceof Node && surface.contains(event.target);
+        const leave = () => {
+            if (!surface.querySelector("[data-popup-open]")) setEngaged(false);
+        };
+        const onPointerDown = (event: Event) => {
+            pressing = inside(event);
+            if (!pressing) leave();
+        };
+        const onFocusIn = (event: Event) => {
+            if (!inside(event)) leave();
+            else if (!pressing) setEngaged(true);
+        };
+        const onClick = (event: Event) => {
+            if (pressing && inside(event)) setEngaged(true);
+            pressing = false;
+        };
+        const onPointerCancel = () => {
+            pressing = false;
+        };
+        document.addEventListener("pointerdown", onPointerDown);
+        document.addEventListener("focusin", onFocusIn);
+        document.addEventListener("click", onClick);
+        document.addEventListener("pointercancel", onPointerCancel);
+        return () => {
+            document.removeEventListener("pointerdown", onPointerDown);
+            document.removeEventListener("focusin", onFocusIn);
+            document.removeEventListener("click", onClick);
+            document.removeEventListener("pointercancel", onPointerCancel);
+        };
+    }, [surfaceRef]);
+    return engaged;
 }
 
 /** Keeps context, shared tools and the primary action aligned across both composer consumers. */

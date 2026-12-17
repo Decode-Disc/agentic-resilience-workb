@@ -352,3 +352,50 @@ test("question actions open on the first click from a resting composer", async (
         }),
     ).toBeFocused();
 });
+
+test("a long sent message folds to six lines until the analyst shows all of it", async ({
+    page,
+}) => {
+    const errors = collectPageErrors(page);
+    await page.goto("/?layout=start&screen=framing&theme=light");
+    const input = page.getByRole("textbox", {
+        name: "Refine the framing in your own words",
+        exact: true,
+    });
+    const sentences = Array.from(
+        { length: 16 },
+        (_, index) =>
+            `Constraint ${index + 1}: keep the evidence scoped to the retained filings and say what remains unknown.`,
+    );
+    await input.fill(sentences.join(" "));
+    await input.press("Enter");
+    const bubble = page
+        .locator('[data-slot="message-content"]')
+        .filter({ hasText: "Constraint 1:" });
+    await expect(bubble).toBeVisible();
+    const text = bubble.locator(":scope > div").first();
+    const visibleLines = () =>
+        text.evaluate((node) =>
+            Math.round(
+                node.clientHeight /
+                    Number.parseFloat(getComputedStyle(node).lineHeight),
+            ),
+        );
+    const showMore = bubble.getByRole("button", { name: "Show more" });
+    await expect(showMore).toHaveAttribute("aria-expanded", "false");
+    expect(await visibleLines()).toBe(6);
+    await showMore.click();
+    await expect(
+        bubble.getByRole("button", { name: "Show less" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(await visibleLines()).toBeGreaterThan(6);
+
+    await input.fill("A short refinement.");
+    await input.press("Enter");
+    const short = page
+        .locator('[data-slot="message-content"]')
+        .filter({ hasText: "A short refinement." });
+    await expect(short).toBeVisible();
+    await expect(short.getByRole("button")).toHaveCount(0);
+    expect(errors).toEqual([]);
+});

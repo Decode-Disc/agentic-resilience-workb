@@ -78,6 +78,7 @@ export function ComposerToolsMenu({
             <DropdownMenuContent
                 side="top"
                 align="start"
+                sideOffset={8}
                 className="composer-tools-menu">
                 {items.map((item) => (
                     <ComposerToolItem key={item.label} {...item} />
