@@ -247,7 +247,7 @@ export async function resolveSourcesAcquisition(
             scope: {
                 kind: "sources",
                 preparationId: state.preparation._id,
-                needsRevision: state.data.needsRevision,
+                needListRevision: state.data.needListRevision,
             },
             target: { kind: "acquisition", canonicalUrl, requestInputHash },
         } as const,
@@ -271,7 +271,7 @@ export async function sourcesAcquisitionRetry(
             ctx,
             scope.preparationId,
         );
-        if (sourcesResourceStatus(data).acquisitions.blockCode) return null;
+        if (sourcesResourceStatus(data).acquisitions.exhaustedCode) return null;
         const sourceId = data.work.find(
             ({ requestId }) => requestId === request._id,
         )?.sourceId;
@@ -684,7 +684,7 @@ export async function documentaryMaterialContext<
             scope: {
                 kind: "sources" as const,
                 preparationId: view.preparation._id,
-                needsRevision: view.data.needsRevision,
+                needListRevision: view.data.needListRevision,
             },
         };
     }

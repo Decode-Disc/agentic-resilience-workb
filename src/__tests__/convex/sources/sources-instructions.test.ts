@@ -92,7 +92,7 @@ test("closed instruction treatment reaches Workbench and its review without reop
         const data = preparation.sourcesMission;
         await completeSources(ctx, preparation._id, {
             kind: "complete",
-            needsRevision: data.needsRevision,
+            needListRevision: data.needListRevision,
             needs: data.needs.map((need) => ({
                 needId: need.id,
                 workRequestIds: [],
@@ -252,7 +252,7 @@ test("paused instructions join the same Sources preparation after Resume without
     });
     const preparation = await f.t.run((ctx) => ctx.db.get(f.preparationId));
     expect(preparation?.sourcesMission).toMatchObject({
-        needsRevision: 2,
+        needListRevision: 2,
         searches: 0,
         controls: 0,
         acquisitions: 0,
@@ -365,7 +365,7 @@ test.each([
     expect(next.kind).toBe("ready");
     if (next.kind !== "ready") throw new Error(JSON.stringify(next));
     expect(JSON.parse(next.inputJson).activeWork).toMatchObject({
-        needsRevision: 2,
+        needListRevision: 2,
         needs: expect.arrayContaining([
             {
                 id: `instruction:${f.instructionId}`,

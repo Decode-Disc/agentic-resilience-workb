@@ -165,7 +165,7 @@ test("a retained handoff keeps its membership and original control while current
             });
             const material = {
                 version: 1 as const,
-                needsRevision: preparation.sourcesMission.needsRevision,
+                needListRevision: preparation.sourcesMission.needListRevision,
                 outcome: "complete" as const,
                 policyVersion: "sources_mission_v1" as const,
                 retentionAuthority: "system_mandate" as const,

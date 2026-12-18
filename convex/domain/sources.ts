@@ -113,7 +113,7 @@ export function sourcesResourceStatus(data: SourcesPreparation) {
     ) => ({
         used,
         limit,
-        blockCode:
+        exhaustedCode:
             used >= limit ? SOURCES_RESOURCE_LIMIT_CODES[resource] : null,
     });
     return {
@@ -282,9 +282,9 @@ export function sourcesContinuationAvailable(
         return false;
     const status = sourcesResourceStatus(data);
     if (
-        status.work.blockCode ||
+        status.work.exhaustedCode ||
         [status.searches, status.acquisitions, status.controls].every(
-            (resource) => resource.blockCode,
+            (resource) => resource.exhaustedCode,
         )
     )
         return false;
@@ -353,7 +353,7 @@ export async function initializeSources(
     const data: SourcesPreparation = {
         protocol: SOURCES_PROTOCOL,
         phase: "initial",
-        needsRevision: 1,
+        needListRevision: 1,
         needs,
         envelope,
         ...(run.sourcesCoveragePolicyVersion && run.coveragePreset
@@ -595,7 +595,7 @@ export function summarizeSourcesPreparation(
     return {
         preparationId: preparation._id,
         executionStop: observation?.executionStop ?? null,
-        needsRevision: data.needsRevision,
+        needListRevision: data.needListRevision,
         phase: data.phase,
         detailsHash: sha256Hex(
             stableStringify({
@@ -811,7 +811,7 @@ export async function readPreparedNeed(
     }
     const value = {
         preparationId: prepared.preparationId,
-        needsRevision: prepared.material.needsRevision,
+        needListRevision: prepared.material.needListRevision,
         ...(prepared.documentaryAssessment
             ? { documentaryAssessment: prepared.documentaryAssessment }
             : {}),
@@ -1359,10 +1359,10 @@ export function sourcesCompletionAccounting(
     }[] = [];
     const add = (path: string, expected: string, code: ExecutionErrorCode) =>
         issues.push({ path, expected, code });
-    if (response.needsRevision !== data.needsRevision)
+    if (response.needListRevision !== data.needListRevision)
         add(
-            "needsRevision",
-            `Current revision ${data.needsRevision}.`,
+            "needListRevision",
+            `Current need-list revision ${data.needListRevision}.`,
             "sources_needs_unaccounted",
         );
     const actual = response.needs.map((need) => need.needId);
@@ -1795,7 +1795,7 @@ export async function prepareSourcesMaterial(
         typeof import("./sourcesContracts").preparedMaterialValidator
     > = {
         version: 1 as const,
-        needsRevision: data.needsRevision,
+        needListRevision: data.needListRevision,
         outcome: response.needs.some((n) => n.unfinished.length)
             ? documents.length
                 ? "partial"
@@ -1948,7 +1948,7 @@ export function projectSourceDocumentState(input: {
         retainedSnapshot:
             retained && result
                 ? {
-                      needsRevision: result.needsRevision,
+                      needListRevision: result.needListRevision,
                       captureId: retained.captureId,
                       contentHash: retained.contentHash,
                       qualificationTaskId: retained.qualificationTaskId,

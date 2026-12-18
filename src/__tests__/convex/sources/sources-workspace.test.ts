@@ -215,7 +215,7 @@ test("the Sources workspace keeps reading, contribution, control and membership 
     await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",
@@ -462,7 +462,7 @@ test("coverage handoff freezes unfinished searches for Sources and Workbench", a
     await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",
@@ -577,7 +577,7 @@ test("retention preserves per-contribution conflict and non-establishment limits
     await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",
@@ -735,7 +735,7 @@ test("retained context counts follow the frozen capture when a newer capture is 
     await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",
@@ -832,7 +832,7 @@ test("a corpus-scoped index keeps an already qualified excerpt readable and reta
     await f.t.run((ctx) =>
         completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",
@@ -862,7 +862,7 @@ test("Sources counts an unselected capture with unknown completeness as availabl
         });
         await completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: 1,
+            needListRevision: 1,
             needs: [
                 {
                     needId: "common-context",

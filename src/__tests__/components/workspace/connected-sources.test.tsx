@@ -905,7 +905,7 @@ test("conflict leaves every effective-use restriction and the retained capture d
                 contentHash: "new-hash",
             },
             retainedSnapshot: {
-                needsRevision: 1,
+                needListRevision: 1,
                 captureId: "capture-retained" as Id<"sourceCaptures">,
                 contentHash: "retained-hash",
                 qualificationTaskId:

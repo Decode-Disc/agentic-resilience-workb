@@ -234,7 +234,7 @@ async function workContext(
     else await requireRunAuthority(ctx, state.run._id, args.expectedGeneration);
     if (
         request.runId !== state.run._id ||
-        request.pin.needsRevision > state.data.needsRevision
+        request.pin.needListRevision > state.data.needListRevision
     )
         throw executionError("sources_version_conflict");
     return {
@@ -336,8 +336,9 @@ export const reserve = internalMutation({
                   ? "acquisitions"
                   : "controls";
         const resources = sourcesResourceStatus(data);
-        const block = resources[field].blockCode ?? resources.work.blockCode;
-        if (block && !priorWork) throw executionError(block);
+        const exhausted =
+            resources[field].exhaustedCode ?? resources.work.exhaustedCode;
+        if (exhausted && !priorWork) throw executionError(exhausted);
         const discovery =
             input.kind === "discover_sources_for_need"
                 ? authorizeDocumentaryDiscovery(
@@ -1579,7 +1580,7 @@ export const finish = internalMutation({
                 preparation._id,
                 {
                     kind: "complete",
-                    needsRevision: current.data.needsRevision,
+                    needListRevision: current.data.needListRevision,
                     needs: current.data.needs.map((need) => ({
                         needId: need.id,
                         unfinished: [settlementNote],
@@ -1603,7 +1604,7 @@ export const finish = internalMutation({
             stepKey: "sources_prepared",
         });
         await recordContextObservation(ctx, run._id, {
-            key: `sources-handoff:${preparation._id}:${material.needsRevision}`,
+            key: `sources-handoff:${preparation._id}:${material.needListRevision}`,
             topic: "documentary",
             actor: { type: "system" },
             value: {

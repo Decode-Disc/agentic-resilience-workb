@@ -276,7 +276,7 @@ test("the real Pi worker corrects Sources completion after non-progress consulta
                 triggeringRequestsAndResults: { input: { kind: string } }[];
                 activeWork: {
                     noProgressTurns: number;
-                    needsRevision: number;
+                    needListRevision: number;
                     needs: { id: string }[];
                     work: {
                         requestId: Id<"agentOperationRequests">;

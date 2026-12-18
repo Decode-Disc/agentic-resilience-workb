@@ -150,7 +150,7 @@ test("blank saved-material search is refused without reading or establishing a g
         f.t.run((ctx) =>
             completeSources(ctx, f.preparationId, {
                 kind: "complete",
-                needsRevision: 1,
+                needListRevision: 1,
                 needs: [
                     {
                         needId: "common-context",
@@ -188,6 +188,7 @@ test("the conversational summary bounds need previews while retaining their tota
         preparationId: f.preparationId,
         needCount: 160,
         needsPreviewComplete: false,
+        needListRevision: 1,
     });
 });
 

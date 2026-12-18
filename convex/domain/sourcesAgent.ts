@@ -119,9 +119,9 @@ export function projectSourcesCompletionAdmission(snapshot: unknown) {
         !work ||
         typeof work !== "object" ||
         !("preparationId" in work) ||
-        !("needsRevision" in work) ||
-        typeof work.needsRevision !== "number" ||
-        !Number.isSafeInteger(work.needsRevision) ||
+        !("needListRevision" in work) ||
+        typeof work.needListRevision !== "number" ||
+        !Number.isSafeInteger(work.needListRevision) ||
         !("work" in work) ||
         !Array.isArray(work.work)
     )
@@ -129,7 +129,7 @@ export function projectSourcesCompletionAdmission(snapshot: unknown) {
     const admitted = {
         activeWork: {
             preparationId: work.preparationId,
-            needsRevision: work.needsRevision,
+            needListRevision: work.needListRevision,
             work: work.work.map((item: unknown) =>
                 item &&
                 typeof item === "object" &&
@@ -186,7 +186,7 @@ const operation = <const Name extends OperationName>(
                     pin: {
                         kind: "sources_v1",
                         preparationId,
-                        needsRevision: data.needsRevision,
+                        needListRevision: data.needListRevision,
                     },
                 };
             } catch (error) {
@@ -239,7 +239,7 @@ const sourcesAuthorityInstructions = [
     "Discover for existing needs, acquire candidate documents or recorded observed destinations, search and read exact captures. An index label is not its destination's content.",
     `Select evidence using readRequestId and passageOrder from a successful ${SEARCH_AVAILABLE_MATERIAL} or ${READ_IN_CONTEXT} result in this mission. The system materializes that returned passage's exact quotation; do not transcribe evidence text or invent a locator. Attribution, period and modality describe the statement; kind classifies its documentary role and is not its modality. Every submission is controlled. Use targeted checks for precise confrontations, not economic conclusions.`,
     "Select a contribution to correct by its observed identity. The harness binds qualification and contribution versions from this invocation's observed state. Omit contributionId for a new contribution. Preserve independent useful material. Do not claim that technical failure establishes a documentary gap.",
-    `Use ${CONSULT_MISSION_STATE} for retained history. Required state and current documentary requests are in activeWork. Complete with one semantic outcome for every need, preserving unfinished work explicitly. The system supplies the admitted revision and mandatory work accounting.`,
+    `Use ${CONSULT_MISSION_STATE} for retained history. Required state and current documentary requests are in activeWork. Complete with one semantic outcome for every need, preserving unfinished work explicitly. The system supplies the admitted need-list revision and mandatory work accounting.`,
     `Your gap and unfinished-work explanations are documentary assessments, not verified execution facts. Use activeWork.allowance and recorded operation outcomes for technical limits. The searches allowance applies to ${DISCOVER_SOURCES_FOR_NEED}, not saved-material reading. Distinguish an operation's success from the effective permitted uses of its contributions; inspection-only material cannot support another proposition.`,
 ];
 const modelQualificationInput = qualificationSubmissionInput
@@ -365,14 +365,14 @@ async function readSourcesCompletionCandidate(
         admitted.activeWork.preparationId !== preparationId
     )
         throw executionError("sources_context_invalid");
-    if (admitted.activeWork.needsRevision < current.data.needsRevision)
+    if (admitted.activeWork.needListRevision < current.data.needListRevision)
         return { kind: "continue" as const };
-    if (admitted.activeWork.needsRevision !== current.data.needsRevision)
+    if (admitted.activeWork.needListRevision !== current.data.needListRevision)
         throw executionError("sources_context_invalid");
     const admittedWork = admitted.activeWork.work;
     const response = {
         kind: "complete" as const,
-        needsRevision: admitted.activeWork.needsRevision,
+        needListRevision: admitted.activeWork.needListRevision,
         needs: completionNeeds(proposal, admittedWork),
     };
     const accounting = sourcesCompletionAccounting(
@@ -684,7 +684,7 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
                 activeWork: {
                     qualificationInputVersion: "observed_v1",
                     preparationId: state.preparation._id,
-                    needsRevision: state.data.needsRevision,
+                    needListRevision: state.data.needListRevision,
                     phase: state.data.phase,
                     progress,
                     needs: state.data.needs,
@@ -731,11 +731,11 @@ export const sourcesDefinition: AgentDefinition & { id: "sources_v1" } = {
             const retained = [...observations];
             activeWork[name] = retained;
             activeWork[`${name}Total`] = observations.length;
-            activeWork[`${name}Complete`] = false;
+            activeWork[`${name}Truncated`] = false;
             while (retained.length && byteLength() > maximumBytes)
                 retained.pop();
-            activeWork[`${name}Complete`] =
-                retained.length === observations.length;
+            activeWork[`${name}Truncated`] =
+                retained.length < observations.length;
         }
         return state;
     },

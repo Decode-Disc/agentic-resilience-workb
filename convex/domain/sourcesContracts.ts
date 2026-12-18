@@ -265,7 +265,7 @@ export const sourcesCoverage = v.object({
 });
 export const preparedMaterialValidator = v.object({
     version: v.literal(1),
-    needsRevision: v.number(),
+    needListRevision: v.number(),
     outcome: preparedMaterialOutcomeValidator,
     documents: v.array(preparedDocumentValidator),
     needs: v.array(preparedNeedOutcomeValidator),
@@ -428,7 +428,7 @@ export const retainedCaptureExaminationValidator = v.union(
 );
 export const preparedNeedInspectionValidator = v.object({
     preparationId: preparedMaterialInspectionValidator.fields.preparationId,
-    needsRevision: v.number(),
+    needListRevision: v.number(),
     need: documentaryNeedValidator,
     outcome: preparedNeedOutcomeValidator,
     documentaryAssessment: v.optional(documentaryAssessmentValidator),
@@ -493,7 +493,7 @@ export const sourcesPreparationValidator = v.object({
     restrictedContributions: v.array(restrictedContributionValidator),
     protocol: v.literal(SOURCES_PROTOCOL),
     phase: v.union(v.literal("initial"), v.literal("investigation_complement")),
-    needsRevision: v.number(),
+    needListRevision: v.number(),
     needs: v.array(documentaryNeedValidator),
     envelope: sourcesEnvelopeValidator,
     coveragePolicy: v.optional(sourcesCoveragePolicy),
@@ -537,7 +537,7 @@ export const sourcesOperationAdmission = v.object({
 export const sourcesCompletionAdmission = v.object({
     activeWork: v.object({
         preparationId: v.id("sourceSelectionProposalRebuilds"),
-        needsRevision: v.number(),
+        needListRevision: v.number(),
         work: v.array(
             sourcesPreparationValidator.fields.work.element.pick(
                 "requestId",
@@ -620,7 +620,7 @@ export const sourcesOperationValidator = v.union(
 );
 export const sourcesCompletionValidator = v.object({
     kind: v.literal("complete"),
-    needsRevision: v.number(),
+    needListRevision: v.number(),
     needs: v.array(needOutcomeValidator),
     workingNotes: v.optional(v.string()),
 });
@@ -665,7 +665,7 @@ export const sourcesSchemas = {
     pin: v.object({
         kind: v.literal("sources_v1"),
         preparationId: v.id("sourceSelectionProposalRebuilds"),
-        needsRevision: v.number(),
+        needListRevision: v.number(),
     }),
     success: commonOperationSuccessValidator,
 };
@@ -743,7 +743,7 @@ export const sourceDocumentStateValidator = v.object({
     membership: sourceMembershipValidator,
     retainedSnapshot: v.union(
         v.object({
-            needsRevision: v.number(),
+            needListRevision: v.number(),
             captureId: preparedDocumentValidator.fields.captureId,
             contentHash: preparedDocumentValidator.fields.contentHash,
             qualificationTaskId:

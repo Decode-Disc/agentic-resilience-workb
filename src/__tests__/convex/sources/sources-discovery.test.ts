@@ -374,7 +374,7 @@ test.each([
         f.t.run((ctx) =>
             completeSources(ctx, f.preparationId, {
                 kind: "complete",
-                needsRevision: 1,
+                needListRevision: 1,
                 needs: [
                     {
                         needId: "common-context",

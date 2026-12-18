@@ -137,7 +137,7 @@ test("current Sources context exposes task obligations rather than its persisten
     assert(context.kind === "ready");
     expect(context.context.activeWork).toMatchObject({
         preparationId: f.preparationId,
-        needsRevision: 1,
+        needListRevision: 1,
         allowance: expect.any(Object),
         needs: expect.any(Array),
         work: expect.any(Array),
@@ -197,7 +197,8 @@ test("Sources reports all detectable accounting defects in one bounded correctio
             inputJson: JSON.stringify({
                 activeWork: {
                     preparationId: f.preparationId,
-                    needsRevision: preparation.sourcesMission.needsRevision,
+                    needListRevision:
+                        preparation.sourcesMission.needListRevision,
                     work: preparation.sourcesMission.work,
                 },
             }),
@@ -221,7 +222,8 @@ test("Sources reports all detectable accounting defects in one bounded correctio
             {
                 activeWork: {
                     preparationId: f.preparationId,
-                    needsRevision: preparation.sourcesMission.needsRevision,
+                    needListRevision:
+                        preparation.sourcesMission.needListRevision,
                     work: preparation.sourcesMission.work,
                 },
             },
@@ -380,7 +382,7 @@ test("all maximum-need accounting defects fit one correction without omitting af
         await ctx.db.patch(f.preparationId, {
             sourcesMission: {
                 ...preparation.sourcesMission,
-                needsRevision: 2,
+                needListRevision: 2,
                 needs,
                 envelope: {
                     ...preparation.sourcesMission.envelope,
@@ -440,7 +442,7 @@ test("all maximum-need accounting defects fit one correction without omitting af
         await f.t.run((ctx) =>
             completeSources(ctx, f.preparationId, {
                 kind: "complete",
-                needsRevision: 2,
+                needListRevision: 2,
                 needs: needs.map((need) => ({
                     needId: need.id,
                     workRequestIds: [],

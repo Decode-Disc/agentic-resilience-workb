@@ -328,7 +328,7 @@ test.each([
         assert(preparation?.sourcesMission);
         const result = await completeSources(ctx, f.preparationId, {
             kind: "complete",
-            needsRevision: preparation.sourcesMission.needsRevision,
+            needListRevision: preparation.sourcesMission.needListRevision,
             needs: originalNeeds.map((needId) => ({
                 needId,
                 unfinished: [],
@@ -672,7 +672,7 @@ test.each([
     });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
-            ?.needsRevision,
+            ?.needListRevision,
     ).toBe(1);
     await f.t.mutation(internal.execution.operations.recordResult, {
         epoch: 1,
@@ -709,7 +709,7 @@ test.each([
     });
     expect(
         (await f.t.run((ctx) => ctx.db.get(f.preparationId)))?.sourcesMission
-            ?.needsRevision,
+            ?.needListRevision,
     ).toBe(2);
     expect((await f.t.run((ctx) => ctx.db.get(f.missionId)))?.status).toBe(
         "running",
