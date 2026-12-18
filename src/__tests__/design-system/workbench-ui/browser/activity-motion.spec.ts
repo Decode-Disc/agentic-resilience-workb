@@ -40,12 +40,17 @@ for (const width of [1440, 390]) {
                 exact: true,
             })
             .click();
-        await mission
-            .getByRole("button", {
-                name: "Earlier recorded activity · 200 operations",
-                exact: true,
-            })
-            .click();
+        const earlier = mission.getByRole("button", {
+            name: "Earlier recorded activity · 200 operations",
+            exact: true,
+        });
+        // The mission panel animates open, clipping the disclosure and growing the page; scroll again until it is fully shown.
+        await expect(async () => {
+            await earlier.scrollIntoViewIfNeeded();
+            await expect(earlier).toBeInViewport({ ratio: 1, timeout: 100 });
+        }).toPass();
+        await earlier.click();
+        await expect(earlier).toHaveAttribute("aria-expanded", "true");
         await page
             .getByText(
                 "Recorded inputs and outcomes remain separate from an analytical conclusion.",
