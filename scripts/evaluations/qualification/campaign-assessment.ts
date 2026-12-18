@@ -361,12 +361,10 @@ export function campaignReviewNavigation(
             }),
         ),
     ].sort();
-    // Rerun cleanups leave several captures whose directory names are random, so they are ordered by the time their inspection records: finished ones first, newest first, then interrupted ones, which still hold real if partial evidence.
-    const captures = observationPrefixes
-        .flatMap((prefix) => {
-            const path = `${prefix}inspection.json`;
-            if (!Object.hasOwn(evidence, path)) return [];
-            const { startedAt, completedAt } = JSON.parse(
+    /** Reads an indexed JSON file; an unreadable one fails naming the file instead of a bare parse error. */
+    const readJson = (path: string) => {
+        try {
+            return JSON.parse(
                 readIndexedEvidence(
                     root,
                     evidence,
@@ -374,21 +372,38 @@ export function campaignReviewNavigation(
                     REVIEW_EVIDENCE_POLICY.maxFileBytes,
                 ).toString("utf8"),
             );
-            const finished = typeof completedAt === "number";
-            return [
-                {
-                    prefix,
-                    finished,
-                    at: finished ? completedAt : (startedAt ?? 0),
-                },
-            ];
-        })
-        .sort(
-            (a, b) =>
-                Number(b.finished) - Number(a.finished) ||
-                b.at - a.at ||
-                a.prefix.localeCompare(b.prefix),
-        );
+        } catch (error) {
+            if (error instanceof SyntaxError)
+                assert.fail(`Evidence file ${path} is not valid JSON`);
+            throw error;
+        }
+    };
+    // Rerun cleanups leave several observations whose directory names are random, so they are ordered by the time their inspection records: finished ones first, newest first, then interrupted ones, which still hold real if partial evidence. One without an inspection counts as interrupted.
+    const observations = includeDigests
+        ? observationPrefixes
+              .map((prefix) => {
+                  const path = `${prefix}inspection.json`;
+                  const inspection = Object.hasOwn(evidence, path)
+                      ? readJson(path)
+                      : {};
+                  assert(
+                      inspection !== null && typeof inspection === "object",
+                      `Evidence file ${path} holds no inspection`,
+                  );
+                  const finished = typeof inspection.completedAt === "number";
+                  return {
+                      prefix,
+                      finished,
+                      at: finished
+                          ? inspection.completedAt
+                          : (inspection.startedAt ?? 0),
+                  };
+              })
+              .sort(
+                  (a, b) =>
+                      Number(b.finished) - Number(a.finished) || b.at - a.at,
+              )
+        : [];
     const evidencePaths = Object.keys(evidence);
     const scenarioStatuses: Record<
         string,
@@ -457,21 +472,14 @@ export function campaignReviewNavigation(
     const scenarioDigests = Object.fromEntries(
         (includeDigests ? scenarioIds : []).map((id) => {
             const files: string[] = [];
-            const readJson = (path: string) =>
-                JSON.parse(
-                    readIndexedEvidence(
-                        root,
-                        evidence,
-                        path,
-                        REVIEW_EVIDENCE_POLICY.maxFileBytes,
-                    ).toString("utf8"),
-                );
-            // A finished scenario keeps its artifacts in its own directory; a failed or interrupted one leaves them only in the cleanup captures that finished, the newest first.
+            // A finished scenario keeps its artifacts in its own directory; a failed or interrupted one leaves them only in the cleanup observations.
             const places = [
                 { path: `${id}/`, state: "scenario" },
-                ...captures.map(({ prefix, finished }) => ({
+                ...observations.map(({ prefix, finished }) => ({
                     path: `${prefix}${id}/`,
-                    state: finished ? "finished_capture" : "unfinished_capture",
+                    state: finished
+                        ? "finished_observation"
+                        : "unfinished_observation",
                 })),
             ].filter(({ path }) =>
                 evidencePaths.some((candidate) => candidate.startsWith(path)),
@@ -489,12 +497,13 @@ export function campaignReviewNavigation(
             /**
              * Reads an export the runner writes as one numbered file per page, from the first place that holds it to its last page.
              * A complete export wins over a partial one, however recent; with no complete export the first partial one is reported as incomplete.
-             * `null` means no place retains any page of it.
+             * `null` means no place retains its first page.
              */
             function exported(stem: string) {
                 let partial: { rows: number; first: string } | undefined;
                 for (const { path: place } of places) {
                     const first = `${place}${stem}-1.json`;
+                    if (!Object.hasOwn(evidence, first)) continue;
                     let rows = 0;
                     let complete = false;
                     for (
@@ -511,7 +520,6 @@ export function campaignReviewNavigation(
                         rows += body.page.length;
                         complete = body.isDone === true;
                     }
-                    if (!Object.hasOwn(evidence, first)) continue;
                     if (complete) {
                         files.push(first);
                         return { rows, complete };
