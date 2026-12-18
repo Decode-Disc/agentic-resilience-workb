@@ -1,5 +1,5 @@
 diff --git a/dist/cli.bundle.cjs b/dist/cli.bundle.cjs
-index be166030955750fe143e904599121c5b29e1470c..b4f755c31e1abad364b87403d287c39a2ede2595 100644
+index be166030955750fe143e904599121c5b29e1470c..502b853ca7aa294f130175ae03efc2e66c2df528 100644
 --- a/dist/cli.bundle.cjs
 +++ b/dist/cli.bundle.cjs
 @@ -69165,7 +69165,7 @@ async function bigBrainPause(ctx, data2) {
@@ -11,7 +11,71 @@ index be166030955750fe143e904599121c5b29e1470c..b4f755c31e1abad364b87403d287c39a
      ctx,
      method: "POST",
      path: "local_deployment/record_activity",
-@@ -143027,7 +143027,13 @@ async function handleLocalDeployment(ctx, options) {
+@@ -138250,6 +138250,41 @@ var ENV_DOCSTRING = `/**
+  * This includes platform-provided env vars and any variables declared in
+  * \`convex.config.ts\`.
+  */`;
++
++// Generated `env` reads the current `process.env` on every access: the Node
++// executor replaces `process.env` per invocation while this module stays
++// cached, so an alias would keep the first invocation's values.
++// Port of https://github.com/convex/convex-backend/pull/703 (fixes #688).
++function generateEnvExport(hasEnv, useTypeScript) {
++  const envType = hasEnv ? "Env" : "Record<string, string | undefined>";
++  const process = useTypeScript
++    ? `(globalThis as unknown as { process: { env: ${envType} } }).process`
++    : "process";
++  const typeAnnotation = useTypeScript ? `: ${envType}` : "";
++  const target = useTypeScript ? `{} as ${envType}` : "{}";
++
++  return `
++const getEnv = () => ${process}.env;
++
++${hasEnv ? ENV_DOCSTRING : ""}
++export const env${typeAnnotation} = new Proxy(${target}, {
++  get: (_target, key) => Reflect.get(getEnv(), key),
++  has: (_target, key) => Reflect.has(getEnv(), key),
++  ownKeys: () => Reflect.ownKeys(getEnv()),
++  getOwnPropertyDescriptor: (_target, key) => {
++    const descriptor = Reflect.getOwnPropertyDescriptor(getEnv(), key);
++    return descriptor && { ...descriptor, configurable: true };
++  },
++  set: (_target, key, value) => Reflect.set(getEnv(), key, value),
++  deleteProperty: (_target, key) => Reflect.deleteProperty(getEnv(), key),
++  defineProperty: (_target, key, descriptor) =>
++    descriptor.configurable === true &&
++    Reflect.defineProperty(getEnv(), key, descriptor),
++  preventExtensions: () => false,
++});
++`;
++}
++
+ function serverCodegen({
+   useTypeScript,
+   envVars
+@@ -138263,18 +138298,9 @@ export declare const env: Env;
+ ` : `
+ export declare const env: Record<string, string | undefined>;
+ `;
+-  const envDeclTS = hasEnv ? `
+-${ENV_DOCSTRING}
+-export const env: Env = (globalThis as unknown as { process: { env: Env } }).process.env;
+-` : `
+-export const env: Record<string, string | undefined> = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+-`;
+-  const envDeclJS = hasEnv ? `
+-${ENV_DOCSTRING}
+-export const env = process.env;
+-` : `
+-export const env = process.env;
+-`;
++  const envDeclTS = generateEnvExport(hasEnv, true);
++  const envDeclJS = generateEnvExport(hasEnv, false);
++
+   if (!useTypeScript) {
+     const serverDTS = `
+     ${header(
+@@ -143027,7 +143053,13 @@ async function handleLocalDeployment(ctx, options) {
          instanceName: deploymentName,
          adminKey
        });
@@ -26,6 +90,79 @@ index be166030955750fe143e904599121c5b29e1470c..b4f755c31e1abad364b87403d287c39a
      }
      if (activityPingStopped) {
        return;
+diff --git a/src/cli/codegen_templates/server.ts b/src/cli/codegen_templates/server.ts
+index 94bba18e4ce323d09b5a84271ae228ccd7739c43..f76f26bd5cd39cd0fb4ffc09c120023c5ab5a09d 100644
+--- a/src/cli/codegen_templates/server.ts
++++ b/src/cli/codegen_templates/server.ts
+@@ -28,6 +28,41 @@ const ENV_DOCSTRING = `/**
+  * \`convex.config.ts\`.
+  */`;
+ 
++
++// Generated `env` reads the current `process.env` on every access: the Node
++// executor replaces `process.env` per invocation while this module stays
++// cached, so an alias would keep the first invocation's values.
++// Port of https://github.com/convex/convex-backend/pull/703 (fixes #688).
++function generateEnvExport(hasEnv: boolean, useTypeScript: boolean) {
++  const envType = hasEnv ? "Env" : "Record<string, string | undefined>";
++  const process = useTypeScript
++    ? `(globalThis as unknown as { process: { env: ${envType} } }).process`
++    : "process";
++  const typeAnnotation = useTypeScript ? `: ${envType}` : "";
++  const target = useTypeScript ? `{} as ${envType}` : "{}";
++
++  return `
++const getEnv = () => ${process}.env;
++
++${hasEnv ? ENV_DOCSTRING : ""}
++export const env${typeAnnotation} = new Proxy(${target}, {
++  get: (_target, key) => Reflect.get(getEnv(), key),
++  has: (_target, key) => Reflect.has(getEnv(), key),
++  ownKeys: () => Reflect.ownKeys(getEnv()),
++  getOwnPropertyDescriptor: (_target, key) => {
++    const descriptor = Reflect.getOwnPropertyDescriptor(getEnv(), key);
++    return descriptor && { ...descriptor, configurable: true };
++  },
++  set: (_target, key, value) => Reflect.set(getEnv(), key, value),
++  deleteProperty: (_target, key) => Reflect.deleteProperty(getEnv(), key),
++  defineProperty: (_target, key, descriptor) =>
++    descriptor.configurable === true &&
++    Reflect.defineProperty(getEnv(), key, descriptor),
++  preventExtensions: () => false,
++});
++`;
++}
++
+ export function serverCodegen({
+   useTypeScript,
+   envVars,
+@@ -52,24 +87,8 @@ export declare const env: Env;
+     : `
+ export declare const env: Record<string, string | undefined>;
+ `;
+-  // Route through `globalThis` rather than the bare `process` global so the
+-  // generated file typechecks even in projects without `@types/node`.
+-  const envDeclTS = hasEnv
+-    ? `
+-${ENV_DOCSTRING}
+-export const env: Env = (globalThis as unknown as { process: { env: Env } }).process.env;
+-`
+-    : `
+-export const env: Record<string, string | undefined> = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+-`;
+-  const envDeclJS = hasEnv
+-    ? `
+-${ENV_DOCSTRING}
+-export const env = process.env;
+-`
+-    : `
+-export const env = process.env;
+-`;
++  const envDeclTS = generateEnvExport(hasEnv, true);
++  const envDeclJS = generateEnvExport(hasEnv, false);
+ 
+   if (!useTypeScript) {
+     // Generate separate .js and .d.ts files
 diff --git a/src/cli/lib/localDeployment/bigBrain.ts b/src/cli/lib/localDeployment/bigBrain.ts
 index deb7a59fca373e95792228aff4db9340561aa78f..de3ea8c8c55a2e5f8f1a250204092abfae495884 100644
 --- a/src/cli/lib/localDeployment/bigBrain.ts
