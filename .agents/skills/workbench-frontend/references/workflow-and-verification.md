@@ -39,6 +39,8 @@ A gallery can demonstrate an approved component while its application caller sti
 
 For library presentation changes, inspect the relevant examples in the gallery and the current design references. Use temporary browser captures to guide implementation and assess the affected themes, widths and states. Reusable components can evolve with their consumers. Component conversion does not require permanent screenshot baselines or a separate rendering infrastructure. `pnpm workbench-ui:dev` starts the gallery; `pnpm workbench-ui:check` runs its interaction checks directly through Playwright.
 
+Before judging a capture after a style edit, read the changed property's computed value in the browser: the dev server can keep serving a stale global stylesheet until restarted, and Tailwind v4 rotate, scale and translate utilities set the individual `rotate`, `scale` and `translate` properties rather than `transform`. Gallery preview state persists across tabs and reloads; clear stored state before capturing a scenario so an earlier choice does not stand in for the state under review.
+
 When a component is connected to an application surface, trace its supplied data, callbacks and owning operations. Verify the actual screen's composition and changed functional contract; use the admitted local journey for protected persistence or subscription claims. A populated InventorySheet example, an AppraisalBlock callback or a selected OutcomeCard state does not prove saved evidence, retained judgment or synthesis. Report library fidelity and connected behavior separately, including whichever remains unverified.
 
 ## Keep evidence levels distinct

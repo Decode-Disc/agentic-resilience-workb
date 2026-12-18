@@ -335,6 +335,12 @@
     flex-shrink: 0;
     color: var(--muted-foreground);
 }
+[data-slot="conversation-reference"] > svg:last-child {
+    transition: transform 160ms ease-out;
+}
+[data-slot="conversation-reference"][data-panel-open] > svg:last-child {
+    transform: rotate(90deg);
+}
 [data-slot="conversation-assistant-turn"] {
     display: flex;
     flex-direction: column;
@@ -349,7 +355,8 @@
     transform: rotate(180deg);
 }
 @media (prefers-reduced-motion: reduce) {
-    .chat-pending-toggle svg {
+    .chat-pending-toggle svg,
+    [data-slot="conversation-reference"] > svg:last-child {
         transition: none;
     }
 }

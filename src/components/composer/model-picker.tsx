@@ -1,6 +1,6 @@
 import type { api } from "@convex/_generated/api";
 import {
-    ArrowDown01Icon,
+    ArrowUp01Icon,
     ArtificialIntelligence02Icon,
 } from "@hugeicons/core-free-icons";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
@@ -70,7 +70,7 @@ export function WorkbenchModelSelector({
                 <span className="shrink-0 text-muted-foreground">
                     {effortLabel}
                 </span>
-                <Icon iconNode={ArrowDown01Icon} size={14} />
+                <Icon iconNode={ArrowUp01Icon} size={14} />
             </DropdownMenuTrigger>
             <DropdownMenuContent
                 side="top"
