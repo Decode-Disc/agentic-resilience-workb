@@ -144,7 +144,11 @@ export function qualificationDiagnostic(
     let timeout = false;
     while (current && typeof current === "object" && !seen.has(current)) {
         seen.add(current);
-        timeout ||= current instanceof Error && current.name === "TimeoutError";
+        // Convex reports its function time limit only as message text; it classifies the failure and is never retained.
+        timeout ||=
+            current instanceof Error &&
+            (current.name === "TimeoutError" ||
+                current.message.includes("Function execution timed out"));
         const domainData =
             "data" in current &&
             typeof current.data === "object" &&

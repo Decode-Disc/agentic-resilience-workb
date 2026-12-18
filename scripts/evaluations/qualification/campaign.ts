@@ -82,6 +82,7 @@ import {
 import { createQualificationRelay } from "./relay.mjs";
 import {
     inspectCampaignScenarios,
+    ObservationCaptureError,
     prepareCampaignScenarios,
     runCampaignScenarios,
 } from "./scenarios.ts";
@@ -1176,7 +1177,24 @@ async function executeCampaign(
     let completed = false;
     let cleanupCompleted = false;
     let failure: unknown;
-    let evidenceCaptureFailed = false;
+    const captureDiagnostics: Diagnostic[] = [];
+    /** A failed capture invalidates the lot's evidence but is not a cleanup failure, so it never enters cleanup diagnostics. */
+    const recordCaptureFailure = (
+        capture: "before_cleanup" | "after_cleanup",
+        error: unknown,
+    ) => {
+        completed = false;
+        const diagnostic = qualificationDiagnostic(
+            error instanceof ObservationCaptureError
+                ? `${capture}_capture:${error.location}`
+                : `${capture}_capture`,
+            error,
+        );
+        captureDiagnostics.push(diagnostic);
+        console.error(
+            JSON.stringify({ status: "evidence_capture_failed", diagnostic }),
+        );
+    };
     let cleanupObservation: string | undefined;
     let interrupted = false;
     const onSignal = () => {
@@ -1489,9 +1507,8 @@ async function executeCampaign(
                     },
                 );
                 reusableAfterCleanup = observation.reusableAfterCleanup;
-            } catch {
-                completed = false;
-                evidenceCaptureFailed = true;
+            } catch (error) {
+                recordCaptureFailure("before_cleanup", error);
             }
         }
         if (lot?.contextId || lot?._id) {
@@ -1529,15 +1546,14 @@ async function executeCampaign(
                         mode:
                             completed &&
                             reusableAfterCleanup &&
-                            !evidenceCaptureFailed
+                            captureDiagnostics.length === 0
                                 ? "post_cleanup"
                                 : "full",
                     },
                 );
                 cleanupObservation = observation;
-            } catch {
-                completed = false;
-                evidenceCaptureFailed = true;
+            } catch (error) {
+                recordCaptureFailure("after_cleanup", error);
             }
         }
         if (
@@ -1620,6 +1636,7 @@ async function executeCampaign(
                     ? (read(resultPath) as {
                           completed: boolean;
                           evidenceCaptureFailed?: boolean;
+                          captureDiagnostics?: Diagnostic[];
                           cleanupObservation?: string;
                           failure: string | null;
                           failureCause?: string | null;
@@ -1632,7 +1649,12 @@ async function executeCampaign(
                 cleanupObservation:
                     cleanupObservation ?? previous?.cleanupObservation,
                 evidenceCaptureFailed:
-                    previous?.evidenceCaptureFailed || evidenceCaptureFailed,
+                    previous?.evidenceCaptureFailed ||
+                    captureDiagnostics.length > 0,
+                captureDiagnostics: [
+                    ...(previous?.captureDiagnostics ?? []),
+                    ...captureDiagnostics,
+                ],
                 failure: previous
                     ? previous.failure
                     : failure

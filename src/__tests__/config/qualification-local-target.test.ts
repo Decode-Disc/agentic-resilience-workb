@@ -198,6 +198,7 @@ test.each([
     "recover",
     "deadline",
     "refusal",
+    "capture",
 ] as const)("campaign retains %s failure and completes cleanup before reporting", async (failure) => {
     const root = mkdtempSync(join(tmpdir(), "campaign-unsettled-close-"));
     roots.push(root);
@@ -463,7 +464,7 @@ test.each([
                         run: {
                             executionStatus: contextClosed ? "idle" : "running",
                             lifecycleState:
-                                failure === "refusal"
+                                failure === "refusal" || failure === "capture"
                                     ? "framing"
                                     : "discovering_sources",
                         },
@@ -477,6 +478,15 @@ test.each([
                     };
                     break;
                 case "execution/fixtures:inspectQualificationPage":
+                    if (
+                        failure === "capture" &&
+                        contextClosed &&
+                        request.args[0].kind === "requests"
+                    )
+                        return Response.json({
+                            status: "error",
+                            errorMessage: `${secret} Function execution timed out (maximum duration: 10s)`,
+                        });
                     value = {
                         page:
                             recovery && request.args[0].kind === "receipts"
@@ -535,6 +545,10 @@ test.each([
             expect(process.exitCode).toBe(1);
             expect(stderr.mock.calls.flat().join("\n")).toContain(expected);
             expect(stderr.mock.calls.flat().join("\n")).not.toContain(secret);
+            if (failure === "capture")
+                expect(stderr.mock.calls.flat().join("\n")).toContain(
+                    "after_cleanup_capture:claims/requests-1",
+                );
         } finally {
             process.exitCode = previousExitCode;
             stderr.mockRestore();
@@ -555,6 +569,16 @@ test.each([
         failure: expected,
         completed: false,
         cleanupCompleted: true,
+        evidenceCaptureFailed: failure === "capture",
+        captureDiagnostics:
+            failure === "capture"
+                ? [
+                      {
+                          step: "after_cleanup_capture:claims/requests-1",
+                          category: "timeout",
+                      },
+                  ]
+                : [],
     });
     if (prior)
         expect(
@@ -575,6 +599,10 @@ test.each([
     expect(paths.indexOf("qualificationCampaigns:beginCleanup")).toBeLessThan(
         paths.indexOf("runWorkspace:closeBrowserTestContext"),
     );
+    if (failure === "capture") {
+        expect(result.cleanupObservation).toBeUndefined();
+        return;
+    }
     expect(typeof result.cleanupObservation).toBe("string");
     const retained = join(directory, result.cleanupObservation);
     expect(
