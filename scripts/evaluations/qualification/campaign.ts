@@ -12,6 +12,7 @@ import {
     readFileSync,
 } from "node:fs";
 import type { Server } from "node:http";
+import { loadavg } from "node:os";
 import {
     basename,
     dirname,
@@ -83,6 +84,7 @@ import { createQualificationRelay } from "./relay.mjs";
 import {
     inspectCampaignScenarios,
     ObservationCaptureError,
+    type ObservationTimeoutRetry,
     prepareCampaignScenarios,
     runCampaignScenarios,
 } from "./scenarios.ts";
@@ -98,7 +100,14 @@ function ref<R extends FunctionReference<"query" | "mutation", "internal">>(
 }
 const fingerprints = qualificationFingerprints;
 
+/** Capture failures stay apart from cleanup diagnostics; host load and earlier timeout retries support attribution. */
+type CaptureDiagnostic = Diagnostic & {
+    hostLoad: number[];
+    timeoutRetries?: ObservationTimeoutRetry[];
+};
+
 /** Closes every owned browser-test context page, following the backend cursor to completion. */
+
 export async function closeCampaignContext(
     client: Pick<ConvexHttpClient, "mutation">,
     contextKey: string,
@@ -1177,19 +1186,27 @@ async function executeCampaign(
     let completed = false;
     let cleanupCompleted = false;
     let failure: unknown;
-    const captureDiagnostics: Diagnostic[] = [];
+    const captureDiagnostics: CaptureDiagnostic[] = [];
     /** A failed capture invalidates the lot's evidence but is not a cleanup failure, so it never enters cleanup diagnostics. */
     const recordCaptureFailure = (
         capture: "before_cleanup" | "after_cleanup",
         error: unknown,
     ) => {
         completed = false;
-        const diagnostic = qualificationDiagnostic(
-            error instanceof ObservationCaptureError
-                ? `${capture}_capture:${error.location}`
-                : `${capture}_capture`,
-            error,
-        );
+        // Host load lets an operator attribute a timeout to contention without backend logs.
+        const diagnostic = {
+            ...qualificationDiagnostic(
+                error instanceof ObservationCaptureError
+                    ? `${capture}_capture:${error.location}`
+                    : `${capture}_capture`,
+                error,
+            ),
+            hostLoad: loadavg(),
+            ...(error instanceof ObservationCaptureError &&
+            error.timeoutRetries.length
+                ? { timeoutRetries: error.timeoutRetries }
+                : {}),
+        };
         captureDiagnostics.push(diagnostic);
         console.error(
             JSON.stringify({ status: "evidence_capture_failed", diagnostic }),
@@ -1636,7 +1653,7 @@ async function executeCampaign(
                     ? (read(resultPath) as {
                           completed: boolean;
                           evidenceCaptureFailed?: boolean;
-                          captureDiagnostics?: Diagnostic[];
+                          captureDiagnostics?: CaptureDiagnostic[];
                           cleanupObservation?: string;
                           failure: string | null;
                           failureCause?: string | null;

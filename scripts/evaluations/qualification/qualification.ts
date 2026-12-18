@@ -39,6 +39,25 @@ export class QualificationFailure extends Error {
     }
 }
 
+/**
+ * Recognizes a read refused by the Convex function time limit, which the HTTP client reports only as message text.
+ * The text classifies the failure and is never retained.
+ */
+export function isConvexFunctionTimeout(error: unknown) {
+    const seen = new Set<object>();
+    let current = error;
+    while (current && typeof current === "object" && !seen.has(current)) {
+        seen.add(current);
+        if (
+            current instanceof Error &&
+            current.message.includes("Function execution timed out")
+        )
+            return true;
+        current = "cause" in current ? current.cause : undefined;
+    }
+    return false;
+}
+
 export function qualificationFailureCode(error: unknown) {
     return (
         qualificationDiagnostic("qualification", error).code ??
@@ -144,11 +163,7 @@ export function qualificationDiagnostic(
     let timeout = false;
     while (current && typeof current === "object" && !seen.has(current)) {
         seen.add(current);
-        // Convex reports its function time limit only as message text; it classifies the failure and is never retained.
-        timeout ||=
-            current instanceof Error &&
-            (current.name === "TimeoutError" ||
-                current.message.includes("Function execution timed out"));
+        timeout ||= current instanceof Error && current.name === "TimeoutError";
         const domainData =
             "data" in current &&
             typeof current.data === "object" &&
@@ -181,7 +196,7 @@ export function qualificationDiagnostic(
         category:
             code === "ERR_ASSERTION"
                 ? "assertion_failed"
-                : timeout
+                : timeout || isConvexFunctionTimeout(error)
                   ? "timeout"
                   : "operation_failed",
         ...(code ? { code } : {}),
