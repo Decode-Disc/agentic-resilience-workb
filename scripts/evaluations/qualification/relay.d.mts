@@ -20,6 +20,7 @@ export function readRelayContinuation(root: string): {
     safe: boolean;
     reason: string | null;
 };
+export function readLedger(root: string): RelayEvent[] | null;
 export function readRelayFault(
     root: string,
     scenario: string,

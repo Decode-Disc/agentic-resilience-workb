@@ -470,8 +470,27 @@ test("refuses before dispatch, naming the file, when a retained invocation expor
             apiKey: "test-key",
             log: () => {},
         }),
-    ).rejects.toThrow(`Replay evidence file ${path} is not valid JSON`);
+    ).rejects.toThrow(
+        `Replay invocation inv-1 not found; unreadable evidence files: ${path}`,
+    );
     expect(calls).toHaveLength(0);
+});
+
+test("replays an invocation found in a readable export despite an unreadable one elsewhere in the lot", async () => {
+    const fixture = makeFixture();
+    // An interrupted observation sorted before the scenario holds a truncated export of other work.
+    const interrupted = join(fixture.lot, "aaa-interrupted", "framing");
+    mkdirSync(interrupted, { recursive: true });
+    writeFileSync(join(interrupted, "invocations-1.json"), '{"page":[{"_id"');
+    writeSpec(fixture, baseSpec(fixture, { samples: 1 }));
+    const { calls, fetchFn } = queueFetch([textResponse("A reply.")]);
+    await runReplay(fixture.specPath, {
+        fetch: fetchFn,
+        lookupModel: goodLookup,
+        apiKey: "test-key",
+        log: () => {},
+    });
+    expect(calls).toHaveLength(1);
 });
 
 test("replays with the retained revision descriptor when it is no longer current", async () => {

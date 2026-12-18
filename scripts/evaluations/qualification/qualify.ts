@@ -73,7 +73,7 @@ import {
     readQualificationBattery,
     verifyQualificationCandidate,
 } from "./protocol.ts";
-import { createQualificationRelay } from "./relay.mjs";
+import { createQualificationRelay, readLedger } from "./relay.mjs";
 import { type ReplayCatalogueLookup, runReplay } from "./replay.ts";
 import { sourcesQualificationPhase } from "./sources.ts";
 
@@ -276,23 +276,7 @@ export async function runWorkbenchQualification(
             { runId, fixtureKey },
         );
     };
-    const ledger = (): RelayEvent[] =>
-        existsSync(join(root, "ledger.jsonl"))
-            ? readFileSync(join(root, "ledger.jsonl"), "utf8")
-                  .trim()
-                  .split("\n")
-                  .filter(Boolean)
-                  .map((line) => {
-                      try {
-                          return JSON.parse(line);
-                      } catch (error) {
-                          throw new Error(
-                              "Invalid retained qualification ledger",
-                              { cause: error },
-                          );
-                      }
-                  })
-            : [];
+    const ledger = (): RelayEvent[] => readLedger(root) ?? [];
     let failure = false;
     let activeStep = "setup";
     const diagnostics: Array<ReturnType<typeof qualificationDiagnostic>> = [];

@@ -631,9 +631,11 @@ test("campaign review digest tells a run without source preparation from one who
     for (const scenario of [none, prepared])
         fixture.exported(scenario, "captures", [[]]);
     fixture.place(none, "snapshot.json", { run: { _id: "run-1" } });
-    fixture.place(prepared, "snapshot.json", {
+    // A successful scenario's published-backend.json carries the run too, and is read first.
+    fixture.place(prepared, "published-backend.json", {
         run: { _id: "run-2", sourcePreparationId: "preparation-2" },
     });
+    fixture.place(prepared, "snapshot.json", { run: { _id: "run-2" } });
     const digests = fixture.digests([none, prepared, unknown]);
     assert.equal(digests[none].sourcePreparation, false);
     assert.equal(digests[prepared].sourcePreparation, true);
@@ -652,6 +654,7 @@ test("campaign review milestones name only evidence in the frozen index", async 
     const [frozen, later] = fixture.scenarios;
     fixture.place(frozen, "agent-saved-framing.json", { content: {} });
     fixture.place(frozen, "actual-start-input.json", {});
+    fixture.place(frozen, "sources-prepared-observation.json", {});
     const template = campaignReviewTemplate(fixture.root);
     // Written after the evidence revision was frozen, so the reviewer cannot read it.
     fixture.place(later, "agent-saved-framing.json", { content: {} });
@@ -664,7 +667,7 @@ test("campaign review milestones name only evidence in the frozen index", async 
         [frozen]: {
             savedFraming: `${frozen}/agent-saved-framing.json`,
             firstSourcesInput: `${frozen}/actual-start-input.json`,
-            sourcesPrepared: null,
+            sourcesPrepared: `${frozen}/sources-prepared-observation.json`,
         },
         [later]: {
             savedFraming: null,

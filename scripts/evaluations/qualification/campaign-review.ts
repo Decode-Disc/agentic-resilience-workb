@@ -1496,11 +1496,16 @@ export async function runPiCampaignReview(options: {
         pinPath && existsSync(pinPath)
             ? readReviewJson(pinPath, missionSchema)
             : undefined;
+    // Pins retained before a navigation field was added keep their original context and replay unchanged.
+    const includeDigests =
+        !retained || Object.hasOwn(retained.context, "scenarioDigests");
+    const exchangeNavigation =
+        !retained || Object.hasOwn(retained.context, "modelExchanges");
     const navigation = campaignReviewNavigation(
         root,
         template.evidenceHash,
         captured.manifest.scenarios.map(({ id }) => id),
-        !retained || Object.hasOwn(retained.context, "scenarioDigests"),
+        includeDigests,
     );
     const baseContext = {
         objective: captured.manifest.objective,
@@ -1518,28 +1523,17 @@ export async function runPiCampaignReview(options: {
         reconciliation: contextFile("reconciliation.json"),
         archivedSourcePrefix: "code/",
     };
-    // Pins retained before model-exchange navigation keep their original context and replay unchanged.
-    const exchangeNavigation =
-        navigation &&
-        (!retained || Object.hasOwn(retained.context, "modelExchanges"));
-    const context = navigation
-        ? exchangeNavigation
-            ? {
-                  ...baseContext,
-                  observationPrefixes: navigation.observationPrefixes,
-                  scenarioStatuses: navigation.scenarioStatuses,
-                  modelExchanges: navigation.modelExchanges,
-                  ...(!retained ||
-                  Object.hasOwn(retained.context, "scenarioDigests")
-                      ? { scenarioDigests: navigation.scenarioDigests }
-                      : {}),
-              }
-            : {
-                  ...baseContext,
-                  observationPrefixes: navigation.observationPrefixes,
-                  scenarioStatuses: navigation.scenarioStatuses,
-              }
-        : baseContext;
+    const context = {
+        ...baseContext,
+        observationPrefixes: navigation.observationPrefixes,
+        scenarioStatuses: navigation.scenarioStatuses,
+        ...(exchangeNavigation && {
+            modelExchanges: navigation.modelExchanges,
+            ...(includeDigests && {
+                scenarioDigests: navigation.scenarioDigests,
+            }),
+        }),
+    };
     const modelResponses = exchangeNavigation
         ? navigation.modelExchanges.map(({ response }) => response)
         : [];

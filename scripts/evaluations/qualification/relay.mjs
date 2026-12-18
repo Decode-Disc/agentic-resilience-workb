@@ -1,3 +1,4 @@
+import { AssertionError } from "node:assert";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -88,7 +89,8 @@ export function validateAndReserveRelayRequest(payload, route, limits) {
     return { reservedOutputTokens, reserveUsd };
 }
 
-function readLedger(root) {
+/** Reads the relay ledger; a torn line fails as a runner-authored message so failure evidence retains it. */
+export function readLedger(root) {
     const path = `${root}/ledger.jsonl`;
     if (!existsSync(path)) return null;
     return readFileSync(path, "utf8")
@@ -97,10 +99,12 @@ function readLedger(root) {
             if (!line) return [];
             try {
                 return [JSON.parse(line)];
-            } catch {
-                throw new Error(
-                    `Relay ledger ${path} line ${index + 1} is not valid JSON`,
-                );
+            } catch (error) {
+                const failure = new AssertionError({
+                    message: `Relay ledger ${path} line ${index + 1} is not valid JSON`,
+                });
+                failure.cause = error;
+                throw failure;
             }
         });
 }
@@ -241,13 +245,7 @@ export function createQualificationRelay(
     )
         throw new Error("Invalid qualification request allowance");
     let route;
-    const prior = existsSync(`${root}/ledger.jsonl`)
-        ? readFileSync(`${root}/ledger.jsonl`, "utf8")
-              .trim()
-              .split("\n")
-              .filter(Boolean)
-              .map(JSON.parse)
-        : [];
+    const prior = readLedger(root) ?? [];
     let calls = prior.filter((r) => r.event === "dispatch").length,
         reserved = prior
             .filter((r) => r.event === "dispatch")
