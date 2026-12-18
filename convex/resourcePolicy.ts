@@ -505,6 +505,7 @@ export const QUALIFICATION_TOOLING_POLICY = {
     observationExportConcurrency: 4,
     // Anti-runaway bound for observation reads refused by the local backend's function time limit under host load.
     // Each entry permits one more attempt after that delay; exhaustion fails the capture with its location.
+    // Heuristic values, not derived from measured host recovery: revisit with the hostLoad recorded on retries (#73).
     observationTimeoutRetryDelaysMs: [5_000, 15_000],
     assessmentSubmitMaxAttempts: 3,
     assessmentSubmitRetryDelayMs: 500,

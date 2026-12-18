@@ -332,9 +332,22 @@ function timeoutCaptureFixture(requestOutcomes) {
 
 const CONVEX_TIMEOUT = "Function execution timed out (maximum duration: 10s)";
 
+/** Each retry is announced with its location and host load before waiting. */
+function assertRetryTrace(entries, locations) {
+    assert.deepEqual(
+        entries.map(({ location }) => location),
+        locations,
+    );
+    for (const { hostLoad } of entries) {
+        assert.equal(hostLoad.length, 3);
+        assert.ok(hostLoad.every((value) => typeof value === "number"));
+    }
+}
+
 test("post-cleanup capture reads one page at a time and retries a timed-out page after the policy delay", async (t) => {
     const { root, client, observed } = timeoutCaptureFixture([CONVEX_TIMEOUT]);
     const destination = join(root, "post-cleanup");
+    const stderr = t.mock.method(console, "error", () => {});
     const { outcome, waitedMs } = await captureWithMockedDelays(t, () =>
         inspectCampaignScenarios(client, root, destination, {
             mode: "post_cleanup",
@@ -351,10 +364,17 @@ test("post-cleanup capture reads one page at a time and retries a timed-out page
         existsSync(join(destination, "retained/requests-1.json")),
         true,
     );
-    assert.deepEqual(
-        JSON.parse(readFileSync(join(destination, "inspection.json"), "utf8"))
-            .timeoutRetries,
+    const { timeoutRetries } = JSON.parse(
+        readFileSync(join(destination, "inspection.json"), "utf8"),
+    );
+    assertRetryTrace(timeoutRetries, ["retained/requests-1"]);
+    assertRetryTrace(
+        stderr.mock.calls.map((call) => JSON.parse(call.arguments[0])),
         ["retained/requests-1"],
+    );
+    assert.equal(
+        JSON.parse(stderr.mock.calls[0].arguments[0]).status,
+        "evidence_capture_retry",
     );
 });
 
@@ -364,18 +384,82 @@ test("capture stops retrying a timed-out page after the policy's last delay", as
     const exhausted = timeoutCaptureFixture(
         Array.from({ length: retries.length + 1 }, () => CONVEX_TIMEOUT),
     );
-    const { outcome } = await captureWithMockedDelays(t, () =>
+    t.mock.method(console, "error", () => {});
+    const { outcome, waitedMs } = await captureWithMockedDelays(t, () =>
         inspectCampaignScenarios(exhausted.client, exhausted.root, undefined, {
             mode: "post_cleanup",
         }),
     );
-    await assert.rejects(
-        outcome,
-        (error) =>
-            error.location === "retained/requests-1" &&
-            error.cause.message.includes(CONVEX_TIMEOUT),
+    let failure;
+    await assert.rejects(outcome, (error) => {
+        failure = error;
+        return true;
+    });
+    assert.equal(failure.location, "retained/requests-1");
+    assert.ok(failure.cause.message.includes(CONVEX_TIMEOUT));
+    assertRetryTrace(
+        failure.timeoutRetries,
+        retries.map(() => "retained/requests-1"),
     );
     assert.equal(exhausted.observed.requestReads, retries.length + 1);
+    assert.ok(waitedMs >= retries.reduce((total, delay) => total + delay, 0));
+});
+
+test("capture does not retry a capture download that timed out", async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "qualification-download-timeout-"));
+    writeFileSync(
+        join(root, "prepared.json"),
+        JSON.stringify({
+            cases: [
+                { id: "retained", runId: "fixture-run", fixtureKey: "fixture" },
+            ],
+        }),
+    );
+    let captureReads = 0;
+    const client = {
+        query: async (reference, args) => {
+            if (
+                getFunctionName(reference) ===
+                "execution/fixtures:qualificationSnapshot"
+            )
+                return { run: { _id: "fixture-run" } };
+            if (args.kind !== "captures")
+                return { page: [], isDone: true, continueCursor: "" };
+            captureReads += 1;
+            return {
+                page: [
+                    {
+                        _id: "fixture-capture",
+                        status: "committed",
+                        storageId: "fixture-storage",
+                        contentHash: "a".repeat(64),
+                    },
+                ],
+                downloads: [
+                    {
+                        captureId: "fixture-capture",
+                        url: "http://127.0.0.1:9/fixture",
+                    },
+                ],
+                isDone: true,
+                continueCursor: "",
+            };
+        },
+    };
+    let downloads = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+        downloads += 1;
+        throw new DOMException("The operation timed out.", "TimeoutError");
+    });
+    const { outcome } = await captureWithMockedDelays(t, () =>
+        inspectCampaignScenarios(client, root),
+    );
+    await assert.rejects(
+        outcome,
+        (error) => error.location === "retained/captures-1",
+    );
+    assert.equal(captureReads, 1);
+    assert.equal(downloads, 1);
 });
 
 test("capture does not retry a page that failed for another reason", async (t) => {

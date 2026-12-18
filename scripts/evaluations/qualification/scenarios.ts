@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { loadavg } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { ConvexHttpClient } from "convex/browser";
@@ -33,7 +34,7 @@ import { sha256 } from "./protocol.ts";
 import {
     QualificationFailure,
     type QualificationFailureCode,
-    qualificationDiagnostic,
+    isConvexFunctionTimeout,
     qualificationFailureCause,
     qualificationFailureCode,
 } from "./qualification.ts";
@@ -189,14 +190,25 @@ export async function prepareCampaignScenarios(
     }
 }
 
-/** Names the observation file a failed capture read was producing; `cause` keeps the original error for classification. */
+export type ObservationTimeoutRetry = { location: string; hostLoad: number[] };
+
+/**
+ * Names the observation file a failed capture read was producing and the timeout retries this capture already made;
+ * `cause` keeps the original error for classification.
+ */
 export class ObservationCaptureError extends Error {
     readonly location: string;
+    readonly timeoutRetries: ObservationTimeoutRetry[];
 
-    constructor(location: string, options: ErrorOptions) {
+    constructor(
+        location: string,
+        timeoutRetries: ObservationTimeoutRetry[],
+        options: ErrorOptions,
+    ) {
         super(`Observation capture failed at ${location}`, options);
         this.name = "ObservationCaptureError";
         this.location = location;
+        this.timeoutRetries = timeoutRetries;
     }
 }
 
@@ -213,11 +225,12 @@ export async function inspectCampaignScenarios(
     mkdirSync(destination, { recursive: true, mode: 0o700 });
     save(destination, "inspection", { startedAt, completedAt: null });
     const cases = prepared(root).cases;
-    const timeoutRetries: string[] = [];
+    const timeoutRetries: ObservationTimeoutRetry[] = [];
     const inspectScenario = async (c: (typeof cases)[number]) => {
         const args = { runId: c.runId, fixtureKey: c.fixtureKey };
-        // A timed-out read lands on a fresh isolate; waiting lets a starved host recover first.
-        // Each retry is recorded in inspection.json, and exhaustion keeps the located failure.
+        // A read refused by the Convex time limit lands on a fresh isolate; waiting lets a starved host recover first.
+        // Other timeouts (capture downloads) are not retried. Each retry is announced on stderr with the host load,
+        // recorded in inspection.json, and carried by the located failure when retries are exhausted.
         const capture = async <T>(file: string, read: () => Promise<T>) => {
             const location = `${c.id}/${file}`;
             for (let retry = 0; ; retry++) {
@@ -226,15 +239,20 @@ export async function inspectCampaignScenarios(
                 } catch (error) {
                     const delay =
                         TOOLING_POLICY.observationTimeoutRetryDelaysMs[retry];
-                    if (
-                        delay === undefined ||
-                        qualificationDiagnostic(location, error).category !==
-                            "timeout"
-                    )
-                        throw new ObservationCaptureError(location, {
-                            cause: error,
-                        });
-                    timeoutRetries.push(location);
+                    if (delay === undefined || !isConvexFunctionTimeout(error))
+                        throw new ObservationCaptureError(
+                            location,
+                            [...timeoutRetries],
+                            { cause: error },
+                        );
+                    const trace = { location, hostLoad: loadavg() };
+                    timeoutRetries.push(trace);
+                    console.error(
+                        JSON.stringify({
+                            status: "evidence_capture_retry",
+                            ...trace,
+                        }),
+                    );
                     await new Promise((resolve) => setTimeout(resolve, delay));
                 }
             }
@@ -278,7 +296,7 @@ export async function inspectCampaignScenarios(
             "captures",
             "messages",
         ] as const;
-        // Sequential reads keep concurrent cold isolate starts to one per scenario; warm pages take milliseconds.
+        // Sequential inventory reads keep concurrent cold isolate starts to one per scenario; warm pages take milliseconds.
         for (const kind of kinds) {
             let cursor: string | null = null;
             let pageNumber = 0;

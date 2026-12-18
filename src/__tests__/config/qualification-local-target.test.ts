@@ -603,6 +603,12 @@ test.each([
                           expect.any(Number),
                           expect.any(Number),
                       ],
+                      timeoutRetries: [
+                          {
+                              location: "claims/requests-1",
+                              hostLoad: expect.any(Array),
+                          },
+                      ],
                   },
               ]
             : recovery

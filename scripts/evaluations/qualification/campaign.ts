@@ -84,6 +84,7 @@ import { createQualificationRelay } from "./relay.mjs";
 import {
     inspectCampaignScenarios,
     ObservationCaptureError,
+    type ObservationTimeoutRetry,
     prepareCampaignScenarios,
     runCampaignScenarios,
 } from "./scenarios.ts";
@@ -99,7 +100,14 @@ function ref<R extends FunctionReference<"query" | "mutation", "internal">>(
 }
 const fingerprints = qualificationFingerprints;
 
+/** Capture failures stay apart from cleanup diagnostics; host load and earlier timeout retries support attribution. */
+type CaptureDiagnostic = Diagnostic & {
+    hostLoad: number[];
+    timeoutRetries?: ObservationTimeoutRetry[];
+};
+
 /** Closes every owned browser-test context page, following the backend cursor to completion. */
+
 export async function closeCampaignContext(
     client: Pick<ConvexHttpClient, "mutation">,
     contextKey: string,
@@ -1178,7 +1186,7 @@ async function executeCampaign(
     let completed = false;
     let cleanupCompleted = false;
     let failure: unknown;
-    const captureDiagnostics: Array<Diagnostic & { hostLoad: number[] }> = [];
+    const captureDiagnostics: CaptureDiagnostic[] = [];
     /** A failed capture invalidates the lot's evidence but is not a cleanup failure, so it never enters cleanup diagnostics. */
     const recordCaptureFailure = (
         capture: "before_cleanup" | "after_cleanup",
@@ -1194,6 +1202,10 @@ async function executeCampaign(
                 error,
             ),
             hostLoad: loadavg(),
+            ...(error instanceof ObservationCaptureError &&
+            error.timeoutRetries.length
+                ? { timeoutRetries: error.timeoutRetries }
+                : {}),
         };
         captureDiagnostics.push(diagnostic);
         console.error(
@@ -1641,9 +1653,7 @@ async function executeCampaign(
                     ? (read(resultPath) as {
                           completed: boolean;
                           evidenceCaptureFailed?: boolean;
-                          captureDiagnostics?: Array<
-                              Diagnostic & { hostLoad: number[] }
-                          >;
+                          captureDiagnostics?: CaptureDiagnostic[];
                           cleanupObservation?: string;
                           failure: string | null;
                           failureCause?: string | null;
