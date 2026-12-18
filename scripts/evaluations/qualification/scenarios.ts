@@ -190,12 +190,12 @@ export async function prepareCampaignScenarios(
 
 /** Names the observation file a failed capture read was producing; `cause` keeps the original error for classification. */
 export class ObservationCaptureError extends Error {
-    constructor(
-        readonly location: string,
-        options: ErrorOptions,
-    ) {
+    readonly location: string;
+
+    constructor(location: string, options: ErrorOptions) {
         super(`Observation capture failed at ${location}`, options);
         this.name = "ObservationCaptureError";
+        this.location = location;
     }
 }
 

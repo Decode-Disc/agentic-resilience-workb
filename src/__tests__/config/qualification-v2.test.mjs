@@ -244,7 +244,9 @@ test("an unavailable retained capture fails export while preserving its metadata
     };
     await assert.rejects(
         () => inspectCampaignScenarios(client, root),
-        /Capture bytes unavailable/,
+        (error) =>
+            error.location === "retained/captures-1" &&
+            /Capture bytes unavailable/.test(error.cause.message),
     );
     const retained = JSON.parse(
         readFileSync(join(root, "retained/captures-1.json"), "utf8"),
