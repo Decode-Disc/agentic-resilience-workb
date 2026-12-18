@@ -135,13 +135,8 @@ for (const name of Object.keys(rounded)) {
     }
 }
 
-const previewData: unknown = JSON.parse(
-    match(
-        body,
-        /<!-- impeccable:previews -->\s*```json\n([\s\S]*?)\n```/,
-        "component preview definitions",
-    ),
-);
+// Visual samples for the Impeccable panel; kept out of DESIGN.md so agents reading the guidance do not load them.
+const previewData: unknown = JSON.parse(read("scripts/design-previews.json"));
 if (!Array.isArray(previewData))
     throw new Error("Component previews must be an array");
 const componentTokens = object(tokens.components, "component tokens");
