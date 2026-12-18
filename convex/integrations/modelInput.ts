@@ -104,6 +104,10 @@ export function piInstructionSection(instructions: string) {
 
 export const PI_STATE_SECTION = "workbench_current_state";
 
+/** Pi rebuilds this section for every model call and places it before the history it already accounts for. */
+const STATE_TIME_ORDER =
+    "The state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again.";
+
 /** Shared native section rendering for runtime and offline wire calibration. */
 export function piMissionStateText(
     instructions: string,
@@ -111,7 +115,24 @@ export function piMissionStateText(
     nativeConversation = false,
     contextRendering?: "separated_v1",
 ) {
-    return `${nativeConversation || contextRendering === "separated_v1" ? "" : `${instructions}\n\n`}Required current mission state:\n${prompt}`;
+    return `${nativeConversation || contextRendering === "separated_v1" ? "" : `${instructions}\n\n`}${STATE_TIME_ORDER}\nRequired current mission state:\n${prompt}`;
+}
+
+/**
+ * Adds the remaining time at render instant `now`. It stays out of the hashed canonical
+ * input so freshness fences never compare two instants; an empty calibration prompt has no state.
+ */
+function promptWithRemainingTime(prompt: string, now: number): string {
+    if (prompt === "") return prompt;
+    const state = JSON.parse(prompt) as {
+        constraints?: { deadlineAt?: number; remainingMs?: number };
+    };
+    if (state.constraints?.deadlineAt === undefined) return prompt;
+    state.constraints.remainingMs = Math.max(
+        0,
+        Math.floor(state.constraints.deadlineAt - now),
+    );
+    return JSON.stringify(state);
 }
 
 /** Keeps required state outside Pi's lossy summary; profile generation uses this exact rendering. */
@@ -128,7 +149,7 @@ export function piMissionMessages(
             role: "system",
             content: piMissionStateText(
                 instructions,
-                prompt,
+                promptWithRemainingTime(prompt, timestamp),
                 nativeConversation,
                 contextRendering,
             ),

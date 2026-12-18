@@ -900,7 +900,11 @@ test("cancelled structured settlement fences inspection and cannot settle or sch
         },
     );
     await cancelledFixture.t.run((ctx) =>
-        ctx.db.patch(cancelledMissionId, { definitionVersion: 5 }),
+        ctx.db.patch(cancelledMissionId, {
+            definitionVersion: getAgentDefinition(
+                "saved_material_inspection_v1",
+            ).version,
+        }),
     );
     const cancelledLease = await cancelledFixture.t.mutation(
         internal.execution.piStore.claim,
@@ -1918,7 +1922,9 @@ test("local simulation inspection finds an exact quotation in a request above th
     await t.run((ctx) =>
         ctx.db.patch(missionId, {
             requestKey: "local-simulation",
-            definitionVersion: 5,
+            definitionVersion: getAgentDefinition(
+                "saved_material_inspection_v1",
+            ).version,
         }),
     );
     const scope = { missionId, expectedGeneration: 4 };

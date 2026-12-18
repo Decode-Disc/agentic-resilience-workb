@@ -1713,7 +1713,11 @@ test("a fresh native turn preserves the real stop over a historical time-limit e
     expect(typeof system).toBe("string");
     const text = String(system);
     const state = JSON.parse(
-        text.slice(text.indexOf("\n") + 1, text.indexOf("\n\n<instructions>")),
+        text.slice(
+            text.indexOf("Required current mission state:\n") +
+                "Required current mission state:\n".length,
+            text.indexOf("\n\n<instructions>"),
+        ),
     );
     expect(state.domain.research).toMatchObject({
         status: "idle",

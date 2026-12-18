@@ -1,9 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { api, internal } from "@convex/_generated/api";
 import type { Doc } from "@convex/_generated/dataModel";
-import type { WorkbenchOperationAdmission } from "@convex/domain/workbenchContracts";
 import { projectWorkbenchOperationAdmission } from "@convex/domain/workbenchAgent";
-import { skillPackage } from "@convex/execution/agentSkills";
+import type { WorkbenchOperationAdmission } from "@convex/domain/workbenchContracts";
 import {
     getAgentDefinition,
     registeredAgentDefinitions,
@@ -12,6 +11,7 @@ import {
     type AgentDefinition,
     agentToolSchemas,
 } from "@convex/execution/agentDefinition";
+import { skillPackage } from "@convex/execution/agentSkills";
 import * as operationNames from "@convex/execution/operationNames";
 import { SKILL_READ } from "@convex/execution/operationNames";
 import {
@@ -112,7 +112,7 @@ test("required mission state keeps the newline-delimited journal boundary", () =
         {
             role: "system",
             content:
-                'Instructions\n\nRequired current mission state:\n{"question":"Exact original"}',
+                'Instructions\n\nThe state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again.\nRequired current mission state:\n{"question":"Exact original"}',
             timestamp: 0,
         },
     ]);
