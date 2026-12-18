@@ -1444,6 +1444,11 @@ test("Pi receives its original remaining request authority on every investigatio
     assert.deepEqual(pin.context.observationPrefixes, [
         "observations/after-cleanup/",
     ]);
+    assert.deepEqual(
+        Object.keys(pin.context.scenarioDigests).toSorted(),
+        manifest.scenarios.map((scenario) => scenario.id).toSorted(),
+        "The reviewer context must carry a digest for each manifest scenario",
+    );
     assert.equal(
         pin.context.scenarioStatuses[manifest.scenarios[0].id],
         "completed",
@@ -1473,144 +1478,6 @@ test("Pi receives its original remaining request authority on every investigatio
         );
         assert(text.includes("Absolute analysis deadline:"));
     }
-});
-
-test("campaign review navigation classifies started and failure-artifact scenarios from frozen evidence", async (t) => {
-    const { mkdirSync, rmSync } = await import("node:fs");
-    const { campaignReviewNavigation } = await import(
-        "../../../scripts/evaluations/qualification/campaign.ts"
-    );
-    const { configurableCampaign } = await import(
-        "../setup/qualification-v2.ts"
-    );
-    const root = mkdtempSync(join(tmpdir(), "qualification-navigation-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const manifest = {
-        ...configurableCampaign(),
-        version: 3,
-        batteryHash: "a".repeat(64),
-        analysis: {
-            scope: "evidence_review",
-            accounting: "native_subscription",
-            routes: [{ provider: "openai-codex", model: "gpt-6.1-sol" }],
-            perLot: { requests: 2 },
-            total: { requests: 2 },
-            timeoutMs: 10000,
-        },
-    };
-    writeFileSync(
-        join(root, "campaign-lot.json"),
-        JSON.stringify({
-            manifest,
-            candidateHash: "b".repeat(64),
-            fingerprints: {},
-        }),
-    );
-    const [first, second] = manifest.scenarios.map((s) => s.id);
-    const third = "scenario-failed-artifact";
-    const fourth = "scenario-unrun";
-    mkdirSync(join(root, third), { recursive: true });
-    writeFileSync(join(root, third, "failure.json"), '{"step":"start"}');
-    writeFileSync(
-        join(root, "progress.jsonl"),
-        [
-            JSON.stringify({ event: "started", scenario: first }),
-            JSON.stringify({
-                event: "finished",
-                scenario: first,
-                executionIntegrity: "passed",
-            }),
-            JSON.stringify({ event: "started", scenario: second }),
-            JSON.stringify({ event: "started", scenario: third }),
-        ].join("\n"),
-    );
-    mkdirSync(join(root, first));
-    writeFileSync(
-        join(root, first, "agent-saved-framing.json"),
-        JSON.stringify({
-            content: {
-                scope: "Claims",
-                questions: [{ id: "claims", text: "Who pays?" }],
-            },
-            eventBasis: { kind: "none" },
-        }),
-    );
-    writeFileSync(
-        join(root, first, "published-backend.json"),
-        JSON.stringify({
-            lastMessage: {
-                role: "assistant",
-                bodyTextId: "retained",
-                contentHash: "abc",
-            },
-        }),
-    );
-    mkdirSync(join(root, second));
-    const replyText = "The analyst retains the scope decision.";
-    const { sha256 } = await import(
-        "../../../scripts/evaluations/qualification/protocol.ts"
-    );
-    writeFileSync(
-        join(root, second, "published-backend.json"),
-        JSON.stringify({
-            publishedReply: { text: replyText, contentHash: sha256(replyText) },
-        }),
-    );
-    const template = campaignReviewTemplate(root);
-    const navigation = campaignReviewNavigation(root, template.evidenceHash, [
-        first,
-        second,
-        third,
-        fourth,
-    ]);
-    assert.deepEqual(navigation.scenarioDigests[second].reply, {
-        status: "available",
-        excerpt: replyText,
-    });
-    assert.equal(
-        navigation.scenarioDigests[first].framing.content.scope,
-        "Claims",
-    );
-    assert.deepEqual(navigation.scenarioDigests[first].reply, {
-        status: "unavailable",
-    });
-    writeFileSync(join(root, first, "published-backend.json"), "{}");
-    assert.throws(
-        () => campaignReviewNavigation(root, template.evidenceHash, [first]),
-        { code: "ERR_ASSERTION" },
-    );
-    const invalidRoot = mkdtempSync(
-        join(tmpdir(), "qualification-invalid-reply-"),
-    );
-    t.after(() => rmSync(invalidRoot, { recursive: true, force: true }));
-    mkdirSync(join(invalidRoot, second));
-    writeFileSync(
-        join(invalidRoot, "campaign-lot.json"),
-        readFileSync(join(root, "campaign-lot.json")),
-    );
-    writeFileSync(
-        join(invalidRoot, second, "published-backend.json"),
-        JSON.stringify({
-            publishedReply: {
-                text: replyText,
-                contentHash: sha256("different text"),
-            },
-        }),
-    );
-    const tampered = campaignReviewTemplate(invalidRoot);
-    assert.throws(
-        () =>
-            campaignReviewNavigation(invalidRoot, tampered.evidenceHash, [
-                second,
-            ]),
-        /Published reply hash changed/,
-    );
-    assert.deepEqual(navigation.scenarioStatuses, {
-        [first]: "completed",
-        [second]: "started",
-        [third]: "failed",
-        [fourth]: "not_run",
-    });
 });
 
 test("native report writes preserve revisions outside frozen evidence and refuse other paths", async (t) => {

@@ -361,6 +361,52 @@ export function campaignReviewNavigation(
             }),
         ),
     ].sort();
+    /** Reads an indexed JSON file; an unreadable one fails naming the file instead of a bare parse error. */
+    const readJson = (path: string) => {
+        try {
+            return JSON.parse(
+                readIndexedEvidence(
+                    root,
+                    evidence,
+                    path,
+                    REVIEW_EVIDENCE_POLICY.maxFileBytes,
+                ).toString("utf8"),
+            );
+        } catch (error) {
+            if (error instanceof SyntaxError)
+                assert.fail(`Evidence file ${path} is not valid JSON`);
+            throw error;
+        }
+    };
+    // Rerun cleanups leave several observations whose directory names are random, so they are ordered by the time their inspection records: finished ones first, newest first, then interrupted ones, which still hold real if partial evidence. One without an inspection counts as interrupted.
+    const observations = includeDigests
+        ? observationPrefixes
+              .map((prefix) => {
+                  const path = `${prefix}inspection.json`;
+                  const inspection = Object.hasOwn(evidence, path)
+                      ? readJson(path)
+                      : {};
+                  assert(
+                      inspection !== null && typeof inspection === "object",
+                      `Evidence file ${path} holds no inspection`,
+                  );
+                  const finished = typeof inspection.completedAt === "number";
+                  return {
+                      prefix,
+                      finished,
+                      at: finished
+                          ? inspection.completedAt
+                          : typeof inspection.startedAt === "number"
+                            ? inspection.startedAt
+                            : 0,
+                  };
+              })
+              .sort(
+                  (a, b) =>
+                      Number(b.finished) - Number(a.finished) || b.at - a.at,
+              )
+        : [];
+    const evidencePaths = Object.keys(evidence);
     const scenarioStatuses: Record<
         string,
         "completed" | "failed" | "started" | "not_run"
@@ -428,24 +474,78 @@ export function campaignReviewNavigation(
     const scenarioDigests = Object.fromEntries(
         (includeDigests ? scenarioIds : []).map((id) => {
             const files: string[] = [];
+            // A finished scenario keeps its artifacts in its own directory; a failed or interrupted one leaves them only in the cleanup observations.
+            const places = [
+                { path: `${id}/`, state: "scenario" },
+                ...observations.map(({ prefix, finished }) => ({
+                    path: `${prefix}${id}/`,
+                    state: finished
+                        ? "finished_observation"
+                        : "unfinished_observation",
+                })),
+            ].filter(({ path }) =>
+                evidencePaths.some((candidate) => candidate.startsWith(path)),
+            );
+            const located = (file: string) =>
+                places
+                    .map(({ path }) => `${path}${file}`)
+                    .find((path) => Object.hasOwn(evidence, path));
             function verified(name: string) {
-                const path = `${id}/${name}.json`;
-                if (!Object.hasOwn(evidence, path)) return;
+                const path = located(`${name}.json`);
+                if (!path) return;
                 files.push(path);
-                return JSON.parse(
-                    readIndexedEvidence(
-                        root,
-                        evidence,
-                        path,
-                        REVIEW_EVIDENCE_POLICY.maxFileBytes,
-                    ).toString("utf8"),
-                );
+                return readJson(path);
+            }
+            /**
+             * Reads an export the runner writes as one numbered file per page, from the first place that holds it to its last page.
+             * A complete export wins over a partial one, however recent; with no complete export the first partial one is reported as incomplete.
+             * `null` means no place retains its first page.
+             */
+            function exported(stem: string) {
+                let partial: { rows: number; first: string } | undefined;
+                for (const { path: place } of places) {
+                    const first = `${place}${stem}-1.json`;
+                    if (!Object.hasOwn(evidence, first)) continue;
+                    let rows = 0;
+                    let complete = false;
+                    for (
+                        let page = 1;
+                        Object.hasOwn(evidence, `${place}${stem}-${page}.json`);
+                        page++
+                    ) {
+                        const path = `${place}${stem}-${page}.json`;
+                        const body = readJson(path);
+                        assert(
+                            Array.isArray(body?.page),
+                            `Exported evidence page ${path} holds no rows`,
+                        );
+                        rows += body.page.length;
+                        complete = body.isDone === true;
+                    }
+                    if (complete) {
+                        files.push(first);
+                        return { rows, complete };
+                    }
+                    partial ??= { rows, first };
+                }
+                if (!partial) return null;
+                files.push(partial.first);
+                return { rows: partial.rows, complete: false };
             }
             const saved = verified("agent-saved-framing");
             const published = verified("published-backend");
-            const framing = saved ?? published?.framing;
-            const captures = verified("captures-1");
-            const invocations = verified("invocations-1");
+            let snapshotRead = false;
+            let snapshotValue: ReturnType<typeof verified>;
+            const snapshot = () => {
+                if (!snapshotRead) {
+                    snapshotValue = verified("snapshot");
+                    snapshotRead = true;
+                }
+                return snapshotValue;
+            };
+            const framing = saved ?? published?.framing ?? snapshot()?.framing;
+            const captureExport = exported("captures");
+            const invocationExport = exported("invocations");
             const text = published?.publishedReply?.text;
             if (typeof text === "string")
                 assert.equal(
@@ -453,16 +553,35 @@ export function campaignReviewNavigation(
                     published.publishedReply.contentHash,
                     "Published reply hash changed",
                 );
+            const lastMessage =
+                published?.lastMessage ?? snapshot()?.lastMessage;
+            const characters = Array.from(typeof text === "string" ? text : "");
             const reply =
                 typeof text === "string"
                     ? {
                           status: "available",
-                          excerpt: text.slice(
-                              0,
+                          excerpt: characters
+                              .slice(
+                                  0,
+                                  REVIEW_EVIDENCE_POLICY.searchPreviewCharacters,
+                              )
+                              .join(""),
+                          truncated:
+                              characters.length >
                               REVIEW_EVIDENCE_POLICY.searchPreviewCharacters,
-                          ),
                       }
-                    : { status: "unavailable" };
+                    : lastMessage?.role === "assistant" &&
+                        lastMessage.delivery === "reply" &&
+                        typeof lastMessage.contentHash === "string"
+                      ? {
+                            // A reply was published, but its text is in no file the review holds.
+                            status: "published_text_not_retained",
+                            ...(typeof lastMessage._id === "string" && {
+                                messageId: lastMessage._id,
+                            }),
+                            contentHash: lastMessage.contentHash,
+                        }
+                      : { status: "unavailable" };
             return [
                 id,
                 {
@@ -472,6 +591,7 @@ export function campaignReviewNavigation(
                                   [
                                       "content",
                                       "eventBasis",
+                                      "origin",
                                       "revision",
                                       "eventChoice",
                                   ]
@@ -484,12 +604,9 @@ export function campaignReviewNavigation(
                         : null,
                     reply,
                     files,
-                    capturedRows: Array.isArray(captures?.page)
-                        ? captures.page.length
-                        : null,
-                    invocationRows: Array.isArray(invocations?.page)
-                        ? invocations.page.length
-                        : null,
+                    places,
+                    captureExport,
+                    invocationExport,
                 },
             ];
         }),
