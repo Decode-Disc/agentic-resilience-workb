@@ -8,6 +8,7 @@ import type {
     qualificationSubmissionInput,
 } from "@convex/domain/sourcesContracts";
 import { pinMissionModel } from "@convex/modelConfiguration";
+import { SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS } from "@convex/resourcePolicy";
 import type { Infer } from "convex/values";
 import { afterEach, assert, expect, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
@@ -19,6 +20,7 @@ import { dispatchFixtureOperation } from "@/__tests__/setup/pi-mission";
 import {
     dispatchSourcesOperation,
     seedCapturedSources,
+    seedLargeDocumentarySubmission,
 } from "@/__tests__/setup/sources-mission";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
@@ -40,14 +42,16 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-export async function documentaryControlFixture(
-    kind: DocumentaryContribution["kind"],
-    text?: string,
-) {
-    vi.useFakeTimers();
-    const f = await seedCapturedSources({ text });
+async function readyForDocumentaryControl<
+    F extends Awaited<ReturnType<typeof seedCapturedSources>>,
+>(f: F, contextWindow?: number) {
     vi.stubEnv("OPENROUTER_API_KEY", "offline-only");
-    await installModel(f.t, { model: "z-ai/glm-5.3-flash" }, "sources");
+    await installModel(
+        f.t,
+        { model: "z-ai/glm-5.3-flash" },
+        "sources",
+        contextWindow ? { contextWindow } : {},
+    );
     await f.t.run(async (ctx) => {
         const mission = await ctx.db.get(f.missionId);
         assert(mission);
@@ -57,6 +61,17 @@ export async function documentaryControlFixture(
         ctx.db.patch(f.preparationId, {
             executionPlanVersion: "source_actions_v4",
         }),
+    );
+    return f;
+}
+
+export async function documentaryControlFixture(
+    kind: DocumentaryContribution["kind"],
+    text?: string,
+) {
+    vi.useFakeTimers();
+    const f = await readyForDocumentaryControl(
+        await seedCapturedSources({ text }),
     );
     const input = {
         kind: "submit_documentary_qualification" as const,
@@ -84,10 +99,22 @@ export async function documentaryControlFixture(
     };
     return { ...f, input };
 }
+/** `aboveOneDocument` submits the domain maximum of contributions, whose examination exceeds one Convex document. */
 export async function fixture(
     kind: DocumentaryContribution["kind"] = "context",
+    aboveOneDocument = false,
 ) {
-    const f = await documentaryControlFixture(kind);
+    if (aboveOneDocument) vi.useFakeTimers();
+    const f = aboveOneDocument
+        ? await readyForDocumentaryControl(
+              await seedLargeDocumentarySubmission(
+                  SOURCES_MAX_QUALIFICATION_CONTRIBUTIONS,
+                  3900,
+              ),
+              // The routed model's advertised window, large enough for the examination's tokens.
+              1_048_576,
+          )
+        : await documentaryControlFixture(kind);
     const requestId = await f.t.mutation(
         internal.execution.operations.enqueue,
         {

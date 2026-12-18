@@ -174,6 +174,7 @@ type BoundedTransportState = {
     visibleWriter?: ReturnType<typeof visibleOutputWriter>;
     observeStructuredText?: (text: string) => void;
     structuredCapacity?: { contextWindow: number; maxTokens: number };
+    retry?: OneShotRetry & { prompt: string };
     requestBlockCode?: string;
     observableReplyJson?: string;
     responseTooLarge: boolean;
@@ -503,17 +504,34 @@ function createRoutedModel(
                     ),
                 };
             },
-            transformParams: async ({ params }) => {
-                if (!state.structuredCapacity) return params;
-                const estimatedInput = estimateTextTokens(
-                    JSON.stringify({
-                        prompt: params.prompt,
-                        responseFormat: params.responseFormat,
-                    }),
-                );
+            transformParams: async ({ params: preferred }) => {
+                if (!state.structuredCapacity) return preferred;
+                const { contextWindow, maxTokens } = state.structuredCapacity;
+                const estimateInput = (params: typeof preferred) =>
+                    estimateTextTokens(
+                        JSON.stringify({
+                            prompt: params.prompt,
+                            responseFormat: params.responseFormat,
+                        }),
+                    );
+                const retry = state.retry;
+                // The refused reply's byte length bounds its character length, so this never underestimates its tokens.
+                const replyTokens = retry
+                    ? estimateTextTokens(" ".repeat(retry.refusedReplyBytes))
+                    : 0;
+                const params =
+                    retry?.feedbackPrompts
+                        .map((text) =>
+                            withUserText(preferred, retry.prompt, text),
+                        )
+                        .find(
+                            (candidate) =>
+                                contextWindow - estimateInput(candidate) >=
+                                replyTokens,
+                        ) ?? preferred;
                 const limit = Math.min(
-                    state.structuredCapacity.maxTokens,
-                    state.structuredCapacity.contextWindow - estimatedInput,
+                    maxTokens,
+                    contextWindow - estimateInput(params),
                 );
                 if (limit < 1) {
                     state.requestBlockCode = "context_capacity";
@@ -888,12 +906,48 @@ function structuredWhitespaceObserver(
     };
 }
 
+/**
+ * Retry prompts carrying feedback about a refused reply, richest first. The transport sends the first
+ * one that still leaves the routed window room for a reply as long as the refused one, and otherwise
+ * the plain prompt, so feedback never takes the output room the corrected reply needs.
+ */
+export type OneShotRetry = {
+    feedbackPrompts: readonly string[];
+    refusedReplyBytes: number;
+};
+
+function withUserText<
+    P extends {
+        prompt: Array<
+            | { role: "user"; content: Array<{ type: string; text?: string }> }
+            | { role: string }
+        >;
+    },
+>(params: P, from: string, to: string): P {
+    return {
+        ...params,
+        prompt: params.prompt.map((message) =>
+            message.role === "user" && "content" in message
+                ? {
+                      ...message,
+                      content: message.content.map((part) =>
+                          part.type === "text" && part.text === from
+                              ? { ...part, text: to }
+                              : part,
+                      ),
+                  }
+                : message,
+        ),
+    };
+}
+
 /** Performs one bounded structured-output attempt; orchestration owns fallback and persistence. */
 export async function invokeOneShot<T>(args: {
     route: SourceQualificationRoute;
     dependencies: OneShotDependencies;
     instructions: string;
     prompt: string;
+    retry?: OneShotRetry;
     schema: ZodType<T>;
     schemaName: string;
 }): Promise<StructuredAttempt<T>> {
@@ -971,6 +1025,7 @@ export async function invokeOneShot<T>(args: {
                 contextWindow: route.descriptor.contextWindow,
                 maxTokens: maxOutputTokens,
             };
+        if (args.retry) state.retry = { ...args.retry, prompt: args.prompt };
         const provider = createBoundedProvider(dependencies, state, route);
         const stream = streamText({
             onError: ({ error }) => {
