@@ -361,12 +361,12 @@ export function campaignReviewNavigation(
             }),
         ),
     ].sort();
-    // A capture is usable once its inspection records a completion time; rerun cleanups leave several, ordered by that time because their directory names are random.
-    const finishedCaptures = observationPrefixes
+    // Rerun cleanups leave several captures whose directory names are random, so they are ordered by the time their inspection records: finished ones first, newest first, then interrupted ones, which still hold real if partial evidence.
+    const captures = observationPrefixes
         .flatMap((prefix) => {
             const path = `${prefix}inspection.json`;
             if (!Object.hasOwn(evidence, path)) return [];
-            const { completedAt } = JSON.parse(
+            const { startedAt, completedAt } = JSON.parse(
                 readIndexedEvidence(
                     root,
                     evidence,
@@ -374,16 +374,22 @@ export function campaignReviewNavigation(
                     REVIEW_EVIDENCE_POLICY.maxFileBytes,
                 ).toString("utf8"),
             );
-            return typeof completedAt === "number"
-                ? [{ prefix, completedAt }]
-                : [];
+            const finished = typeof completedAt === "number";
+            return [
+                {
+                    prefix,
+                    finished,
+                    at: finished ? completedAt : (startedAt ?? 0),
+                },
+            ];
         })
         .sort(
             (a, b) =>
-                b.completedAt - a.completedAt ||
+                Number(b.finished) - Number(a.finished) ||
+                b.at - a.at ||
                 a.prefix.localeCompare(b.prefix),
-        )
-        .map(({ prefix }) => prefix);
+        );
+    const evidencePaths = Object.keys(evidence);
     const scenarioStatuses: Record<
         string,
         "completed" | "failed" | "started" | "not_run"
@@ -461,13 +467,18 @@ export function campaignReviewNavigation(
                     ).toString("utf8"),
                 );
             // A finished scenario keeps its artifacts in its own directory; a failed or interrupted one leaves them only in the cleanup captures that finished, the newest first.
-            const locations = [
-                `${id}/`,
-                ...finishedCaptures.map((prefix) => `${prefix}${id}/`),
-            ];
+            const places = [
+                { path: `${id}/`, state: "scenario" },
+                ...captures.map(({ prefix, finished }) => ({
+                    path: `${prefix}${id}/`,
+                    state: finished ? "finished_capture" : "unfinished_capture",
+                })),
+            ].filter(({ path }) =>
+                evidencePaths.some((candidate) => candidate.startsWith(path)),
+            );
             const located = (file: string) =>
-                locations
-                    .map((location) => `${location}${file}`)
+                places
+                    .map(({ path }) => `${path}${file}`)
                     .find((path) => Object.hasOwn(evidence, path));
             function verified(name: string) {
                 const path = located(`${name}.json`);
@@ -476,23 +487,22 @@ export function campaignReviewNavigation(
                 return readJson(path);
             }
             /**
-             * Counts the rows of an export the runner writes as one numbered file per page, taken from the newest location that holds it to its last page.
-             * `null` means no location retains a complete export, whether it was never written or stopped mid-way.
+             * Reads an export the runner writes as one numbered file per page, from the first place that holds it to its last page.
+             * A complete export wins over a partial one, however recent; with no complete export the first partial one is reported as incomplete.
+             * `null` means no place retains any page of it.
              */
-            function exportedRows(stem: string) {
-                for (const location of locations) {
-                    const first = `${location}${stem}-1.json`;
+            function exported(stem: string) {
+                let partial: { rows: number; first: string } | undefined;
+                for (const { path: place } of places) {
+                    const first = `${place}${stem}-1.json`;
                     let rows = 0;
                     let complete = false;
                     for (
                         let page = 1;
-                        Object.hasOwn(
-                            evidence,
-                            `${location}${stem}-${page}.json`,
-                        );
+                        Object.hasOwn(evidence, `${place}${stem}-${page}.json`);
                         page++
                     ) {
-                        const path = `${location}${stem}-${page}.json`;
+                        const path = `${place}${stem}-${page}.json`;
                         const body = readJson(path);
                         assert(
                             Array.isArray(body?.page),
@@ -501,18 +511,23 @@ export function campaignReviewNavigation(
                         rows += body.page.length;
                         complete = body.isDone === true;
                     }
-                    if (!complete) continue;
-                    files.push(first);
-                    return rows;
+                    if (!Object.hasOwn(evidence, first)) continue;
+                    if (complete) {
+                        files.push(first);
+                        return { rows, complete };
+                    }
+                    partial ??= { rows, first };
                 }
-                return null;
+                if (!partial) return null;
+                files.push(partial.first);
+                return { rows: partial.rows, complete: false };
             }
             const saved = verified("agent-saved-framing");
             const published = verified("published-backend");
             const framing =
                 saved ?? published?.framing ?? verified("snapshot")?.framing;
-            const capturedRows = exportedRows("captures");
-            const invocationRows = exportedRows("invocations");
+            const captureExport = exported("captures");
+            const invocationExport = exported("invocations");
             const text = published?.publishedReply?.text;
             if (typeof text === "string")
                 assert.equal(
@@ -552,8 +567,9 @@ export function campaignReviewNavigation(
                         : null,
                     reply,
                     files,
-                    capturedRows,
-                    invocationRows,
+                    places,
+                    captureExport,
+                    invocationExport,
                 },
             ];
         }),

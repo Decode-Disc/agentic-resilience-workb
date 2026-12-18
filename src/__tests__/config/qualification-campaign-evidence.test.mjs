@@ -1662,7 +1662,9 @@ async function digestFixture(t) {
             const directory = `${prefix}/scenario-failed-late`;
             place(prefix, "inspection.json", { startedAt: 1, completedAt });
             if (invocations)
-                this.exported(directory, "invocations", invocations);
+                this.exported(directory, "invocations", invocations, {
+                    finished,
+                });
             if (captures)
                 this.exported(directory, "captures", captures, { finished });
             if (scope)
@@ -1690,8 +1692,8 @@ test("campaign review digest counts every exported page of a finished scenario",
     ]);
     fixture.exported(finished, "captures", [[{ id: "c" }, { id: "d" }]]);
     const digest = fixture.digests([finished])[finished];
-    assert.equal(digest.invocationRows, 2);
-    assert.equal(digest.capturedRows, 2);
+    assert.deepEqual(digest.invocationExport, { rows: 2, complete: true });
+    assert.deepEqual(digest.captureExport, { rows: 2, complete: true });
     assert.deepEqual(digest.files.toSorted(), [
         `${finished}/captures-1.json`,
         `${finished}/invocations-1.json`,
@@ -1713,14 +1715,14 @@ test("campaign review digest reads a failed scenario from the newest finished ca
         scope: "Newer capture",
     });
     const digest = fixture.digests([failed])[failed];
-    assert.equal(digest.invocationRows, 2);
-    assert.equal(digest.capturedRows, 3);
+    assert.deepEqual(digest.invocationExport, { rows: 2, complete: true });
+    assert.deepEqual(digest.captureExport, { rows: 3, complete: true });
     assert.equal(digest.framing.content.scope, "Newer capture");
     assert.deepEqual(digest.reply, { status: "unavailable" });
     assert(digest.files.includes(`${newer}/invocations-1.json`));
 });
 
-test("campaign review digest skips unfinished captures and truncated exports instead of reporting them as totals", async (t) => {
+test("campaign review digest prefers a complete export over a newer unfinished capture or truncated export", async (t) => {
     const fixture = await digestFixture(t);
     const { failed } = fixture;
     fixture.retain("before-cleanup-11111111", 100, {
@@ -1737,9 +1739,43 @@ test("campaign review digest skips unfinished captures and truncated exports ins
         finished: false,
     });
     const digest = fixture.digests([failed])[failed];
-    assert.equal(digest.invocationRows, 2);
-    assert.equal(digest.capturedRows, 2);
-    assert.equal(digest.framing, null);
+    assert.deepEqual(digest.invocationExport, { rows: 2, complete: true });
+    assert.deepEqual(digest.captureExport, { rows: 2, complete: true });
+    assert.equal(digest.framing.content.scope, "Interrupted capture");
+    assert.deepEqual(
+        digest.places.map(({ path, state }) => [path, state]),
+        [
+            [`${failed}/`, "scenario"],
+            [
+                `observations/after-cleanup-33333333/${failed}/`,
+                "finished_capture",
+            ],
+            [
+                `observations/before-cleanup-11111111/${failed}/`,
+                "finished_capture",
+            ],
+            [
+                `observations/after-cleanup-22222222/${failed}/`,
+                "unfinished_capture",
+            ],
+        ],
+    );
+});
+
+test("campaign review digest reports a partial export as incomplete rather than hiding it", async (t) => {
+    const fixture = await digestFixture(t);
+    const { failed } = fixture;
+    fixture.retain("after-cleanup-22222222", null, {
+        invocations: [[{}], [{}]],
+        finished: false,
+    });
+    fixture.retain("after-cleanup-33333333", 300, {
+        captures: [[{}]],
+        finished: false,
+    });
+    const digest = fixture.digests([failed])[failed];
+    assert.deepEqual(digest.invocationExport, { rows: 2, complete: false });
+    assert.deepEqual(digest.captureExport, { rows: 1, complete: false });
 });
 
 test("campaign review digest takes each export from the newest capture that holds it complete", async (t) => {
@@ -1754,8 +1790,8 @@ test("campaign review digest takes each export from the newest capture that hold
         captures: [[{}, {}, {}]],
     });
     const digest = fixture.digests([failed])[failed];
-    assert.equal(digest.invocationRows, 1);
-    assert.equal(digest.capturedRows, 3);
+    assert.deepEqual(digest.invocationExport, { rows: 1, complete: true });
+    assert.deepEqual(digest.captureExport, { rows: 3, complete: true });
 });
 
 test("campaign review digest keeps the framing origin and the saved, published, snapshot precedence", async (t) => {
@@ -1794,8 +1830,8 @@ test("campaign review digest reports no row counts when nothing was exported", a
     const [empty] = fixture.scenarios;
     fixture.place(empty, "failure.json", { step: "start" });
     const digest = fixture.digests([empty])[empty];
-    assert.equal(digest.invocationRows, null);
-    assert.equal(digest.capturedRows, null);
+    assert.equal(digest.invocationExport, null);
+    assert.equal(digest.captureExport, null);
 });
 
 test("campaign review digest names the exported page that holds no rows", async (t) => {
