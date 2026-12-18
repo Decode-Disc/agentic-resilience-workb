@@ -125,12 +125,14 @@ async function fixture() {
     writeFileSync(
         join(root, "node_modules/convex/bin/main.js"),
         `
-import {existsSync,readFileSync,writeFileSync,statSync} from 'node:fs';
+import {existsSync,readFileSync,renameSync,writeFileSync,statSync} from 'node:fs';
 import {parseEnv} from 'node:util';
 const args=process.argv.slice(2);
 const credentialPath=args[args.indexOf('--env-file')+1];
 const credentials=parseEnv(readFileSync(credentialPath,'utf8'));
-writeFileSync('publication.json',JSON.stringify({pid:process.pid,args,credentials,credentialPath,mode:statSync(credentialPath).mode&0o777,inheritedSelectors:Object.keys(process.env).filter(key=>['CONVEX_DEPLOY_KEY','CONVEX_DEPLOYMENT','CONVEX_SELF_HOSTED_URL','CONVEX_SELF_HOSTED_ADMIN_KEY'].includes(key))}));
+// Written then renamed so a test polling for the marker never reads it half-written.
+writeFileSync('publication.json.tmp',JSON.stringify({pid:process.pid,args,credentials,credentialPath,mode:statSync(credentialPath).mode&0o777,inheritedSelectors:Object.keys(process.env).filter(key=>['CONVEX_DEPLOY_KEY','CONVEX_DEPLOYMENT','CONVEX_SELF_HOSTED_URL','CONVEX_SELF_HOSTED_ADMIN_KEY'].includes(key))}));
+renameSync('publication.json.tmp','publication.json');
 if(existsSync('publication-delay')) await new Promise(done=>setTimeout(done,Number(readFileSync('publication-delay','utf8'))));
 console.log('Applied local code');
 console.error(credentials.CONVEX_SELF_HOSTED_ADMIN_KEY);
