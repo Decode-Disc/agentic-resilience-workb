@@ -76,6 +76,7 @@ import {
     type Diagnostic,
     QualificationFailure,
     qualificationDiagnostic,
+    qualificationFailureCause,
     qualificationFailureCode,
 } from "./qualification.ts";
 import { createQualificationRelay } from "./relay.mjs";
@@ -1621,6 +1622,7 @@ async function executeCampaign(
                           evidenceCaptureFailed?: boolean;
                           cleanupObservation?: string;
                           failure: string | null;
+                          failureCause?: string | null;
                           diagnostics: string[];
                       })
                     : undefined;
@@ -1635,6 +1637,11 @@ async function executeCampaign(
                     ? previous.failure
                     : failure
                       ? qualificationFailureCode(failure)
+                      : null,
+                failureCause: previous
+                    ? (previous.failureCause ?? null)
+                    : failure
+                      ? (qualificationFailureCause(failure) ?? null)
                       : null,
                 diagnostics: [
                     ...new Set([

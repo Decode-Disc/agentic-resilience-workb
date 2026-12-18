@@ -88,14 +88,34 @@ export function validateAndReserveRelayRequest(payload, route, limits) {
     return { reservedOutputTokens, reserveUsd };
 }
 
-/** One ledger fold at a case boundary; unknown external work never becomes idle by polling. */
-export function readRelayContinuation(root) {
+function readLedger(root) {
     const path = `${root}/ledger.jsonl`;
-    if (!existsSync(path)) return { safe: true, reason: null };
-    const entries = readFileSync(path, "utf8")
+    if (!existsSync(path)) return null;
+    return readFileSync(path, "utf8")
         .split("\n")
         .filter(Boolean)
         .map(JSON.parse);
+}
+
+/**
+ * Whether a declared fault fired for one scenario: `applied`, `unreachable` when the model never produced
+ * the call the fault targets, or `missing` when the relay recorded neither.
+ */
+export function readRelayFault(root, scenario, event) {
+    const entries = readLedger(root) ?? [];
+    const recorded = (name) =>
+        entries.some((e) => e.event === name && e.scenario === scenario);
+    return recorded(event)
+        ? "applied"
+        : recorded("fault_not_applicable")
+          ? "unreachable"
+          : "missing";
+}
+
+/** One ledger fold at a case boundary; unknown external work never becomes idle by polling. */
+export function readRelayContinuation(root) {
+    const entries = readLedger(root);
+    if (!entries) return { safe: true, reason: null };
     const calls = new Map();
     let unsafe = false;
     for (const entry of entries) {
@@ -774,7 +794,14 @@ export function createQualificationRelay(
                         return `data: ${JSON.stringify(x)}`;
                     })
                     .join("\n");
-                if (changed) {
+                if (!changed)
+                    event({
+                        event: "fault_not_applicable",
+                        scenario,
+                        call,
+                        reason: "target_tool_not_called",
+                    });
+                else {
                     event({ event: "fault_applied", scenario, call });
                     injected.add(scenario);
                     json(`fault-${call}.json`, {

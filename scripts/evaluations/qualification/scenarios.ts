@@ -33,9 +33,10 @@ import { sha256 } from "./protocol.ts";
 import {
     QualificationFailure,
     type QualificationFailureCode,
+    qualificationFailureCause,
     qualificationFailureCode,
 } from "./qualification.ts";
-import { readRelayContinuation } from "./relay.mjs";
+import { readRelayContinuation, readRelayFault } from "./relay.mjs";
 import {
     beforeObservationDeadline,
     type ObservationDeadline,
@@ -467,7 +468,11 @@ export async function runCampaignScenarios(
                 | "http_refusal"
                 | "concurrent_edit";
             let controlKey: string | undefined;
-            const requiredFaults: Array<{ key: string; event: string }> = [];
+            const requiredFaults: Array<{
+                key: string;
+                event: string;
+                recipe: string;
+            }> = [];
             const requestKey = () =>
                 `qualification:${sha256(JSON.stringify([c.fixtureKey, activeStep]))}`;
             type Snapshot = FunctionReturnType<
@@ -970,6 +975,7 @@ export async function runCampaignScenarios(
                                         expectedFault === "concurrent_edit"
                                             ? "gate_armed"
                                             : "fault_applied",
+                                    recipe: expectedFault,
                                 });
                             armed = undefined;
                             if (page) {
@@ -1422,26 +1428,25 @@ export async function runCampaignScenarios(
                             fullPage: true,
                         });
                 }
+                activeStep = "post_scenario_verification";
                 assert(!armed && !held, "Unconsumed fault recipe");
                 release();
                 await wait("conversation_settled");
-                if (requiredFaults.length) {
-                    const ledger = readFileSync(
-                        join(root, "ledger.jsonl"),
-                        "utf8",
-                    )
-                        .trim()
-                        .split("\n")
-                        .map((line) => JSON.parse(line));
-                    for (const required of requiredFaults)
-                        assert(
-                            ledger.some(
-                                (e) =>
-                                    e.event === required.event &&
-                                    e.scenario === required.key,
-                            ),
-                            "Declared transport fault did not fire",
+                for (const required of requiredFaults) {
+                    const fault = readRelayFault(
+                        root,
+                        required.key,
+                        required.event,
+                    );
+                    // The model never produced the call the fault targets, so the scenario did not exercise it.
+                    if (fault === "unreachable")
+                        throw new QualificationFailure(
+                            `fault_unreachable:${required.recipe}`,
                         );
+                    assert(
+                        fault === "applied",
+                        "Declared transport fault did not fire",
+                    );
                 }
                 if (page)
                     save(directory, "published-ui", {
@@ -1492,10 +1497,12 @@ export async function runCampaignScenarios(
                 )
                     firstFailure = error;
                 const code = qualificationFailureCode(error);
+                const cause = qualificationFailureCause(error);
                 journal.finish(c.id, {
                     executionIntegrity: "failed",
                     semanticTask: "not_assessed",
                     failure: code,
+                    ...(cause && { failureCause: cause }),
                 });
                 failedScenarios.push(c.id);
                 if (latestSnapshot)
@@ -1504,6 +1511,7 @@ export async function runCampaignScenarios(
                     step: activeStep,
                     errors: errors.slice(errorStart),
                     reason: code,
+                    ...(cause && { cause }),
                 });
                 if (page)
                     await page.screenshot({
