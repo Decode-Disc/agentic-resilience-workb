@@ -24,6 +24,7 @@ import {
     seedWorkbench,
     workbenchAdmissionInput,
 } from "@/__tests__/setup/workbench";
+import { renderedRequestId } from "@/__tests__/setup/agent-harness";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
     const original = await importOriginal<typeof import("node:dns/promises")>();
@@ -205,13 +206,21 @@ test("a pinned advisory resolves its method and result contract through its pinn
             { code: "unread_competing_leads", factsJson: '{"leads":[]}' },
         ],
     };
-    const rendered = modelOperationOutcome(definition, stored);
+    const rendered = modelOperationOutcome(
+        definition,
+        renderedRequestId,
+        stored,
+    );
     expect(JSON.parse(rendered).advisories).toEqual([
         { code: "unread_competing_leads", facts: { leads: [] }, method },
     ]);
     addNewerPackage(pkg, "later-qualification-package");
     expect(
-        modelOperationOutcome(getAgentDefinition("workbench_v1"), stored),
+        modelOperationOutcome(
+            getAgentDefinition("workbench_v1"),
+            renderedRequestId,
+            stored,
+        ),
     ).toBe(rendered);
 });
 

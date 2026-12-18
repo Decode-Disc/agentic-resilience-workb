@@ -105,7 +105,7 @@ test("new definitions keep stable instructions at the root independently of conv
             {
                 role: "system",
                 content:
-                    'The state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again.\nRequired current mission state:\n{"domain":{}}',
+                    'The state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again. A tool result\'s requestId identifies the same operation wherever the state records a requestId.\nRequired current mission state:\n{"domain":{}}',
                 timestamp: 0,
             },
         ]);

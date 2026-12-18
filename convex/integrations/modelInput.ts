@@ -106,7 +106,7 @@ export const PI_STATE_SECTION = "workbench_current_state";
 
 /** Pi rebuilds this section for every model call and places it before the history it already accounts for. */
 const STATE_TIME_ORDER =
-    "The state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again.";
+    "The state below is computed for this model call and already includes the effects of every operation and observation in the conversation that follows; do not count them again. A tool result's requestId identifies the same operation wherever the state records a requestId.";
 
 /** Shared native section rendering for runtime and offline wire calibration. */
 export function piMissionStateText(

@@ -553,7 +553,8 @@ test("normalization refusals preserve domain refusal codes and diagnostics for u
         ],
     });
     expect(
-        JSON.parse(modelOperationOutcome(definition, needOutcome)).diagnostic,
+        JSON.parse(modelOperationOutcome(definition, needReqId, needOutcome))
+            .diagnostic,
     ).toContain("needReferences");
     const endBegun = await beginFixtureInvocation(f.t, {
         missionId: f.turn.missionId,
@@ -678,7 +679,8 @@ test("normalization refusals preserve domain refusal codes and diagnostics for u
         ],
     });
     expect(
-        JSON.parse(modelOperationOutcome(definition, messageOutcome))
-            .diagnostic,
+        JSON.parse(
+            modelOperationOutcome(definition, messageReqId, messageOutcome),
+        ).diagnostic,
     ).toContain("conversationInstructions");
 });

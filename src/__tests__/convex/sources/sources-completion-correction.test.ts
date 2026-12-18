@@ -483,7 +483,8 @@ test("invalid long need identifiers receive a bounded actionable summary", async
 
 test("native completion refuses feedback that only fits before its tool wrapper", async () => {
     const f = await seedCapturedSources();
-    const count = 1480;
+    // Calibrated so the feedback fits the operation result capacity but its rendered refusal exceeds the shared tool-output allowance (1481-1483 needs).
+    const count = 1482;
     // A nondefault admitted envelope exercises feedback capacity independently of normal preparation size.
     await f.t.run(async (ctx) => {
         const preparation = await ctx.db.get(f.preparationId);

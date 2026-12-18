@@ -442,7 +442,11 @@ export async function runPiMission(
                         status: "terminal",
                         outcome: {
                             status: "completed",
-                            result: modelOperationOutcome(definition, outcome),
+                            result: modelOperationOutcome(
+                                definition,
+                                task.input.requestId,
+                                outcome,
+                            ),
                         },
                     }),
                     taskContext,
@@ -498,6 +502,7 @@ export async function runPiMission(
                                 }
                                 let text = modelOperationOutcome(
                                     definition,
+                                    request._id,
                                     outcome,
                                 );
                                 if (outcome.kind === "waiting") {
@@ -598,6 +603,7 @@ export async function runPiMission(
                                     type: "text" as const,
                                     text: modelOperationOutcome(
                                         definition,
+                                        disposition.requestId,
                                         outcome,
                                     ),
                                 },

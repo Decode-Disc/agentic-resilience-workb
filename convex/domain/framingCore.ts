@@ -776,7 +776,7 @@ export async function persistWorkbenchFraming(
                 : null;
             if (
                 advisory &&
-                renderedOutcomeFits(definition, {
+                renderedOutcomeFits(definition, request._id, {
                     kind: "success",
                     valueJson: JSON.stringify(value),
                     advisories: [advisory],

@@ -113,7 +113,8 @@ test("premature reading calls refuse with no_saved_material naming acquisition",
         const rendered = JSON.parse(
             modelOperationOutcome(
                 definition,
-                outcome as Parameters<typeof modelOperationOutcome>[1],
+                requestId,
+                outcome as Parameters<typeof modelOperationOutcome>[2],
             ),
         ) as { diagnostic?: string };
         expect(rendered.diagnostic).toContain(ACQUIRE_DOCUMENT);
@@ -177,7 +178,8 @@ test("consult_prepared_material is offered after Start before any settled need a
     const rendered = JSON.parse(
         modelOperationOutcome(
             getAgentDefinition("workbench_v1"),
-            outcome as Parameters<typeof modelOperationOutcome>[1],
+            requestId,
+            outcome as Parameters<typeof modelOperationOutcome>[2],
         ),
     ) as { diagnostic?: string; issues?: unknown };
     expect(rendered.issues).toBeUndefined();
@@ -261,7 +263,8 @@ test("consult_prepared_material refusal through normalizeOperationInput persists
     const rendered = JSON.parse(
         modelOperationOutcome(
             getAgentDefinition("workbench_v1"),
-            outcome as Parameters<typeof modelOperationOutcome>[1],
+            requestId,
+            outcome as Parameters<typeof modelOperationOutcome>[2],
         ),
     ) as { diagnostic?: string; issues?: unknown };
     expect(rendered.issues).toBeUndefined();

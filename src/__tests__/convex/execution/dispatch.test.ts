@@ -26,6 +26,7 @@ import {
     startRetainedInspection,
 } from "@/__tests__/setup/source-preparation";
 import { seedWorkbench } from "@/__tests__/setup/workbench";
+import { renderedRequestId } from "@/__tests__/setup/agent-harness";
 
 type InspectedEvidence = Awaited<ReturnType<typeof seedInspectedEvidence>>;
 
@@ -344,20 +345,28 @@ test("expiry still recovers an unacknowledged settlement and retains a late obse
 });
 
 test("unknown effect diagnostics never claim non-execution or authorize repetition", () => {
-    const reply = modelOperationOutcome(getAgentDefinition("workbench_v1"), {
-        kind: "unavailable",
-        code: "operation_outcome_unknown",
-    });
+    const reply = modelOperationOutcome(
+        getAgentDefinition("workbench_v1"),
+        renderedRequestId,
+        {
+            kind: "unavailable",
+            code: "operation_outcome_unknown",
+        },
+    );
     expect(reply).toContain("unconfirmed");
     expect(reply).toContain("Do not repeat");
     expect(reply).not.toContain("not performed");
 });
 
 test("a missing atomic receipt forbids repeating a known callback success", () => {
-    const reply = modelOperationOutcome(getAgentDefinition("workbench_v1"), {
-        kind: "refused",
-        code: "operation_effect_receipt_missing",
-    });
+    const reply = modelOperationOutcome(
+        getAgentDefinition("workbench_v1"),
+        renderedRequestId,
+        {
+            kind: "refused",
+            code: "operation_effect_receipt_missing",
+        },
+    );
     expect(reply).toContain("observed result was retained");
     expect(reply).toContain("Do not repeat");
     expect(reply).not.toContain("not performed");
@@ -813,10 +822,14 @@ test("every mixed batch request has a persisted outcome and later dispatch reche
 });
 
 test("an adoption incident never claims its retained operation was not performed", () => {
-    const reply = modelOperationOutcome(getAgentDefinition("workbench_v1"), {
-        kind: "refused",
-        code: "operation_adoption_failed",
-    });
+    const reply = modelOperationOutcome(
+        getAgentDefinition("workbench_v1"),
+        renderedRequestId,
+        {
+            kind: "refused",
+            code: "operation_adoption_failed",
+        },
+    );
     expect(reply).toContain("retained");
     expect(reply).toContain("Do not repeat");
     expect(reply).not.toContain("not performed");
@@ -830,7 +843,7 @@ test.each(
 )("$name does not turn an authority refusal into an assertion of non-execution", ({
     definition,
 }) => {
-    const diagnostic = modelOperationOutcome(definition, {
+    const diagnostic = modelOperationOutcome(definition, renderedRequestId, {
         kind: "refused",
         code: "stale_execution",
     });
