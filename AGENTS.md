@@ -45,6 +45,8 @@ Every proposed task must improve the first-minute demonstration, protect evidenc
 
 Reliability work must preserve delivery momentum: group related defects by their shared contract, define a bounded correction batch and its exit criteria, and keep a stable regression battery across qualifications. Judge execution integrity, semantic task success and explicit partial outcomes separately. Passing examples do not establish general model reliability. Material state, authority, evidence or provenance failures block acceptance of the affected capability; they do not suspend independent roadmap work. Accurate stylistic imperfections do not justify open-ended prompt tuning or successive paid batches. Record remaining limits and the capability-specific decision before starting another iteration.
 
+Never attribute a qualification, review or live-run failure to the model, even in a side observation or an invalid-output count, before reading the decisive call's full reasoning and raw response and identifying what in its entire input makes that reasoning rational: tool results, history, identifiers and the output format actually present in the prompt. A correct state field does not prove a coherent context. Without that inspection, report the cause as not investigated. The [evaluation method](.agents/skills/workbench-evaluation/SKILL.md#separate-harness-reliability-from-model-quality) owns the attribution procedure.
+
 The earliest useful demonstration path is:
 
 ```text
