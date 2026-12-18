@@ -329,6 +329,12 @@ async function prepareModel(
             ].includes(error.message)
                 ? error.message
                 : "model_preparation_failed";
+        // The stored failure keeps only a known code; the log keeps the original cause for diagnosis.
+        console.warn("model_preparation_failed", {
+            model: args.model,
+            failure: known,
+            cause: error instanceof Error ? error.message : String(error),
+        });
         await ctx.runMutation(internal.modelConfiguration.failPreparation, {
             catalogId: pending.catalogId,
             revision: pending.revision,

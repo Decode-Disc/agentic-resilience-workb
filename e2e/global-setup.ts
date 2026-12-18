@@ -3,7 +3,13 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { generateLocalAuthKeys } from "../scripts/bootstrap-worktree.ts";
 
-import { chromium, expect, type FullConfig } from "@playwright/test";
+import {
+    chromium,
+    expect,
+    type FullConfig,
+    type Locator,
+    type Page,
+} from "@playwright/test";
 import { admitAdministrator } from "./support/admission";
 
 import { workerSlotsFilePath } from "./support/browser-workspace";
@@ -24,6 +30,26 @@ function pickUnusedCode(used: Set<string>, start: number): string {
         }
     }
     throw new Error("Exhausted local worker invitation codes");
+}
+
+/** What the model catalogue shows: each default model's row (state, reasoning, availability) and any setup alert. */
+async function describeModelSetup(
+    page: Page,
+    models: readonly string[],
+): Promise<string> {
+    const read = async (locator: Locator) =>
+        (await locator.innerText({ timeout: 2_000 }).catch(() => "absent"))
+            .replace(/\s+/g, " ")
+            .trim();
+    const lines = await Promise.all(
+        models.map(
+            async (name) =>
+                `  ${name}: ${await read(page.getByRole("region", { name, exact: true }))}`,
+        ),
+    );
+    for (const alert of await page.getByRole("alert").all())
+        lines.push(`  Alert: ${await read(alert)}`);
+    return lines.join("\n");
 }
 
 export default async function globalSetup(config: FullConfig) {
@@ -125,16 +151,21 @@ export default async function globalSetup(config: FullConfig) {
                     exact: true,
                 })
                 .click();
-            await expect(
-                page.getByRole("combobox", {
-                    name: "Availability of GLM-5.3-Flash",
-                }),
-            ).not.toContainText("Off", { timeout: 90_000 });
-            await expect(
-                page.getByRole("combobox", {
-                    name: "Availability of DeepSeek V4.1 Flash 1017",
-                }),
-            ).not.toContainText("Off");
+            // The server prepares the default models one after another, so each one gets the full wait.
+            const models = ["GLM-5.3-Flash", "DeepSeek V4.1 Flash 1017"];
+            try {
+                for (const name of models)
+                    await expect(
+                        page.getByRole("combobox", {
+                            name: `Availability of ${name}`,
+                        }),
+                    ).not.toContainText("Off", { timeout: 90_000 });
+            } catch (error) {
+                console.error(
+                    `Default model setup did not finish:\n${await describeModelSetup(page, models)}`,
+                );
+                throw error;
+            }
         } finally {
             await browser.close();
         }
