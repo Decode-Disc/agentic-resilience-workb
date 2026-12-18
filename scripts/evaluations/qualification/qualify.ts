@@ -820,6 +820,7 @@ export async function runWorkbenchQualification(
                 ),
             });
         }
+        activeStep = "final_verification";
         assert.deepEqual(errors, []);
         for (const [file, hash] of Object.entries(fingerprints))
             assert.equal(

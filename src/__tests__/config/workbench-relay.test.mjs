@@ -9,6 +9,7 @@ import { test } from "node:test";
 import {
     createQualificationRelay,
     readRelayContinuation,
+    readRelayFault,
     validateAndReserveRelayRequest,
 } from "../../../scripts/evaluations/qualification/relay.mjs";
 
@@ -219,13 +220,14 @@ async function withRelay(providerFetch, check, maximumRequests, configure) {
         relay.listen(0, "127.0.0.1");
         await once(relay, "listening");
     };
-    const request = async (scenario, overrides = {}) => {
+    const request = async (scenario, overrides = {}, control = {}) => {
         writeFileSync(
             join(root, "control.json"),
             JSON.stringify({
                 runId: "unpaid-fixture",
                 mode: "live",
                 scenario,
+                ...control,
             }),
         );
         const body = JSON.stringify({
@@ -1298,5 +1300,72 @@ test("relay admission distinguishes sampling, explicit caps and verified route b
                 maximumCostUsd: reserveUsd,
             }),
         /aggregate ceiling/,
+    );
+});
+
+test("a malformed-response fault is reported unreachable when the model never calls the framing tool", async () => {
+    const reply = (delta, finish) =>
+        new Response(
+            `data: ${JSON.stringify({ id: "gen-fault", choices: [{ delta }] })}\n\ndata: ${JSON.stringify({ choices: [{ finish_reason: finish }], usage: { cost: 0.000001 } })}\n\ndata: [DONE]\n\n`,
+            { headers: { "content-type": "text/event-stream" } },
+        );
+    const replies = {
+        prose: () => reply({ content: "An answer in prose." }, "stop"),
+        tool: () =>
+            reply(
+                {
+                    tool_calls: [
+                        {
+                            index: 0,
+                            function: {
+                                name: "adjust_framing",
+                                arguments: '{"scope":"Claims"}',
+                            },
+                        },
+                    ],
+                },
+                "tool_calls",
+            ),
+    };
+    const armed = { injectInvalidFraming: true };
+    await withRelay(
+        async (_url, init) =>
+            JSON.parse(init.body).messages.at(-1).content === "tool"
+                ? replies.tool()
+                : replies.prose(),
+        async ({ root, request }) => {
+            for (const [scenario, content] of [
+                ["prose-only", "prose"],
+                ["calls-tool", "tool"],
+            ])
+                await (
+                    await request(
+                        scenario,
+                        {
+                            messages: [
+                                {
+                                    role: "system",
+                                    content:
+                                        relayMissionState("mission-fixture"),
+                                },
+                                { role: "user", content },
+                            ],
+                        },
+                        armed,
+                    )
+                ).text();
+            assert.equal(
+                readRelayFault(root, "prose-only", "fault_applied"),
+                "unreachable",
+            );
+            assert.equal(
+                readRelayFault(root, "calls-tool", "fault_applied"),
+                "applied",
+            );
+            assert.equal(
+                readRelayFault(root, "never-dispatched", "fault_applied"),
+                "missing",
+            );
+        },
     );
 });

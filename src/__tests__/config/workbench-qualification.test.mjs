@@ -399,6 +399,24 @@ test("diagnostics preserve the stage and known error code but discard arbitrary 
     assert.equal(JSON.stringify(safe).includes("secret"), false);
 });
 
+test("diagnostics retain an authored runner assertion message as their cause", () => {
+    let authored;
+    try {
+        assert(false, "Declared transport fault did not fire");
+    } catch (error) {
+        authored = error;
+    }
+    assert.deepEqual(
+        qualificationDiagnostic("post_scenario_verification", authored),
+        {
+            step: "post_scenario_verification",
+            category: "assertion_failed",
+            code: "ERR_ASSERTION",
+            cause: "Declared transport fault did not fire",
+        },
+    );
+});
+
 test("operator failure causes explain manifest issues and authored runner assertions only", async () => {
     const { qualificationFailureCause } = await import(
         "../../../scripts/evaluations/qualification/qualification.ts"

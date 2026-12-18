@@ -9,6 +9,7 @@ export type Diagnostic = {
     category: string;
     code?: string;
     expectation?: string;
+    cause?: string;
 };
 
 export type QualificationFailureCode =
@@ -26,7 +27,8 @@ export type QualificationFailureCode =
     | `stop_refused:${string}`
     | `research_${"failed" | "cancelled"}`
     | `conversation_${"admission_blocked" | "blocked"}:${string}`
-    | `sources_blocked:${string}`;
+    | `sources_blocked:${string}`
+    | `fault_unreachable:${string}`;
 
 export class QualificationFailure extends Error {
     readonly code: QualificationFailureCode;
@@ -76,7 +78,7 @@ function schemaIssueLines(issues: SchemaIssue[], prefix: PropertyKey[] = []) {
 }
 
 /**
- * Explains an operator-correctable failure for terminal output only. Manifest schema issues and
+ * Explains an operator-correctable failure for terminal output and retained failure evidence. Manifest schema issues and
  * messages authored in runner assertions are code-owned; backend exception text and generated
  * assertion messages, which can embed arbitrary values, are never returned.
  */
@@ -106,7 +108,10 @@ export function qualificationFailureCause(error: unknown): string | undefined {
     return undefined;
 }
 
-/** Retains actionable classifications without persisting arbitrary exception text or credentials. */
+/**
+ * Retains actionable classifications and code-owned causes without persisting arbitrary exception text
+ * or credentials.
+ */
 export function qualificationDiagnostic(
     step: string,
     error: unknown,
@@ -166,6 +171,7 @@ export function qualificationDiagnostic(
         if (code) break;
         current = "cause" in current ? current.cause : undefined;
     }
+    const cause = qualificationFailureCause(error);
     return {
         step,
         category:
@@ -176,6 +182,7 @@ export function qualificationDiagnostic(
                   : "operation_failed",
         ...(code ? { code } : {}),
         ...(expectation ? { expectation } : {}),
+        ...(cause ? { cause } : {}),
     };
 }
 

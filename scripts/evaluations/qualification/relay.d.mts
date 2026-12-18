@@ -20,6 +20,11 @@ export function readRelayContinuation(root: string): {
     safe: boolean;
     reason: string | null;
 };
+export function readRelayFault(
+    root: string,
+    scenario: string,
+    event: string,
+): "applied" | "unreachable" | "missing";
 
 /** Observable provider facts parsed from a retained OpenRouter SSE stream. */
 export type RelaySseFacts = {

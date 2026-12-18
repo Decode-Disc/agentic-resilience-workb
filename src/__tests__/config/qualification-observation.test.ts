@@ -40,6 +40,9 @@ async function observe(options: {
         | "resume_research"
         | "stop_response";
     stallFirstWaitRead?: boolean;
+    publishedReplyHash?: string;
+    /** Arms a malformed-response fault before the message; the relay ledger records only this event for it. */
+    relayFaultEvent?: string;
     handoff?: {
         framing: {
             _id: string;
@@ -61,16 +64,25 @@ async function observe(options: {
         text: "Explain the scope.",
         ...(refusedStep === "stop_response" ? { wait: "started" } : {}),
     } satisfies QualificationScenario["steps"][number];
-    const effects =
-        refusedStep === "send_message"
-            ? [admission]
-            : refusedStep === "stop_response"
-              ? [admission, { id: "stop", action: refusedStep }]
-              : refusedStep
-                ? [{ id: "effect", action: refusedStep }]
-                : [];
+    const effects = options.relayFaultEvent
+        ? [
+              {
+                  id: "fault",
+                  action: "fault",
+                  recipe: "malformed_response",
+              } as const,
+              admission,
+          ]
+        : refusedStep === "send_message"
+          ? [admission]
+          : refusedStep === "stop_response"
+            ? [admission, { id: "stop", action: refusedStep }]
+            : refusedStep
+              ? [{ id: "effect", action: refusedStep }]
+              : [];
     const manifest = campaignManifestSchema.parse({
         ...base,
+        ...(options.relayFaultEvent ? { capability: "workbench" } : {}),
         executionSurface: "backend",
         batteryHash: "a".repeat(64),
         scenarios: [
@@ -113,6 +125,11 @@ async function observe(options: {
             cases: [{ id: "claims", runId: "run", fixtureKey: "fixture" }],
         }),
     );
+    if (options.relayFaultEvent)
+        writeFileSync(
+            join(root, "ledger.jsonl"),
+            `${JSON.stringify({ event: options.relayFaultEvent, scenario: "claims-send", call: 1 })}\n`,
+        );
     let startAttempts = 0;
     let messageAttempted = false;
     let stopAttempted = false;
@@ -181,7 +198,9 @@ async function observe(options: {
                     ? {
                           publishedReply: {
                               messageId: "published-message",
-                              contentHash: sha256("Saved program."),
+                              contentHash:
+                                  options.publishedReplyHash ??
+                                  sha256("Saved program."),
                           },
                       }
                     : {}),
@@ -233,7 +252,7 @@ async function observe(options: {
                     ? { _id: "unrelated-reply", role: "assistant" }
                     : null,
                 lastAnalystMessage:
-                    refusedStep === "stop_response" && messageAttempted
+                    messageAttempted && refusedStep !== "send_message"
                         ? { _id: "analyst-message", turnId: "turn" }
                         : null,
                 sourcesMission:
@@ -623,4 +642,62 @@ test("the runner rejects a Start handoff need that does not match the fixed cond
     );
     expect(failure.step).toBe("handoff");
     expect(failure.reason).toBe("start_handoff_mismatch");
+});
+
+test("a check after the last step fails under the post-scenario verification step with its authored cause", async () => {
+    const f = await observe({
+        completeAt: 1_000,
+        expiresAt: 60_000,
+        publishedReplyHash: sha256("A different published reply."),
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await f.outcome).toBeInstanceOf(Error);
+    expect(
+        JSON.parse(readFileSync(join(f.root, "claims/failure.json"), "utf8")),
+    ).toEqual({
+        step: "post_scenario_verification",
+        errors: [],
+        reason: "ERR_ASSERTION",
+        cause: "Transcript content hash mismatch",
+    });
+    const finished = readFileSync(join(f.root, "progress.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .find((entry) => entry.event === "finished");
+    expect(finished).toMatchObject({
+        scenario: "claims",
+        executionIntegrity: "failed",
+        failure: "ERR_ASSERTION",
+        failureCause: "Transcript content hash mismatch",
+    });
+});
+
+test.each([
+    [
+        "fault_not_applicable",
+        { reason: "fault_unreachable:malformed_response" },
+    ],
+    [
+        "dispatch",
+        {
+            reason: "ERR_ASSERTION",
+            cause: "Declared transport fault did not fire",
+        },
+    ],
+])("a declared fault whose relay recorded %s fails with its own outcome", async (relayFaultEvent, outcome) => {
+    const f = await observe({
+        completeAt: 1_000,
+        expiresAt: 60_000,
+        relayFaultEvent,
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await f.outcome).toBeInstanceOf(Error);
+    expect(
+        JSON.parse(readFileSync(join(f.root, "claims/failure.json"), "utf8")),
+    ).toEqual({
+        step: "post_scenario_verification",
+        errors: [],
+        ...outcome,
+    });
 });
