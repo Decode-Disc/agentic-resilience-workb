@@ -56,6 +56,17 @@ vi.mock("node:child_process", async (original) => {
         },
     };
 });
+/** Retry timing is covered with mocked timers in qualification-v2; here only exhaustion after one retry matters. */
+vi.mock("../../../convex/resourcePolicy.ts", async (original) => {
+    const real = await original<typeof import("@convex/resourcePolicy")>();
+    return {
+        ...real,
+        QUALIFICATION_TOOLING_POLICY: {
+            ...real.QUALIFICATION_TOOLING_POLICY,
+            observationTimeoutRetryDelaysMs: [1],
+        },
+    };
+});
 vi.mock("../../../scripts/local-runtime.ts", () => ({
     resolveLocalRuntime: async () => ({
         origins: { convex: "http://127.0.0.1:3216" },
@@ -587,6 +598,11 @@ test.each([
                   {
                       step: `${failedCapture}_capture:claims/requests-1`,
                       category: "timeout",
+                      hostLoad: [
+                          expect.any(Number),
+                          expect.any(Number),
+                          expect.any(Number),
+                      ],
                   },
               ]
             : recovery

@@ -33,6 +33,7 @@ import { sha256 } from "./protocol.ts";
 import {
     QualificationFailure,
     type QualificationFailureCode,
+    qualificationDiagnostic,
     qualificationFailureCause,
     qualificationFailureCode,
 } from "./qualification.ts";
@@ -212,15 +213,30 @@ export async function inspectCampaignScenarios(
     mkdirSync(destination, { recursive: true, mode: 0o700 });
     save(destination, "inspection", { startedAt, completedAt: null });
     const cases = prepared(root).cases;
+    const timeoutRetries: string[] = [];
     const inspectScenario = async (c: (typeof cases)[number]) => {
         const args = { runId: c.runId, fixtureKey: c.fixtureKey };
+        // A timed-out read lands on a fresh isolate; waiting lets a starved host recover first.
+        // Each retry is recorded in inspection.json, and exhaustion keeps the located failure.
         const capture = async <T>(file: string, read: () => Promise<T>) => {
-            try {
-                return await read();
-            } catch (error) {
-                throw new ObservationCaptureError(`${c.id}/${file}`, {
-                    cause: error,
-                });
+            const location = `${c.id}/${file}`;
+            for (let retry = 0; ; retry++) {
+                try {
+                    return await read();
+                } catch (error) {
+                    const delay =
+                        TOOLING_POLICY.observationTimeoutRetryDelaysMs[retry];
+                    if (
+                        delay === undefined ||
+                        qualificationDiagnostic(location, error).category !==
+                            "timeout"
+                    )
+                        throw new ObservationCaptureError(location, {
+                            cause: error,
+                        });
+                    timeoutRetries.push(location);
+                    await new Promise((resolve) => setTimeout(resolve, delay));
+                }
             }
         };
         // Check before reading bytes. Work that settles during export can already have
@@ -262,107 +278,102 @@ export async function inspectCampaignScenarios(
             "captures",
             "messages",
         ] as const;
-        const inventories = await Promise.allSettled(
-            kinds.map(async (kind) => {
-                let cursor: string | null = null;
-                let pageNumber = 0;
-                do {
-                    const file = `${kind}-${++pageNumber}`;
-                    const result = await capture(file, async () => {
-                        const result: FunctionReturnType<
-                            typeof internal.execution.fixtures.inspectQualificationPage
-                        > = await client.query(
-                            ref(
-                                internal.execution.fixtures
-                                    .inspectQualificationPage,
-                            ),
-                            {
-                                ...args,
-                                kind,
-                                paginationOpts: {
-                                    cursor,
-                                    numItems:
-                                        PERSISTENCE_PAGE_SIZE.qualificationFixtures,
-                                },
+        // Sequential reads keep concurrent cold isolate starts to one per scenario; warm pages take milliseconds.
+        for (const kind of kinds) {
+            let cursor: string | null = null;
+            let pageNumber = 0;
+            do {
+                const file = `${kind}-${++pageNumber}`;
+                const result = await capture(file, async () => {
+                    const result: FunctionReturnType<
+                        typeof internal.execution.fixtures.inspectQualificationPage
+                    > = await client.query(
+                        ref(
+                            internal.execution.fixtures
+                                .inspectQualificationPage,
+                        ),
+                        {
+                            ...args,
+                            kind,
+                            paginationOpts: {
+                                cursor,
+                                numItems:
+                                    PERSISTENCE_PAGE_SIZE.qualificationFixtures,
                             },
-                        );
-                        const { downloads: _, ...retained } = {
-                            downloads: undefined,
-                            ...result,
-                        };
-                        save(directory, file, retained);
-                        if (mode !== "post_cleanup" && "downloads" in result) {
-                            const downloads: Extract<
-                                FunctionReturnType<
-                                    typeof internal.execution.fixtures.inspectQualificationPage
-                                >,
-                                { downloads: unknown }
-                            >["downloads"] = result.downloads;
-                            for (const capture of result.page) {
-                                if (capture.status === "committed")
-                                    assert(
-                                        capture.contentHash &&
-                                            capture.storageId &&
-                                            downloads.some(
-                                                (download) =>
-                                                    download.captureId ===
-                                                    capture._id,
-                                            ),
-                                        "Capture bytes unavailable",
-                                    );
-                            }
-                            for (const download of downloads) {
-                                const capture:
-                                    | Doc<"sourceCaptures">
-                                    | undefined = result.page.find(
+                        },
+                    );
+                    const { downloads: _, ...retained } = {
+                        downloads: undefined,
+                        ...result,
+                    };
+                    save(directory, file, retained);
+                    if (mode !== "post_cleanup" && "downloads" in result) {
+                        const downloads: Extract<
+                            FunctionReturnType<
+                                typeof internal.execution.fixtures.inspectQualificationPage
+                            >,
+                            { downloads: unknown }
+                        >["downloads"] = result.downloads;
+                        for (const capture of result.page) {
+                            if (capture.status === "committed")
+                                assert(
+                                    capture.contentHash &&
+                                        capture.storageId &&
+                                        downloads.some(
+                                            (download) =>
+                                                download.captureId ===
+                                                capture._id,
+                                        ),
+                                    "Capture bytes unavailable",
+                                );
+                        }
+                        for (const download of downloads) {
+                            const capture: Doc<"sourceCaptures"> | undefined =
+                                result.page.find(
                                     (row) => row._id === download.captureId,
                                 );
-                                assert(
-                                    capture &&
-                                        "contentHash" in capture &&
-                                        capture.contentHash,
-                                    "Capture hash unavailable",
-                                );
-                                const response: Response = await fetch(
-                                    download.url,
-                                    {
-                                        signal: AbortSignal.timeout(
-                                            TOOLING_POLICY.captureDownloadTimeoutMs,
-                                        ),
-                                    },
-                                );
-                                assert(response.ok, "Capture download failed");
-                                const bytes: Buffer = Buffer.from(
-                                    await response.arrayBuffer(),
-                                );
-                                assert.equal(
-                                    sha256(bytes),
+                            assert(
+                                capture &&
+                                    "contentHash" in capture &&
                                     capture.contentHash,
-                                    "Capture bytes changed",
-                                );
-                                writeFileSync(
-                                    join(
-                                        directory,
-                                        `capture-${download.captureId}.txt`,
+                                "Capture hash unavailable",
+                            );
+                            const response: Response = await fetch(
+                                download.url,
+                                {
+                                    signal: AbortSignal.timeout(
+                                        TOOLING_POLICY.captureDownloadTimeoutMs,
                                     ),
-                                    bytes,
-                                    { mode: 0o600 },
-                                );
-                            }
+                                },
+                            );
+                            assert(response.ok, "Capture download failed");
+                            const bytes: Buffer = Buffer.from(
+                                await response.arrayBuffer(),
+                            );
+                            assert.equal(
+                                sha256(bytes),
+                                capture.contentHash,
+                                "Capture bytes changed",
+                            );
+                            writeFileSync(
+                                join(
+                                    directory,
+                                    `capture-${download.captureId}.txt`,
+                                ),
+                                bytes,
+                                { mode: 0o600 },
+                            );
                         }
-                        return result;
-                    });
-                    if (result.isDone) break;
-                    assert(
-                        result.continueCursor !== cursor,
-                        "Audit cursor did not advance",
-                    );
-                    cursor = result.continueCursor;
-                } while (cursor);
-            }),
-        );
-        for (const inventory of inventories) {
-            if (inventory.status === "rejected") throw inventory.reason;
+                    }
+                    return result;
+                });
+                if (result.isDone) break;
+                assert(
+                    result.continueCursor !== cursor,
+                    "Audit cursor did not advance",
+                );
+                cursor = result.continueCursor;
+            } while (cursor);
         }
         if (mode !== "post_cleanup") {
             let cursor: string | null = null;
@@ -434,6 +445,7 @@ export async function inspectCampaignScenarios(
         startedAt,
         completedAt: Date.now(),
         reusableAfterCleanup,
+        timeoutRetries,
     });
     return { reusableAfterCleanup };
 }

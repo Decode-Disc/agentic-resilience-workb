@@ -12,6 +12,7 @@ import {
     readFileSync,
 } from "node:fs";
 import type { Server } from "node:http";
+import { loadavg } from "node:os";
 import {
     basename,
     dirname,
@@ -1177,19 +1178,23 @@ async function executeCampaign(
     let completed = false;
     let cleanupCompleted = false;
     let failure: unknown;
-    const captureDiagnostics: Diagnostic[] = [];
+    const captureDiagnostics: Array<Diagnostic & { hostLoad: number[] }> = [];
     /** A failed capture invalidates the lot's evidence but is not a cleanup failure, so it never enters cleanup diagnostics. */
     const recordCaptureFailure = (
         capture: "before_cleanup" | "after_cleanup",
         error: unknown,
     ) => {
         completed = false;
-        const diagnostic = qualificationDiagnostic(
-            error instanceof ObservationCaptureError
-                ? `${capture}_capture:${error.location}`
-                : `${capture}_capture`,
-            error,
-        );
+        // Host load lets an operator attribute a timeout to contention without backend logs.
+        const diagnostic = {
+            ...qualificationDiagnostic(
+                error instanceof ObservationCaptureError
+                    ? `${capture}_capture:${error.location}`
+                    : `${capture}_capture`,
+                error,
+            ),
+            hostLoad: loadavg(),
+        };
         captureDiagnostics.push(diagnostic);
         console.error(
             JSON.stringify({ status: "evidence_capture_failed", diagnostic }),
@@ -1636,7 +1641,9 @@ async function executeCampaign(
                     ? (read(resultPath) as {
                           completed: boolean;
                           evidenceCaptureFailed?: boolean;
-                          captureDiagnostics?: Diagnostic[];
+                          captureDiagnostics?: Array<
+                              Diagnostic & { hostLoad: number[] }
+                          >;
                           cleanupObservation?: string;
                           failure: string | null;
                           failureCause?: string | null;

@@ -153,6 +153,7 @@ import { getFunctionName } from "convex/server";
 import { api } from "../../../convex/_generated/api.js";
 import { campaignManifestSchema } from "../../../convex/qualificationCampaignPolicy.ts";
 import { initialFixtureContent } from "../../../convex/qualificationInitialFixtures.ts";
+import { QUALIFICATION_TOOLING_POLICY } from "../../../convex/resourcePolicy.ts";
 import { sha256 } from "../../../scripts/evaluations/qualification/protocol.ts";
 import {
     inspectCampaignScenarios,
@@ -268,6 +269,127 @@ test("an unavailable retained capture fails export while preserving its metadata
         existsSync(join(postCleanup, "retained/invocations-1.json")),
         false,
     );
+});
+
+/** Drives a capture whose timeout retries wait on mocked timers; returns the mocked milliseconds it needed. */
+async function captureWithMockedDelays(t, capture) {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let settled = false;
+    const outcome = capture().finally(() => {
+        settled = true;
+    });
+    outcome.catch(() => {});
+    let waitedMs = 0;
+    while (!settled) {
+        await new Promise(setImmediate);
+        if (settled) break;
+        t.mock.timers.tick(100);
+        waitedMs += 100;
+    }
+    return { outcome, waitedMs };
+}
+
+/** A one-scenario capture whose `requests` page answers with the given sequence of outcomes. */
+function timeoutCaptureFixture(requestOutcomes) {
+    const root = mkdtempSync(join(tmpdir(), "qualification-capture-timeout-"));
+    writeFileSync(
+        join(root, "prepared.json"),
+        JSON.stringify({
+            cases: [
+                { id: "retained", runId: "fixture-run", fixtureKey: "fixture" },
+            ],
+        }),
+    );
+    const observed = { inFlight: 0, maxInFlight: 0, requestReads: 0 };
+    const client = {
+        query: async (reference, args) => {
+            const name = getFunctionName(reference);
+            if (name === "execution/fixtures:qualificationSnapshot")
+                return { run: { _id: "fixture-run" } };
+            observed.inFlight += 1;
+            observed.maxInFlight = Math.max(
+                observed.maxInFlight,
+                observed.inFlight,
+            );
+            try {
+                await new Promise(setImmediate);
+                if (args.kind === "requests") {
+                    const outcome =
+                        requestOutcomes[observed.requestReads++] ?? "page";
+                    if (outcome !== "page")
+                        throw new Error(
+                            `[Request ID: fixture] Server Error ${outcome}`,
+                        );
+                }
+                return { page: [], isDone: true, continueCursor: "" };
+            } finally {
+                observed.inFlight -= 1;
+            }
+        },
+    };
+    return { root, client, observed };
+}
+
+const CONVEX_TIMEOUT = "Function execution timed out (maximum duration: 10s)";
+
+test("post-cleanup capture reads one page at a time and retries a timed-out page after the policy delay", async (t) => {
+    const { root, client, observed } = timeoutCaptureFixture([CONVEX_TIMEOUT]);
+    const destination = join(root, "post-cleanup");
+    const { outcome, waitedMs } = await captureWithMockedDelays(t, () =>
+        inspectCampaignScenarios(client, root, destination, {
+            mode: "post_cleanup",
+        }),
+    );
+    await outcome;
+    assert.equal(observed.maxInFlight, 1);
+    assert.equal(observed.requestReads, 2);
+    assert.ok(
+        waitedMs >=
+            QUALIFICATION_TOOLING_POLICY.observationTimeoutRetryDelaysMs[0],
+    );
+    assert.equal(
+        existsSync(join(destination, "retained/requests-1.json")),
+        true,
+    );
+    assert.deepEqual(
+        JSON.parse(readFileSync(join(destination, "inspection.json"), "utf8"))
+            .timeoutRetries,
+        ["retained/requests-1"],
+    );
+});
+
+test("capture stops retrying a timed-out page after the policy's last delay", async (t) => {
+    const retries =
+        QUALIFICATION_TOOLING_POLICY.observationTimeoutRetryDelaysMs;
+    const exhausted = timeoutCaptureFixture(
+        Array.from({ length: retries.length + 1 }, () => CONVEX_TIMEOUT),
+    );
+    const { outcome } = await captureWithMockedDelays(t, () =>
+        inspectCampaignScenarios(exhausted.client, exhausted.root, undefined, {
+            mode: "post_cleanup",
+        }),
+    );
+    await assert.rejects(
+        outcome,
+        (error) =>
+            error.location === "retained/requests-1" &&
+            error.cause.message.includes(CONVEX_TIMEOUT),
+    );
+    assert.equal(exhausted.observed.requestReads, retries.length + 1);
+});
+
+test("capture does not retry a page that failed for another reason", async (t) => {
+    const failed = timeoutCaptureFixture(["unexpected backend failure"]);
+    const { outcome } = await captureWithMockedDelays(t, () =>
+        inspectCampaignScenarios(failed.client, failed.root, undefined, {
+            mode: "post_cleanup",
+        }),
+    );
+    await assert.rejects(
+        outcome,
+        (error) => error.location === "retained/requests-1",
+    );
+    assert.equal(failed.observed.requestReads, 1);
 });
 
 for (const scenarioQuiet of [false, true]) {

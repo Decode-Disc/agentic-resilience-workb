@@ -503,6 +503,9 @@ export const NATIVE_WORKER_POLICY = {
 /** Runner wait/capture capacities, separate from generation deadlines and immutable campaign authority. */
 export const QUALIFICATION_TOOLING_POLICY = {
     observationExportConcurrency: 4,
+    // Anti-runaway bound for observation reads refused by the local backend's function time limit under host load.
+    // Each entry permits one more attempt after that delay; exhaustion fails the capture with its location.
+    observationTimeoutRetryDelaysMs: [5_000, 15_000],
     assessmentSubmitMaxAttempts: 3,
     assessmentSubmitRetryDelayMs: 500,
     // Each failed provider dispatch remains charged. Only these two delays permit another attempt under the same mandate.
