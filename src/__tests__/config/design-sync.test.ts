@@ -23,6 +23,7 @@ function fixture() {
     for (const path of [
         "DESIGN.md",
         ".impeccable/design.json",
+        "scripts/design-previews.json",
         "src/assets/styles/theme-contract.css",
         "src/assets/styles/themes/evidence-paper.css",
         "src/assets/styles/themes/evidence-workbench.css",
@@ -37,7 +38,6 @@ function fixture() {
         mkdirSync(dirname(join(root, path)), { recursive: true });
         copyFileSync(resolve(path), join(root, path));
     }
-    mkdirSync(join(root, "scripts"));
     // Execute the real CLI with its import-relative inputs in an isolated checkout.
     for (const script of ["sync-design-context.ts", "design-theme.ts"]) {
         symlinkSync(resolve("scripts", script), join(root, "scripts", script));
