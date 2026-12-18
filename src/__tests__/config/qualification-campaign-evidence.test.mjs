@@ -1475,15 +1475,12 @@ test("Pi receives its original remaining request authority on every investigatio
     }
 });
 
-test("campaign review navigation classifies started and failure-artifact scenarios from frozen evidence", async (t) => {
-    const { mkdirSync, rmSync } = await import("node:fs");
-    const { campaignReviewNavigation } = await import(
-        "../../../scripts/evaluations/qualification/campaign.ts"
-    );
+async function navigationFixture(t, prefix) {
+    const { rmSync } = await import("node:fs");
     const { configurableCampaign } = await import(
         "../setup/qualification-v2.ts"
     );
-    const root = mkdtempSync(join(tmpdir(), "qualification-navigation-"));
+    const root = mkdtempSync(join(tmpdir(), prefix));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const manifest = {
         ...configurableCampaign(),
@@ -1505,6 +1502,18 @@ test("campaign review navigation classifies started and failure-artifact scenari
             candidateHash: "b".repeat(64),
             fingerprints: {},
         }),
+    );
+    return { root, manifest };
+}
+
+test("campaign review navigation classifies started and failure-artifact scenarios from frozen evidence", async (t) => {
+    const { mkdirSync, rmSync } = await import("node:fs");
+    const { campaignReviewNavigation } = await import(
+        "../../../scripts/evaluations/qualification/campaign.ts"
+    );
+    const { root, manifest } = await navigationFixture(
+        t,
+        "qualification-navigation-",
     );
     const [first, second] = manifest.scenarios.map((s) => s.id);
     const third = "scenario-failed-artifact";
@@ -1611,6 +1620,70 @@ test("campaign review navigation classifies started and failure-artifact scenari
         [third]: "failed",
         [fourth]: "not_run",
     });
+});
+
+test("campaign review navigation digests a failed scenario from its cleanup capture and counts every exported page", async (t) => {
+    const { mkdirSync } = await import("node:fs");
+    const { campaignReviewNavigation } = await import(
+        "../../../scripts/evaluations/qualification/campaign.ts"
+    );
+    const { root, manifest } = await navigationFixture(
+        t,
+        "qualification-navigation-capture-",
+    );
+    const [finished] = manifest.scenarios.map((s) => s.id);
+    const failed = "scenario-failed-late";
+    const place = (directory, name, content) => {
+        mkdirSync(join(root, directory), { recursive: true });
+        writeFileSync(join(root, directory, name), JSON.stringify(content));
+    };
+    // The export writes one numbered file per page; the last page is empty.
+    const exported = (directory, stem, pages) => {
+        for (const [index, rows] of pages.entries())
+            place(directory, `${stem}-${index + 1}.json`, {
+                page: rows,
+                isDone: index === pages.length - 1,
+            });
+    };
+    exported(finished, "invocations", [[{ id: "a" }], [{ id: "b" }], []]);
+    exported(finished, "captures", [[{ id: "c" }, { id: "d" }]]);
+    place(failed, "failure.json", { step: "handoff" });
+    const before = `observations/before-cleanup-${"1".repeat(8)}/${failed}`;
+    const after = `observations/after-cleanup-${"2".repeat(8)}/${failed}`;
+    exported(before, "invocations", [[{ id: "a" }], []]);
+    place(before, "snapshot.json", {
+        framing: { content: { scope: "Earlier capture" }, revision: 1 },
+    });
+    exported(after, "invocations", [[{ id: "a" }], [{ id: "b" }], []]);
+    exported(after, "captures", [[{ id: "c" }], [{ id: "d" }, { id: "e" }]]);
+    place(after, "snapshot.json", {
+        framing: { content: { scope: "Latest capture" }, revision: 2 },
+    });
+    writeFileSync(
+        join(root, "progress.jsonl"),
+        [
+            JSON.stringify({ event: "started", scenario: failed }),
+            JSON.stringify({
+                event: "finished",
+                scenario: failed,
+                executionIntegrity: "failed",
+            }),
+        ].join("\n"),
+    );
+    const template = campaignReviewTemplate(root);
+    const { scenarioDigests } = campaignReviewNavigation(
+        root,
+        template.evidenceHash,
+        [finished, failed],
+    );
+    assert.equal(scenarioDigests[finished].invocationRows, 2);
+    assert.equal(scenarioDigests[finished].capturedRows, 2);
+    const digest = scenarioDigests[failed];
+    assert.equal(digest.invocationRows, 2);
+    assert.equal(digest.capturedRows, 3);
+    assert.equal(digest.framing.content.scope, "Latest capture");
+    assert.deepEqual(digest.reply, { status: "unavailable" });
+    assert(digest.files.includes(`${after}/invocations-1.json`));
 });
 
 test("native report writes preserve revisions outside frozen evidence and refuse other paths", async (t) => {

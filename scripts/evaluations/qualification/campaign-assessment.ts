@@ -428,11 +428,19 @@ export function campaignReviewNavigation(
     const scenarioDigests = Object.fromEntries(
         (includeDigests ? scenarioIds : []).map((id) => {
             const files: string[] = [];
-            function verified(name: string) {
-                const path = `${id}/${name}.json`;
-                if (!Object.hasOwn(evidence, path)) return;
-                files.push(path);
-                return JSON.parse(
+            // A finished scenario keeps its artifacts in its own directory; a failed or interrupted one leaves them only in the cleanup captures, the later capture first.
+            const locations = [
+                `${id}/`,
+                ...["after-cleanup-", "before-cleanup-"].flatMap((phase) =>
+                    observationPrefixes
+                        .filter((prefix) =>
+                            prefix.startsWith(`observations/${phase}`),
+                        )
+                        .map((prefix) => `${prefix}${id}/`),
+                ),
+            ];
+            const readJson = (path: string) =>
+                JSON.parse(
                     readIndexedEvidence(
                         root,
                         evidence,
@@ -440,12 +448,45 @@ export function campaignReviewNavigation(
                         REVIEW_EVIDENCE_POLICY.maxFileBytes,
                     ).toString("utf8"),
                 );
+            const located = (file: string) =>
+                locations
+                    .map((location) => `${location}${file}`)
+                    .find((path) => Object.hasOwn(evidence, path));
+            function verified(name: string) {
+                const path = located(`${name}.json`);
+                if (!path) return;
+                files.push(path);
+                return readJson(path);
+            }
+            /** Counts the rows of an export the runner writes as one numbered file per page. */
+            function exportedRows(stem: string) {
+                const first = located(`${stem}-1.json`);
+                if (!first) return null;
+                files.push(first);
+                const directory = first.slice(0, first.lastIndexOf("/") + 1);
+                let rows = 0;
+                for (
+                    let page = 1;
+                    Object.hasOwn(evidence, `${directory}${stem}-${page}.json`);
+                    page++
+                ) {
+                    const { page: items } = readJson(
+                        `${directory}${stem}-${page}.json`,
+                    );
+                    assert(
+                        Array.isArray(items),
+                        "Exported evidence page changed",
+                    );
+                    rows += items.length;
+                }
+                return rows;
             }
             const saved = verified("agent-saved-framing");
             const published = verified("published-backend");
-            const framing = saved ?? published?.framing;
-            const captures = verified("captures-1");
-            const invocations = verified("invocations-1");
+            const framing =
+                saved ?? published?.framing ?? verified("snapshot")?.framing;
+            const capturedRows = exportedRows("captures");
+            const invocationRows = exportedRows("invocations");
             const text = published?.publishedReply?.text;
             if (typeof text === "string")
                 assert.equal(
@@ -484,12 +525,8 @@ export function campaignReviewNavigation(
                         : null,
                     reply,
                     files,
-                    capturedRows: Array.isArray(captures?.page)
-                        ? captures.page.length
-                        : null,
-                    invocationRows: Array.isArray(invocations?.page)
-                        ? invocations.page.length
-                        : null,
+                    capturedRows,
+                    invocationRows,
                 },
             ];
         }),
