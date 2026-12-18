@@ -198,11 +198,23 @@ test.each([
     "recover",
     "deadline",
     "refusal",
+    "pre-cleanup capture",
+    "post-cleanup capture",
 ] as const)("campaign retains %s failure and completes cleanup before reporting", async (failure) => {
     const root = mkdtempSync(join(tmpdir(), "campaign-unsettled-close-"));
     roots.push(root);
     isolatePreflightCache();
     const recovery = failure === "recover";
+    const failedCapture =
+        failure === "pre-cleanup capture"
+            ? "before_cleanup"
+            : failure === "post-cleanup capture"
+              ? "after_cleanup"
+              : null;
+    const priorCaptureDiagnostic = {
+        step: "after_cleanup_capture:claims/messages-1",
+        category: "timeout",
+    };
     const secret = "fixture-secret-in-backend-exception";
     const raw = configurableCampaign();
     const source = raw.scenarios[0];
@@ -262,7 +274,8 @@ test.each([
             JSON.stringify({
                 completed: false,
                 cleanupCompleted: true,
-                evidenceCaptureFailed: false,
+                evidenceCaptureFailed: true,
+                captureDiagnostics: [priorCaptureDiagnostic],
                 failure: "Original interrupted generation",
                 diagnostics: [],
             }),
@@ -463,7 +476,7 @@ test.each([
                         run: {
                             executionStatus: contextClosed ? "idle" : "running",
                             lifecycleState:
-                                failure === "refusal"
+                                failure === "refusal" || failedCapture
                                     ? "framing"
                                     : "discovering_sources",
                         },
@@ -477,6 +490,15 @@ test.each([
                     };
                     break;
                 case "execution/fixtures:inspectQualificationPage":
+                    if (
+                        failedCapture &&
+                        (failedCapture === "after_cleanup") === contextClosed &&
+                        request.args[0].kind === "requests"
+                    )
+                        return Response.json({
+                            status: "error",
+                            errorMessage: `${secret} Function execution timed out (maximum duration: 10s)`,
+                        });
                     value = {
                         page:
                             recovery && request.args[0].kind === "receipts"
@@ -535,6 +557,10 @@ test.each([
             expect(process.exitCode).toBe(1);
             expect(stderr.mock.calls.flat().join("\n")).toContain(expected);
             expect(stderr.mock.calls.flat().join("\n")).not.toContain(secret);
+            if (failedCapture)
+                expect(stderr.mock.calls.flat().join("\n")).toContain(
+                    `${failedCapture}_capture:claims/requests-1`,
+                );
         } finally {
             process.exitCode = previousExitCode;
             stderr.mockRestore();
@@ -555,6 +581,17 @@ test.each([
         failure: expected,
         completed: false,
         cleanupCompleted: true,
+        evidenceCaptureFailed: recovery || failedCapture !== null,
+        captureDiagnostics: failedCapture
+            ? [
+                  {
+                      step: `${failedCapture}_capture:claims/requests-1`,
+                      category: "timeout",
+                  },
+              ]
+            : recovery
+              ? [priorCaptureDiagnostic]
+              : [],
     });
     if (prior)
         expect(
@@ -575,6 +612,10 @@ test.each([
     expect(paths.indexOf("qualificationCampaigns:beginCleanup")).toBeLessThan(
         paths.indexOf("runWorkspace:closeBrowserTestContext"),
     );
+    if (failedCapture === "after_cleanup") {
+        expect(result.cleanupObservation).toBeUndefined();
+        return;
+    }
     expect(typeof result.cleanupObservation).toBe("string");
     const retained = join(directory, result.cleanupObservation);
     expect(
