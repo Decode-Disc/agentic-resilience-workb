@@ -453,14 +453,14 @@ export function campaignReviewNavigation(
             }
         }
     }
+    const indexed = (candidate: string) =>
+        Object.hasOwn(evidence, candidate) ? candidate : null;
     // Each relayed model call: the dispatched request, the model's raw response and what the application received.
     const modelExchanges = Object.keys(evidence)
         .flatMap((path) => {
             const match = /^upstream-(\d+)\.sse$/.exec(path);
             if (!match) return [];
             const call = Number(match[1]);
-            const indexed = (candidate: string) =>
-                Object.hasOwn(evidence, candidate) ? candidate : null;
             return [
                 {
                     call,
@@ -555,6 +555,8 @@ export function campaignReviewNavigation(
                 );
             const lastMessage =
                 published?.lastMessage ?? snapshot()?.lastMessage;
+            // An unprepared run exports an empty, complete captures page, so the run says whether one exists.
+            const run = published?.run ?? snapshot()?.run;
             const characters = Array.from(typeof text === "string" ? text : "");
             const reply =
                 typeof text === "string"
@@ -605,17 +607,33 @@ export function campaignReviewNavigation(
                     reply,
                     files,
                     places,
+                    sourcePreparation: run
+                        ? typeof run.sourcePreparationId === "string"
+                        : null,
                     captureExport,
                     invocationExport,
                 },
             ];
         }),
     );
+    const milestoneEvidence = Object.fromEntries(
+        scenarioIds.map((id) => [
+            id,
+            {
+                savedFraming: indexed(`${id}/agent-saved-framing.json`),
+                firstSourcesInput: indexed(`${id}/actual-start-input.json`),
+                sourcesPrepared: indexed(
+                    `${id}/sources-prepared-observation.json`,
+                ),
+            },
+        ]),
+    );
     return {
         observationPrefixes,
         scenarioStatuses,
         modelExchanges,
         scenarioDigests,
+        milestoneEvidence,
     };
 }
 

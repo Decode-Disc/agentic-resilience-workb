@@ -288,8 +288,11 @@ async function withRelay(providerFetch, check, maximumRequests, configure) {
                     .map(JSON.parse),
         });
     } finally {
-        relay.closeAllConnections();
-        await new Promise((resolve) => relay.close(resolve));
+        // A relay that refused to start has nothing to close.
+        if (relay) {
+            relay.closeAllConnections();
+            await new Promise((resolve) => relay.close(resolve));
+        }
         rmSync(root, { recursive: true, force: true });
     }
 }
@@ -1367,5 +1370,52 @@ test("a malformed-response fault is reported unreachable when the model never ca
                 "missing",
             );
         },
+    );
+});
+
+test("an unreadable relay ledger line fails naming the ledger and its line", async () => {
+    const root = mkdtempSync(join(tmpdir(), "workbench-relay-ledger-"));
+    try {
+        writeFileSync(
+            join(root, "ledger.jsonl"),
+            `${JSON.stringify({ event: "dispatch", call: 1 })}\n{"event":"respo\n`,
+        );
+        const { qualificationFailureCause } = await import(
+            "../../../scripts/evaluations/qualification/qualification.ts"
+        );
+        let failure;
+        try {
+            readRelayContinuation(root);
+        } catch (error) {
+            failure = error;
+        }
+        assert.match(
+            qualificationFailureCause(failure) ?? "",
+            /ledger\.jsonl line 2 is not valid JSON/,
+        );
+        assert.throws(
+            () => readRelayFault(root, "claims-send", "fault_applied"),
+            {
+                message: /ledger\.jsonl line 2 is not valid JSON/,
+            },
+        );
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("a relay restarted on an unreadable ledger fails naming the ledger and its line", async () => {
+    await assert.rejects(
+        withRelay(
+            async () => complete(),
+            async () => {},
+            undefined,
+            (root) =>
+                writeFileSync(
+                    join(root, "ledger.jsonl"),
+                    `${JSON.stringify({ event: "dispatch", call: 1 })}\n{"event":"respo\n`,
+                ),
+        ),
+        { message: /ledger\.jsonl line 2 is not valid JSON/ },
     );
 });

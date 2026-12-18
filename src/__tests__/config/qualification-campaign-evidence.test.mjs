@@ -1445,6 +1445,17 @@ test("Pi receives its original remaining request authority on every investigatio
         "observations/after-cleanup/",
     ]);
     assert.deepEqual(
+        pin.context.milestoneEvidence.map(
+            ({ interpretation: _, ...milestone }) => milestone,
+        ),
+        manifest.scenarios.map(({ id }) => ({
+            scenario: id,
+            savedFraming: null,
+            firstSourcesInput: null,
+            sourcesPrepared: null,
+        })),
+    );
+    assert.deepEqual(
         Object.keys(pin.context.scenarioDigests).toSorted(),
         manifest.scenarios.map((scenario) => scenario.id).toSorted(),
         "The reviewer context must carry a digest for each manifest scenario",

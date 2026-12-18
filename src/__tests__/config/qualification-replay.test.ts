@@ -457,6 +457,42 @@ test.each([
     expect(calls).toHaveLength(0);
 });
 
+test("refuses before dispatch, naming the file, when a retained invocation export is unreadable", async () => {
+    const fixture = makeFixture();
+    const path = join(fixture.lot, "framing", "invocations-1.json");
+    writeFileSync(path, readFileSync(path, "utf8").slice(0, 40));
+    writeSpec(fixture, baseSpec(fixture));
+    const { calls, fetchFn } = queueFetch([textResponse("must not run")]);
+    await expect(
+        runReplay(fixture.specPath, {
+            fetch: fetchFn,
+            lookupModel: goodLookup,
+            apiKey: "test-key",
+            log: () => {},
+        }),
+    ).rejects.toThrow(
+        `Replay invocation inv-1 not found; unreadable evidence files: ${path}`,
+    );
+    expect(calls).toHaveLength(0);
+});
+
+test("replays an invocation found in a readable export despite an unreadable one elsewhere in the lot", async () => {
+    const fixture = makeFixture();
+    // An interrupted observation sorted before the scenario holds a truncated export of other work.
+    const interrupted = join(fixture.lot, "aaa-interrupted", "framing");
+    mkdirSync(interrupted, { recursive: true });
+    writeFileSync(join(interrupted, "invocations-1.json"), '{"page":[{"_id"');
+    writeSpec(fixture, baseSpec(fixture, { samples: 1 }));
+    const { calls, fetchFn } = queueFetch([textResponse("A reply.")]);
+    await runReplay(fixture.specPath, {
+        fetch: fetchFn,
+        lookupModel: goodLookup,
+        apiKey: "test-key",
+        log: () => {},
+    });
+    expect(calls).toHaveLength(1);
+});
+
 test("replays with the retained revision descriptor when it is no longer current", async () => {
     const fixture = makeFixture();
     writeSpec(

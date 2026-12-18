@@ -345,11 +345,14 @@ function findRetainedRequest(
         }
     };
     visit(lot);
+    const unreadable: string[] = [];
     for (const file of files) {
         let parsed: unknown;
         try {
             parsed = JSON.parse(readFileSync(file, "utf8"));
-        } catch {
+        } catch (error) {
+            if (!(error instanceof SyntaxError)) throw error;
+            unreadable.push(file);
             continue;
         }
         if (
@@ -386,7 +389,12 @@ function findRetainedRequest(
         );
         return input;
     }
-    throw new Error(`Replay invocation not found: ${invocationId}`);
+    // An unreadable export may hold the invocation, so a bare "not found" would be untrue.
+    throw new Error(
+        unreadable.length
+            ? `Replay invocation ${invocationId} not found; unreadable evidence files: ${unreadable.join(", ")}`
+            : `Replay invocation not found: ${invocationId}`,
+    );
 }
 
 function readRetainedRevision(
