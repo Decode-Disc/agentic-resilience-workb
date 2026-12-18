@@ -879,11 +879,12 @@ test.each([
 });
 
 test.each([
-    "execution/invocationLifecycle:finishOneShot",
-    "sourcesMission:retainControl",
-    "execution/operations:recordResult",
-])("a lost acknowledgement after %s recovers the committed qualification exactly once", async (committedMutation) => {
-    const f = await fixture();
+    ["execution/invocationLifecycle:finishOneShot", false],
+    ["execution/invocationLifecycle:finishOneShot", true],
+    ["sourcesMission:retainControl", false],
+    ["execution/operations:recordResult", false],
+])("a lost acknowledgement after %s recovers the committed qualification exactly once (above one document: %s)", async (committedMutation, aboveOneDocument) => {
+    const f = await fixture("context", aboveOneDocument);
     mockControlReply("context_only");
     const args = { requestId: f.requestId, expectedGeneration: 4 };
     await dispatchFixtureOperation(f.t, args);

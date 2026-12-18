@@ -160,16 +160,55 @@ export async function recordDocumentaryRead(
     return requestId;
 }
 
-/** Deterministic multi-passage capture text whose cited readings serialize well above 128 KiB. */
-export function largeDocumentaryBlocks(count: number, blockCharacters = 3400) {
-    const quotations = Array.from({ length: count }, (_, index) => {
+/**
+ * Seeds a capture of `contributions` × 8 distinct passages, records them as one read, and returns a
+ * submission whose contributions each cite 8 of them. At 3,400 characters per passage the examination
+ * serializes well above 128 KiB; 15 contributions at 3,900 characters exceed one Convex document.
+ */
+export async function seedLargeDocumentarySubmission(
+    contributions: number,
+    blockCharacters = 3400,
+) {
+    const quotations = Array.from({ length: contributions * 8 }, (_, index) => {
         const sentence = `Segment ${index} describes workflow capability ${index} for the platform. `;
         return sentence
             .repeat(Math.ceil(blockCharacters / sentence.length))
             .slice(0, blockCharacters)
             .trim();
     });
-    return { text: quotations.join("\n\n"), quotations };
+    const f = await seedCapturedSources({ text: quotations.join("\n\n") });
+    const readRequestId = await f.t.run((ctx) =>
+        recordDocumentaryRead(ctx, {
+            runId: f.runId,
+            missionId: f.missionId,
+            captureId: f.captureId,
+            evidence: quotations.map((quotation, passageOrder) => ({
+                passageOrder,
+                quotation,
+            })),
+        }),
+    );
+    const input = {
+        kind: "submit_documentary_qualification" as const,
+        sourceId: f.sourceId,
+        captureId: f.captureId,
+        expectedTaskId: null,
+        changes: Array.from({ length: contributions }, (_, contribution) => ({
+            contribution: {
+                needIds: ["common-context"],
+                statement: `Segment group ${contribution} is described.`,
+                period: "undated",
+                modality: "publisher statement",
+                attribution: "Publisher",
+                kind: "context" as const,
+                evidence: Array.from({ length: 8 }, (_, offset) => ({
+                    readRequestId,
+                    passageOrder: contribution * 8 + offset,
+                })),
+            },
+        })),
+    };
+    return { ...f, input };
 }
 
 export const sourcesTestEnvelope = {

@@ -1,18 +1,17 @@
 import { internal } from "@convex/_generated/api";
 import { sha256Hex } from "@convex/domain/hashing";
-import {
-    CONVEX_MAX_DOCUMENT_BYTES,
-    MAX_CONTEXT_BYTES,
-} from "@convex/resourcePolicy";
+import { readAdmittedInput } from "@convex/execution/journal";
+import { CONVEX_MAX_DOCUMENT_BYTES } from "@convex/resourcePolicy";
 import { afterEach, assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import { scopedFixtureControl } from "@/__tests__/setup/model-stream";
 import {
     dispatchSourcesOperation,
-    largeDocumentaryBlocks,
-    recordDocumentaryRead,
-    seedCapturedSources,
+    seedLargeDocumentarySubmission,
 } from "@/__tests__/setup/sources-mission";
+
+/** The removed byte cutoff that once refused documentary examinations as model input capacity. */
+const FORMER_EXAMINATION_BYTE_CUTOFF = 128 * 1024;
 
 const examiner = vi.hoisted(() => vi.fn());
 vi.mock("@convex/integrations/documentaryControl", () => ({
@@ -23,25 +22,27 @@ afterEach(() => {
     examiner.mockReset();
 });
 
-test("a documentary examination above the former 128 KiB proxy is controlled and persisted", async () => {
+/**
+ * Six contributions over 48 passages sit between the former 128 KiB cutoff and one Convex document;
+ * the domain maximum of 15 contributions citing 8 distinct 3,900-character passages each exceeds one document.
+ */
+test.each([
+    { contributions: 6, blockCharacters: 3400, aboveOneDocument: false },
+    { contributions: 15, blockCharacters: 3900, aboveOneDocument: true },
+])("a documentary examination of $contributions contributions is controlled and its exact input retained", async ({
+    contributions: contributionCount,
+    blockCharacters,
+    aboveOneDocument,
+}) => {
     vi.stubEnv("OPENROUTER_API_KEY", "fixture-only");
-    const { text, quotations } = largeDocumentaryBlocks(48);
-    const f = await seedCapturedSources({ text });
+    const f = await seedLargeDocumentarySubmission(
+        contributionCount,
+        blockCharacters,
+    );
     await installModel(
         f.t,
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
         "sources",
-    );
-    const readRequestId = await f.t.run((ctx) =>
-        recordDocumentaryRead(ctx, {
-            runId: f.runId,
-            missionId: f.missionId,
-            captureId: f.captureId,
-            evidence: quotations.map((quotation, passageOrder) => ({
-                passageOrder,
-                quotation,
-            })),
-        }),
     );
     examiner.mockImplementation(async (input, route, dependencies) => {
         await dependencies.beforeDispatch(
@@ -70,26 +71,7 @@ test("a documentary examination above the former 128 KiB proxy is controlled and
             missionId: f.missionId,
             expectedGeneration: 4,
             cause: "large-examination",
-            input: {
-                kind: "submit_documentary_qualification",
-                sourceId: f.sourceId,
-                captureId: f.captureId,
-                expectedTaskId: null,
-                changes: Array.from({ length: 6 }, (_, contribution) => ({
-                    contribution: {
-                        needIds: ["common-context"],
-                        statement: `Segment group ${contribution} is described.`,
-                        period: "undated",
-                        modality: "publisher statement",
-                        attribution: "ServiceNow",
-                        kind: "context" as const,
-                        evidence: Array.from({ length: 8 }, (_, offset) => ({
-                            readRequestId,
-                            passageOrder: contribution * 8 + offset,
-                        })),
-                    },
-                })),
-            },
+            input: f.input,
         },
     );
     const result = await dispatchSourcesOperation(f.t, {
@@ -112,8 +94,8 @@ test("a documentary examination above the former 128 KiB proxy is controlled and
             needs: examined.needs,
         }),
     ).length;
-    expect(examinationBytes).toBeGreaterThan(MAX_CONTEXT_BYTES);
-    expect(examinationBytes).toBeLessThan(CONVEX_MAX_DOCUMENT_BYTES);
+    expect(examinationBytes).toBeGreaterThan(FORMER_EXAMINATION_BYTE_CUTOFF);
+    expect(examinationBytes > CONVEX_MAX_DOCUMENT_BYTES).toBe(aboveOneDocument);
     const state = await f.t.run(async (ctx) => ({
         preparation: await ctx.db.get(f.preparationId),
         invocations: await ctx.db.query("agentInvocations").collect(),
@@ -128,8 +110,11 @@ test("a documentary examination above the former 128 KiB proxy is controlled and
         (row) => row._id === state.calls[0]?.invocationId,
     );
     assert(invocation);
-    expect(
-        new TextEncoder().encode(invocation.inputJson).length,
-    ).toBeGreaterThan(MAX_CONTEXT_BYTES);
-    expect(sha256Hex(invocation.inputJson)).toBe(invocation.inputContentHash);
+    const retained = await f.t.run((ctx) => readAdmittedInput(ctx, invocation));
+    expect(sha256Hex(retained)).toBe(invocation.inputContentHash);
+    expect(JSON.parse(retained)).toMatchObject({
+        contributions: examined.contributions,
+        evidence: examined.evidence,
+        needs: examined.needs,
+    });
 });

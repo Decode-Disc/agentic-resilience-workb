@@ -305,7 +305,8 @@ Website enrichment is visual-only and accepts nonblank credential-free HTTPS URL
 | Acquisition & normalized | 16 MiB each (declared/decompressed); max 400 PDF pages and 5 redirects. |
 | Analytical passages | 512 per source; quotations max 4,000 chars; fail explicitly on broken pins. |
 | Source acquisition attempts | 2 initial (+1 explicit recovery for preparation); [SEC retry admission](#sec-retry-admission) and 10s abortable timeout; Exa Contents 120s timeout. |
-| One-shot qual/comp/control | 128 KiB serialized input; prepared capability native output (no fixed output-token fallback); mission deadline + 10s grace. |
+| One-shot qual/comp | 128 KiB serialized input; prepared capability native output (no fixed output-token fallback); mission deadline + 10s grace. |
+| Documentary control | Routed model context window, checked with the transport's token estimate before dispatch (`context_capacity`); inputs and journaled requests above 512 KiB are retained as fragments; prepared capability native output; mission deadline + 10s grace. |
 | Native replay storage | Commits above 512 KiB are fragmented; cumulative 32 MiB per conversation or mission; replay pages ≤256 commits / 2 MiB, checking cancellation and the 25s lease clock. |
 | Preparation accounting | Constants `SOURCE_PREPARATION_WORK_LIMIT` (120 valid responses) + `SOURCE_PREPARATION_INCIDENT_LIMIT` (40 confirmed dispatched failures), both reserved pre-dispatch (ceiling = sum, 160) and frozen on each preparation at claim. |
 | Preparation execution | Positive preparation window from the effective deployment settings (default 15 minutes), frozen as `deadlineAt` at claim and renewal; qualification runs keep `researchDurationMs`. |

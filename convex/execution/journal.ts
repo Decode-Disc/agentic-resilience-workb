@@ -626,6 +626,19 @@ export function admittedInputJson(invocation: Doc<"agentInvocations">) {
     throw executionError("invocation_input_requires_fragment");
 }
 
+/** The complete admitted input, verified against its digest whether it is stored inline or as fragments. */
+export async function readAdmittedInput(
+    ctx: QueryCtx,
+    invocation: Doc<"agentInvocations">,
+) {
+    if (!invocation.inputTextId) return admittedInputJson(invocation);
+    const text = await admittedInputManifest(ctx, invocation);
+    return verifyRetainedText(
+        text,
+        await retainedTextRange(ctx, text, 0, text.characters),
+    );
+}
+
 export async function admittedInputManifest(
     ctx: QueryCtx,
     invocation: Doc<"agentInvocations">,
@@ -773,9 +786,9 @@ export async function retainInvocationPayload(
     if (
         !text &&
         contentJson !== undefined &&
-        invocation.generationBackend?.id === "pi-durable" &&
         (payload.state === "incomplete" ||
-            (part === "reply" &&
+            (invocation.generationBackend?.id === "pi-durable" &&
+                part === "reply" &&
                 existing?.json === undefined &&
                 (payload.sizeBytes ?? 0) > RETAINED_TEXT_INLINE_BYTES))
     ) {

@@ -89,7 +89,10 @@ import {
     operationOutcomeValidator,
     ownsScheduledEpoch,
 } from "@convex/execution/executionProtocol";
-import { recordContextObservation } from "@convex/execution/journal";
+import {
+    readAdmittedInput,
+    recordContextObservation,
+} from "@convex/execution/journal";
 import { missionObjectiveKey } from "@convex/execution/missionData";
 import { operationSuccess } from "@convex/execution/operationResults";
 import { registerOperationWaitEvent } from "@convex/execution/operations";
@@ -628,14 +631,9 @@ export const reserve = internalMutation({
         let originalExaminationJson: string | undefined;
         if (firstInvocationId) {
             const original = await ctx.db.get(firstInvocationId);
-            if (
-                original?.preparationInputHash !== inputHash ||
-                !priorWork ||
-                !original.inputJson ||
-                sha256Hex(original.inputJson) !== original.inputContentHash
-            )
+            if (original?.preparationInputHash !== inputHash || !priorWork)
                 throw executionError("version_conflict");
-            originalExaminationJson = original.inputJson;
+            originalExaminationJson = await readAdmittedInput(ctx, original);
         } else
             await ctx.db.patch(preparation._id, { sourcesMission: nextData });
         const mission = await ctx.db.get(request.missionId);
@@ -1218,8 +1216,7 @@ export const recoverScheduledControl = internalMutation({
                       code: invocation.blockCode,
                   }
                 : sourcesRefusals.unavailable("documentary_control_unfinished");
-        if (invocation.status !== "returned" || !invocation.inputJson)
-            return null;
+        if (invocation.status !== "returned") return null;
         const run = await ctx.db.get(runId);
         if (
             run?.executionStatus !== "running" ||
@@ -1240,7 +1237,9 @@ export const recoverScheduledControl = internalMutation({
         }
         if (!output) return null;
         const observed: unknown = JSON.parse(output);
-        const original: unknown = JSON.parse(invocation.inputJson);
+        const original: unknown = JSON.parse(
+            await readAdmittedInput(ctx, invocation),
+        );
         if (
             !validate(
                 v.object({

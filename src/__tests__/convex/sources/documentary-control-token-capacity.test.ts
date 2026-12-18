@@ -5,15 +5,12 @@ import { assert, expect, test, vi } from "vitest";
 import { installModel } from "@/__tests__/setup/model-configuration";
 import {
     dispatchSourcesOperation,
-    largeDocumentaryBlocks,
-    recordDocumentaryRead,
-    seedCapturedSources,
+    seedLargeDocumentarySubmission,
 } from "@/__tests__/setup/sources-mission";
 
 test("genuine model-context overflow is refused as context_capacity before dispatch", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "offline-only");
-    const { text, quotations } = largeDocumentaryBlocks(32);
-    const f = await seedCapturedSources({ text });
+    const f = await seedLargeDocumentarySubmission(4);
     await installModel(
         f.t,
         { model: "z-ai/glm-5.3-flash", reasoningEffort: "low" },
@@ -30,17 +27,6 @@ test("genuine model-context overflow is refused as context_capacity before dispa
             executionPlanVersion: "source_actions_v4",
         }),
     );
-    const readRequestId = await f.t.run((ctx) =>
-        recordDocumentaryRead(ctx, {
-            runId: f.runId,
-            missionId: f.missionId,
-            captureId: f.captureId,
-            evidence: quotations.map((quotation, passageOrder) => ({
-                passageOrder,
-                quotation,
-            })),
-        }),
-    );
     const fetchCalls: unknown[] = [];
     vi.stubGlobal(
         "fetch",
@@ -55,26 +41,7 @@ test("genuine model-context overflow is refused as context_capacity before dispa
             missionId: f.missionId,
             expectedGeneration: 4,
             cause: "token-overflow",
-            input: {
-                kind: "submit_documentary_qualification",
-                sourceId: f.sourceId,
-                captureId: f.captureId,
-                expectedTaskId: null,
-                changes: Array.from({ length: 4 }, (_, contribution) => ({
-                    contribution: {
-                        needIds: ["common-context"],
-                        statement: `Segment group ${contribution} is described.`,
-                        period: "undated",
-                        modality: "publisher statement",
-                        attribution: "ServiceNow",
-                        kind: "context" as const,
-                        evidence: Array.from({ length: 8 }, (_, offset) => ({
-                            readRequestId,
-                            passageOrder: contribution * 8 + offset,
-                        })),
-                    },
-                })),
-            },
+            input: f.input,
         },
     );
     const result = await dispatchSourcesOperation(f.t, {
